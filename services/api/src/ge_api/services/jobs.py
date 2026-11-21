@@ -652,7 +652,11 @@ def catalog_reasoning(model: CatalogModel | None) -> tuple[bool | None, str | No
 
 
 async def _with_catalog_reasoning(
-    intent: PlatformGatewayIntent, catalogs: ModelCatalogService | None
+    intent: PlatformGatewayIntent,
+    catalogs: ModelCatalogService | None,
+    *,
+    session: AsyncSession,
+    admission: ModelAdmission,
 ) -> PlatformGatewayIntent:
     """Freeze a platform route's catalog reasoning, so a run naming no effort shows the
     provider's default; a catalog it cannot read freezes nothing and refuses nothing."""
@@ -660,7 +664,12 @@ async def _with_catalog_reasoning(
         return intent
     model = intent.plan.gateway_model
     try:
-        catalog = await catalogs.catalog(model.partition("/")[0])
+        catalog = await admission.catalog(
+            session,
+            catalogs,
+            model.partition("/")[0],
+            freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+        )
     except KeyError:
         return intent
     supports, default = catalog_reasoning(
@@ -2882,11 +2891,13 @@ async def validate_models_for_selected_credential(
     service: ModelCatalogService | None = None,
     agents: Sequence[str] = (),
     harness_versions: Mapping[str, str] | None = None,
+    admission: ModelAdmission | None = None,
 ) -> dict[str, ModelCatalog]:
     """Fail closed when an explicit model cannot follow its bound credential; a stored
     list is read at the agent's picked or frozen version. Returns served catalogs."""
     if not models:
         return {}
+    admission = admission or ModelAdmission()
     credential = selected.get(CredentialRole.AGENT)
     if credential is None:
         raise JobSubmissionRefused("models require one exact runnable agent credential")
@@ -2946,8 +2957,10 @@ async def validate_models_for_selected_credential(
                 # One rule with the roster: `enumeration_credential` (192).
                 chosen = enumeration_credential(row, held, selected=credential)
                 ref = credential_ref(chosen) if chosen is not None else None
-                # A stored public list is for display; a launch asks live.
-                served_cache[row.id] = await service.catalog(
+                # A stored public list is read as this request's snapshot of its row.
+                served_cache[row.id] = await admission.catalog(
+                    session,
+                    service,
                     row.id,
                     credential=ref,
                     freshness=(
@@ -2997,6 +3010,15 @@ async def validate_models_for_selected_credential(
     return served_cache
 
 
+def _public_stored_ids(catalogs: ModelCatalogService) -> tuple[str, ...]:
+    """The stored lists a launch reads as rows: public ones, never a platform key's."""
+    return tuple(
+        pid
+        for pid in catalogs.stored_provider_ids()
+        if catalogs.providers[pid].catalog_public
+    )
+
+
 class ModelAdmission:
     """One request's model checks: a launch's jobs share their models, credentials,
     agents and versions, so the stored lists are read once, not once per job."""
@@ -3007,6 +3029,71 @@ class ModelAdmission:
         self._selected: dict[tuple[Any, ...], dict[CredentialRole, UserCredential]] = {}
         self._stored: dict[str, list[UserCredential]] = {}
         self._digests: dict[tuple[tuple[str, str], ...], dict[str, str]] = {}
+        self._public: dict[str, ModelCatalog] = {}
+
+    async def prime(
+        self, session: AsyncSession, catalogs: ModelCatalogService | None
+    ) -> ModelAdmission:
+        """Read each stored public list before the request's first write; a missing or
+        day-old row is fetched once, with no transaction open, and stored."""
+        # Imported here: platform_catalogs imports this module through live_changes.
+        from ge_api.services.platform_catalogs import (
+            admission_snapshot,
+            refresh_stored_catalog,
+        )
+
+        if catalogs is None:
+            return self
+        # Review (pre-push, 0297b35e67): priming every stored list, whatever the launch
+        # uses, stands. Its fetch must come before the first write. An outage costs each
+        # submit one fetch within the gateway's 5 s deadline; a backoff would need a
+        # failure time stored on the row, as one held in memory breaks Code rule 13.
+        for provider_id in _public_stored_ids(catalogs):
+            snapshot = await admission_snapshot(session, provider_id)
+            if snapshot is None:
+                snapshot, _ = await refresh_stored_catalog(
+                    session, catalogs, provider_id
+                )
+            self._public[provider_id] = snapshot
+        return self
+
+    async def catalog(
+        self,
+        session: AsyncSession,
+        catalogs: ModelCatalogService,
+        provider_id: str,
+        *,
+        credential: ModelCredentialRef | None = None,
+        freshness: FreshnessRequirement = FreshnessRequirement.ADMISSION_FRESH,
+    ) -> ModelCatalog:
+        """A stored public list as primed, else its row, else fetched live once and not
+        stored (a display read after a failed fetch takes the row at any age)."""
+        from ge_api.services.platform_catalogs import admission_snapshot
+
+        if provider_id not in _public_stored_ids(catalogs):
+            return await catalogs.catalog(
+                provider_id, credential=credential, freshness=freshness
+            )
+        # Review (pre-push, 0297b35e67): plugin runs, Harbor checks and agent retries
+        # reach here unprimed, and that stands. On a miss each asks OpenRouter at most
+        # once per check, never more often than before ticket 37.
+        if provider_id not in self._public:
+            self._public[provider_id] = await admission_snapshot(
+                session, provider_id
+            ) or await catalogs.catalog(
+                provider_id, freshness=FreshnessRequirement.ADMISSION_FRESH
+            )
+        snapshot = self._public[provider_id]
+        if (
+            freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
+            and snapshot.freshness is CatalogFreshness.UNAVAILABLE
+        ):
+            # This reads the stored row and makes no live request, so the frozen
+            # reasoning default keeps its row at any age, as before ticket 37. Review
+            # (pre-push, c1eed801bb: an unprimed display read goes live) does not hold:
+            # API callers pass a primed admission, and the CLI's service stores no list.
+            return await catalogs.catalog(provider_id, freshness=freshness)
+        return snapshot
 
     async def digests(
         self, session: AsyncSession, harness_versions: Mapping[str, str]
@@ -3084,6 +3171,7 @@ class ModelAdmission:
                 service=service,
                 agents=agents,
                 harness_versions=harness_versions,
+                admission=self,
             )
         return dict(self._served[key])
 
@@ -3117,7 +3205,9 @@ async def gateway_option_models(
     agent: str,
     gateway_model: str,
     *,
+    session: AsyncSession,
     model_effort: str | None = None,
+    admission: ModelAdmission | None = None,
 ) -> tuple[CatalogModel, ...]:
     """The routed model's fresh catalog rows a gateway route admits launch options
     against; refused unless *agent* takes options on that route's provider."""
@@ -3138,9 +3228,8 @@ async def gateway_option_models(
         or model_effort is not None
     ):
         raise JobSubmissionRefused("this gateway route does not accept launch options")
-    gateway_catalog = await catalogs.catalog(
-        gateway_provider,
-        freshness=FreshnessRequirement.ADMISSION_FRESH,
+    gateway_catalog = await (admission or ModelAdmission()).catalog(
+        session, catalogs, gateway_provider
     )
     if gateway_catalog.freshness is not CatalogFreshness.FRESH:
         raise JobSubmissionRefused(
@@ -3347,6 +3436,9 @@ async def _refuse_a_gateway_tier_without_effort(
     agents: Sequence[str],
     gateway_model: str,
     agent_kwargs: Mapping[str, object],
+    *,
+    session: AsyncSession,
+    admission: ModelAdmission,
 ) -> None:
     """The same rule on a gateway route whose CLI can pass a level; the route's catalog,
     read once on first need, says whether the model lists tiers the CLI can take."""
@@ -3359,9 +3451,7 @@ async def _refuse_a_gateway_tier_without_effort(
         if option is None or option.name in agent_kwargs:
             continue
         if catalog is None:
-            catalog = await catalogs.catalog(
-                provider, freshness=FreshnessRequirement.ADMISSION_FRESH
-            )
+            catalog = await admission.catalog(session, catalogs, provider)
         # A stale catalog cannot say the model lists tiers, so it refuses nothing.
         if catalog.freshness is not CatalogFreshness.FRESH:
             continue
@@ -4063,9 +4153,13 @@ async def submit_task_job(
         )
     ):
         raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
+    # One request reads each stored public list once, primed by its route or here.
+    admission = model_admission or ModelAdmission()
     if gateway_intent is not None:
         # After the spend check: only a launch that may use the route reads its catalog.
-        gateway_intent = await _with_catalog_reasoning(gateway_intent, catalogs)
+        gateway_intent = await _with_catalog_reasoning(
+            gateway_intent, catalogs, session=session, admission=admission
+        )
     gateway_model = gateway_intent.plan.gateway_model if gateway_intent else None
     effective_agents = (
         list(dict.fromkeys(target.harness for target in normalized_targets))
@@ -4209,8 +4303,7 @@ async def submit_task_job(
             )
     served_by_provider: dict[str, ModelCatalog] = {}
     if gateway_model is None:
-        admit = model_admission or validate_models_for_selected_credential
-        served_by_provider = await admit(
+        served_by_provider = await admission(
             session,
             models=models,
             selected=selected,
@@ -4241,7 +4334,12 @@ async def submit_task_job(
         if gateway_model is not None:
             gateway_provider, _, _ = gateway_model.partition("/")
             served_models = await gateway_option_models(
-                catalogs, effective_agents[0], gateway_model, model_effort=model_effort
+                catalogs,
+                effective_agents[0],
+                gateway_model,
+                session=session,
+                model_effort=model_effort,
+                admission=admission,
             )
         agent_kwargs = launch_option_kwargs(
             option_row,
@@ -4273,7 +4371,12 @@ async def submit_task_job(
         )
     else:
         await _refuse_a_gateway_tier_without_effort(
-            catalogs, effective_agents, gateway_model, agent_kwargs
+            catalogs,
+            effective_agents,
+            gateway_model,
+            agent_kwargs,
+            session=session,
+            admission=admission,
         )
 
     prepared_route: ModelRoute | None = None

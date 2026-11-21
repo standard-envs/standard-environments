@@ -1149,7 +1149,7 @@ async def test_a_saved_native_pick_readmits_its_catalog_bound_option() -> None:
     pick = PluginPick(
         "codex", "openai/gpt-5.6-sol", None, {"reasoning_effort": "high"}, None
     )
-    kwargs = await _checker_kwargs(None, "codex", pick, None)
+    kwargs = await _checker_kwargs(None, None, "codex", pick, None)  # type: ignore[arg-type]
     assert kwargs == {"reasoning_effort": "high"}
 
 

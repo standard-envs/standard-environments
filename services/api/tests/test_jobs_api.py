@@ -36,7 +36,9 @@ import sqlalchemy as sa
 from harbor.trial.container_state import write_record
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import selectinload
+from test_platform_catalogs import _catalog
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     DraftRevisionRun,
     Job,
@@ -70,6 +72,7 @@ from ge_api.services.jobs import (
     submit_task_job,
 )
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
+from ge_api.services.platform_catalogs import store_platform_catalog
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
     record_shipped,
@@ -224,6 +227,14 @@ class _ValidatingOpenRouterGateway(_PreparedOpenRouterGateway):
         return await super().prepare_run(
             selection, credential, ceiling, spent_usd=spent_usd
         )
+
+
+async def _store_openrouter_list(session) -> None:
+    """Store OpenRouter's public list fresh, as the worker leaves it at start, so a
+    launch reads its row and never asks the gateway doubles above for the list."""
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), "openai/gpt-4.1")
+    )
 
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -1085,7 +1096,7 @@ async def test_a_launch_refused_owner_key_spend_reads_no_catalog(
 
     asked: list[str] = []
 
-    async def recording(intent, catalogs):  # noqa: ANN001, ANN202
+    async def recording(intent, catalogs, *, session, admission):  # noqa: ANN001, ANN202
         """Record the lookup and change nothing."""
         asked.append(intent.plan.gateway_model)
         return intent
@@ -3045,6 +3056,7 @@ async def _failed_openrouter_source(client, api_app, session, task, tmp_path):
     api_app.state.services = replace(
         api_app.state.services, model_gateway=_PreparedOpenRouterGateway()
     )
+    await _store_openrouter_list(session)
     original = await client.post(
         "/settings/credentials",
         json={
@@ -3329,6 +3341,7 @@ async def test_a_model_route_agent_retry_with_a_judge_keeps_its_agent_credential
     _with_meter(api_app, tmp_path, max_job_usd=None)
     gateway = _PreparedOpenRouterGateway()
     api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    await _store_openrouter_list(session)
     router = await client.post(
         "/settings/credentials",
         json={
@@ -3415,6 +3428,7 @@ async def test_a_model_route_retry_keeps_a_google_judge_key_only_with_no_selecto
     api_app.state.services = replace(
         api_app.state.services, model_gateway=_PreparedOpenRouterGateway()
     )
+    await _store_openrouter_list(session)
     router = await client.post(
         "/settings/credentials",
         json={
@@ -5589,6 +5603,7 @@ async def test_an_exact_target_run_refuses_a_compute_credential_as_its_judge(
     api_app.state.services = replace(
         api_app.state.services, model_gateway=_PreparedOpenRouterGateway()
     )
+    await _store_openrouter_list(session)
     route_key = await client.post(
         "/settings/credentials",
         json={
@@ -5631,6 +5646,7 @@ async def test_an_exact_target_run_takes_a_google_judge_key_only_with_no_selecto
     api_app.state.services = replace(
         api_app.state.services, model_gateway=_PreparedOpenRouterGateway()
     )
+    await _store_openrouter_list(session)
     route_key = await client.post(
         "/settings/credentials",
         json={
@@ -8237,6 +8253,7 @@ async def test_an_exact_single_target_carries_agent_options(
     _with_meter(api_app, tmp_path, max_job_usd=10)
     gateway = _PreparedOpenRouterGateway()
     api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    await _store_openrouter_list(session)
     created = await client.post(
         "/settings/credentials",
         json={
@@ -8344,6 +8361,7 @@ async def test_a_direct_target_on_a_model_with_tiers_needs_a_level(
     _with_meter(api_app, tmp_path, max_job_usd=10)
     gateway = TieredGateway()
     api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    await _store_openrouter_list(session)
     created = await client.post(
         "/settings/credentials",
         json={
@@ -8415,6 +8433,7 @@ async def test_an_openrouter_key_keeps_deepseek_ids_on_its_own_route(
             update={"cheaperinference_byok_enabled": own_key_routing}
         ),
     )
+    await _store_openrouter_list(session)
     created = await client.post(
         "/settings/credentials",
         json={
@@ -8460,6 +8479,7 @@ async def test_openrouter_submission_records_ordered_normalized_route(
     _with_meter(api_app, tmp_path, max_job_usd=10)
     gateway = _PreparedOpenRouterGateway()
     api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    await _store_openrouter_list(session)
     created = await client.post(
         "/settings/credentials",
         json={
@@ -8516,6 +8536,7 @@ async def test_duplicate_openrouter_submission_reuses_active_snapshot(
     _with_meter(api_app, tmp_path, max_job_usd=10)
     gateway = _PreparedOpenRouterGateway()
     api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    await _store_openrouter_list(session)
     created = await client.post(
         "/settings/credentials",
         json={
@@ -9020,6 +9041,7 @@ async def test_openrouter_refuses_a_key_edited_during_route_preparation(
 
     gateway = EditingGateway()
     api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    await _store_openrouter_list(session)
     created = await client.post(
         "/settings/credentials",
         json={
@@ -9064,6 +9086,7 @@ async def test_openrouter_refuses_a_key_edited_while_submission_waits(
     _with_meter(api_app, tmp_path, max_job_usd=10)
     gateway = _PreparedOpenRouterGateway()
     api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    await _store_openrouter_list(session)
     created = await client.post(
         "/settings/credentials",
         json={
@@ -9178,6 +9201,7 @@ async def test_draft_mapping_flush_abandons_prepared_openrouter_route(
     _with_meter(api_app, tmp_path, max_job_usd=10)
     gateway = _PreparedOpenRouterGateway()
     api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    await _store_openrouter_list(session)
     draft = await create_or_resume_new_draft(
         session,
         bundle_storage,
@@ -9249,6 +9273,7 @@ async def test_openrouter_submission_checks_remaining_account_balance(
         meter=meter,
         model_gateway=_PreparedOpenRouterGateway(),
     )
+    await _store_openrouter_list(session)
     created = await client.post(
         "/settings/credentials",
         json={
@@ -9302,6 +9327,7 @@ async def test_openrouter_matrix_refusal_is_atomic_and_zero_row(
     api_app.state.services = replace(
         api_app.state.services, model_gateway=gateway_type()
     )
+    await _store_openrouter_list(session)
     created = await client.post(
         "/settings/credentials",
         json={

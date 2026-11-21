@@ -23,6 +23,7 @@ from ge_api.routers.campaigns import campaign_launcher
 from ge_api.routers.run_groups import http_refusals, submit_comparison, submit_group
 from ge_api.schemas import RunGroupRead, RunGroupRerunRequest
 from ge_api.services.campaigns import join_campaign
+from ge_api.services.jobs import ModelAdmission
 from ge_api.services.run_group_reruns import (
     CampaignRejoin,
     ComparisonRerun,
@@ -55,6 +56,10 @@ async def rerun_run_group(
 ) -> RunGroupRead:
     """A new group from the stored launch over its source's current tasks; a comparison
     sibling reruns the whole comparison, linked again, and answers with its new self."""
+    # Review (pre-push, 0297b35e67): priming before `rerun_request` stands. Priming
+    # after it would let a day-old row's refresh commit this session and release its
+    # lock.
+    admission = await ModelAdmission().prime(session, catalogs)
     with http_refusals():
         submit = await rerun_request(
             session, group_id, principal, body.idempotency_key, body.scope
@@ -71,6 +76,7 @@ async def rerun_run_group(
                 harness_registry,
                 image_publisher,
                 image_liveness,
+                admission,
                 rerun_of=group_id,
             )
             joined = await join_campaign(
@@ -112,6 +118,7 @@ async def rerun_run_group(
                 image_publisher,
                 image_liveness,
                 rerun_of=submit.rerun_of,
+                model_admission=admission,
             )
             # The submit replays by key and launch; only this source's rerun counts.
             await require_rerun_of(
@@ -131,6 +138,7 @@ async def rerun_run_group(
             image_publisher,
             image_liveness,
             rerun_of=group_id,
+            model_admission=admission,
         )
         await require_rerun_of(session, [landed.group_id], group_id)
         return landed

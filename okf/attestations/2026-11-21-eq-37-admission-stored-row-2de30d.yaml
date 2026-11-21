@@ -1,0 +1,52 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-37-admission-stored-row"
+  at: "2026-11-21T17:17:59Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 (2026-11-21): read the stored-list paragraph against platform_catalogs.admission_snapshot, refresh_stored_catalog, _load, ModelAdmission.prime and .catalog in jobs.py, and the jobs, run-groups, campaigns and reruns routers; test_admission_stored_catalog.py fails 11 of 11 on the branch base and passes here. The rest of the note was not re-read."
+  details: "A launch reads the stored OpenRouter row while under PRICE_MAX_AGE, once per request, primed before the first write; a missing, empty, day-old or invalid row is logged and fetched live once and stored."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-37-admission-stored-row"
+  at: "2026-11-21T17:18:00Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 (2026-11-21): read the new sentence after the identical-submission admission paragraph against submit_task_job's admission use and the priming routes; the rest of the note was not re-read."
+  details: "Names that a launch checks the public OpenRouter list against its stored row, read once per request, and links the platform gateway note."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-37-admission-stored-row"
+  at: "2026-11-21T17:18:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 (2026-11-21): searched each note for catalog, ADMISSION_FRESH, ModelAdmission, validate_models, stored list, OpenRouter and fetch; no claim names where a launch's model list comes from. Named only because routers/campaigns.py, routers/run_groups.py, services/jobs.py and docs_seed/run-setup.json changed; the notes were not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-37-admission-stored-row"
+  at: "2026-11-21T17:18:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 (2026-11-21): searched each note for catalog, ADMISSION_FRESH, ModelAdmission, validate_models, stored list, OpenRouter and fetch; no claim names where a launch's model list comes from. Named only because routers/campaigns.py, routers/run_groups.py, services/jobs.py and docs_seed/run-setup.json changed; the notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-37-admission-stored-row"
+  at: "2026-11-21T17:18:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 (2026-11-21): searched each note for catalog, ADMISSION_FRESH, ModelAdmission, validate_models, stored list, OpenRouter and fetch; no claim names where a launch's model list comes from. Named only because routers/campaigns.py, routers/run_groups.py, services/jobs.py and docs_seed/run-setup.json changed; the notes were not otherwise re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-37-admission-stored-row"
+  at: "2026-11-21T17:18:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 (2026-11-21): searched each note for catalog, ADMISSION_FRESH, ModelAdmission, validate_models, stored list, OpenRouter and fetch; no claim names where a launch's model list comes from. Named only because routers/campaigns.py, routers/run_groups.py, services/jobs.py and docs_seed/run-setup.json changed; the notes were not otherwise re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/eq-37-admission-stored-row"
+  at: "2026-11-21T17:29:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for openrouter, catalog, platform_catalog, stored list, test_jobs_api, fixture and gateway; the only hits are dev_header fixtures and publication trust, which the change does not touch. The body was not otherwise re-read."
+  details: "test_jobs_api.py gains a helper that stores a fresh OpenRouter public list, called where a test installs an OpenRouter gateway double; no WorkOS setup step or dev_header fixture changes."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-37-admission-stored-row"
+  at: "2026-11-21T18:32:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for openrouter, catalog, stored list, rollback, fan-out and refus; the rollback hits describe a retry's 409 and the recovery matrix's savepoints, which the change does not touch. The body was not otherwise re-read."
+  details: "test_run_groups_api_intent.py stores a fresh OpenRouter public list before the late-refusal comparison test, as the worker leaves it; its assertions are unchanged and no credential or retry rule changes."

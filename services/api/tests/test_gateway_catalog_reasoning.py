@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import pytest
 
 from ge_api.services.jobs import (
+    ModelAdmission,
     PlatformGatewayIntent,
     _with_catalog_reasoning,
     catalog_reasoning,
@@ -31,7 +32,13 @@ class _Catalogs:
         """Start with no catalog asked for."""
         self.asked: list[str] = []
 
-    async def catalog(self, provider_id: str) -> _Catalog:
+    def stored_provider_ids(self) -> tuple[str, ...]:
+        """No stored list here, so the request's admission asks this double."""
+        return ()
+
+    async def catalog(
+        self, provider_id: str, *, credential: object = None, freshness: object = None
+    ) -> _Catalog:
         """Return OpenRouter's row; any other provider has no catalog row."""
         self.asked.append(provider_id)
         if provider_id != "openrouter":
@@ -70,7 +77,12 @@ async def test_a_platform_route_freezes_the_providers_default_effort() -> None:
     """A platform route to a catalog model freezes its effort support and default."""
     # 2026-10-19: a DeepSeek run with no chosen effort reasoned at OpenRouter's
     # default (high), but its Reasoning cell said "Not recorded".
-    frozen = await _with_catalog_reasoning(_intent(DEEPSEEK), _Catalogs())  # type: ignore[arg-type]
+    frozen = await _with_catalog_reasoning(
+        _intent(DEEPSEEK),
+        _Catalogs(),  # type: ignore[arg-type]
+        session=None,  # type: ignore[arg-type]
+        admission=ModelAdmission(),
+    )
     assert frozen.model_supports_reasoning is True
     assert frozen.model_default_reasoning_effort == "high"
 
@@ -88,8 +100,11 @@ async def test_a_route_the_catalog_does_not_describe_freezes_nothing(
     model: str, alias: str | None
 ) -> None:
     """Nothing is frozen without a catalog row, or for a self-hosted route."""
-    frozen = await _with_catalog_reasoning(  # type: ignore[arg-type]
-        _intent(model, deployment_alias=alias), _Catalogs()
+    frozen = await _with_catalog_reasoning(
+        _intent(model, deployment_alias=alias),
+        _Catalogs(),  # type: ignore[arg-type]
+        session=None,  # type: ignore[arg-type]
+        admission=ModelAdmission(),
     )
     assert frozen.model_supports_reasoning is None
     assert frozen.model_default_reasoning_effort is None

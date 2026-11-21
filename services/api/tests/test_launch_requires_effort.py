@@ -21,7 +21,7 @@ def _model(name: str, efforts: list[str]) -> SimpleNamespace:
 
 
 class _Catalogs:
-    """The catalog service's two reads, over the registry's own provider rows."""
+    """The catalog service's reads, over the registry's own provider rows."""
 
     def __init__(self, gateway_models: list[SimpleNamespace] | None = None) -> None:
         self.read: list[str] = []
@@ -32,7 +32,13 @@ class _Catalogs:
         """The real provider row for this CLI."""
         return provider_row_for_harness(harness)
 
-    async def catalog(self, provider: str, *, freshness: Any) -> SimpleNamespace:
+    def stored_provider_ids(self) -> tuple[str, ...]:
+        """No stored list here, so the request's admission asks this double."""
+        return ()
+
+    async def catalog(
+        self, provider: str, *, credential: Any = None, freshness: Any
+    ) -> SimpleNamespace:
         """A gateway catalog in this double's freshness, noting that it was read."""
         self.read.append(provider)
         return SimpleNamespace(freshness=self.freshness, models=self.gateway_models)
@@ -117,6 +123,8 @@ async def test_a_gateway_model_with_tiers_needs_a_level() -> None:
             ["mini-swe-agent"],
             ROUTED,
             {},
+            session=None,  # type: ignore[arg-type]
+            admission=jobs.ModelAdmission(),
         )
 
 
@@ -129,6 +137,8 @@ async def test_a_gateway_launch_of_several_clis_is_told_to_split() -> None:
             ["mini-swe-agent", "claude-code"],
             ROUTED,
             {},
+            session=None,  # type: ignore[arg-type]
+            admission=jobs.ModelAdmission(),
         )
 
 
@@ -140,6 +150,8 @@ async def test_a_gateway_launch_naming_a_level_reads_no_catalog() -> None:
         ["mini-swe-agent"],
         ROUTED,
         {"reasoning_effort": "high"},
+        session=None,  # type: ignore[arg-type]
+        admission=jobs.ModelAdmission(),
     )
     assert catalogs.read == []
 
@@ -153,6 +165,8 @@ async def test_a_route_that_cannot_pass_a_level_is_not_refused(agent: str) -> No
         [agent],
         "deepseek/deepseek-flash",
         {},
+        session=None,  # type: ignore[arg-type]
+        admission=jobs.ModelAdmission(),
     )
     assert catalogs.read == []
 
@@ -166,6 +180,8 @@ async def test_a_stale_gateway_catalog_refuses_nothing() -> None:
         ["mini-swe-agent"],
         ROUTED,
         {},
+        session=None,  # type: ignore[arg-type]
+        admission=jobs.ModelAdmission(),
     )
     assert catalogs.read == ["openrouter"]
 
@@ -178,6 +194,8 @@ async def test_a_gateway_tier_the_cli_cannot_take_is_nothing_to_choose() -> None
         ["claude-code"],
         ROUTED,
         {},
+        session=None,  # type: ignore[arg-type]
+        admission=jobs.ModelAdmission(),
     )
     assert catalogs.read == ["openrouter"]
 
@@ -206,5 +224,7 @@ async def test_a_gateway_launch_of_three_clis_reads_the_catalog_once() -> None:
         ["claude-code", "mini-swe-agent", "codex"],
         ROUTED,
         {},
+        session=None,  # type: ignore[arg-type]
+        admission=jobs.ModelAdmission(),
     )
     assert catalogs.read == ["openrouter"]

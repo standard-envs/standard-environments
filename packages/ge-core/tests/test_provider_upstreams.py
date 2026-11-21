@@ -182,6 +182,42 @@ async def test_an_unpriced_own_key_listing_takes_openrouters_price() -> None:
     assert all(model.price is None for model in native.models)
 
 
+async def test_an_own_key_listing_takes_no_price_from_a_stale_openrouter_list() -> None:
+    """After a failed refresh OpenRouter's gateway serves its cached list stale, prices
+    and all (`_fallback`); no own-key model borrows those prices (PR 2570 r4)."""
+    price = ModelPrice(
+        input_usd_per_token=Decimal("0.0000001"),
+        output_usd_per_token=Decimal("0.0000005"),
+        observed_at=datetime.now(UTC),
+    )
+    stale = replace(
+        _model("anthropic/claude-haiku-5.5", "openrouter", price),
+        availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+    )
+    service = ModelCatalogService(
+        {
+            "anthropic": _Listing(
+                CredentialProvider.ANTHROPIC, (_model("claude-haiku-5-5", "anthropic"),)
+            ),
+            "openrouter": _Listing(
+                CredentialProvider.OPENROUTER,
+                (stale,),
+                freshness=CatalogFreshness.STALE,
+                reason=CatalogUnavailableReason.CACHE_EXPIRED,
+            ),
+        },
+        MODEL_PROVIDERS,
+    )
+
+    catalog = await service.own_key_catalog(
+        "anthropic",
+        credential=None,
+        freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+    )
+
+    assert [model.price for model in catalog.models] == [None]
+
+
 async def test_an_expired_static_price_takes_openrouters_fresh_price() -> None:
     """Review (PR 1152): DeepSeek's expired row price left its listing stale, so
     admission refused although OpenRouter, the last resort, prices the model."""

@@ -78,6 +78,7 @@ from ge_api.services.jobs import (
     ActiveJobInvariantError,
     DraftRunSubject,
     JobSubmissionRefused,
+    ModelAdmission,
     active_draft_job,
     active_task_job,
     request_job_cancellation,
@@ -257,6 +258,10 @@ async def create_job(
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
     """Queue a task executable by the caller, or their own pinned draft revision."""
+    # Review (pre-push, c1eed801bb: a request refused with 404 or 403 still primes)
+    # stands: a signed-in caller's refused submit costs one fetch only while the row
+    # is expired, as any submit does, and a stored answer ends that for every caller.
+    admission = await ModelAdmission().prime(session, catalogs)
     if body.task_id is not None:
         subject: Task | DraftRunSubject | None = await session.scalar(
             sa.select(Task).where(Task.task_id == body.task_id, runnable_to(principal))
@@ -409,6 +414,7 @@ async def create_job(
             task_continuation=continuation,
             compaction=body.compaction,
             skill_overlay=skill_overlay,
+            model_admission=admission,
         )
     except SkillOverlayNotFound as exc:
         raise HTTPException(
