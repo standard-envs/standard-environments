@@ -243,7 +243,9 @@ behaviour changed adds:
 2. Tests aimed at the file. A test is aimed at every file it is named after, plus the three
    files it links to that the fewest other tests link to, leaving out any file 100 or more
    tests link to unless the test is named after it. A test that only imports the file must
-   also mention a changed name.
+   also mention a changed name. Since 2026-11-21 (#2537) a test that imports the file
+   itself, not through a helper, is chosen whatever its three rarest links are, as long
+   as fewer than 100 tests link to the file and the test mentions a changed name.
 3. For a package initializer, tests importing anything from that package.
 4. Only if those find nothing: tests aimed at a file importing it that uses a changed
    name, then any test linking to it, then the nearest importer with tests, one hop

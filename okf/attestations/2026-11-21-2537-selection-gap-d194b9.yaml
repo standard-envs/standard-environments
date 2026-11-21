@@ -1,0 +1,12 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2537-selection-gap"
+  at: "2026-11-21T14:44:57Z"
+  kind: reread
+  status: pass
+  method: "Read the map-selection step lists in both notes against _aimed_at, select, SurfaceMap.aimed and SurfaceMap.imports in scripts/surface_map.py, and test_a_test_importing_the_file_itself_runs_beside_three_rarer_links"
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/2537-selection-gap"
+  at: "2026-11-21T14:44:57Z"
+  kind: reread
+  status: pass
+  method: "Read the map-selection step lists in both notes against _aimed_at, select, SurfaceMap.aimed and SurfaceMap.imports in scripts/surface_map.py, and test_a_test_importing_the_file_itself_runs_beside_three_rarer_links"
