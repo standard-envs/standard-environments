@@ -887,10 +887,11 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
 
 
 def _read_lock_digest(lock_path: TaskPath) -> str | None:
-    """`task.digest` from a trial's `lock.json`, if present and well-formed."""
+    """`task.digest` from a trial's `lock.json`, None if it is missing or malformed;
+    any other read error propagates, so a storage outage stays retryable."""
     try:
         lock = json.loads(lock_path.read_text())
-    except (OSError, json.JSONDecodeError, RecursionError):
+    except (FileNotFoundError, ValueError, RecursionError):
         return None
     digest = (lock.get("task") or {}).get("digest")
     return _digest(digest)
@@ -1696,22 +1697,22 @@ async def _regrade_source_failure(
             )
             if failure is None and source_agent_refusal(root.trial.harbor_payload):
                 failure = unknown_source_agent_failure()
+    # A stored-trial regrade gets no task check: its source Trial's task can be a later
+    # grading version than the agent's lock, so requiring a match refuses valid ones.
     if retry_of_trial_id is None and source_agent_job_id is not None:
         rows = await source_agent_trial_payloads(session, {source_agent_job_id})
         failure = source_agent_trial_failure(
             rows.get(source_agent_job_id, []), agent_record=agent_record
         )
         if failure is None and agent_record is not None:
-            # A retained answer must be to the source's own task, as admission's
-            # attestation checks; only the grader may run another version.
+            # As admission does, the retained answer's lock must name the source's own
+            # task, and a source with no task fails; only the grader's task may differ.
             source_digest = await session.scalar(
                 sa.select(Task.digest)
                 .join(JobSubmission, JobSubmission.task_id == Task.task_id)
                 .where(JobSubmission.job_id == source_agent_job_id)
             )
-            if agent_lock_digest is None or (
-                source_digest is not None and agent_lock_digest != source_digest
-            ):
+            if agent_lock_digest is None or agent_lock_digest != source_digest:
                 failure = unknown_source_agent_failure()
     if failure is not None or agent_record is None:
         return failure

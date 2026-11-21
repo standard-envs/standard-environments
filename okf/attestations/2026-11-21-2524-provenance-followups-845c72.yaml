@@ -62,3 +62,15 @@
   status: pass
   method: "Read the new sentence against attempt_outcome_backfill._fail_graded_replacements, which selects only replacements with a SCORED TrialReward at the time of its query, and results ingest, which reads the source before writing its reward; no lock or recheck exists between them. The rest of the note was not re-read."
   details: "The Backfill paragraph names the window left open: a replacement whose ingest read its source before the backfill committed and stored its score after stays scored; the lock-free recheck is #2534."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:49:00Z"
+  kind: reread
+  status: pass
+  method: "After the headless review: read the Backfill paragraph's new sentence against attempt_outcome_backfill._fail_graded_replacements (an unnamed provenance matches only when the source job has one Trial row, as regrade.source_agent_trial_failure reads one payload) and backfill_attempt_outcomes' loop, which skips a trial already carrying ATTEMPT_OUTCOME_KEY; test_a_replacement_naming_no_trial_fails_only_with_a_one_trial_source[2-scored] and test_a_replacement_failed_with_its_source_is_not_classified_again fail before the fix and pass after. The rest of the note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:49:02Z"
+  kind: reread
+  status: pass
+  method: "After the headless review: read the GCP Batch source-only sentence against results._regrade_source_failure (no lock digest, or one unequal to the source job's task digest, including a source with no task, is unknown_source_agent_failure) and results._read_lock_digest (only FileNotFoundError, ValueError and RecursionError read as absent; other errors propagate to the worker's _retry_after_terminal_error), and the backfill sentence against _fail_graded_replacements; the sourceless, lock-outage and one-trial-source tests fail before the fixes and pass after. The rest of the note was not re-read."

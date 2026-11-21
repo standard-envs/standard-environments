@@ -664,7 +664,8 @@ async def test_unknown_source_follows_legacy_ingestion(
 
 @pytest.mark.parametrize("source_trial", [False, True], ids=["no-trial", "trial"])
 @pytest.mark.parametrize(
-    ("lock_task", "expected"), [("source", "scored"), ("other", "errored")]
+    ("lock_task", "expected"),
+    [("source", "scored"), ("other", "errored"), ("sourceless", "errored")],
 )
 async def test_unknown_source_only_regrade_checks_the_retained_task(
     session, users, ingested_task, tmp_path, lock_task, expected, source_trial
@@ -683,7 +684,8 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
         submitted_by="dev-contributor",
         status=RunStatus.FAILED,
         environment="gcpbatch",
-        task_id=ingested_task.task_id,
+        # A source with no task cannot show which task its answer was to.
+        task_id=None if lock_task == "sourceless" else ingested_task.task_id,
         harbor_job_config={"jobs": []},
     )
     session.add(source)
@@ -714,7 +716,7 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
     )
     session.add(job)
     await session.flush()
-    digest = ingested_task.digest if lock_task == "source" else "sha256:" + "f" * 64
+    digest = ingested_task.digest if lock_task != "other" else "sha256:" + "f" * 64
     graded, _ = _shipped_batch_job(tmp_path / "vm", job.job_id, task_digest=digest)
     document = json.loads((RECOVERY / "result.json").read_text())
     await ingest_job_result(session, job.job_id, document, output_dir=graded)

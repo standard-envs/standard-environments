@@ -1645,6 +1645,7 @@ async def _prefetch_source_provenance(
         states[source.job_id] = await _source_provenance_state(session, source)
     if states:
         # Ends the read-only transaction and frees its connection for the tree reads.
+        # Every caller prefetches before its first write, so the close loses no work.
         await session.close()
     snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
     for job_id, state in states.items():

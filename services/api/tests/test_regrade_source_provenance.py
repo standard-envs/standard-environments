@@ -671,6 +671,31 @@ async def test_transient_attestation_read_outage_returns_retryable_error(
     )
 
 
+def test_a_lock_read_outage_propagates_instead_of_reading_as_absent(
+    tmp_path,
+) -> None:
+    """Only a missing or malformed lock reads as no digest; any other read error
+    propagates, so ingest retries instead of storing an errored grade."""
+    from ge_api.services.results import _read_lock_digest
+
+    class Dropped(type(tmp_path)):
+        """A tree path whose reads fail as a dropped storage connection does."""
+
+        def read_text(self, *args, **kwargs):
+            """Fail the read."""
+            raise ConnectionError("tree store connection dropped")
+
+    lock = tmp_path / "lock.json"
+    assert _read_lock_digest(lock) is None
+    lock.write_text("{")
+    assert _read_lock_digest(lock) is None
+    digest = "sha256:" + "a" * 64
+    lock.write_text(json.dumps({"task": {"digest": digest}}))
+    assert _read_lock_digest(lock) == digest
+    with pytest.raises(ConnectionError):
+        _read_lock_digest(Dropped(lock))
+
+
 @pytest.mark.parametrize("provenance", ["absent", "unknown"])
 @pytest.mark.parametrize(
     ("source_case", "count", "status"),

@@ -161,6 +161,8 @@ async def backfill_attempt_outcomes(
     no_answers: list[UUID] = []
     refusals: list[UUID] = []
     for trial in trials:
+        if ATTEMPT_OUTCOME_KEY in (trial.harbor_payload or {}):
+            continue  # failed with its source earlier in this page, as ingest stores it
         payload = dict(trial.harbor_payload or {})
         # The timeout repair above never promotes a step-failed trial: its
         # `_finished_graded_agent_error` rejects a step exception Harbor does not count.
@@ -257,6 +259,11 @@ async def _fail_graded_replacements(
     if isinstance(linked, Mapping) and isinstance(linked.get("trial_id"), str):
         names.add(linked["trial_id"])
     named = JobSubmission.source_agent_provenance["trial_id"].astext
+    # Like ingest, fail a replacement naming no trial only if its source ran one trial.
+    ran = await session.scalar(
+        sa.select(sa.func.count()).where(Trial.job_id == trial.job_id)
+    )
+    unnamed = [named.is_(None)] if ran == 1 else []
     replacements = await session.scalars(
         sa.select(Trial)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
@@ -265,7 +272,7 @@ async def _fail_graded_replacements(
                 JobSubmission.retry_of_trial_id == trial.trial_id,
                 sa.and_(
                     JobSubmission.source_agent_job_id == trial.job_id,
-                    sa.or_(named.is_(None), named.in_(names)),
+                    sa.or_(named.in_(names), *unnamed),
                 ),
             ),
             sa.exists().where(

@@ -11,7 +11,13 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import Trial, TrialCriterionResult, TrialReward
+from ge_api.db.tables import (
+    Job,
+    JobSubmission,
+    Trial,
+    TrialCriterionResult,
+    TrialReward,
+)
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
@@ -19,6 +25,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
 )
 from ge_core.models.market import CredentialSource
+from ge_core.ports.runner import RunStatus
 
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
 
@@ -2400,3 +2407,89 @@ async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
 
     assert seen["score_reasons"] == ("resolver", None)
     assert seen["criteria"] == ("resolver", store)
+
+
+async def _batch_job(session, **fields) -> UUID:
+    """A stored Batch job with its Job row, as sources and their replacements have."""
+    job = JobSubmission(
+        submitted_by="dev-admin",
+        status=RunStatus.SUCCEEDED,
+        environment="gcpbatch",
+        harbor_job_config={"jobs": []},
+        **fields,
+    )
+    session.add(job)
+    await session.flush()
+    session.add(Job(job_id=job.job_id, harbor_payload={}, n_total_trials=1))
+    await session.flush()
+    return job.job_id
+
+
+async def _scored_in(session, trial: Trial, job_id: UUID) -> Trial:
+    """Store *trial* in *job_id* with a scored reward."""
+    trial.job_id = job_id
+    session.add(trial)
+    await session.flush()
+    session.add(
+        TrialReward(
+            trial_id=trial.trial_id, dimension="reward", value=0.0, status="scored"
+        )
+    )
+    await session.flush()
+    return trial
+
+
+UNNAMED = {"outcome": "unknown", "trial_id": None}
+
+
+@pytest.mark.parametrize(("source_trials", "expected"), [(1, "errored"), (2, "scored")])
+async def test_a_replacement_naming_no_trial_fails_only_with_a_one_trial_source(
+    session, users, source_trials, expected
+) -> None:
+    """Ingest reads an unnamed source's trial only when its job ran one, so the backfill
+    fails such a replacement with its source only then (#2524)."""
+    source = await _batch_job(session)
+    for usage in [0, 412][:source_trials]:
+        await _scored_in(session, _trial(usage), source)
+    replacement = await _batch_job(
+        session, source_agent_job_id=source, source_agent_provenance=UNNAMED
+    )
+    graded = await _scored_in(session, _trial(412), replacement)
+
+    await backfill_attempt_outcomes(session)
+
+    assert {row[1] for row in await _reward_rows(session, graded.trial_id)} == {
+        expected
+    }
+
+
+async def test_a_replacement_failed_with_its_source_is_not_classified_again(
+    session, users
+) -> None:
+    """A replacement failed with its source earlier in the same page keeps the source's
+    failure, as ingest stores it, and is not counted a second time."""
+    source = await _batch_job(session)
+    failed = await _scored_in(session, _trial(0, trial_id=UUID(int=1)), source)
+    replacement = await _batch_job(
+        session, source_agent_job_id=source, source_agent_provenance=UNNAMED
+    )
+    step = {
+        "agent_execution": FINISHED,
+        "agent_result": {"n_input_tokens": 412, "n_output_tokens": 30},
+        "step_name": "tests",
+        "exception_info": {
+            "exception_type": "NonZeroAgentExitCodeError",
+            "exception_message": "hooks.json: Permission denied",
+        },
+    }
+    graded = await _scored_in(
+        session,
+        _trial(412, trial_id=UUID(int=2), payload_extra={"step_results": [step]}),
+        replacement,
+    )
+
+    report = await backfill_attempt_outcomes(session)
+
+    assert report.reclassified_trial_ids == [failed.trial_id]
+    await session.refresh(graded)
+    assert graded.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS

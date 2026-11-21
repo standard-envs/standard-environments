@@ -1060,14 +1060,17 @@ since in production they were mostly quotas that reset hours later.
   source-evidence path. Unattested source trials on that path are tracked in #2472.
   On that path a GCP Batch source-only grade that scores a retained agent trial is
   stored errored unless that trial's `lock.json` names the source job's own task
-  digest (#2524); the grader may still run another version of the task.
+  digest (#2524), so a source job with no task is errored too; the grader may still run
+  another version of the task. A `lock.json` read that fails for any reason but a
+  missing file fails the ingest, which retries, instead of storing that errored grade.
   Payload and resolved-source refusals use the same mapping in `regrade_policy.py`.
   If an ordinary source trial is later reclassified as an agent failure, that root
   refuses further regrades and its queued replacement grades are errored, even when a
   replacement recorded an earlier successful source outcome. The backfill that stores
   that failure (`fail_stored_attempt`) also errors, in the same write, the scored
   grades of replacements already graded from that trial, and of the replacements
-  graded from those (#2524).
+  graded from those (#2524); a replacement whose provenance names no trial is included
+  only when its source job ran one trial, as ingest reads it.
   This also applies to a source-only CAS replacement when its verified source trial
   or a stored grader trial linked to it has an agent failure; an absent trial alone
   does not undo the verified outcome.
