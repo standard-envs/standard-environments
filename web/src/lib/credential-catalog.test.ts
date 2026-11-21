@@ -146,6 +146,7 @@ describe("descriptors", () => {
       entry: "paste",
       hint: expect.stringContaining("Meta"),
     });
+    expect(Object.keys(PROVIDER_DESCRIPTORS.meta.secrets)).toEqual(["api_key"]);
   });
 
   it("names both kinds", () => {
