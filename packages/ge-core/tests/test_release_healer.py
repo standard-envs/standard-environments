@@ -8,6 +8,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import yaml
 
@@ -20,14 +21,14 @@ BUILD = 39282403824
 
 def _load():
     """The script as a module, with scripts/ importable for its deploy_decide import."""
-    sys.path.insert(0, str(ROOT / "scripts"))
     spec = importlib.util.spec_from_file_location(
         "release_healer", ROOT / "scripts" / "release_healer.py"
     )
     module = importlib.util.module_from_spec(spec)
     assert spec.loader is not None
     sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
+    with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+        spec.loader.exec_module(module)
     return module
 
 
@@ -510,8 +511,7 @@ def test_deploy_names_the_migrate_run_it_followed() -> None:
 def test_what_beast_runs_from_its_release_worktree_is_deployable() -> None:
     """Codex review P1: Deploy runs release.sh only for a deployable change, so a
     healer-only fix must count or it never reaches beast."""
-    sys.path.insert(0, str(ROOT / "scripts"))
-    import deploy_decide
+    from scripts import deploy_decide
 
     beast = sorted(
         str(path.relative_to(ROOT)) for path in (ROOT / "infra" / "beast").iterdir()
