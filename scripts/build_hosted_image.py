@@ -455,45 +455,49 @@ def control_plane_context(context: Path, source: str) -> tuple[str, str]:
     return digest.hexdigest(), contract
 
 
-def read_runner_metadata(ref: str) -> dict[str, str]:
-    """Read the contract baked into a pushed control-plane image."""
-    command = [
-        "docker",
-        "run",
-        "--rm",
-        "--network",
-        "none",
-        "--platform",
-        "linux/amd64",
-        "--entrypoint",
-        "/bin/cat",
-        ref,
-        "/opt/ge/runner-code/runner-contract.json",
-    ]
-    output = subprocess.run(command, capture_output=True, text=True, check=True).stdout
-    metadata = json.loads(output)
-    if not isinstance(metadata, dict):
-        raise ValueError("invalid pushed runner metadata")
-    return metadata
-
-
-def trusted_runner_source(ref: str, contract: str, head: str) -> bool:
-    """Match the baked contract and require the release or one of its ancestors."""
+def trusted_runner_source(source: str, head: str) -> bool:
+    """Require that the recorded runner source is the release or its ancestor."""
     try:
-        metadata = read_runner_metadata(ref)
-        source = metadata.get("source_commit") or ""
-        if metadata.get("contract") != contract or not re.fullmatch(
-            r"[0-9a-f]{40}", source
-        ):
-            return False
         result = subprocess.run(
             ["git", "merge-base", "--is-ancestor", source, head],
             cwd=REPO_ROOT,
             check=False,
         )
         return result.returncode == 0
-    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+    except (OSError, subprocess.SubprocessError):
         return False
+
+
+def recorded_build(
+    path: Path, repository: str, tag: str, head: str, runner_contract: str | None
+) -> tuple[str, str] | None:
+    """Find the digest and original source for these inputs in the verified record."""
+    try:
+        rows = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    matches = [row for row in rows if isinstance(row, dict) and row.get("tag") == tag]
+    if len(matches) != 1:
+        return None
+    row = matches[0]
+    ref, source = row.get("ref"), row.get("build_source")
+    prefix = f"{repository}@sha256:"
+    if (
+        not isinstance(ref, str)
+        or not ref.startswith(prefix)
+        or not re.fullmatch(r"[0-9a-f]{64}", ref.removeprefix(prefix))
+        or not isinstance(source, str)
+        or not re.fullmatch(r"[0-9a-f]{40}", source)
+    ):
+        return None
+    if runner_contract and (
+        row.get("runner_contract") != runner_contract
+        or not trusted_runner_source(source, head)
+    ):
+        return None
+    return ref, source
 
 
 def prepare_debian_content(
@@ -684,6 +688,7 @@ def drop_older_local_copies(tag: str, displaced: str | None = None) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Build an image or retag a digest authorized for reuse."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("image", choices=sorted(IMAGES))
     parser.add_argument("--registry", default=DEFAULT_REGISTRY)
@@ -703,9 +708,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Name the tag's pushed digest if it exists.",
     )
+    parser.add_argument(
+        "--build-record", type=Path, help="verified previous Build record"
+    )
+    parser.add_argument(
+        "--base-ref", help="control-plane digest produced by this Build"
+    )
     args = parser.parse_args(argv)
 
     image = IMAGES[args.image]
+    if args.base_ref is not None and not image.base:
+        parser.error("--base-ref requires an image with a release base")
     source_commit = subprocess.run(
         ["git", "-C", str(REPO_ROOT), "rev-parse", "HEAD"],
         check=True,
@@ -722,7 +735,8 @@ def main(argv: list[str] | None = None) -> int:
         except DirtyCheckout as exc:
             raise SystemExit(str(exc)) from exc
     if (
-        uses_commit_tag
+        args.build_record is None
+        and uses_commit_tag
         and args.reuse
         and not args.print_only
         and (held := pushed_reference(commit_tag))
@@ -743,7 +757,7 @@ def main(argv: list[str] | None = None) -> int:
         context = Path(tmp)
         push = not args.no_push
         apt_digest = None
-        base_ref = None
+        base_ref = args.base_ref
         runner_contract = None
         staged = False
         apt_program = (
@@ -752,7 +766,14 @@ def main(argv: list[str] | None = None) -> int:
         environment = {name: os.environ.get(name, "") for name in image.build_args}
         if image.apt_packages and push:
             if base_release := base_tag(image, commit_tag):
-                base_ref = pushed_reference(base_release)
+                if base_ref is not None:
+                    expected_base = f"{base_release.rsplit(':', 1)[0]}@sha256:"
+                    if not base_ref.startswith(expected_base) or not re.fullmatch(
+                        r"[0-9a-f]{64}", base_ref.removeprefix(expected_base)
+                    ):
+                        raise SystemExit("invalid control-plane build digest")
+                elif args.build_record is None:
+                    base_ref = pushed_reference(base_release)
                 if base_ref is None:
                     raise SystemExit("control-plane release digest is unavailable")
             version, apt_digest, runner_contract, staged = prepare_debian_content(
@@ -762,13 +783,28 @@ def main(argv: list[str] | None = None) -> int:
                 tag = f"{repository}:{version}"
 
         release = commit_tag if tag != commit_tag and uses_commit_tag else None
-        if args.reuse and (
-            tag != commit_tag or (not args.image_version and not image.apt_packages)
-        ):
+        record = None
+        if args.reuse and args.build_record is not None and tag != commit_tag:
+            record = recorded_build(
+                args.build_record, repository, tag, source_commit, runner_contract
+            )
+        # Build checks an independent record. Zero's standalone reuse predates it.
+        legacy = (
+            args.build_record is None
+            and not image.apt_packages
+            and (tag != commit_tag or not uses_commit_tag)
+        )
+        if args.reuse and (record is not None or legacy):
             try:
                 pushed = pushed_reference(tag)
-            except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
-                if not image.apt_packages:
+            except (
+                KeyError,
+                OSError,
+                ValueError,
+                subprocess.SubprocessError,
+                SystemExit,
+            ) as exc:
+                if legacy:
                     raise
                 print(
                     f"{image.repository}: content lookup failed; building ({exc})",
@@ -776,20 +812,19 @@ def main(argv: list[str] | None = None) -> int:
                 )
                 pushed = None
                 tag, release = commit_tag, None
-            if pushed is not None:
-                if runner_contract is None or trusted_runner_source(
-                    pushed, runner_contract, source_commit
-                ):
-                    if release:
-                        add_tag(pushed, release)
-                    print(f"reused {pushed}")
-                    _print_record(args, tag, pushed, source_commit)
-                    return 0
-                print(
-                    "control-plane: runner provenance could not be verified; building",
-                    file=sys.stderr,
+            if pushed is not None and (legacy or (record and pushed == record[0])):
+                if release:
+                    add_tag(pushed, release)
+                print(f"reused {pushed}")
+                _print_record(
+                    args,
+                    tag,
+                    pushed,
+                    source_commit,
+                    build_source=record[1] if record else source_commit,
+                    runner_contract=runner_contract,
                 )
-                tag, release = commit_tag, None
+                return 0
 
         if not staged:
             image.stage(context)
@@ -839,16 +874,28 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit(f"pushed {tag} but buildx reported no digest")
         print(f"pushed {pushed}")
         drop_older_local_copies(tag, displaced)
-        _print_record(args, tag, pushed, source_commit)
+        _print_record(args, tag, pushed, source_commit, runner_contract=runner_contract)
     return 0
 
 
-def _print_record(args: argparse.Namespace, tag: str, ref: str, commit: str) -> None:
+def _print_record(
+    args: argparse.Namespace,
+    tag: str,
+    ref: str,
+    commit: str,
+    *,
+    build_source: str | None = None,
+    runner_contract: str | None = None,
+) -> None:
+    """Print the release result and retain provenance in Build mode."""
     if args.json:
         # The Deploy workflow reads this line into the release payload (KTD9).
-        print(
-            json.dumps({"image": args.image, "tag": tag, "ref": ref, "commit": commit})
-        )
+        row = {"image": args.image, "tag": tag, "ref": ref, "commit": commit}
+        if args.build_record is not None:
+            row["build_source"] = build_source or commit
+            if runner_contract is not None:
+                row["runner_contract"] = runner_contract
+        print(json.dumps(row))
 
 
 if __name__ == "__main__":

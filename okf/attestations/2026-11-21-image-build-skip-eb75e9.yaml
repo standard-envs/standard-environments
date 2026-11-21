@@ -75,3 +75,10 @@
   status: pass
   method: "Read the hosted image reuse paragraph against the control-plane build script and Dockerfile. The rest of the note was outside this re-read."
   details: "Document locked Python artifact hashes in the hosted context and pip verification in the image."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent4"
+  at: "2026-11-21T19:07:42Z"
+  kind: reread
+  status: pass
+  method: "Read hosted and Zero image reuse passages against Build, Deploy, and both hosted-image scripts. The rest of the runbook was outside this re-read."
+  details: "Document the 14-day trusted Build record, package and ancestry verification, the same-job plugin base, and rebuilds when Build lacks evidence."

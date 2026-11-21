@@ -1311,6 +1311,16 @@ def test_a_newer_ca_bundle_names_a_new_image(
     assert _printed_tag(mod, capsys) != first
 
 
+def _record_build(
+    path: Path, tag: str, ref: str, source: str, contract: str | None = None
+) -> None:
+    """Store the builder's receipt fields needed for content reuse."""
+    row = {"tag": tag, "ref": ref, "build_source": source}
+    if contract is not None:
+        row["runner_contract"] = contract
+    path.write_text(json.dumps([row]))
+
+
 def test_a_control_plane_hit_requires_the_baked_runner_contract(
     tmp_path, monkeypatch, capsys
 ) -> None:
@@ -1324,7 +1334,7 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
     _commit(tmp_path, "README.md", "release")
     source = _git(tmp_path, "rev-parse", "HEAD").strip()
     monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
-    baked_source = [parent]
+    record = tmp_path / ".git" / "hosted-build.json"
     contract = ["old-contract"]
     registry: dict[str, str] = {}
     builds: list[str] = []
@@ -1355,13 +1365,6 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
     monkeypatch.setattr(mod, "pushed_reference", registry.get)
     monkeypatch.setattr(mod, "add_tag", lambda ref, tag: aliases.append((ref, tag)))
     monkeypatch.setattr(mod.subprocess, "call", build)
-    monkeypatch.setattr(
-        mod,
-        "read_runner_metadata",
-        lambda _: {"contract": "old-contract", "source_commit": baked_source[0]},
-        raising=False,
-    )
-
     args = [
         "control-plane",
         "--registry",
@@ -1369,26 +1372,32 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
         "--reuse",
         "--image-version",
         "sha-abc",
+        "--build-record",
+        str(record),
+        "--json",
     ]
     assert mod.main(args) == 0
     first = builds[-1]
     assert ":content-" in first
     registry[first] = "r/ge/control-plane@sha256:" + "f" * 64
+    _record_build(record, first, registry[first], parent, contract[0])
     assert mod.main(args) == 0
     assert len(builds) == 1 and len(aliases) == 1
-    baked_source[0] = _git(
-        tmp_path, "commit-tree", "HEAD^{tree}", "-m", "other root"
-    ).strip()
+    assert (
+        json.loads(capsys.readouterr().out.splitlines()[-1])["build_source"] == parent
+    )
+    unrelated = _git(tmp_path, "commit-tree", "HEAD^{tree}", "-m", "other root").strip()
+    _record_build(record, first, registry[first], unrelated, contract[0])
     assert mod.main(args) == 0
-    assert builds[-1] == "r/ge/control-plane:sha-abc" and len(aliases) == 1
-    baked_source[0] = parent
+    assert builds == [first, first] and len(aliases) == 1
     contract[0] = "new-contract"
     assert mod.main(args) == 0
     second = builds[-1]
     assert ":content-" in second and second != first
     registry[second] = registry[first]
+    _record_build(record, second, registry[second], parent, "old-contract")
     assert mod.main(args) == 0
-    assert builds[-1] == "r/ge/control-plane:sha-abc" and len(aliases) == 1
+    assert builds == [first, first, second, second] and len(aliases) == 1
     capsys.readouterr()
 
 
@@ -1402,6 +1411,8 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
     _commit(tmp_path, "src/entry", "source")
     _commit(tmp_path, "scripts/hosted_image_apt.sh", "apt program")
     _commit(tmp_path, "Dockerfile", "FROM base")
+    origin = _git(tmp_path, "rev-parse", "HEAD").strip()
+    record = tmp_path / ".git" / "hosted-build.json"
     monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
     row = mod.IMAGES[name]
     monkeypatch.setitem(
@@ -1424,7 +1435,7 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
         return apt[0]
 
     monkeypatch.setattr(mod, "apt_fingerprint", fingerprint)
-    registry = {"r/ge/control-plane:sha-abc": "r/ge/control-plane@sha256:" + "b" * 64}
+    registry: dict[str, str] = {}
     monkeypatch.setattr(mod, "pushed_reference", registry.get)
     aliases: list[tuple[str, str]] = []
     monkeypatch.setattr(mod, "add_tag", lambda ref, tag: aliases.append((ref, tag)))
@@ -1440,12 +1451,24 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
 
     monkeypatch.setattr(mod.subprocess, "call", build)
     monkeypatch.setenv("NEXT_PUBLIC_GE_ZERO_URL", "https://old.example.test")
-    args = [name, "--registry", "r/ge", "--reuse", "--image-version", "sha-abc"]
+    args = [
+        name,
+        "--registry",
+        "r/ge",
+        "--reuse",
+        "--image-version",
+        "sha-abc",
+        "--build-record",
+        str(record),
+    ]
+    if name == "plugin-run":
+        args.extend(["--base-ref", "r/ge/control-plane@sha256:" + "b" * 64])
     assert mod.main(args) == 0
     first = builds[0][builds[0].index("--tag") + 1]
     assert ":content-" in first
     ref = f"r/ge/{name}@sha256:" + "f" * 64
     registry[first] = ref
+    _record_build(record, first, ref, origin)
     _commit(tmp_path, "ignored/test.py", "test only")
     assert mod.main(args) == 0
     assert len(builds) == 1 and aliases == [(ref, f"r/ge/{name}:sha-abc")]
@@ -1455,7 +1478,7 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
         expected = "NEXT_PUBLIC_GE_ZERO_URL=https://new.example.test"
     else:
         base = "r/ge/control-plane@sha256:" + "c" * 64
-        registry["r/ge/control-plane:sha-abc"] = base
+        args[-1] = base
         expected = f"BASE={base}"
     assert mod.main(args) == 0
     second = builds[-1][builds[-1].index("--tag") + 1]
@@ -1465,6 +1488,7 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
     third = builds[-1][builds[-1].index("--tag") + 1]
     assert third not in (first, second) and f"GE_APT_PLAN_SHA256={apt[0]}" in builds[-1]
     registry[third] = ref
+    _record_build(record, third, ref, origin)
     row = mod.IMAGES[name]
     monkeypatch.setitem(
         mod.IMAGES,
@@ -1475,10 +1499,12 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
     fourth = builds[-1][builds[-1].index("--tag") + 1]
     assert fourth not in (first, second, third)
     registry[fourth] = ref
+    _record_build(record, fourth, ref, origin)
     _commit(tmp_path, "scripts/hosted_image_apt.sh", "updated apt program")
     assert mod.main(args) == 0
     fifth = builds[-1][builds[-1].index("--tag") + 1]
     assert fifth not in (first, second, third, fourth)
+    _record_build(record, fifth, ref, origin)
 
     def refuse_content_tag(tag: str) -> str | None:
         """Simulate a registry failure after the package plan was resolved."""
@@ -1500,11 +1526,11 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
     if name == "plugin-run":
         assert f"BASE={base}" in builds[-1]
         before = len(builds)
-        registry.pop("r/ge/control-plane:sha-abc")
+        registry["r/ge/control-plane:sha-abc"] = base
         with pytest.raises(
             SystemExit, match="control-plane release digest is unavailable"
         ):
-            mod.main(args)
+            mod.main(args[:-2])
         assert len(builds) == before
 
 
@@ -1517,6 +1543,61 @@ def test_the_debian_runtime_build_refreshes_ca_certificates(name: str) -> None:
     )
     packages = next(arg for arg in command if arg.startswith("GE_APT_PACKAGES="))
     assert "ca-certificates" in packages.split("=", 1)[1].split()
+
+
+@pytest.mark.parametrize("record_state", ["missing", "expired", "mismatched", "deploy"])
+def test_build_rebuilds_a_registry_hit_without_a_matching_record(
+    record_state: str, tmp_path: Path, monkeypatch
+) -> None:
+    """A registry alias cannot authorize reuse during Build."""
+    mod = _load()
+    repo = "r/ge/web"
+    mutable = f"{repo}:content-" + "a" * 64
+    record = tmp_path / "previous.json"
+    if record_state == "mismatched":
+        _record_build(record, mutable, f"{repo}@sha256:" + "d" * 64, "e" * 40)
+    elif record_state == "expired":
+        record.write_text("[]")
+    inspected = []
+
+    def inspect(tag: str) -> str | None:
+        """Return an image for the content alias, even without a build record."""
+        inspected.append(tag)
+        return f"{repo}@sha256:" + "b" * 64 if tag == mutable else None
+
+    def build(command: list[str]) -> int:
+        """Write the fresh image's digest as buildx would."""
+        Path(command[command.index("--metadata-file") + 1]).write_text(
+            json.dumps({"containerimage.digest": "sha256:" + "c" * 64})
+        )
+        return 0
+
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda **_: None)
+    monkeypatch.setattr(
+        mod,
+        "prepare_debian_content",
+        lambda *_: (mutable.split(":")[1], "d" * 64, None, False),
+    )
+    monkeypatch.setattr(mod, "pushed_reference", inspect)
+    monkeypatch.setattr(
+        mod, "add_tag", lambda *_: pytest.fail("untrusted image retagged")
+    )
+    monkeypatch.setattr(mod.subprocess, "call", build)
+    row = mod.IMAGES["web"]
+    monkeypatch.setitem(mod.IMAGES, "web", replace(row, stage=lambda _: None))
+    args = ["web", "--registry", "r/ge", "--image-version", "sha-new", "--reuse"]
+    if record_state != "deploy":
+        args.extend(["--build-record", str(record)])
+    assert mod.main(args) == 0
+    assert (
+        inspected
+        == {
+            "missing": [],
+            "expired": [],
+            "mismatched": [mutable],
+            "deploy": [f"{repo}:sha-new"],
+        }[record_state]
+    )
 
 
 def test_a_default_control_plane_build_publishes_the_plugin_base_alias(

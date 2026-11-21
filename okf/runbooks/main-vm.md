@@ -100,8 +100,8 @@ the Zero image (Deploy's `zero.json`); until both land, the browser reads over R
 Zero's image is tagged `content-<sha256>` (2026-11-16), a hash of what its build reads (the
 files its stage ships at the commit, its Dockerfile and ignore file as checked out) and of the
 `ca-certificates-bundle` file Alpine's index serves when the build runs, read with the base image's
-own `apk fetch --stdout`. A merge that leaves those alone finds that tag with `--reuse` and only
-adds its own `sha-<commit>` to the digest, so the Zero VM, already running it, keeps its container.
+own `apk fetch --stdout`. Build reuses that tag when its digest matches the preceding Build record, then adds
+its own `sha-<commit>` tag. If the Zero VM already runs that digest, it keeps its container.
 Deploy then finds that `sha-` tag and reuses it as it does a commit-named image, reading no Alpine
 index. On 2026-11-15 all 46 releases recreated it, each about 30 seconds from `Recreate` to
 `Healthy` (`journalctl -t ge-zero-release` on the VM). A new Alpine bundle changes the hash, even
@@ -413,21 +413,23 @@ user as uid 1000, which compose's `user:` and `ge-web-egress` key on. The base's
 own bundle still trusts the emSign G3 root. The web image installs `ca-certificates`
 from bookworm-security. The content tag hashes the resolved bundle and its dependencies.
 
-Each hosted image has a content tag and the release's `sha-<commit>` tag. A content
-hit adds the release tag to the same digest. A miss builds and pushes both tags.
-Web hashes its archived files and build URL, control-plane hashes its staged files
-including the baked CLIs and runner contract, and plugin-run uses the exact
-control-plane digest as a build input and requires it for every pushed build. A reused control-plane must carry a matching
-runner contract and a source commit in the release's history.
-The staged Python requirements include artifact hashes from `uv.lock`, and pip
-verifies them before installing the control-plane dependencies.
+Build reads the preceding successful main Build's immutable GitHub Actions record
+once. The record lasts 14 days. Build adds the release tag to a digest only when
+the content key and registry digest both match that record. A missing, expired
+or mismatched record causes a build. The next Build record comes from the fresh
+push or the verified digest reused for this release.
 
-The Debian images resolve packages and dependencies on their pinned amd64 bases and
-check the same plan before installing. Build and Deploy's recovery build fetch commit history on Beast
-so control-plane can verify the ancestry of the baked runner source. If a fingerprint
-or provenance check is uncertain, the builder builds under the release tag. The
-`--print` preview for Debian images shows that commit tag. The release tag keeps
-the usual Deploy lookup and prune holds valid for reused versions.
+Web hashes its archived files and build URL. Control-plane hashes its staged files
+including the baked CLIs, runner contract and Python requirements. Pip verifies the
+artifact hashes exported from `uv.lock`. Build fetches Git history on Beast so it
+can check the recorded runner source is an ancestor and the contract matches.
+Plugin-run uses the control-plane digest from the same Build job.
+
+The Debian images resolve packages on their pinned amd64 bases and check the
+same plan before installing. An unresolved fingerprint builds under the release
+tag. A build with a resolved fingerprint pushes its content tag and release tag.
+The Debian `--print` preview shows the commit tag. Deploy reads the release tag
+to name the image by digest, and cleanup uses the release tags and recorded holds.
 
 The web build type-checks test files. Its committed archive and Docker build stage
 both include `packages/plugins/run-analysis/tests/fixtures/`, shared with the web

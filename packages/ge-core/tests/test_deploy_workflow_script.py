@@ -71,6 +71,7 @@ def test_a_docs_and_workflow_only_change_does_not_deploy(repo: Path) -> None:
         "services/api/src/ge_api/main.py",
         "web/src/app/page.tsx",
         "scripts/hosted_image_apt.sh",
+        "scripts/hosted_build_record.py",
         "uv.lock",
         # The image build and beast's `uv sync` run from the root workspace.
         "pyproject.toml",
@@ -1172,10 +1173,9 @@ def test_both_workflows_build_the_zero_image(filename: str) -> None:
     assert 'build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse' in text
 
 
-@pytest.mark.parametrize("filename", ["build-images.yml", "deploy.yml"])
-def test_build_checkout_can_verify_an_older_images_runner_source(filename: str) -> None:
-    """Build and Deploy recovery need the ancestry of the baked runner source."""
-    build = _workflow(WORKFLOWS / filename)
+def test_build_checkout_can_verify_an_older_images_runner_source() -> None:
+    """Build fetches the ancestry needed to accept a recorded runner source."""
+    build = _workflow(WORKFLOWS / "build-images.yml")
     checkout = next(
         step
         for step in build["jobs"]["build"]["steps"]
@@ -1233,7 +1233,15 @@ def test_a_failed_zero_image_on_merge_leaves_it_to_deploy(tmp_path: Path) -> Non
     )
     assert done.returncode == 0, done.stderr
     assert "::warning title=Zero image not built::" in done.stdout
-    assert (tmp_path / "built").read_text().count("--reuse") == 3
+    calls = (tmp_path / "built").read_text().splitlines()
+    assert len(calls) == 3
+    assert all("--reuse --build-record" in call for call in calls)
+    assert "plugin-run" in calls[-1] and "--base-ref r" in calls[-1]
+    assert json.loads((tmp_path / "hosted-image-build.json").read_text()) == [
+        {"ref": "r"},
+        {"ref": "r"},
+        {"ref": "r"},
+    ]
 
 
 def test_a_release_whose_zero_image_cannot_be_built_leaves_the_hold_to_the_zero_step(
