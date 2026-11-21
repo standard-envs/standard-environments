@@ -40,6 +40,7 @@ from ge_api.services.custom_benchmarks import (
     update_custom_benchmark,
 )
 from ge_api.services.fork_updates import apply_update
+from ge_api.services.lock_order import forget_for_harness
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.task_tree import read_manifest, read_manifest_file
 from ge_api.testing import write_bundle
@@ -588,6 +589,8 @@ async def _chat(session) -> TaskQaSession:
 
 async def _turn(session, storage, chat) -> BuilderTools:
     """The operations as the agent holds them during one user message."""
+    # Each tool call is its own request and commit, which this session stands in for.
+    forget_for_harness(session)
     turn = TaskQaTurn(
         session_id=chat.session_id,
         request_id=uuid4(),
@@ -923,6 +926,7 @@ async def _built(session, storage, chat, parents):
     """A chat's benchmark, built from *parents*, and its member ids."""
     tools, list_id = await _replied(session, storage, chat, parents)
     built = await tools.call("build_benchmark", {"list_id": list_id})
+    forget_for_harness(session)
     assert built["status"] == "built", built
     members = list(
         await session.scalars(
@@ -1124,13 +1128,15 @@ async def _edited(
         text,
         expected_revision=draft.current_revision_id,
     )
-    return await save_private_version(
+    saved = await save_private_version(
         session,
         storage,
         OWNER,
         draft.draft_id,
         expected_revision_id=draft.current_revision_id,
     )
+    forget_for_harness(session)
+    return saved
 
 
 async def test_a_pick_replaces_an_edited_fork_the_list_does_not_keep(

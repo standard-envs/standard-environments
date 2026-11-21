@@ -877,7 +877,8 @@ execution, so a retry's replacement counts and the job it replaced does not, and
 to decide on, because `status` flips before `finish` decides (a median of 1.2 seconds later, 220
 production decisions on 2026-11-01). A decision that schedules a replacement leaves the run going,
 and the replacement's end asks. One that leaves none (92 of those 220) changes no status, so
-`schedule_automatic_run_group_retries` asks itself through `ask_after_retry_decisions`. A job in no
+`schedule_automatic_run_group_retries` asks itself through `ask_after_retry_decisions`, after
+projecting the scores its replacements queued (`project_before_locks`). A job in no
 run group has no run to wait for.
 
 A rebuild pass with no new mark ends on `launch_watched_groups`, in the worker because it holds the
@@ -1306,15 +1307,18 @@ raises `LockOrderError` for an earlier stage asked after a later one, since no r
 makes the locks already held safe; the savepoints that swallow errors re-raise it. A
 repoint (`repoint_members`) and a score (`mark_family_boards`) both take every owner's
 advisory lock before their first mark, in sorted order, so two owners marked in opposite
-orders by a fork save and a score cannot deadlock. A repoint and a task-version delete
-(`remove_version`) also project the transaction's queued score rows before their first
-mark, so those marks land there and not at commit.
+orders by a fork save and a score cannot deadlock. A repoint, a task-version delete
+(`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
+retry scheduler (before its ask) also project the transaction's queued score rows before
+their first mark, so those marks land there and not at commit. A drain only try-locks a
+family while it skips the unscored ones and blocks on the families it projects after that.
 A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
 stage, so a join projects the scores its launch queued before it takes the share
 (`_claim_launch_bind`), the reconcile pass projects its queue before `hold_campaigns`,
 and an end locks its rows `FOR UPDATE` last, after the same projection. A repoint runs its comparison step, the only one that locks an issue, after
 its campaign locks.
-Only `testing.py` clears the record, where a test stands in for a commit.
+Only `testing.py` and tests clear the record (`forget_for_harness`), where a test stands in
+for a request's commit.
 
 ## The pass's timing line
 

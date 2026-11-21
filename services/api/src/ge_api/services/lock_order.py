@@ -60,8 +60,8 @@ def reach(session: AsyncSession | Session, stage: str, key: str = "") -> bool:
 
 
 def forget_for_harness(session: AsyncSession | Session) -> None:
-    """Forget the lock records where a test stands in for a commit; only `testing.py`
-    calls it, and production clears them only when its transaction ends."""
+    """Forget the lock records where a test stands in for a request's commit; only tests
+    and `testing.py` call it, and production clears them when its transaction ends."""
     session.info.pop(_LOCKS, None)
 
 

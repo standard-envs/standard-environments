@@ -137,7 +137,9 @@ kept member's name and the card shows it, so the user confirms everything the bu
 is refused again.
 
 A builder write locks the benchmark before the session row, because a deletion holds the benchmark
-while that foreign key writes the session row.
+while that foreign key writes the session row. A build projects the scores its forks queued
+(`project_before_locks`) before `set_member_order` marks the benchmark's boards, so a score-family lock
+is never asked after a mark (stage order in analyze-board.md).
 
 `task_qa_sessions.built_benchmark_id` is `ON DELETE SET NULL` and the list keeps the id it built, so a
 delete leaves the chat and its card says the benchmark was deleted. A list that keeps members of that benchmark is refused as `deleted`, since they went with it. A new list then builds a new

@@ -1165,12 +1165,13 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         settled_runs,
     )
 
-    await lock_families(session, {(row.task_org, row.task_name) for row in queued})
     # A commit that projects here (a removal, or no drain) skips its unscored families
     # too; the drain's own sweep has already dropped them, so this query finds none.
     skipped: dict[tuple[str, str], list[int]] = {}
     with _lap(laps, "skip"):
         queued = await skip_unscored(session, queued, skipped)
+    # The skip only try-locked its families, so a commit that skips all blocks on none.
+    await lock_families(session, {(row.task_org, row.task_name) for row in queued})
     tally.looping = time.monotonic()
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:

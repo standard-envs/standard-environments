@@ -3271,9 +3271,12 @@ async def schedule_automatic_run_group_retries(
         )
     await session.flush()
     # Imported here because a watched group's launch reads this module.
-    from ge_api.services.watched_groups import ask_after_retry_decisions
+    from ge_api.db.session import ask_at_commit
+    from ge_api.services.score_projection import project_before_locks
 
-    await ask_after_retry_decisions(session, settled)
+    # The replacements queued their families, which project before the asks take owners.
+    ask_at_commit(session, settled)
+    await project_before_locks(session)
     unsettled = [job_id for job_id in eligible if job_id not in settled]
     # A named source left unsettled was decided or replaced while this call waited.
     held = () if named else await _still_due_sources(session, unsettled)

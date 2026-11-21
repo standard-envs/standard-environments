@@ -21,10 +21,18 @@ from ge_api.services.authoring import create_or_resume_fork_draft, write_draft_f
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.fork_updates import apply_update
+from ge_api.services.lock_order import forget_for_harness
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.task_deletion import remove_version
 from ge_api.testing import write_bundle
 from ge_core.models.task import TaskVisibility
+
+
+async def _removed(session, task: Task) -> None:
+    """`remove_version` as its own request, after the update's, which this session
+    stands in for."""
+    forget_for_harness(session)
+    await remove_version(session, task)
 
 
 async def test_unedited_handles_more_task_ids_than_asyncpg_parameters(
@@ -107,7 +115,7 @@ async def test_a_member_whose_line_lost_a_version_is_judged_by_its_files(
         to_version=2,
         keep_fork=["instruction.md"] if edit != "none" else [],
     )
-    await remove_version(session, head)
+    await _removed(session, head)
 
     assert updated.version == head.version + 1
     expected = {updated.task_id} if reused else set()
@@ -131,7 +139,7 @@ async def test_a_member_whose_files_cannot_be_read_counts_as_edited(
     updated = await apply_update(
         session, bundle_storage, OWNER, first.task_id, to_version=2
     )
-    await remove_version(session, first)
+    await _removed(session, first)
     assert await _unedited_ids(session, bundle_storage, [updated.task_id]) == {
         updated.task_id
     }
@@ -171,7 +179,7 @@ async def test_a_member_caught_up_past_its_lineage_is_judged_by_its_lineage(
         session, bundle_storage, OWNER, pushed.task_id, to_version=2
     )
     assert caught.task_id == pushed.task_id
-    await remove_version(session, first)
+    await _removed(session, first)
 
     assert await _unedited_ids(session, bundle_storage, [pushed.task_id]) == set()
 
@@ -218,7 +226,7 @@ async def test_only_a_line_missing_a_version_has_its_files_read(
 
     assert whole == {members[0], updated.task_id}
     assert counting.reads == 0
-    await remove_version(session, first)
+    await _removed(session, first)
 
     alone = await unedited_forks(session, OWNER, counting, [updated.task_id])
     alone_reads, counting.reads = counting.reads, 0
