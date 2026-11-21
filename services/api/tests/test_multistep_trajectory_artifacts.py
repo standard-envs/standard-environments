@@ -1124,6 +1124,56 @@ def test_a_streamed_trajectory_masks_a_login_spelled_with_repeated_keys():
     assert len(streamed) == 1 and isinstance(streamed[0], str)
 
 
+def test_streamed_composite_matches_nan_overwritten_by_a_duplicate_key():
+    """A discarded non-finite value must not change the last-key-wins composite."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    credential = {scope: {**entry, "expires": None}}
+    run, _ = scrubber_for_materials([json.dumps(credential)])
+    fields = ", ".join(
+        f"{json.dumps(key)}: {json.dumps(value)}"
+        for key, value in credential[scope].items()
+        if key != "expires"
+    )
+    document = (
+        "{" + json.dumps(scope) + ': {"expires": NaN, "expires": null, ' + fields + "}}"
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]), run
+        )
+    )
+    parsed = "".join(trial_artifacts._scrubbed_json_chunks(json.loads(document), run))
+
+    assert json.loads(streamed) == json.loads(parsed)
+    assert "someone@example.com" not in streamed and "[redacted:" in streamed
+
+
+def test_streamed_composite_outgrowing_hold_span_masks_the_whole_object():
+    """An over-bound candidate fails closed instead of exposing saved-login fields."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    credential = {scope: entry}
+    run, _ = scrubber_for_materials([json.dumps(credential)])
+    padding = "x" * (max(run.composite_lengths()) + 1)
+    document = json.dumps({scope: {**entry, "padding": padding}})
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]), run
+        )
+    )
+    parsed = "".join(trial_artifacts._scrubbed_json_chunks(json.loads(document), run))
+
+    assert "someone@example.com" in parsed
+    assert json.loads(streamed) == "[redacted:credential]"
+
+
 def test_a_streamed_trajectory_checks_only_a_matching_container_length(monkeypatch):
     """A nested login is materialized once; unrelated container lengths are skipped."""
     from ge_api.services import trial_artifacts
