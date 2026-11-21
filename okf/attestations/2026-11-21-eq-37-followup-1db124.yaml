@@ -1,0 +1,44 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:40Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up (2026-11-21): read the stored-list paragraph's changed sentences against ModelAdmission.catalog's display fallback (an unavailable or empty snapshot reads the row), the retry_agent route's prime in routers/jobs.py, the unprimed callers (harbor_checks._checker_kwargs via gateway_option_models, the four launch_plugin_run callers) and admission_snapshot's day limit; the rest of the note was not re-read."
+  details: "An agent retry now primes; a fetch listing no models leaves the frozen reasoning default on the row; a retired model stays admissible until the row is replaced or turns a day old; plugin runs and Harbor checks stay unprimed, with the reason."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:41Z"
+  kind: reread
+  status: pass
+  method: "Ticket 37 follow-up (2026-11-21): read the stored-row sentence after the identical-submission admission paragraph against the retry_agent route's prime and retry_agent_job's model_admission; the rest of the note was not re-read."
+  details: "Names that an agent retry also checks the public OpenRouter list against its stored row."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-37-followup"
+  at: "2026-11-21T21:06:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Ticket 37 follow-up (2026-11-21): searched each note for openrouter, stored row, stored list, ModelAdmission, retry-agent, agent retry, retry_agent, model catalog, ADMISSION_FRESH and prime; the hits describe other features' stored rows, campaigns.md's claim-launch-bind order and an openrouter route name, none of which this change touches. Named only because run-submission.md changed; the notes were not otherwise re-read."
