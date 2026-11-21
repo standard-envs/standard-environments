@@ -152,6 +152,11 @@ async def test_a_new_head_row_replaces_the_last_one_and_keeps_the_catalog_pin(
         "source_location",
         lambda name, view: locations.get(name, follows_head),
     )
+    monkeypatch.setattr(
+        harness_sources,
+        "item_location",
+        lambda item, view: locations.get(item.id, follows_head),
+    )
     headers = as_user("dev-contributor")
     pins = [("codex", {}), ("mcp-atlas-reference", {})]
     for name, params in pins + [head_listing] * 3:
@@ -177,23 +182,41 @@ async def test_a_new_head_row_replaces_the_last_one_and_keeps_the_catalog_pin(
 def test_catalog_pins_skip_a_harbor_agent_that_cannot_import(monkeypatch):
     """A Harbor agent whose optional import fails stays in the catalog and pins no
     GitHub commit, so every other entry's pins are still read."""
-    real = harness_sources.source_location
+    real = harness_sources.item_location
     failed: list[str] = []
 
-    def location(name, view):
+    def location(item, view):
         """Fail one Harbor implementation's import, as a missing optional extra does."""
-        if name == "computer-1":
-            failed.append(name)
+        if item.id == "computer-1":
+            failed.append(item.id)
             raise ModuleNotFoundError("No module named 'harbor.agents.computer_1'")
-        return real(name, view)
+        return real(item, view)
 
-    monkeypatch.setattr(harness_sources, "source_location", location)
+    monkeypatch.setattr(harness_sources, "item_location", location)
     # okf/agents/catalog.json pins mcp-atlas-reference and mcp-atlas-lhaw-python here.
     assert harness_sources.catalog_pins("scaleapi/mcp-atlas") == {
         "f24ba3fb0bfa484c86acb28431fad6d7282455f9",
         "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1",
     }
     assert failed == ["computer-1"]
+
+
+def test_catalog_pins_build_the_catalog_once(monkeypatch):
+    """The pin walk builds the catalog once, not again for each entry it resolves."""
+    real = harness_sources.list_agent_catalog
+    builds: list[int] = []
+
+    def counted():
+        """Build the real catalog, counting each build."""
+        builds.append(1)
+        return real()
+
+    monkeypatch.setattr(harness_sources, "list_agent_catalog", counted)
+    assert harness_sources.catalog_pins("scaleapi/mcp-atlas") == {
+        "f24ba3fb0bfa484c86acb28431fad6d7282455f9",
+        "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1",
+    }
+    assert len(builds) == 1
 
 
 def table_rows() -> sa.Select:

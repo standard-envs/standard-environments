@@ -87,7 +87,13 @@ def installed_harbor_source() -> tuple[str, dict[str, bytes]]:
 
 def source_location(name: str, view: Literal["original", "adapter"]) -> SourceLocation:
     """Resolve the catalog's upstream or the actual maintained Harbor adapter."""
-    item = catalog_item(name)
+    return item_location(catalog_item(name), view)
+
+
+def item_location(item, view: Literal["original", "adapter"]) -> SourceLocation:
+    """`source_location` for a catalog entry already in hand, so a walk over the catalog
+    builds it once rather than once per entry."""
+    name = item.id
     binding = custom_agent_binding(name)
     if view == "adapter" and binding:
         # GE adapters are shipped as package resources, independently of the upstream.
@@ -147,7 +153,7 @@ def catalog_pins(repo: str) -> set[str]:
     pins = set()
     for item in list_agent_catalog().items:
         try:
-            location = source_location(item.id, "original")
+            location = item_location(item, "original")
         # A Harbor agent whose optional import fails stays in the catalog
         # (`harbor_roster`), and a Harbor location is never a GitHub pin.
         except (LookupError, ImportError):
