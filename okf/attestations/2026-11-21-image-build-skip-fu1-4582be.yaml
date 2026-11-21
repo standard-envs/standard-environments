@@ -5,3 +5,39 @@
   status: pass
   method: "Read the plugin-run image paragraph against images/plugin-run/Dockerfile, scripts/build_hosted_image.py and web/package.json. Ran the installed Node 24.22.1 Corepack against the real published artifact with the pinned digest and a wrong digest in fresh caches. The rest of the runbook was not re-read."
   details: "Plugin-run takes the SHA-512-verified pnpm locator from the web manifest."
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/agent4"
+  at: "2026-11-21T20:12:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pnpm, Corepack, packageManager and the dependency floors. The notes that name plugin-run or pnpm do not prescribe a conflicting integrity scheme. Node and runtime package versions, cooldowns, and the lockfiles are unchanged. The notes were not reread in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-11-21T20:12:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pnpm, Corepack, packageManager and the dependency floors. The notes that name plugin-run or pnpm do not prescribe a conflicting integrity scheme. Node and runtime package versions, cooldowns, and the lockfiles are unchanged. The notes were not reread in full."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/agent4"
+  at: "2026-11-21T20:12:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pnpm, Corepack, packageManager and the dependency floors. The notes that name plugin-run or pnpm do not prescribe a conflicting integrity scheme. Node and runtime package versions, cooldowns, and the lockfiles are unchanged. The notes were not reread in full."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "codex/agent4"
+  at: "2026-11-21T20:12:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pnpm, Corepack, packageManager and the dependency floors. The notes that name plugin-run or pnpm do not prescribe a conflicting integrity scheme. Node and runtime package versions, cooldowns, and the lockfiles are unchanged. The notes were not reread in full."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "codex/agent4"
+  at: "2026-11-21T20:12:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pnpm, Corepack, packageManager and the dependency floors. The notes that name plugin-run or pnpm do not prescribe a conflicting integrity scheme. Node and runtime package versions, cooldowns, and the lockfiles are unchanged. The notes were not reread in full."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "codex/agent4"
+  at: "2026-11-21T20:12:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for pnpm, Corepack, packageManager and the dependency floors. The notes that name plugin-run or pnpm do not prescribe a conflicting integrity scheme. Node and runtime package versions, cooldowns, and the lockfiles are unchanged. The notes were not reread in full."
