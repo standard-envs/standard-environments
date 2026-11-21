@@ -71,9 +71,9 @@ class StoredPlatformCatalog:
 
     async def read(self) -> ModelCatalog | None:
         """The stored list as a fresh catalog stamped with the row's time, or None."""
-        # Review (an old row shown fresh; a read's cost) does not hold: admission reads
-        # live (ADMISSION_FRESH), so an old row shows an old list and admits nothing,
-        # and Code rule 13 forbids holding the list; no incident asks otherwise.
+        # Review (each read validates the full list; a read's cost) does not hold: Code
+        # rule 13 forbids holding the list in memory, and no measured incident asks for
+        # a cache or a cap here.
         async with self._sessions() as session:
             row = await session.get(PlatformCatalog, self._provider_id)
         if row is None:
@@ -83,6 +83,8 @@ class StoredPlatformCatalog:
             provider=MODEL_PROVIDERS[self._provider_id].credential_provider,
             credential_id=None,
             endpoint=row.endpoint,
+            # An old row reads FRESH; whether a stored price expires is a deferred
+            # design call, and admission reads live (ADMISSION_FRESH) either way.
             freshness=CatalogFreshness.FRESH,
             models=models,
             observed_at=row.observed_at,

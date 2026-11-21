@@ -334,7 +334,7 @@ async def test_a_native_launch_is_refused_while_openrouter_is_down(session) -> N
 async def test_a_roster_read_answers_from_the_row_while_openrouter_raises(
     session,
 ) -> None:
-    """The ticket's first test: a display read of the public list never fetches."""
+    """A display read of the public list never fetches."""
     sessions = worker_sessions(session)
     live = _catalog(_T0, "acme/alpha")
     await store_platform_catalog(session, "openrouter", live)

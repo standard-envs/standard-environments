@@ -255,8 +255,8 @@ class _FailingTransport(_RecordingTransport):
 async def test_a_failed_keyless_read_is_unavailable_and_holds_no_deadline(
     status, headers, reason
 ) -> None:
-    """37 (Review): a live public-list failure answers an unavailable catalog with its
-    reason, and the next read fetches again since a keyless read holds no deadline."""
+    """A live public-list failure answers an unavailable catalog with its reason,
+    and the next read fetches again since a keyless read holds no deadline."""
     transport = _FailingTransport(status, headers)
     gateway = _gateway(transport, secret_store=_SecretStore())
 
@@ -290,8 +290,8 @@ class _SlowFirstTransport(_RecordingTransport):
 
 
 async def test_a_read_sent_first_is_stamped_first_though_its_reply_lands_last() -> None:
-    """37 (Review): a read sent first and answered last must not be stamped newer,
-    or the store would keep its older list over the later read's."""
+    """A read sent first and answered last must not be stamped newer, or the store
+    would keep its older list over the later read's."""
     ticks = itertools.count()
     transport = _SlowFirstTransport(_OPENROUTER_FIXTURE.read_bytes())
     gateway = _gateway(
