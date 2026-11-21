@@ -3264,17 +3264,6 @@ _ATIF_DRAFT_3_SCHEMA_URIS = frozenset(
 )
 
 
-_STAGED_EVENT_CODES = {
-    "open": b"o",
-    "close": b"c",
-    "key": b"k",
-    "value": b"v",
-    ",": b",",
-    ":": b":",
-}
-_STAGED_EVENT_ROLES = {code: role for role, code in _STAGED_EVENT_CODES.items()}
-
-
 def _draft3_schema_events(
     events: Iterable[tuple[str, str, Any]], schema_drafts: list[bool]
 ) -> Iterator[tuple[str, str, Any]]:
@@ -3318,10 +3307,7 @@ def _draft3_schema_events(
                     schema_uri = None
                     schema_value_pending = False
             if staged is not None:
-                staged.write(_STAGED_EVENT_CODES[role])
-                encoded = token.encode("utf-8")
-                staged.write(len(encoded).to_bytes(8, "big"))
-                staged.write(encoded)
+                staged.write(token.encode("utf-8"))
                 if role == "key" and len(paths) == schema_depth:
                     schema_value_pending = value == "$schema"
                     if schema_value_pending:
@@ -3357,22 +3343,16 @@ def _draft3_schema_events(
                     schema_count == 1 and schema_uri in _ATIF_DRAFT_3_SCHEMA_URIS
                 )
                 staged.seek(0)
-                while code := staged.read(1):
-                    size_bytes = staged.read(8)
-                    if len(size_bytes) != 8:
-                        raise OSError("incomplete staged schema event")
-                    size = int.from_bytes(size_bytes, "big")
-                    token_bytes = staged.read(size)
-                    if len(token_bytes) != size:
-                        raise OSError("incomplete staged schema token")
-                    staged_role = _STAGED_EVENT_ROLES[code]
-                    staged_token = token_bytes.decode("utf-8")
-                    staged_value = (
-                        json.loads(staged_token)
-                        if staged_role in ("key", "value")
-                        else None
+                reader = io.TextIOWrapper(staged, encoding="utf-8")
+                try:
+                    replayed = _json_events(
+                        _JsonTokens(
+                            iter(partial(reader.read, _DOWNLOAD_READ_BYTES), "")
+                        )
                     )
-                    yield staged_role, staged_token, staged_value
+                    yield from replayed
+                finally:
+                    reader.detach()
                 staged.seek(0)
                 staged.truncate(0)
                 staged = None

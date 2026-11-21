@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
 from test_trial_artifacts_api import RUNNER, _private, _run, _task
 
+import ge_api.services.trial_artifacts as trial_artifacts
 from ge_api.services.trial_artifacts import (
     _DOWNLOAD_READ_BYTES,
     _LocalFile,
@@ -165,6 +168,38 @@ def test_trajectory_json_stream_reads_a_large_tool_free_document_once(
 
     assert bytes_read == target_size
     assert json.loads(result) == document
+
+
+def test_parameter_schema_staging_stays_within_the_source_size(monkeypatch) -> None:
+    """Staging many short schema tokens uses no more bytes than their source."""
+    document = {
+        "agent": {
+            "tool_definitions": [
+                {"type": "function", "function": {"parameters": {"enum": [0] * 1_000}}}
+            ]
+        }
+    }
+    encoded = json.dumps(document, separators=(",", ":")).encode()
+    spool = io.BytesIO()
+    monkeypatch.setattr(
+        trial_artifacts.tempfile,
+        "TemporaryFile",
+        lambda **_kwargs: nullcontext(spool),
+    )
+    schema_drafts: list[bool] = []
+    replayed = []
+    spool_size = 0
+    for event in trial_artifacts._draft3_schema_events(
+        trial_artifacts._json_events(trial_artifacts._JsonTokens([encoded.decode()])),
+        schema_drafts,
+    ):
+        if spool_size == 0 and spool.getbuffer():
+            spool_size = len(spool.getbuffer())
+        replayed.append(event)
+
+    assert spool_size <= len(encoded)
+    assert schema_drafts == [False]
+    assert json.loads("".join(token for _, token, _ in replayed)) == document
 
 
 async def test_download_keeps_over_span_function_parameter_schemas_and_masks_defaults(
