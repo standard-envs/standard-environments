@@ -32,6 +32,7 @@ from urllib.parse import unquote, urlsplit
 from pydantic import (
     BaseModel,
     Field,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -370,10 +371,12 @@ class RetiredLiteLlmGatewaySettings(BaseModel):
 
     @field_validator("base_url", "runtime_base_url")
     @classmethod
-    def gateway_url_has_no_userinfo(cls, value: str | None) -> str | None:
+    def gateway_url_has_no_userinfo(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
         """Refuse userinfo in either retained gateway address."""
         if value is not None:
-            reject_gateway_url_userinfo(value)
+            reject_gateway_url_userinfo(value, setting=f"retired {info.field_name}")
         return value
 
     @field_validator("runtime_base_url")
@@ -451,10 +454,12 @@ class MeterSettings(BaseModel):
         "litellm_base_url", "litellm_runtime_base_url", "litellm_public_base_url"
     )
     @classmethod
-    def gateway_url_has_no_userinfo(cls, value: str | None) -> str | None:
+    def gateway_url_has_no_userinfo(
+        cls, value: str | None, info: ValidationInfo
+    ) -> str | None:
         """Refuse userinfo in management, runtime and public gateway addresses."""
         if value is not None:
-            reject_gateway_url_userinfo(value)
+            reject_gateway_url_userinfo(value, setting=str(info.field_name))
         return value
 
     @field_validator("litellm_runtime_base_urls")
@@ -463,7 +468,7 @@ class MeterSettings(BaseModel):
         cls, value: dict[str, str]
     ) -> dict[str, str]:
         for lane, url in value.items():
-            reject_gateway_url_userinfo(url)
+            reject_gateway_url_userinfo(url, setting="litellm_runtime_base_urls")
             parsed = urlsplit(url.strip())
             if parsed.scheme not in {"http", "https"} or not parsed.hostname:
                 raise ValueError(f"runtime base URL for lane {lane!r} must be http(s)")

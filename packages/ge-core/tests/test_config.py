@@ -262,6 +262,12 @@ def test_gateway_settings_reject_userinfo_without_echoing_it(
         MeterSettings.model_validate(value)
     assert url not in str(caught.value)
     assert "private-token" not in str(caught.value)
+    setting = {
+        "lane": "litellm_runtime_base_urls",
+        "retired_management": "retired base_url",
+        "retired_runtime": "retired runtime_base_url",
+    }.get(field, field)
+    assert setting in str(caught.value)
 
 
 def test_top_level_settings_do_not_echo_gateway_userinfo() -> None:
@@ -273,9 +279,11 @@ def test_top_level_settings_do_not_echo_gateway_userinfo() -> None:
     assert "private-token" not in str(caught.value)
 
 
-def test_malformed_gateway_setting_with_userinfo_is_redacted() -> None:
+@pytest.mark.parametrize(
+    "url", ("https://user:private-token@[broken", "//user:private-token@[broken")
+)
+def test_malformed_gateway_setting_with_userinfo_is_redacted(url: str) -> None:
     """A malformed host must not leak userinfo through Pydantic errors."""
-    url = "https://user:private-token@[broken"
     with pytest.raises(GatewayUrlUserinfoError) as caught:
         MeterSettings(litellm_public_base_url=url)
     assert "private-token" not in str(caught.value)

@@ -21,7 +21,7 @@ class GatewayUrlUserinfoError(RuntimeError):
     """A gateway address contains credentials in its authority."""
 
 
-def reject_gateway_url_userinfo(url: str) -> None:
+def reject_gateway_url_userinfo(url: str, *, setting: str = "Gateway URL") -> None:
     """Refuse userinfo without including the address in the error."""
     value = url.strip()
     try:
@@ -31,7 +31,7 @@ def reject_gateway_url_userinfo(url: str) -> None:
         remainder = value[2:] if value.startswith("//") else value.partition("://")[2]
         authority = remainder.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
     if "@" in authority:
-        raise GatewayUrlUserinfoError("Gateway URL must not contain userinfo")
+        raise GatewayUrlUserinfoError(f"{setting} must not contain userinfo")
 
 
 class GatewayProtocol(StrEnum):

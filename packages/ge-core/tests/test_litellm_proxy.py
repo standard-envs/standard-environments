@@ -128,9 +128,13 @@ def test_gateway_management_url_allows_at_sign_in_path() -> None:
 
 
 @pytest.mark.parametrize("target", ("management", "runtime"))
-def test_malformed_gateway_authority_with_userinfo_is_redacted(target: str) -> None:
+@pytest.mark.parametrize(
+    "url", ("https://user:private-token@[broken", "//user:private-token@[broken")
+)
+def test_malformed_gateway_authority_with_userinfo_is_redacted(
+    target: str, url: str
+) -> None:
     """A malformed host must not turn a userinfo refusal into a leak."""
-    url = "https://user:private-token@[broken"
     with pytest.raises(LiteLlmProxyContractError) as caught:
         if target == "management":
             LiteLlmProxyClient(base_url=url, master_key="sk-master")

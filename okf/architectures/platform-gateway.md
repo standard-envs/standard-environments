@@ -140,9 +140,13 @@ job submission through the ordinary gateway path.
 | Control plane | API (harness admission, endpoint registration) and worker (mint, read, revoke keys) | `GE_METER__LITELLM_BASE_URL` + `GE_METER__LITELLM_MASTER_KEY` |
 | Runtime | The agent and judge processes inside the sandbox | `GE_METER__LITELLM_RUNTIME_BASE_URL`, per lane `GE_METER__LITELLM_RUNTIME_BASE_URLS` |
 
-Runtime addresses are bare http(s) origins; the management address uses HTTPS
-outside loopback and may have a path. Management, runtime, per-lane, retired and
-public gateway URLs reject userinfo without echoing the address in the error.
+Explicit runtime addresses are bare http(s) origins; without one, the runtime
+uses the management address, including its path. Management uses HTTPS outside
+loopback. Management, runtime, per-lane, retired and public URLs reject userinfo
+without echoing the address in the error. A deployment that previously used
+userinfo must re-queue routes created or minted under that URL after correcting
+it; the old gateway identity no longer matches. Terraform sets the production
+address from the Cloud Run service URI; production state was not read.
 In Cloud Run they are different origins. The management origin requires an
 audience-bound IAM token in `X-Serverless-Authorization` plus the LiteLLM
 master key in `Authorization`; `management_invoker_members` names who may mint that
