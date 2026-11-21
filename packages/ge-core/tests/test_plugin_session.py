@@ -178,8 +178,7 @@ async def test_a_turn_that_times_out_during_a_hold_still_sends_its_text(monkeypa
         monkeypatch, text, end=TimeoutError("turn limit")
     )
     assert isinstance(error, TimeoutError)
-    assert "kept typing words here" in sent and sent.endswith(" the end")
-    assert "eyJhbGci" not in sent and "dozjgNry" not in sent
+    assert sent == text.replace(jwt, "[redacted:oauth-jwt]")
 
 
 async def test_a_session_runs_the_plugin_its_order_names(tmp_path, monkeypatch):
