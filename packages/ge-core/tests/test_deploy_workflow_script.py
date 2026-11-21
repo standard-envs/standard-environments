@@ -1212,7 +1212,14 @@ def _build_without_zero(
         f"  plugin-run) digest={'c' * 64};;\n"
         "  zero) exit 1;;\n  *) exit 2;;\nesac\n"
         'echo "$*" >> "$RUNNER_TEMP/built"\n'
-        'printf \'{"ref":"r/ge/%s@sha256:%s"}\\n\' "$4" "$digest"\n'
+        'tag="r/ge/$4:sha-$COMMIT"; provenance=""\n'
+        'if [[ " $* " == *" --build-record "* ]]; then\n'
+        '  tag="r/ge/$4:content-$digest"\n'
+        '  provenance=\',"build_source":"\'"$COMMIT"\'"\'\n'
+        "fi\n"
+        'printf \'{"image":"%s","tag":"%s","commit":"%s",'
+        '"ref":"r/ge/%s@sha256:%s"%s}\\n\' '
+        '"$4" "$tag" "$COMMIT" "$4" "$digest" "$provenance"\n'
     )
     (bin_dir / "uv").chmod(0o755)
     return subprocess.run(
@@ -1250,9 +1257,18 @@ def test_a_failed_zero_image_on_merge_leaves_it_to_deploy(tmp_path: Path) -> Non
     assert json.loads((tmp_path / "hosted-image-build.json").read_text()) == {
         "run_attempt": 2,
         "images": [
-            {"ref": "r/ge/control-plane@sha256:" + "a" * 64},
-            {"ref": "r/ge/plugin-run@sha256:" + "c" * 64},
-            {"ref": "r/ge/web@sha256:" + "b" * 64},
+            {
+                "image": image,
+                "tag": f"r/ge/{image}:content-" + digest * 64,
+                "ref": f"r/ge/{image}@sha256:" + digest * 64,
+                "commit": "c" * 40,
+                "build_source": "c" * 40,
+            }
+            for image, digest in (
+                ("control-plane", "a"),
+                ("plugin-run", "c"),
+                ("web", "b"),
+            )
         ],
     }
 
