@@ -58,10 +58,15 @@ async def rerun_run_group(
     sibling reruns the whole comparison, linked again, and answers with its new self."""
     admission = ModelAdmission()
 
-    async def prime(runs: list[RunGroupLaunchRequest]) -> None:
+    async def prime(runs: list[RunGroupLaunchRequest], can_be_held: bool) -> None:
         """Resolve prices for the stored launches before the rerun takes its lock."""
         await admission.prime(
-            session, catalogs, services=services, user_id=principal.user_id, runs=runs
+            session,
+            catalogs,
+            services=services,
+            user_id=principal.user_id,
+            runs=runs,
+            can_be_held=can_be_held,
         )
 
     with http_refusals():

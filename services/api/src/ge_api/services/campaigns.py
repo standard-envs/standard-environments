@@ -1283,6 +1283,8 @@ async def join_campaign(
     *,
     launch: Launch,
     only: frozenset[UUID] | None = None,
+    prime: Callable[[RunGroupLaunchRequest | None, bool], Awaitable[None]]
+    | None = None,
 ) -> CampaignJoinRead:
     """Claim what is open in a range, or among *only*'s tasks, and launch it on the
     caller's credential; anything that would not fill the same round is refused."""
@@ -1309,6 +1311,8 @@ async def join_campaign(
         only=only,
     )
     if (replayed := await _replay(session, join, principal)) is not None:
+        if prime is not None:
+            await prime(None, False)
         return replayed
     if campaign.status not in LIVE_STATUSES:
         raise CampaignRefused(f"this campaign is {campaign.status}")
@@ -1322,6 +1326,8 @@ async def join_campaign(
     picked = body.run.harness_versions.get(harness, join.version)
     if picked != join.version:
         raise CampaignRefused(f"this campaign is locked to {harness} {join.version}")
+    if prime is not None:
+        await prime(join.run, campaign.status == "filling")
     # A task scored outside the campaign since the last sweep is not claimed again.
     if await adopt_scored(session, {campaign_id}):
         await recount_campaigns(session, {campaign_id})

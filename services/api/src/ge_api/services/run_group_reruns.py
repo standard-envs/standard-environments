@@ -83,7 +83,7 @@ async def rerun_request(
     scope: RunGroupRerunScope = "all",
     newer_task_id: UUID | None = None,
     *,
-    prime: Callable[[list[RunGroupLaunchRequest]], Awaitable[None]],
+    prime: Callable[[list[RunGroupLaunchRequest], bool], Awaitable[None]],
 ) -> RunGroupSubmitRequest | ComparisonRerun | CampaignRejoin | RerunReplay:
     """*group_id*'s launch again over its source's tasks now, or only its failed tasks
     that moved to newer versions; *newer_task_id* runs that one eligible task alone."""
@@ -118,9 +118,33 @@ async def rerun_request(
         runs = stored_launch_runs(group, siblings, principal)
     except (RunGroupRefused, RunGroupForbidden) as exc:
         launch_error, runs = exc, []
+    key = _rerun_key(source, idempotency_key, scope, newer_task_id)
+    # A replay belongs to this source. A first launch may sit under any key it chose.
+    keyed = [key if group.comparison_id is None else f"{key}:{position}"]
+    if newer and group.campaign_id is not None:
+        keyed.append(campaign_launch_key(group.campaign_id, key))
+    replay_query = sa.select(RunGroup.group_id).where(
+        RunGroup.submitted_by == principal.user_id,
+        RunGroup.idempotency_key.in_(keyed),
+        RunGroup.launch_request["rerun_of"].astext == str(source),
+    )
+    own_key = any(run.gateway == "litellm" and run.credential_id for run in runs)
+    if own_key and (replayed := await session.scalar(replay_query)) is not None:
+        # Keep public row priming on replays. A replay needs no new own-key quote.
+        await prime([], False)
+        return RerunReplay(replayed)
+    can_be_held = (
+        own_key
+        and newer
+        and group.campaign_id is not None
+        and await session.scalar(
+            sa.select(Campaign.status).where(Campaign.campaign_id == group.campaign_id)
+        )
+        == "filling"
+    )
     # A public refresh may commit. Prime the immutable launches before taking the
     # rerun lock, then check idempotency and reject an invalid launch as before.
-    await prime(runs)
+    await prime(runs, can_be_held)
     # Every rerun of a source waits here for an earlier one's commit, so Use latest sees
     # any newer task that rerun took as held; two Run again presses both launch.
     # Review finding shown invalid: Run again reruns the whole source whatever a Use
@@ -130,19 +154,7 @@ async def rerun_request(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": json.dumps(["run-group-rerun", str(source)])},
     )
-    key = _rerun_key(source, idempotency_key, scope, newer_task_id)
-    # A retried request replays before anything mutable, such as members, is read. Only
-    # this source's own rerun replays: a first launch may sit under any key it chose.
-    keyed = [key if group.comparison_id is None else f"{key}:{position}"]
-    if newer and group.campaign_id is not None:
-        keyed.append(campaign_launch_key(group.campaign_id, key))
-    replayed = await session.scalar(
-        sa.select(RunGroup.group_id).where(
-            RunGroup.submitted_by == principal.user_id,
-            RunGroup.idempotency_key.in_(keyed),
-            RunGroup.launch_request["rerun_of"].astext == str(source),
-        )
-    )
+    replayed = await session.scalar(replay_query)
     if replayed is not None:
         return RerunReplay(replayed)
     if launch_error is not None:

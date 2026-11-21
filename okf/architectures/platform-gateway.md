@@ -485,7 +485,10 @@ launch-fresh price for the exact model. A price keeps its own observation time a
 must be under 24 hours old both at admission and at launch. If the row is fresh and
 missing that price, one lookup runs before the submit writes any job, group or
 campaign. An unsuccessful lookup leaves the current row and the launch refuses
-when the selected key still has no fresh price. A fresh public membership lookup
+when the selected key still has no fresh price. A new pledge that can wait in a
+filling campaign uses that same lookup even with a valid stored price, so its
+borrowed quote starts at pledge time. An immediate campaign launch can borrow
+the stored price. A fresh public membership lookup
 uses its original snapshot for that request. A model OpenRouter retires
 stays admissible until the row is replaced or turns a day old. A stored model
 that no longer validates makes both `StoredPlatformCatalog` and `stored_gateway_models`

@@ -33,6 +33,7 @@ from ge_api.schemas import (
     CampaignStartRequest,
     CampaignTaskRead,
     Page,
+    RunGroupLaunchRequest,
     RunGroupRead,
     RunGroupSubmitRequest,
 )
@@ -135,7 +136,12 @@ async def start_campaign_route(
     # later would let a day-old row's refresh commit the campaign row that `_reserve`
     # flushes before the duplicate check answers or the launch runs.
     admission = await ModelAdmission().prime(
-        session, catalogs, services=services, user_id=principal.user_id, runs=[body.run]
+        session,
+        catalogs,
+        services=services,
+        user_id=principal.user_id,
+        runs=[body.run],
+        can_be_held=not body.run_immediately,
     )
     converting: RoundGap | None = None
     # Review finding shown not to hold here: a completion slipping between this read and
@@ -247,9 +253,19 @@ async def join_campaign_route(
 ) -> CampaignJoinRead:
     """Claim what is open in the range and launch it on the caller's credential, held
     while the campaign fills."""
-    admission = await ModelAdmission().prime(
-        session, catalogs, services=services, user_id=principal.user_id, runs=[body.run]
-    )
+    admission = ModelAdmission()
+
+    async def prime(run: RunGroupLaunchRequest | None, can_be_held: bool) -> None:
+        """Prepare pricing for the join before it claims any tasks."""
+        await admission.prime(
+            session,
+            catalogs,
+            services=services,
+            user_id=principal.user_id,
+            runs=[run] if run is not None else [],
+            can_be_held=can_be_held,
+        )
+
     launch = campaign_launcher(
         principal,
         session,
@@ -262,7 +278,9 @@ async def join_campaign_route(
         admission,
     )
     with http_refusals():
-        return await join_campaign(session, principal, campaign_id, body, launch=launch)
+        return await join_campaign(
+            session, principal, campaign_id, body, launch=launch, prime=prime
+        )
 
 
 @router.post(

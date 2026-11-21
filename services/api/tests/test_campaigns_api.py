@@ -22,15 +22,20 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from test_dataset_reads_api import CURATOR, _member, _publication
+from test_jobs_api import _with_anthropic_byok, _with_gateway_registry
+from test_platform_catalogs import _catalog, _Gateway
 from test_round_completion_api import OTHER, _own_api_key
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
     CanonicalDatasetTask,
     Contributor,
     JobEnv,
+    JobGatewayRoute,
     JobSubmission,
+    PlatformCatalog,
     RunGroup,
     RunGroupJob,
     Task,
@@ -39,6 +44,7 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import campaigns as campaigns_router
 from ge_api.schemas import RunGroupLaunchRequest
+from ge_api.services import campaign_cells
 from ge_api.services import campaigns as campaigns_service
 from ge_api.services.campaigns import (
     CampaignRefused,
@@ -50,14 +56,22 @@ from ge_api.services.campaigns import (
     neutral_model,
 )
 from ge_api.services.credentials import CredentialNotFound
+from ge_api.services.platform_catalogs import (
+    StoredPlatformCatalog,
+    store_platform_catalog,
+)
 from ge_api.services.trial_stream import _may_read_job_stream
-from ge_api.testing import as_user
+from ge_api.testing import as_user, worker_sessions
+from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.model_catalogs import GatewayCatalogSource
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.task import TaskVisibility
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+from ge_worker.store import held_from_admission
 
 race_database = concurrency.race_database
 ADMIN = "dev-admin"
@@ -1603,6 +1617,180 @@ async def _campaign_row(session, started: dict) -> Campaign:
     """The stored campaign, read fresh."""
     session.expire_all()
     return await session.get(Campaign, UUID(started["campaign_id"]))
+
+
+async def _aged_anthropic_campaign(client, api_app, session, fake_catalogs, tmp_path):
+    """A versioned own-key campaign with a committed, nearly expired public quote."""
+    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    dataset_id, _ = await _bench(client, session, fake_catalogs, count=3)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    now = await database_now(session)
+    aged = now - timedelta(hours=23, minutes=50)
+    await store_platform_catalog(
+        session, "openrouter", _catalog(aged, "anthropic/claude-haiku-5.5")
+    )
+    await session.commit()
+    transactions = []
+
+    class WatchingGateway(_Gateway):
+        """Record whether the public lookup preceded the submit transaction."""
+
+        async def list_models(self, credential, freshness):
+            """Observe the request's transaction before returning the public list."""
+            transactions.append(session.in_transaction())
+            return await super().list_models(credential, freshness)
+
+    gateway = WatchingGateway(
+        _catalog(now, "anthropic/claude-haiku-5.5", price="0.000007")
+    )
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    return SimpleNamespace(
+        dataset_id=dataset_id,
+        run={
+            "targets": [
+                {"harness": "codex", "provider_model_id": "anthropic/claude-haiku-5-5"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+            "sandbox": {"provider": "docker"},
+        },
+        gateway=gateway,
+        transactions=transactions,
+        now=now,
+        aged=aged,
+    )
+
+
+async def test_held_own_key_campaign_pledges_refresh_before_waiting_twenty_minutes(
+    client, api_app, session, users, fake_catalogs, tmp_path, monkeypatch
+) -> None:
+    """Held starts and joins get a new quote before writing, so a later fire admits
+    their jobs even after the stored quote they found would have expired."""
+    case = await _aged_anthropic_campaign(
+        client, api_app, session, fake_catalogs, tmp_path
+    )
+    started = await _start(client, case.dataset_id, case.run, last=0)
+    campaign = await _campaign_row(session, started)
+    assert (campaign.status, campaign.fired_at) == ("filling", None)
+    assert len(case.gateway.asked) == 1
+    assert case.transactions == [False]
+
+    # A second pledge independently encounters the same still-valid aged quote.
+    await session.execute(
+        sa.update(PlatformCatalog)
+        .where(PlatformCatalog.provider_id == "openrouter")
+        .values(observed_at=case.aged)
+    )
+    await session.commit()
+    join_url = f"/campaigns/{started['campaign_id']}/joins"
+    join_body = _range(case.run, 1, 1, "held-join")
+    headers = as_user(USER)
+    joined = await client.post(join_url, json=join_body, headers=headers)
+    assert joined.status_code == 202, joined.text
+    replayed = await client.post(join_url, json=join_body, headers=headers)
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json()["group_id"] == joined.json()["group_id"]
+    assert len(case.gateway.asked) == 2
+    assert case.transactions == [False, False]
+    campaign = await _campaign_row(session, started)
+    assert (campaign.status, campaign.fired_at) == ("filling", None)
+    cells = await _cells(session, started["campaign_id"])
+    job_ids = [cell.job_id for cell in cells]
+    assert len(job_ids) == 2
+    held = await session.scalars(
+        sa.select(JobSubmission.job_id).where(
+            JobSubmission.job_id.in_(job_ids), held_from_admission()
+        )
+    )
+    assert set(held) == set(job_ids)
+    routes = list(
+        await session.scalars(
+            sa.select(JobGatewayRoute).where(JobGatewayRoute.job_id.in_(job_ids))
+        )
+    )
+    assert len(routes) == 2
+    assert all(route.catalog_observed_at >= case.now for route in routes)
+    assert all(route.input_cost_per_token == 0.000007 for route in routes)
+    fire_at = case.now + timedelta(minutes=20)
+    assert cheaperinference_price_is_fresh(case.aged, now=case.now)
+    assert not cheaperinference_price_is_fresh(case.aged, now=fire_at)
+    assert all(
+        cheaperinference_price_is_fresh(route.catalog_observed_at, now=fire_at)
+        for route in routes
+    )
+
+    class FireClock(datetime):
+        """The campaign's fire occurs twenty minutes after the pledges."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """Advance the fire without changing stored price evidence."""
+            return fire_at
+
+    monkeypatch.setattr(campaign_cells, "datetime", FireClock)
+    last = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(case.run, 2, 2, "fire"),
+        headers=as_user(USER),
+    )
+    assert last.status_code == 202, last.text
+    campaign = await _campaign_row(session, started)
+    assert (campaign.status, campaign.fired_at) == ("open", fire_at)
+    assert campaign.claimed_count == campaign.task_total == 3
+    assert not list(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.job_id.in_(job_ids), held_from_admission()
+            )
+        )
+    )
+
+
+async def test_immediate_own_key_campaign_start_and_join_keep_the_aged_quote(
+    client, api_app, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A fired campaign's start and join borrow a valid stored quote without a read."""
+    case = await _aged_anthropic_campaign(
+        client, api_app, session, fake_catalogs, tmp_path
+    )
+    started = await client.post(
+        "/campaigns",
+        json=_range(
+            case.run,
+            0,
+            0,
+            "immediate",
+            dataset_id=case.dataset_id,
+            run_immediately=True,
+        ),
+        headers=as_user(USER),
+    )
+    assert started.status_code == 202, started.text
+    started = started.json()
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(case.run, 1, 1, "immediate-join"),
+        headers=as_user(USER),
+    )
+    assert joined.status_code == 202, joined.text
+    campaign = await _campaign_row(session, started)
+    assert campaign.status == "open" and campaign.fired_at is not None
+    assert case.gateway.asked == []
+    cells = await _cells(session, started["campaign_id"])
+    routes = list(
+        await session.scalars(
+            sa.select(JobGatewayRoute).where(
+                JobGatewayRoute.job_id.in_([cell.job_id for cell in cells])
+            )
+        )
+    )
+    assert len(routes) == 2
+    assert {route.catalog_observed_at for route in routes} == {case.aged}
+    assert all(route.input_cost_per_token == 0.000002 for route in routes)
 
 
 async def test_the_pledge_that_fills_the_benchmark_fires_the_campaign(

@@ -3048,9 +3048,13 @@ def _public_stored_ids(catalogs: ModelCatalogService) -> tuple[str, ...]:
     )
 
 
-def _borrowed_price_is_missing(price: ModelPrice | None) -> bool:
+def _borrowed_price_is_missing(price: ModelPrice | None, *, can_be_held: bool) -> bool:
     """Apply the own-key refresh rule to the selected public quote."""
-    return price is None or not cheaperinference_price_is_fresh(price.observed_at)
+    return (
+        can_be_held
+        or price is None
+        or not cheaperinference_price_is_fresh(price.observed_at)
+    )
 
 
 class ModelAdmission:
@@ -3075,6 +3079,7 @@ class ModelAdmission:
         services: Services | None = None,
         user_id: str | None = None,
         runs: Sequence[JobSubmitRequest | RunGroupLaunchRequest] = (),
+        can_be_held: bool = False,
     ) -> ModelAdmission:
         """Read each stored public list before the request's first write; a missing or
         day-old row is fetched once, with no transaction open, and stored."""
@@ -3106,7 +3111,7 @@ class ModelAdmission:
                 and services.gateway_route_lifecycle is not None
                 and user_id is not None
                 and await self._own_key_price_miss(
-                    session, catalogs, snapshot, user_id, runs
+                    session, catalogs, snapshot, user_id, runs, can_be_held=can_be_held
                 )
             ):
                 self._own_key_public, _ = await refresh_stored_catalog(
@@ -3122,6 +3127,8 @@ class ModelAdmission:
         snapshot: ModelCatalog,
         user_id: str,
         runs: Sequence[JobSubmitRequest | RunGroupLaunchRequest],
+        *,
+        can_be_held: bool,
     ) -> bool:
         """Whether a selected own-key model needs a public refresh before writes."""
         for run in runs:
@@ -3155,7 +3162,7 @@ class ModelAdmission:
                 continue
             model_id = model.removeprefix(f"{row.harbor_model_prefix}/")
             price = catalogs.openrouter_price_for(row.id, model_id, snapshot)
-            if not _borrowed_price_is_missing(price):
+            if not _borrowed_price_is_missing(price, can_be_held=can_be_held):
                 continue
             ref = credential_ref(credential)
             key = (row.id, ref)
