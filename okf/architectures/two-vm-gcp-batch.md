@@ -864,7 +864,8 @@ recognises a batch tree by (`test_ingest_recognises_the_tree_the_runner_itself_m
 nothing is written to the worker's disk.
 
 Every phase's Batch job and VMs carry the label `ge-user`, the submitter's `User.user_id`, when
-that id is a label value (a sign-in UUID always is; otherwise no label is set)
+that id matches `[a-z0-9_-]{1,63}` (a sign-in UUID always does; any other id, even one
+Google's label rule would accept, gets no label)
 (#1796, `compute-usage-metering.md`). The handle stores `submitted_by` at submit, for a new job
 and a regrade alike, so a grader phase or retry built from the row carries the same label
 (`test_every_phase_of_a_trial_is_launched_for_its_submitter`,

@@ -344,9 +344,9 @@ class GoogleBatchClient:
         if request.user_id is not None and _LABEL_VALUE.fullmatch(request.user_id):
             labels[USER_LABEL] = request.user_id
         elif request.user_id is not None:
-            # Batch refuses the whole job over an invalid label, so the id is left off.
+            # Batch refuses a whole job over a label it rejects, so this id is left off.
             logger.warning(
-                "%s carries no %s: its user id is no label value",
+                "%s carries no %s: its user id is outside the ASCII label pattern",
                 request.job_id,
                 USER_LABEL,
             )

@@ -75,3 +75,24 @@
   status: pass
   method: "Re-read only the ge-user sentences in each note against gcp_batch/client.py (_LABEL_VALUE, _build's warning branch), services/identity.py (sign-in mints str(uuid4())) and ge_api/cli.py _ensure_user (a CLI-supplied id). Google's international-letter label rule is from its documentation, not a live read (no GCP calls). The rest of each note was not re-read."
   details: "Review round 4 (github-actions): each note now says ge-user is set only when the id is a label value, and the metering note calls [a-z0-9_-]{1,63} the ASCII part of Google's rule rather than the whole rule."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T03:45:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the ge-user sentence in each note against gcp_batch/client.py _LABEL_VALUE ([a-z0-9_-]{1,63}) and _build's fullmatch; the rest of each note was not re-read. No GCP calls."
+  details: "Review round 5 (Devin): the notes name the ASCII pattern instead of 'a label value', so an id Google would accept but the pattern does not (such as one with an accented letter) is said to go unlabelled."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T03:45:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the ge-user sentence in each note against gcp_batch/client.py _LABEL_VALUE ([a-z0-9_-]{1,63}) and _build's fullmatch; the rest of each note was not re-read. No GCP calls."
+  details: "Review round 5 (Devin): the notes name the ASCII pattern instead of 'a label value', so an id Google would accept but the pattern does not (such as one with an accented letter) is said to go unlabelled."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T03:45:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the ge-user sentence in each note against gcp_batch/client.py _LABEL_VALUE ([a-z0-9_-]{1,63}) and _build's fullmatch; the rest of each note was not re-read. No GCP calls."
+  details: "Review round 5 (Devin): the notes name the ASCII pattern instead of 'a label value', so an id Google would accept but the pattern does not (such as one with an accented letter) is said to go unlabelled."

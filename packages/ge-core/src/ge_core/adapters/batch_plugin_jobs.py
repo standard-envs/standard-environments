@@ -91,7 +91,7 @@ class BatchPluginJobs:
         user_id: str | None = None,
     ) -> str:
         """Record the launch, then create one job with *env* on the VM *resources* need,
-        labelled *user_id* if valid; its full name. A failed record never blocks it."""
+        for *user_id*; its full name. A failed record never blocks it."""
         job_id = f"{JOB_PREFIX}{uuid4().hex}"
         machine = self.machine_type(resources)
         try:
@@ -249,8 +249,8 @@ class LaneJobs:
         resources: ResourcesSpec | None = None,
         user_id: str | None = None,
     ) -> str:
-        """Start one execution on *lane*, a Batch one on the VM *resources* need and
-        labelled *user_id* if valid; a Batch run with no Batch lane is refused."""
+        """Start one execution on *lane*, a Batch one on the VM *resources* need, for
+        *user_id*; a Batch run with no Batch lane is refused."""
         if lane == "gcpbatch":
             if self._batch is None:
                 raise RuntimeError("this deployment has no Batch lane for plugin runs")

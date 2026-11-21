@@ -117,7 +117,7 @@ class GcpBatchHandle(BaseModel):
     project: str
     region: str
     bucket: str
-    #: The submitter, labelled on each phase's VMs when it is a valid label value;
+    #: The submitter each phase is launched for (`BatchJobRequest.user_id`);
     #: None on a handle saved before #1796.
     # Review finding shown invalid: a manifest fallback would read GCS on every launch
     # of a job with no submitter, to label jobs already in flight at one deploy.
