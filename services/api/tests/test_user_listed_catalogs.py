@@ -1044,6 +1044,9 @@ async def test_refresh_of_a_revoked_sign_in_asks_for_nothing(
     await _release(session, "codex", "0.159.3", age=1)
     mine = await _codex_key_via_api(client, users)
     headers = as_user(users["contributor"])
+    assert await _asks(session, users["contributor"], "openai") == [
+        ("api_key", [mine], "*")
+    ]
     revoked = await client.delete(f"/settings/credentials/{mine}", headers=headers)
     assert revoked.status_code == 200, revoked.text
 
@@ -1054,6 +1057,7 @@ async def test_refresh_of_a_revoked_sign_in_asks_for_nothing(
     assert response.status_code == 200, response.text
     assert response.json() == {"requested": []}
     assert await _asks(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "openai") == []
 
 
 async def test_refresh_of_another_users_sign_in_is_refused(client, users) -> None:
