@@ -116,8 +116,10 @@ from ge_api.services.model_catalogs import (
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL, spends_owner_keys
 from ge_api.services.regrade import (
     latest_regrade_choice,
+    provenance_failure,
     regrade_task_choices,
     resolve_regrade_roots,
+    source_agent_provenance,
 )
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
@@ -2020,7 +2022,11 @@ async def retry_grading_job(
         raise JobSubmissionRefused("retained trial has no successful agent result")
     # A CAS-only replacement's agent marker can be a legacy grader error or a genuine
     # source failure; without provenance it stays refused.
-    if refusal := source_agent_refusal(trial.harbor_payload):
+    proven = (
+        grading.source_agent_provenance is not None
+        and provenance_failure(grading.source_agent_provenance) is None
+    )
+    if not proven and (refusal := source_agent_refusal(trial.harbor_payload)):
         raise JobSubmissionRefused(refusal)
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
@@ -2249,6 +2255,11 @@ async def retry_grading_job(
         retry_of_trial_id=trial.trial_id,
         grading_purpose=purpose,
         source_agent_job_id=grading.source_agent_job_id or source.job_id,
+        # Review: the locked trial rules out an original's no-Trial CAS read;
+        # a replacement copies its record without reading the source tree.
+        source_agent_provenance=await source_agent_provenance(
+            session, grading, storage
+        ),
         source_evidence_digest=evidence_digest,
         status=RunStatus.PENDING,
         environment=lane,

@@ -7240,6 +7240,7 @@ class JobService:
             now=datetime.now(UTC),
             limit=self._settings.max_run_group_retry_sources_per_tick,
             gateway_route_lifecycle=self._services.gateway_route_lifecycle,
+            storage=self._services.storage,
             source_job_ids=source_job_ids,
             exclude_source_job_ids=exclude_source_job_ids,
             deployment=self.deployment,
