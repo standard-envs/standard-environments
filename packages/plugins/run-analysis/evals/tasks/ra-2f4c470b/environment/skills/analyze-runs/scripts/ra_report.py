@@ -517,18 +517,14 @@ class Run:
 
 def write_metrics(run: Run, *, only_if_stale: bool = False) -> None:
     """metrics.json from what is on disk now, so the summary agents can read it; finish rewrites it.
-    A group step skips it while it is newer than run.json and every valid analysis it reads."""
+    A group step skips it while it is newer than run.json and holds exactly the valid analyses' findings."""
     path = run.out / "metrics.json"
-    read = [run.out / ra_common.INDEX_NAME] + [
-        run.out / name
-        for unit_id in run.blocks
-        for name in (
-            run.summary_path(unit_id),
-            *(ra_common.attempt_path(run.index, run.units[unit_id], e) for e in run.units[unit_id]["executions"]),
-        )
-    ]
-    if only_if_stale and path.is_file() and path.stat().st_mtime >= max(p.stat().st_mtime for p in read):
-        return
+    if only_if_stale and path.is_file() and path.stat().st_mtime >= (run.out / ra_common.INDEX_NAME).stat().st_mtime:
+        stored = json.loads(path.read_text(encoding="utf-8")).get("executions", [])
+        if {e["execution_id"]: e.get("findings") for e in stored} == {
+            e["execution_id"]: run.judged.get(e["execution_id"], {}) for e in run.index["executions"]
+        }:
+            return
     ra_common.write_json(path, run.metrics)
 
 

@@ -403,6 +403,19 @@ def test_brief_examples_record_a_failure_tier_or_an_issue_and_recommend_no_chang
     assert [r for r in reports if "Tier" not in r and not any(f"`{key}`" in r for key in issues)] == []
 
 
+def test_the_briefs_false_pass_rule_names_the_ratings_the_registry_flags(api, out, capsys, monkeypatch):
+    """Review (Devin, PR B): the method's rule 2 named "Great" by hand, so moving the registry flag
+    left the brief refusing a rating the check allows."""
+    registry = copy.deepcopy(ra_common.diagnosis())
+    registry["ratings"]["great"]["refused_on_false_pass"] = False
+    registry["ratings"]["good"]["refused_on_false_pass"] = True
+    monkeypatch.setattr(ra_common, "diagnosis", lambda: registry)
+    fetch(out, EARLY, RERUN)
+    text = " ".join(Path(plan(out, capsys)["briefs"][0]).read_text().split())
+    assert 'you cannot rate its performance as "Good".' in text
+    assert 'performance as "Great' not in text
+
+
 def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, out, capsys):
     """The brief sets low attempts beside high ones, sends the analyst to the grader's own output
     for any attempt below full reward, and allows only counts whose items it lists."""

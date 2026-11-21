@@ -813,3 +813,19 @@ def test_a_later_group_step_rewrites_metrics_an_earlier_one_wrote_before_new_ana
     capsys.readouterr()
     executions = json.loads((out / "metrics.json").read_text(encoding="utf-8"))["executions"]
     assert [e["execution_id"] for e in executions if not e["findings"]] == []
+
+
+def test_a_group_step_drops_the_findings_of_an_analysis_that_lost_an_attempt_file(api, out, capsys):
+    """Review (Devin, PR B): only valid analyses were dated, so one that lost an attempt file after a
+    group step kept its old findings in metrics.json for the next group's readers."""
+    index = fetch(out, EARLY, RERUN)
+    for task_id in index["tasks"]:
+        write_analysis(out, index, task_id)
+    assert ra_report.main(["groups", "--out", str(out), "--json"]) == 0
+    unit = next(u for u in ra_common.units(index).values() if u["task_id"] == next(iter(index["tasks"])))
+    (out / ra_common.attempt_path(index, unit, unit["executions"][0])).unlink()
+    assert ra_report.main(["groups", "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+    lost = {e["execution_id"] for e in unit["executions"]}
+    executions = json.loads((out / "metrics.json").read_text(encoding="utf-8"))["executions"]
+    assert [e["findings"] for e in executions if e["execution_id"] in lost] == [{} for _ in lost]
