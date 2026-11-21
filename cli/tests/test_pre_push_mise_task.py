@@ -157,18 +157,21 @@ def _ssh_push(
     url: str,
     *,
     keepalive_argv: list[str] | None = None,
+    real_ssh: str | None = None,
     ssh_command: str | None = None,
     env: dict[str, str] | None = None,
     install_hooks: bool = False,
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run the hook's first stage for a push to *url*; `ssh` reports a keepalive only
-    when called with *keepalive_argv*, and the path returned exists once `mise` ran."""
+    """Run the hook's first stage for a push to *url*; `ssh` runs *real_ssh*, else has
+    a keepalive only for *keepalive_argv*; the path returned exists once mise ran."""
     repo = _hook_repo(tmp_path)
     called = tmp_path / "mise-called"
     _command(
         tmp_path / "bin",
         "ssh",
-        "import sys\n"
+        f"import os, sys\nos.execv({real_ssh!r}, ['ssh', *sys.argv[1:]])\n"
+        if real_ssh
+        else "import sys\n"
         f"on = sys.argv[1:] == {keepalive_argv!r}\n"
         "print('serveraliveinterval', 60 if on else 0)\n",
     )
@@ -254,7 +257,10 @@ def test_a_refusal_names_the_ssh_setting_git_uses(tmp_path, settings, fix) -> No
         ),
         (
             "git@github.com:acme/repo.git",
-            {"env": {"GIT_SSH_COMMAND": "corp-ssh -o ServerAliveInterval=60"}},
+            {
+                "env": {"GIT_SSH_COMMAND": "corp-ssh -o ServerAliveInterval=60"},
+                "keepalive_argv": KEPT,
+            },
         ),
         ("git@github.com:acme/repo.git", {"keepalive_argv": GITHUB}),
         (
@@ -332,25 +338,33 @@ def test_the_keepalive_the_real_ssh_sends_decides(
 
 
 @pytest.mark.parametrize(
-    "command",
+    ("command", "reaches_gate"),
     [
-        "corp-ssh -o ServerAliveInterval=0 -o ServerAliveInterval=60",
-        "corp-ssh -o ServerAliveInterval=600",
+        ("corp-ssh -o ServerAliveInterval=0 -o ServerAliveInterval=60", False),
+        ("corp-ssh -o ServerAliveInterval=600", False),
+        ("corp-ssh -o ServerAliveInterval=10m", False),
+        ("corp-ssh -o ServerAliveInterval=5m", True),
     ],
-    ids=["zero-first", "past-cutoff"],
+    ids=["zero-first", "past-cutoff", "minutes-past-cutoff", "minutes-under-cutoff"],
 )
-def test_a_wrapper_is_judged_by_the_first_interval_it_names(tmp_path, command) -> None:
-    """Review: a wrapper's first ServerAliveInterval is the one ssh would keep, so a
-    zero or one past GitHub's 361 s cutoff refuses the push though plain ssh has one."""
+def test_a_wrapper_is_judged_by_the_first_interval_it_names(
+    tmp_path, command, reaches_gate
+) -> None:
+    """Review: the real ssh reads a wrapper's first ServerAliveInterval in its units, so
+    `10m` is 600 s and, like a zero, refuses the push; `5m` reaches the gate."""
+    ssh = shutil.which("ssh")
+    if ssh is None:
+        pytest.skip("ssh is not installed")
+
     done, called = _ssh_push(
         tmp_path,
         "git@github.com:acme/repo.git",
         env={"GIT_SSH_COMMAND": command},
-        keepalive_argv=GITHUB,
+        real_ssh=ssh,
     )
 
-    assert done.returncode == 1, done.stderr
-    assert not called.exists()
+    assert done.returncode == (5 if reaches_gate else 1), done.stderr
+    assert called.exists() == reaches_gate
 
 
 def test_install_hooks_gives_an_ssh_push_its_keepalive(tmp_path) -> None:
@@ -390,6 +404,63 @@ def test_install_hooks_keeps_the_keepalive_ssh_config_gives(tmp_path) -> None:
     assert kept.stdout == b""
     assert done.returncode == 5, done.stderr
     assert called.exists()
+
+
+@pytest.mark.parametrize(
+    ("remotes", "env"),
+    [
+        (
+            {
+                "origin": "https://github.com/acme/repo.git",
+                "fork": "git@github.com:me/repo.git",
+            },
+            {},
+        ),
+        (
+            {"origin": "git@github.com:acme/repo.git"},
+            {"GIT_SSH_COMMAND": "ssh -o ServerAliveInterval=60"},
+        ),
+    ],
+    ids=["ssh-fork", "keepalive-only-in-this-shell"],
+)
+def test_install_hooks_writes_the_keepalive_a_later_push_needs(
+    tmp_path, remotes, env
+) -> None:
+    """Review: install-hooks asks about every remote's push URL, without the shell's own
+    GIT_SSH_COMMAND, so a fork, or a later shell without that override, keeps one."""
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"GIT_SSH", "GIT_SSH_COMMAND"}
+    } | NO_GIT_CONFIG
+    base["PATH"] = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    subprocess.run(["git", "init", "-q"], cwd=repo, env=base, check=True)
+    for name, url in remotes.items():
+        subprocess.run(
+            ["git", "remote", "add", name, url], cwd=repo, env=base, check=True
+        )
+    _command(
+        tmp_path / "bin",
+        "ssh",
+        "import sys\n"
+        f"print('serveraliveinterval', 60 if sys.argv[1:] == {KEPT!r} else 0)\n",
+    )
+
+    subprocess.run(
+        ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],
+        cwd=repo,
+        env=base | env,
+        check=True,
+        capture_output=True,
+    )
+
+    git = ["git", "config", "core.sshCommand"]
+    kept = subprocess.run(git, cwd=repo, env=base, capture_output=True, text=True)
+    assert kept.stdout.strip() == "ssh -o ServerAliveInterval=60"
 
 
 def test_install_hooks_fails_when_the_keepalive_is_not_written(tmp_path) -> None:

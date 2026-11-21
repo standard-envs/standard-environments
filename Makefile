@@ -74,9 +74,18 @@ install-hooks:
 			exit 1; \
 		}
 	git config core.hooksPath "$(CURDIR)/.githooks"
-	@url="$$(git remote get-url --push origin 2>/dev/null || true)"; \
-		if [ -z "$${GIT_SSH-}" ] && ! git config --get core.sshCommand >/dev/null && \
-			! sh "$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh" "$$url"; then \
+# Every remote's push URL is asked about, without this shell's GIT_SSH_COMMAND, which
+# outranks core.sshCommand anyway and may be unset in the shell that pushes next.
+	@keepalive="$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh"; \
+		missing=; \
+		if [ -z "$${GIT_SSH-}" ] && ! git config --get core.sshCommand >/dev/null; then \
+			for remote in $$(git remote); do \
+				for url in $$(git remote get-url --push --all "$$remote" 2>/dev/null); do \
+					(unset GIT_SSH_COMMAND; sh "$$keepalive" "$$url") || missing=$$url; \
+				done; \
+			done; \
+		fi; \
+		if [ -n "$$missing" ]; then \
 			git config core.sshCommand "ssh -o ServerAliveInterval=60" && \
 			echo "set core.sshCommand so GitHub keeps an SSH push connected through the gate"; \
 		fi

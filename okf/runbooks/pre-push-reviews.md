@@ -107,14 +107,17 @@ runs (`GIT_SSH_COMMAND`, else `core.sshCommand`, else `ssh`), only its answer to
 `-o` and the URL's port, and OpenSSH keeps the first `ServerAliveInterval` it is given, so
 `-o ServerAliveInterval=0 -o ServerAliveInterval=60` sends none and is refused. An
 interval counts only above zero and under that 361 s cutoff, so `ServerAliveInterval=600`
-is refused too. A command that is not `ssh` is judged by the first `ServerAliveInterval`
-its text names, else by plain `ssh -G`. A `GIT_SSH` program,
+is refused too. For a command that is not `ssh`, plain `ssh -G` is asked with the first
+`ServerAliveInterval` its text names, so OpenSSH reads its units (`10m` is 600 s and is
+refused). A `GIT_SSH` program,
 which git runs only when neither command is set, is not checked. The refusal names the
 setting to change: `GIT_SSH_COMMAND` or `core.sshCommand` when one is set, with
 `-o ServerAliveInterval=60` ahead of any interval it has, else `make install-hooks`. That
-target asks the same script about origin's push URL, and sets `core.sshCommand` to
-`ssh -o ServerAliveInterval=60` only when the script finds no keepalive, the clone has no
-`core.sshCommand` and no `GIT_SSH` is set. A keepalive ssh_config already gives stays,
+target asks the same script about every remote's push URL, without the shell's own
+`GIT_SSH_COMMAND` (which outranks `core.sshCommand` and may be unset in the next shell).
+It sets `core.sshCommand` to `ssh -o ServerAliveInterval=60` only when one URL has no
+keepalive, the clone has no `core.sshCommand` and no `GIT_SSH` is set. A push to a URL
+that is no remote is not covered, and its refusal names that setting to make by hand. A keepalive ssh_config already gives stays,
 since a command-line one would override it, and a failed write fails the target. An HTTPS
 push is not checked, because it sends the pack on a new request.
 

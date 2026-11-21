@@ -33,3 +33,10 @@
   status: pass
   method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh after adding the 361 s cutoff and the wrapper's first-interval rule; other sections not re-read"
   details: "Paragraph now says an interval counts only above zero and under the 361 s cutoff (600 is refused), and that a non-ssh command is judged by the first ServerAliveInterval its text names, else plain ssh -G"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T06:04:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh and the Makefile install-hooks target after round 2; other sections not re-read"
+  details: "Paragraph now says a non-ssh command hands its first named ServerAliveInterval to plain ssh -G so OpenSSH reads its units (10m is 600 s, refused), and that install-hooks asks about every remote's push URL without the shell's GIT_SSH_COMMAND; a push to a URL that is no remote is named as not covered"

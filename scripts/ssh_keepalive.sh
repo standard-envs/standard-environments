@@ -30,21 +30,19 @@ configured=$(git config --get core.sshCommand || true)
 command=${GIT_SSH_COMMAND-$configured}
 # git runs $GIT_SSH only when neither command is set, and that program keeps its own.
 [ -n "$command" ] || [ -z "${GIT_SSH-}" ] || exit 0
-# OpenSSH keeps the first ServerAliveInterval it is given, so an ssh command is judged by
-# its `-G` answer for git's port alone; a wrapper by the first it names, else plain ssh.
+# OpenSSH keeps the first ServerAliveInterval it is given, in its own time units, so the
+# interval is what `ssh -G` reports for git's port, given a wrapper's first named value.
 case ${command:-ssh} in
-  ssh | ssh\ * | */ssh | */ssh\ *) ask=${command:-ssh} text= ;;
-  *) ask=ssh text=$command ;;
+  ssh | ssh\ * | */ssh | */ssh\ *) ask=${command:-ssh} given= ;;
+  *)
+    ask=ssh
+    given=$(printf '%s\n' "$command" |
+      grep -Eio "serveraliveinterval[[:space:]=]+[^[:space:]\"']+" |
+      sed -n '1s/^[A-Za-z]*[[:space:]=]*//p')
+    ;;
 esac
-interval=
-if [ -n "$text" ]; then
-  interval=$(printf '%s\n' "$text" | grep -Eio 'serveraliveinterval[[:space:]=]+[0-9]+' |
-    sed -n '1s/^[^0-9]*//p')
-fi
 # Review (pre-push), shown invalid: no pipefail. An ssh that fails prints no interval,
 # which already refuses, and `sed` reads to the end, so no writer stops on SIGPIPE.
-if [ -z "$interval" ]; then
-  interval=$(sh -c "$ask \"\$@\"" ssh -G ${port:+-p "$port"} -- "$host" 2>/dev/null |
-    sed -n 's/^serveraliveinterval //p')
-fi
+interval=$(sh -c "$ask \"\$@\"" ssh ${given:+-o "ServerAliveInterval=$given"} -G \
+  ${port:+-p "$port"} -- "$host" 2>/dev/null | sed -n 's/^serveraliveinterval //p')
 [ "${interval:-0}" -gt 0 ] && [ "$interval" -lt "$cutoff" ]
