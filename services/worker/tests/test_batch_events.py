@@ -1594,6 +1594,62 @@ async def test_store_call_records_uses_clock_fallback_without_valid_started_at(
     assert row is not None and row.minted_at == fixed_now
 
 
+async def test_store_call_records_confirms_a_key_only_from_its_owners_call(
+    sessions,
+) -> None:
+    """A call record naming another user's SE key leaves that key unconfirmed, while
+    the owner's own call in the same batch confirms theirs."""
+    started = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
+    async with sessions() as session:
+        session.add(User(user_id="live-check", role=Role.CONTRIBUTOR))
+        await session.flush()
+        for prefix in ("dddddddddddd", "eeeeeeeeeeee"):
+            session.add(
+                ApiKey(prefix=prefix, user_id="live-check", salt="s", key_hash="h")
+            )
+        await session.flush()
+        for prefix in ("dddddddddddd", "eeeeeeeeeeee"):
+            session.add(
+                SeKeyAccess(
+                    prefix=prefix, user_id="live-check", gateway_id="https://gw.test"
+                )
+            )
+        await session.commit()
+
+    def _notice(prefix: str, user_id: str) -> Received:
+        """A call notice recorded for *user_id* that names SE key *prefix*."""
+        base = _call_record_notice(
+            ack_id=f"ack-{prefix}",
+            se_key_prefix=prefix,
+            user_id=user_id,
+            started_at=started.isoformat().replace("+00:00", "Z"),
+        )
+        name = f"users/{user_id}/sessions/s/{prefix}.json.gz"
+        return dataclasses.replace(
+            base, attributes={**base.attributes, "objectId": name}
+        )
+
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        sessions, DEPLOYMENT, Waker(), [(GATEWAY_CALL_EVENTS, subscription)]
+    )
+    await consumer.handle(
+        GATEWAY_CALL_EVENTS,
+        subscription,
+        [
+            _notice("dddddddddddd", "someone-else"),
+            _notice("eeeeeeeeeeee", "live-check"),
+        ],
+    )
+
+    async with sessions() as session:
+        rows = {
+            r.prefix: r.minted_at
+            for r in (await session.scalars(sa.select(SeKeyAccess))).all()
+        }
+    assert rows == {"dddddddddddd": None, "eeeeeeeeeeee": started}
+
+
 PLUGIN_BATCH_JOB = (
     "projects/453345977606/locations/us-east1/jobs/ge-plugin-batch-" + "a" * 32
 )
