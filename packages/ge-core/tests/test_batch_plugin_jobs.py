@@ -314,3 +314,16 @@ async def test_lane_jobs_hands_the_declared_need_to_the_batch_lane() -> None:
         {}, timeout_seconds=60, record=_ignore, lane="gcpbatch", resources=need
     )
     assert [r.machine_type for r in batch.requests] == ["e2-standard-8"]
+
+
+async def test_lane_jobs_hands_the_user_to_the_batch_lane_alone() -> None:
+    """#1796: a Batch job is labelled with its user; a Cloud Run run takes no labels."""
+    cloud_run, batch = _CloudRun(), FakeBatch()
+    lanes = LaneJobs(cloud_run, _jobs(batch))
+    user = "6f1c2a9e-0d4b-4c51-9a63-2f0e7b1d8c44"
+    await lanes.run({}, timeout_seconds=60, record=_ignore, user_id=user)
+    await lanes.run(
+        {}, timeout_seconds=60, record=_ignore, lane="gcpbatch", user_id=user
+    )
+    assert len(cloud_run.runs) == 1
+    assert [request.user_id for request in batch.requests] == [user]

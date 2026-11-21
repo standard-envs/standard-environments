@@ -1525,6 +1525,86 @@ def test_google_batch_job_without_a_reservation_keeps_todays_shape() -> None:
     ]
 
 
+USER = "6f1c2a9e-0d4b-4c51-9a63-2f0e7b1d8c44"
+
+
+def test_google_batch_job_labels_the_job_and_its_vms_with_the_user() -> None:
+    """#1796: Batch copies allocation labels onto each VM the billing export bills."""
+    from ge_core.gcp_batch.client import GoogleBatchClient
+
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    job = client._build(_bound_request(labels={"ge-job-id": "j"}, user_id=USER))
+    assert dict(job.labels) == {"ge-job-id": "j", "ge-user": USER}
+    assert dict(job.allocation_policy.labels) == {"ge-job-id": "j", "ge-user": USER}
+    unowned = client._build(_bound_request(labels={"ge-job-id": "j"}))
+    assert dict(unowned.labels) == {"ge-job-id": "j"}
+    assert dict(unowned.allocation_policy.labels) == {"ge-job-id": "j"}
+
+
+@pytest.mark.parametrize("user_id", ["Alice@corp.com", "auth0|42", "a" * 64, ""])
+def test_a_user_id_google_refuses_as_a_label_value_is_left_off(user_id: str) -> None:
+    """#1796: the CLI stores any id, and Batch refuses a job whose label is invalid."""
+    from ge_core.gcp_batch.client import GoogleBatchClient
+
+    client = GoogleBatchClient.__new__(GoogleBatchClient)
+    job = client._build(_bound_request(labels={"ge-job-id": "j"}, user_id=user_id))
+    assert dict(job.labels) == {"ge-job-id": "j"}
+    assert dict(job.allocation_policy.labels) == {"ge-job-id": "j"}
+
+
+async def test_every_phase_of_a_trial_is_launched_for_its_submitter(
+    tmp_path: Path,
+) -> None:
+    """#1796: the grader phase reads the submitter from the stored handle."""
+    h = Harness(tmp_path)
+    spec = h.spec().model_copy(update={"submitted_by": USER})
+    handle = await h.launch(spec)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+    assert _typed(handle).phase is BatchPhase.GRADER
+    assert [request.user_id for request in h.batch.requests] == [USER, USER]
+
+
+async def test_a_handle_saved_before_1796_runs_its_later_phase_with_no_user(
+    tmp_path: Path,
+) -> None:
+    """#1796: a handle a deploy left in flight has no `submitted_by` key at all."""
+    h = Harness(tmp_path)
+    spec = h.spec().model_copy(update={"submitted_by": USER})
+    live = await h.launch(spec)
+    old = json.loads(live.external_ref or "{}")
+    del old["submitted_by"]
+    h.handles.rows[spec.job_id] = json.dumps(old)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(
+        RunHandle(job_id=spec.job_id, external_ref=json.dumps(old))
+    )
+    assert _typed(handle).phase is BatchPhase.GRADER
+    assert [request.user_id for request in h.batch.requests] == [USER, None]
+
+
+async def test_a_regrade_is_launched_for_its_submitter(tmp_path: Path) -> None:
+    """#1796: a regrade-only job starts in the grader phase with the submitter kept."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    config = {
+        "tasks": spec.harbor_job_config["tasks"],
+        "source_jobs": [
+            {
+                "action": "regrade",
+                "type": "cas",
+                "path": f"{TASK_PATH_SCHEME}{'b' * 64}:{uuid4()}",
+            }
+        ],
+    }
+    spec = spec.model_copy(update={"harbor_job_config": config, "submitted_by": USER})
+    handle = await h.runner.submit(spec)
+    await h.runner.status(handle)
+    assert [request.user_id for request in h.batch.requests] == [USER]
+
+
 class _RecordingReservationsApi:
     """Stands in for `compute_v1.ReservationsClient`; records the insert."""
 

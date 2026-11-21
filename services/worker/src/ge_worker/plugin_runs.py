@@ -156,9 +156,10 @@ class _Jobs(ExecutionListing, Protocol):
         record: LaunchRecorder,
         lane: str = "cloud-run",
         resources: ResourcesSpec | None = None,
+        user_id: str | None = None,
     ) -> str:
         """Record the launch, then start one execution on *lane* (a Batch one on the VM
-        *resources* need); its name."""
+        *resources* need, for *user_id*); its name."""
         ...
 
     async def get(self, name: str) -> ExecutionView | None:
@@ -574,6 +575,9 @@ class PluginRunActivities:
             ),
             lane=found.manifest.lane,
             resources=found.manifest.resources,
+            # Review finding shown invalid: the usage record above charges this compute
+            # to the launcher too; the payer pays only the model gateway's tokens.
+            user_id=launcher,
         )
         try:
             async with deps.sessions() as session, session.begin():

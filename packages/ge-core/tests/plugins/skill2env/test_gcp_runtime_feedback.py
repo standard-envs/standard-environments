@@ -318,6 +318,15 @@ async def test_each_phase_awaits_admission_before_batch_creation(admitted):
     ]
 
 
+async def test_each_phase_vm_is_launched_for_the_owner(admitted):
+    """#1796: generation and validation VMs both carry the frozen request's owner."""
+    runner, batch, _, _, request, _ = admitted
+    handle, _ = await _generation_done(admitted)
+    await runner.release_auth_rotation(request.job_id)
+    await runner.status(handle)
+    assert [phase.user_id for phase in batch.requests] == ["alice", "alice"]
+
+
 async def test_denied_admission_never_creates_a_phase_vm(admitted):
     """A failed shared admission decision leaves a recoverable journal without a VM."""
     runner, batch, _, _, request, spec = admitted

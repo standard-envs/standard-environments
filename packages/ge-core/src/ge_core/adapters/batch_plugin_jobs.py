@@ -88,9 +88,10 @@ class BatchPluginJobs:
         timeout_seconds: int,
         record: LaunchRecorder,
         resources: ResourcesSpec | None = None,
+        user_id: str | None = None,
     ) -> str:
-        """Record the launch, then create one job with *env* on the VM *resources* need;
-        its full name. A failed record is logged, never a refused launch."""
+        """Record the launch, then create one job with *env* on the VM *resources* need,
+        for *user_id*; its full name. A failed record never blocks it."""
         job_id = f"{JOB_PREFIX}{uuid4().hex}"
         machine = self.machine_type(resources)
         try:
@@ -124,6 +125,7 @@ class BatchPluginJobs:
                 max_run_seconds=timeout_seconds,
                 labels={LABEL: "true"},
                 region=s.region,
+                user_id=user_id,
                 network=s.network,
                 subnetwork=s.subnetwork,
                 external_ip=s.external_ip,
@@ -245,15 +247,21 @@ class LaneJobs:
         record: LaunchRecorder,
         lane: str = "cloud-run",
         resources: ResourcesSpec | None = None,
+        user_id: str | None = None,
     ) -> str:
-        """Start one execution on *lane*, a Batch one on the VM *resources* need; a
-        Batch run with no Batch lane is refused."""
+        """Start one execution on *lane*, a Batch one on the VM *resources* need, for
+        *user_id*; a Batch run with no Batch lane is refused."""
         if lane == "gcpbatch":
             if self._batch is None:
                 raise RuntimeError("this deployment has no Batch lane for plugin runs")
             return await self._batch.run(
-                env, timeout_seconds=timeout_seconds, record=record, resources=resources
+                env,
+                timeout_seconds=timeout_seconds,
+                record=record,
+                resources=resources,
+                user_id=user_id,
             )
+        # A Cloud Run `:run` takes no labels, so its executions carry no user (#1796).
         target = cast(_LaneJobs, self._cloud_run)
         return await target.run(env, timeout_seconds=timeout_seconds, record=record)
 

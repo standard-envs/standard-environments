@@ -13,7 +13,7 @@ from test_runtime import harness as harness
 from ge_core.adapters.factory import Services
 from ge_core.gcp_batch.registry import ImageMissingError
 from ge_core.gcp_batch.testing import current_labels
-from ge_core.plugins.skill2env.gcp_runner import ConversionHandle
+from ge_core.plugins.skill2env.gcp_runner import ConversionHandle, object_name
 from ge_core.runner_contract import image_contract_digest
 from ge_core.runner_images import RunnerImagePreparation, RunnerImageRequest
 from ge_core.runner_publications import (
@@ -188,7 +188,12 @@ async def test_foreign_job_capture_cannot_override_a_prepared_validation_pin(
     harness, monkeypatch
 ):
     """Another job's task-local selection cannot replace this launch's image."""
-    runner, batch, _, _, request, _ = harness
+    runner, batch, _, named, request, _ = harness
+    # Submit stores the frozen request before any phase launches (#1796 reads it).
+    await named.write(
+        object_name(request.job_id, "control", "request.json"),
+        request.model_dump_json().encode(),
+    )
     images = (await runner._clients()).images
     monkeypatch.setattr(images, "fresh_digest_for", images.digest_for, raising=False)
     foreign = runner.for_preparation(

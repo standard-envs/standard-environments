@@ -97,6 +97,8 @@ The Batch job is the trial lane's shape with three differences, set in `RunnerSh
 - **No host path.** The Docker socket and `/work` are not bound, so the container cannot start other containers or read the host.
 - **Four security options.** `seccomp`, `apparmor` and `systempaths` are unconfined because Codex's sandbox creates user namespaces and mounts `/proc` in them, which Docker's defaults refuse. They add no capability: the `runner` user's effective set is empty. Unmasked, `/proc/sys` is writable by root in the container, and `kernel.core_pattern` there runs a program as root on the VM. So the image has no sudo and `no-new-privileges` stops a setuid binary from raising the user, which leaves the job no way to become root. `open-code-review.yml` calls `sudo -n sysctl` only when `kernel.apparmor_restrict_unprivileged_userns` reads 1, so it needs no root while the VM's host has it at 0 or absent.
 
+The job and its VM carry the label `ge-purpose=review-runner` and no `ge-user` (#1796): a review job names a repository and an installation, never a platform user, so Google billing shows runner spend as a platform cost ([compute-usage-metering](compute-usage-metering.md)).
+
 The VM is `STANDARD`, never Spot, has a 65-minute limit (the workflows stop at 60) and no retry. It runs as `ge-review-runner` (`infra/control-plane/dev/review_runners.tf`), which reports to Batch, writes logs and reads the `ge` image repository. `test_review_runner_access.py` fails if any other Terraform file names that account. The Batch worker account submits the job and may act as the runner account.
 
 ## Settings

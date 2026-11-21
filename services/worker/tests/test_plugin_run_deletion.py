@@ -120,7 +120,7 @@ async def test_a_launch_finishing_after_delete_retains_its_handle(
     start = jobs.run
 
     async def delete_during_start(
-        env, *, timeout_seconds, record, lane="cloud-run", resources=None
+        env, *, timeout_seconds, record, lane="cloud-run", resources=None, user_id=None
     ):
         """Delete the analysis while Cloud Run creates its execution."""
         async with sessions() as session, session.begin():

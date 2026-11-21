@@ -284,6 +284,8 @@ class RunnerShape:
             service_account=self.service_account,
             machine_type=self.machine_type,
             max_run_seconds=MAX_RUN_SECONDS,
+            # No `ge-user` (#1796): a review job names a repository and an installation,
+            # never a platform user.
             labels={"ge-purpose": "review-runner"},
             region=self.region,
             network=self.network,

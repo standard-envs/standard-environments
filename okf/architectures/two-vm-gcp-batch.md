@@ -864,6 +864,15 @@ the row's handle at the tree's `<job_id>/handle.json`, which `batch_evidence.bat
 recognises a batch tree by (`test_ingest_recognises_the_tree_the_runner_itself_materialised`);
 nothing is written to the worker's disk.
 
+Every phase's Batch job and VMs carry the label `ge-user`, the submitter's `User.user_id`, when
+that id matches `[a-z0-9_-]{1,63}` (a sign-in UUID always does; any other id, even one
+Google's label rule would accept, gets no label)
+(#1796, `compute-usage-metering.md`). The handle stores `submitted_by` at submit, for a new job
+and a regrade alike, so a grader phase or retry built from the row carries the same label
+(`test_every_phase_of_a_trial_is_launched_for_its_submitter`,
+`test_a_regrade_is_launched_for_its_submitter`). The field is optional, so the handle schema version stays 9;
+a handle saved before #1796 has none, and its later phases carry no user.
+
 The runner also reports to the compute usage books through the record-only
 `RunnerLaunchMetering` port: each phase attempt before `_create_job`, and from
 `_write_handle` each phase the new handle shows succeeded or replaced. A failed record

@@ -314,6 +314,60 @@ The eligible-session query joins the current generation's recorded start by atte
 The terminal timestamp supplies the end when present, with heartbeat as the legacy fallback.
 Existing closes are preserved, including a provider report that the execution never started.
 
+## Spend by user in Google billing (#1796)
+
+Every Batch VM started for a user carries the label `ge-user`, that user's `User.user_id`, so
+Google's own billing tools can show spend by user without these books. `BatchJobRequest.user_id`
+is the one place it is set. `GoogleBatchClient` writes it as `USER_LABEL` on the job and its
+allocation policy, and Batch copies allocation labels onto each VM and disk. Trial phases take
+the job's `submitted_by` (kept on the handle, `two-vm-gcp-batch.md`), skill2env phases the
+request's `owner_id`, and `gcpbatch`-lane plugin runs their launcher, whom their usage attempt
+also names (the credential owner pays only the model gateway's tokens). The value is the UUID,
+never an email: label values cannot hold `@` or `.`, and the export would carry personal data.
+An id outside `[a-z0-9_-]{1,63}` (only a CLI-made id can be) is left off with a warning. That
+is the ASCII part of Google's label rule, which also allows international lowercase letters;
+they are not attempted, because Batch refuses the whole job over a label it rejects. The label names who the
+VM ran for and does not apply "Who pays": a preempted attempt these books give the platform
+still carries its user. The rollout cutoff differs by lane. A trial carries it only when it was
+submitted after this shipped, because a trial handle saved before has no `submitted_by` and its
+later phases start unlabelled. A skill2env conversion in flight at deploy labels each phase it
+launches afterwards, because the owner comes from the request it stored at submit.
+
+No test reaches Google, so the first labelled job after deploy is the proof:
+`gcloud batch jobs describe` shows `ge-user` on the job, `gcloud compute instances describe` and
+`gcloud compute disks describe` show it on its VM and boot disk while they run, and the export's
+rows for that VM carry it within about a day.
+
+To read it, open Cloud Billing → Reports, filter Labels to the key `ge-user` and group by that
+label. For a month's totals per user, query the resource-level export the `ge-billing` job
+imports (`GE_WORKER_BILLING_EXPORT_TABLE`), then match each id to its email in the `users`
+table. The query nets credits and prunes partitions as the import's `INVOICE_QUERY` does
+(`billing_export.py`), so its totals match Reports' net cost:
+
+```sql
+SELECT
+  l.value AS user_id,
+  SUM(CAST(cost AS NUMERIC))
+    + SUM(IFNULL((SELECT SUM(CAST(c.amount AS NUMERIC)) FROM UNNEST(credits) c), 0))
+    AS net_cost
+FROM `<billing export table>`, UNNEST(labels) AS l
+WHERE _PARTITIONTIME >= TIMESTAMP_SUB(TIMESTAMP(PARSE_DATE('%Y%m', '202611')), INTERVAL 1 DAY)
+  AND invoice.month = '202611'
+  AND l.key = 'ge-user'
+GROUP BY user_id
+ORDER BY net_cost DESC
+```
+
+Three kinds of compute carry no `ge-user`:
+
+- Cloud Run executions: plugin runs on the default lane and every Task QA generation. A `:run`
+  can override env, task count and timeout but not labels, so every execution of the one
+  shared job carries only the job's labels in the export. Their usage attempts in these books
+  still name the user.
+- Reservation holds: Compute's `Reservation` has no labels field. A hold is named
+  `<batch job id>-res`, and its unused time is the `reservation-hold` platform line.
+- Review runners (`ge-purpose=review-runner`): they serve GitHub review jobs, not a user's run.
+
 ## Access
 
 Terraform gives the main VM's runtime account `READER` on the `billing_export`

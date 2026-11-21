@@ -1140,3 +1140,5 @@ creation receipt, Oracle/NOP control or solver score establishes that approval.
 ## Compute usage metering (2026-10-18)
 
 skill2env's Batch runner reports each phase VM it creates to the compute usage meter. Generation's attempt ends at its own VM's Batch event times when validation starts; validation, the last phase, has no phase report, so it closes from launch to terminal and says so (`compute-usage-metering.md`).
+
+Each phase VM also carries the label `ge-user` (#1796), set to the frozen request's `owner_id` when that id matches `[a-z0-9_-]{1,63}` (a sign-in UUID always does; any other id, even one Google's label rule would accept, gets no label; `compute-usage-metering.md`). The runner reads it from `control/request.json` at launch, because `ConversionHandle` forbids unknown fields and so cannot hold it (`test_each_phase_vm_is_launched_for_the_owner`).
