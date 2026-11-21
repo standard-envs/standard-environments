@@ -1063,7 +1063,10 @@ since in production they were mostly quotas that reset hours later.
   job's own task digest (#2524), so a source job with no task is errored too; the grader
   may still run another version of the task. Ingest applies this check to every such
   grade it reads from a Batch phase tree (`_TrialEvidence.batch_tree`), so an agent
-  `result.json` whose read fails, or that is not JSON, also stores the errored grade. Ingest finds that trial under the source job's id, the
+  `result.json` whose read fails, or that is not JSON, also stores the errored grade.
+  A grade with a verified (`succeeded`) source record skips this check, since the request
+  already verified that source from its attested trial or by reading the answer and lock
+  (`retained_agent_provenance`), so a later failed read does not withhold it. Ingest finds that trial under the source job's id, the
   layout of the agent digest a regrade-only job mounts (`regrade_source_job_id`). A
   missing `lock.json`, or one that is not JSON or holds no `task` object, also stores
   the errored grade; any other read failure fails the ingest, which retries.

@@ -9,7 +9,10 @@ import pytest
 from test_attempt_outcome_backfill import FINISHED, _reward_rows, _trial
 
 from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
-from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
+from ge_api.services.attempt_outcome_backfill import (
+    _replacements_failed_with,
+    backfill_attempt_outcomes,
+)
 from ge_core.harbor.attempt_outcome import AGENT_NO_MODEL_CALLS, ATTEMPT_FAILURE_KEY
 from ge_core.ports.runner import RunStatus
 
@@ -68,8 +71,9 @@ async def test_a_replacement_naming_no_trial_fails_only_with_a_one_trial_source(
     }
 
 
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
 async def test_a_replacement_failed_with_its_source_is_not_classified_again(
-    session, users
+    session, users, dry_run
 ) -> None:
     """A replacement failed with its source earlier in the same page keeps the source's
     failure, as ingest stores it, and is not counted a second time."""
@@ -93,11 +97,34 @@ async def test_a_replacement_failed_with_its_source_is_not_classified_again(
         replacement,
     )
 
-    report = await backfill_attempt_outcomes(session)
+    report = await backfill_attempt_outcomes(session, dry_run=dry_run)
 
     assert report.reclassified_trial_ids == [failed.trial_id]
-    await session.refresh(graded)
-    assert graded.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+    assert report.replacement_trial_ids == [graded.trial_id]
+    if not dry_run:
+        await session.refresh(graded)
+        assert (
+            graded.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+        )
+
+
+async def test_a_dry_run_adds_each_replacement_it_finds_to_the_shared_set(
+    session, users
+) -> None:
+    """A dry run keeps one set of the trials it would fail, so no failure copies it;
+    copying it per failure took 22 s for 20,000 failures (2026-11-21)."""
+    source = await _batch_job(session)
+    trial = await _scored_in(session, _trial(0), source)
+    replacement = await _batch_job(
+        session, source_agent_job_id=source, source_agent_provenance=UNNAMED
+    )
+    graded = await _scored_in(session, _trial(412), replacement)
+    done: set[UUID] = set()
+
+    found = await _replacements_failed_with(session, trial, done=done)
+
+    assert found == [graded.trial_id]
+    assert done == {trial.trial_id, graded.trial_id}
 
 
 async def test_a_failed_trial_with_no_job_leaves_other_jobs_scores(

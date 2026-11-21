@@ -114,3 +114,9 @@
   kind: reread
   status: pass
   method: "Read the regrade-only paragraph (~line 1061) against _regrade_source_failure's batch_tree gate, _TrialEvidence.batch_tree, agent_phase_trial_dir and agent_phase_result in batch_evidence.py, and test_unknown_source_only_regrade_checks_the_retained_task's unreadable case"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T15:04:51Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade source-check paragraph against _regrade_source_failure (provenance and no-record branches), has_provenance_decision, retained_agent_provenance, and the backfill paragraph against backfill_attempt_outcomes, _replacements_failed_with and fail_stored_attempt; ran test_unknown_source_only_regrade_checks_the_retained_task (14 passed) and test_attempt_outcome_backfill_replacements (11 passed)"

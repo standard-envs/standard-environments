@@ -162,9 +162,11 @@ async def backfill_attempt_outcomes(
     no_answers: list[UUID] = []
     refusals: list[UUID] = []
     replaced: list[UUID] = []
+    # The trials a dry run would fail, shared rather than copied per failure.
+    failed: set[UUID] = set()
     for trial in trials:
         if ATTEMPT_OUTCOME_KEY in (trial.harbor_payload or {}) or (
-            trial.trial_id in replaced
+            trial.trial_id in failed
         ):
             continue  # failed with its source earlier in this page, as ingest stores it
         payload = dict(trial.harbor_payload or {})
@@ -193,12 +195,11 @@ async def backfill_attempt_outcomes(
             continue
         reclassified.append(trial.trial_id)
         if dry_run:
+            failed.add(trial.trial_id)
             # As apply does, only a stored agent failure fails the replacements.
             if recorded_agent_failure({ATTEMPT_FAILURE_KEY: failure.projection()}):
                 replaced.extend(
-                    await _replacements_failed_with(
-                        session, trial, done={*reclassified, *replaced}
-                    )
+                    await _replacements_failed_with(session, trial, done=failed)
                 )
             continue
         rewards_errored += await fail_stored_attempt(
@@ -290,14 +291,14 @@ async def _replacements_failed_with(
     session: AsyncSession, trial: Trial, *, done: set[UUID]
 ) -> list[UUID]:
     """The replacements an apply would fail with *trial*, read without writing; one in
-    *done* was failed earlier in this run, so apply no longer finds it scored."""
-    seen = {trial.trial_id, *done}
+    *done* was failed earlier in this run, and each one found is added to it."""
+    done.add(trial.trial_id)
     found: list[UUID] = []
     pending = [trial]
     while pending:
         for replacement in await _graded_replacements(session, pending.pop()):
-            if replacement.trial_id not in seen:
-                seen.add(replacement.trial_id)
+            if replacement.trial_id not in done:
+                done.add(replacement.trial_id)
                 found.append(replacement.trial_id)
                 pending.append(replacement)
     return found

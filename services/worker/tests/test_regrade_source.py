@@ -672,6 +672,7 @@ async def test_unknown_source_follows_legacy_ingestion(
         ("missing", "errored"),
         ("malformed", "errored"),
         ("unreadable", "errored"),
+        ("verified", "scored"),
     ],
 )
 async def test_unknown_source_only_regrade_checks_the_retained_task(
@@ -685,7 +686,7 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
     source_trial,
 ) -> None:
     """A retained Batch answer that cannot be read, or whose lock is missing, malformed
-    or names another task than its source's, is never scored, source trial or not."""
+    or names another task than its source's, scores only if the request verified it."""
     import json
     from pathlib import Path
 
@@ -727,7 +728,12 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
         task_id=ingested_task.task_id,
         harbor_job_config={"jobs": []},
         source_agent_job_id=source.job_id,
-        source_agent_provenance={"outcome": "unknown", "trial_id": None},
+        # The request checked a verified source, so its answer read may fail later.
+        source_agent_provenance=(
+            {"outcome": "succeeded", "trial_id": str(uuid4())}
+            if lock_task == "verified"
+            else {"outcome": "unknown", "trial_id": None}
+        ),
     )
     session.add(job)
     await session.flush()
@@ -741,7 +747,7 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
         regrade_source=source.job_id,
         agent_lock={"missing": "", "malformed": "[]"}.get(lock_task),
     )
-    if lock_task == "unreadable":
+    if lock_task in {"unreadable", "verified"}:
         real = Path.read_text
 
         def dropped(self, *args, **kwargs):
