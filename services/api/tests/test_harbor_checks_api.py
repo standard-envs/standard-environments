@@ -1275,6 +1275,7 @@ async def test_another_admins_press_cannot_bind_the_shared_gateway_key_as_its_ju
     "body",
     [
         pytest.param("unshared", id="the-owners-unshared-key"),
+        pytest.param("credential-only", id="judge-credential-only"),
         pytest.param({"env": {"REWARDKIT_JUDGE": "codex"}}, id="judge-settings-only"),
     ],
 )
@@ -1304,6 +1305,8 @@ async def test_only_the_shared_picks_owner_may_name_a_press_judge(
             "judge_credential_id": str(unshared.credential_id),
             "env": {"REWARDKIT_JUDGE": "codex"},
         }
+    elif body == "credential-only":
+        body = {"judge_credential_id": str(unshared.credential_id)}
     path = f"/tasks/{task.task_id}/harbor-checks"
 
     refused = await client.post(path, json=body, headers=as_user(users["dev"]))
