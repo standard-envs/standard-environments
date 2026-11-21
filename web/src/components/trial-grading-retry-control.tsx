@@ -165,6 +165,7 @@ export function TrialGradingRetryControl({
   });
   const latestDone = latestTrial === trialId ? latestVersion.data : null;
   const latestError = latestTrial === trialId ? latestVersion.error : null;
+  const latestPending = latestTrial === trialId && latestVersion.isPending;
   useEffect(() => {
     if (replacementJobId === null) return;
     if (active) {
@@ -214,10 +215,10 @@ export function TrialGradingRetryControl({
           {offer ? (
             <>
               <Button
-                disabled={latestVersion.isPending}
+                disabled={latestPending}
                 onClick={() => latestVersion.mutate(offer)}
               >
-                {latestVersion.isPending ? "Starting…" : "Use latest version"}
+                {latestPending ? "Starting…" : "Use latest version"}
               </Button>
               <HeaderNote
                 tone="faint"

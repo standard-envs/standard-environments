@@ -399,6 +399,50 @@ it("replays the same key when a rerun response is lost", async () => {
   ).toBeVisible();
 });
 
+it("keeps another trial's offer usable while a press is pending", async () => {
+  /** The mutation observer is shared; only the trial that started it is pending. */
+  const OTHER = "36af7554-ad7d-4141-b9bb-d31b12933aa1";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return new Promise<Response>(() => {});
+      const other = String(url).includes(OTHER);
+      return Response.json({
+        ...TRIAL_DETAIL,
+        trial_id: other ? OTHER : TRIAL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: {
+          group_id: RERUN_GROUP,
+          task_id: NEWER_TASK,
+          version: 5,
+        },
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("button", { name: "Starting…" })).toBeDisabled();
+
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  ).toBeEnabled();
+});
+
 it("does not carry a finished rerun to another trial", async () => {
   /** A cached control reused for trial B must not claim A's new run. */
   const OTHER = "26af7554-ad7d-4141-b9bb-d31b12933aa0";

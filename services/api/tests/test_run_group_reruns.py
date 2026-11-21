@@ -766,6 +766,26 @@ async def test_use_latest_version_reruns_only_failed_tasks_the_benchmark_moved(
     assert after == []
 
 
+async def test_a_shared_reader_gets_no_trial_rerun_offer(
+    client, session, users
+) -> None:
+    """The benchmark owner may read a lab-run trial but cannot rerun the lab's group,
+    so the detail carries no group or newer task id to act on."""
+    first, forks = await _lab_run(client, session, count=1)
+    job_id = (await _jobs(first))[forks[0].task_id]
+    session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
+    trial = _api_trial(job_id, forks[0], 0, void=False)
+    trial.submitted_by = LAB
+    session.add(trial)
+    await session.commit()
+    await _repoint(session, forks[0])
+
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["latest_version_rerun"] is None
+
+
 async def test_no_agent_output_trial_offers_its_groups_newer_runnable_versions(
     client, session, users
 ) -> None:
