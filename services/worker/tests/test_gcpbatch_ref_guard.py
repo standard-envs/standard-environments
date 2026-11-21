@@ -114,6 +114,16 @@ async def test_the_guard_checks_a_later_write_not_only_the_first(session) -> Non
         await session.flush()
 
 
+@pytest.mark.corrupt_gcpbatch_ref
+async def test_a_disarmed_guard_lets_a_bad_ref_through(session) -> None:
+    """With the guard off, as outside a worker test, a bad ref flushes as written."""
+    row = _row(environment="gcpbatch", kind="harbor_run", external_ref="4242")
+    session.add(row)
+    await session.flush()
+    await session.refresh(row)
+    assert row.external_ref == "4242"
+
+
 async def test_a_conversion_row_holding_a_batch_handle_is_refused(session) -> None:
     """A creation kind is read by its own runner, so another kind's handle fails."""
     job_id = uuid4()

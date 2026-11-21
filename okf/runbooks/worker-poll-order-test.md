@@ -61,8 +61,9 @@ its kind cannot decode (`_parse_handle` for ordinary kinds, `ConversionHandle` f
 can set a ref without naming the row's lane. The guard is armed only while a worker
 test runs. A test that must store an undecodable ref past the flush carries
 `@pytest.mark.corrupt_gcpbatch_ref`, which turns the guard off for that test; a test
-that expects the guard's refusal never does. Only `test_batch_sweep.py`'s
-unparseable-handle test carries it.
+that expects the guard's refusal never does. Two tests carry it:
+`test_batch_sweep.py`'s unparseable-handle test, and the guard's own test that a
+disarmed guard stores a bad ref as written.
 
 `test_capacity_lock_is_released_before_runner_submit` in the same file waits on
 the blocking runner's `started` event, never on elapsed time. Admission commits

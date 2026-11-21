@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the paragraph (lines 49-66) against the guard in services/worker/tests/conftest.py (_ref_guard defaults to armed=False, the gcpbatch_ref_guard autouse fixture arms it for a worker test unless the closest marker is corrupt_gcpbatch_ref and disarms it after, the listeners, the readers table), test_gcpbatch_ref_guard.py (the module fixture asserting the guard is off outside a worker test, and its refusal cases that never carry the marker), and the one marker use in test_batch_sweep.py. Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
   details: "T132 review round 1: the paragraph now says the guard is armed only while a worker test runs, and that the marker turns it off for a test that must store an undecodable ref past the flush while a test expecting the guard's refusal never carries it. The rest is unchanged."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T19:38:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph (lines 49-67) against the guard in services/worker/tests/conftest.py (armed flag default and fixture, the listener's armed check), and searched services for corrupt_gcpbatch_ref: it is used by test_batch_sweep.py's unparseable-handle test and by test_a_disarmed_guard_lets_a_bad_ref_through in test_gcpbatch_ref_guard.py, and by no test that expects the refusal. Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
+  details: "T132 review round 1 follow-up: the runbook now names the two tests that carry the corrupt_gcpbatch_ref marker, where it said only test_batch_sweep.py's did. The rest is unchanged."
