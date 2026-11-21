@@ -529,22 +529,22 @@ Every write is a new generation, so setting a failed release again runs it again
 
 ### Automatic builds and releases
 
-Three workflows run in turn for every merge:
+An eligible merge can start three workflows in turn.
 
 | Workflow | When | What it does |
 |---|---|---|
-| Build images | CI's `merged` marker on every push to `main` | on `beast`, builds the control-plane, web and plugin-run images tagged `sha-<commit>` when the images' paths changed since the last production release, then the Zero image under its content tag and the commit's `sha-` tag, reusing an unchanged one (a warning, not a failure, if it fails) |
+| Build images | CI's successful `merged` marker for the current commit on `main` | admits the commit on a hosted runner, supersedes older waiting Build runs, then on `beast`, builds the control-plane, web and plugin-run images tagged `sha-<commit>` when the images' paths changed since the last production release, then the Zero image under its content tag and the commit's `sha-` tag, reusing an unchanged one (a warning, not a failure, if it fails) |
 | Migrate database | after Build images succeeds, or `gh workflow run migrate-database.yml` | a merge's run is skipped while `DEPLOY_PAUSED` is `true`; applies `main`'s migrations if any landed since the last applied run, or if the newest run failed |
 | Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment; as the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, it runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A Zero build that later releases reused carries each one's `sha-` tag, and both holds read every tag on it (2026-11-16). The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back |
 
-Each merge moves production's code and schema together: Migrate runs before Deploy,
+The surviving release moves production's code and schema together. Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. CI → Build images →
 Migrate → Deploy uses all three `workflow_run` levels GitHub allows, so a workflow
 chained after Deploy would never start. A merge that changes
 neither the images nor a migration (docs, workflows) ends with Deploy finding nothing to
 release. The chain runs only for merges by actor `130847618`, because CI's actor carries
-through each `workflow_run`, and a failed or skipped Build images stops that merge's
-chain (re-run its failed jobs, or dispatch Migrate). To deploy `main` by hand, run
+through each `workflow_run`, and a cancelled or failed Build images run stops that merge's automatic chain.
+To deploy `main` by hand, run
 `gh workflow run migrate-database.yml`: it makes the same decision as a merge, so it
 asks for the migration approval only when a migration is pending, and Deploy follows
 unless `DEPLOY_PAUSED` is `true`.
@@ -629,12 +629,20 @@ When `main` moves mid-chain:
   it when the next arrives, which is usually the newer merge, whose run carries everything
   since each Migrate decides on everything since the last applied run. Chains run at
   different speeds, so the arrival can be the older merge; the release healer then repairs
-  the tip. Build images has no queue: beast's one runner already builds one at a time and
-  never cancels a waiting build, and each build pushes its own `sha-<commit>` tag. On
-  2026-10-19 #1097's Build cancelled #1099's waiting one, and #1099 was not live for 40 minutes. Runs that
-  decide there is nothing to do never queue, and a Deploy never cancels a waiting Migrate.
-  A migration can land while an older release rolls out; that release fails its health
-  check and the newer one behind it ships (the owner's trade-off, #532).
+  the tip. Runs that decide there is nothing to do skip the mutation jobs. A migration can
+  land while an older release rolls out. That release fails its health check and the
+  newer one behind it ships (the owner's trade-off, #532).
+- Build checks the CI-tested SHA against `main` on a hosted runner. The current SHA's
+  admission job uses each Build's titled commit to find strict ancestors and checks
+  their jobs before requesting cancellation. Only runs with a queued or absent
+  Beast `build` job are eligible. Beast builds an admitted commit even while newer
+  CI is pending. A job that starts between the job lookup and cancellation request
+  may be cancelled after it starts.
+- An older Build that exits successfully after skipping its image push can still
+  reach Migrate and Deploy. Automatic Deploy admission skips an older commit when
+  any of its four release image tags is absent. A finished image set can proceed
+  to Deploy's existing ancestry guard. The newest migration decision covers changes
+  since the last applied run.
 - A chain migrates and releases the commit CI tested, never `main`'s tip, which another
   actor may have moved: each run's own `head_sha` is the tip when it starts, so Build's
   and Migrate's run names carry the commit to Deploy. A dispatched Migrate uses `main`.
@@ -671,10 +679,19 @@ skipped). Never infer a no-op from the merge's own paths: `pending` diffs everyt
 the last successful release and retries a failed one. Report build, migrate, deploy and browser checks separately, and keep
 following a run that is still going.
 
+For a Build that skipped its image push, read its admission log for the
+superseding SHA. If CI on that `main` tip fails to succeed, the older commit's Build
+has already skipped its image push. Fix the failing CI or rerun it on the tip so
+the release chain can continue. For a Build with GitHub's `cancelled` conclusion,
+look for its run ID and SHA in the replacement Build's summary. That record distinguishes an
+intentional supersession from another cancellation. Follow the replacement through
+Migrate and Deploy using its own titled SHA.
+
 When a stage fails, read its failing step (`gh run view <id> --log-failed`) and check
 whether a newer merge's chain already superseded it, then act under the rules above: a
-chain stopped at CI or Build images restarts with a dispatched Migrate, which decides like
-a merge and builds any missing image in Deploy, a failed migration
+chain stopped by CI at the superseding tip resumes when that tip's CI passes. A chain
+stopped at Build images can restart with a dispatched Migrate, which decides like a
+merge and builds any missing image in Deploy. A failed migration
 follows [approved migrations](approved-database-migrations.md) (a rerun of its failed run
 never starts Deploy, so dispatch Migrate), and a bad release is rolled back as described
 above.
