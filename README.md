@@ -23,8 +23,6 @@ own accounts and model credentials; see [Contributing](CONTRIBUTING.md).
 - **Tasks and datasets.** Author Harbor tasks in the web workbench (live `task.toml`
   projection, validation, app composition), or convert and import whole benchmark
   corpora (APEX-Agents is the first) through a content-addressed pipeline.
-  The [Skill2Env guide](packages/ge-core/src/ge_core/plugins/skill2env/README.md) covers
-  external skill conversion and functional validation on a real project.
 - **Runs.** Submit a task or a benchmark selection against one or more harnesses,
   models and judges, with repetitions. Run groups freeze their selection, survive
   worker restarts and keep retry lineage. Results stream live and are classified at

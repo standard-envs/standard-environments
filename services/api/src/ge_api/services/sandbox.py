@@ -396,6 +396,8 @@ async def _require_generated_validation(
     ]
     receipts = await runnable_generated_tasks(session, storage, versions)
     if not all(receipts.values()):
+        # Final by design: revalidation left with Skill2Env's routes on 2026-11-21, so
+        # no repair path exists until the Skill2Env tables are dropped.
         raise JobSubmissionRefused(
             "generated task version has no valid Skill2Env receipt and cannot run; "
             "revalidation was removed"
