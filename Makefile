@@ -17,6 +17,15 @@ TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS="$(CURDIR)" mise exec -- terraform
 # so the shared hook falls through to PATH's Terraform there; that tree already fails
 # against Homebrew's 1.16.4 without this change, and merging main gives it the pin.
 
+# Terraform's plugins make a unix socket under TMPDIR and macOS refuses a path over 104 bytes,
+# which a gate's temp folder can exceed (2026-11-21, #2526); each Terraform below gets a short one.
+TF_SOCKETS := $(HOME)/.cache/ge-gate-tmp/contracts
+contracts-terraform tf-plan tf-apply: export PLUGIN_UNIX_SOCKET_DIR = $(TF_SOCKETS)
+contracts-terraform tf-plan tf-apply: | $(TF_SOCKETS)
+
+$(TF_SOCKETS):
+	mkdir -p "$@"
+
 # The impact base is origin/main because origin is the one remote this repo pushes to.
 # The Terraform test moved here from the paused lint job; the pushing machine has
 # mise (for Terraform) just as it has the uv and pnpm this gate also needs.

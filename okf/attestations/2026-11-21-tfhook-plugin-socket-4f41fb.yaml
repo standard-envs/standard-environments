@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/tfhook-plugin-socket"
+  at: "2026-11-21T21:58:38Z"
+  kind: reread
+  status: pass
+  method: "Read the note's frontmatter and the contracts, temp-guard and gate temp paragraphs (about lines 480-540) against Makefile, cli/tests/test_contracts_terraform_socket.py and scripts/gate_temp.py; ran make contracts-terraform with a 103-char TMPDIR through real terraform (10 passed) and the new test (4 passed). Did not re-read the review-receipt, lane or merge-check sections."
+  details: "Added the paragraph on why Terraform's plugin sockets get a short folder (macOS 104-byte limit, #2526 gate folder names) and listed the new test in sources."
