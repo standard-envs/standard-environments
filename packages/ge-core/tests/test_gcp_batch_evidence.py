@@ -860,6 +860,7 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
             },
             None,
         ),
+        ({"agent_result": None, "exception_info": {"exception_type": None}}, None),
         (
             {
                 "agent_result": None,
@@ -890,6 +891,7 @@ def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
         "missing-exception",
         "empty-exception-mapping",
         "exception-mapping-without-type",
+        "null-exception-type",
         "step-empty-exception-mapping",
     ],
 )

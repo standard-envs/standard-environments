@@ -1,10 +1,10 @@
 - note: "okf/architectures/skill2env-authoring.md"
   by: "claude/t33-regrade-build-failed"
   at: "2026-11-19T16:41:42Z"
-  kind: reread
-  status: pass
-  method: "Attestation only (T33, 2026-11-19): named because it lists packages/ge-core/tests/test_gcp_batch_runner.py, which gains two adapter tests (an agent phase whose usage.json counts every trial without agent output settles with no grader VM; no usage.json, one without the counts, or one trial of two keeps the grader hand-off). Searched the body for test_gcp_batch_runner, grader, regrade, agent phase and usage: its grader passages describe Skill2Env's separate grader image and Harbor's artifact contract, not the Batch agent-to-grader hand-off. Not re-read otherwise."
-  details: "Nothing this note describes changes; the GCP Batch hand-off change is in two-vm-gcp-batch.md."
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it lists packages/ge-core/tests/test_gcp_batch_runner.py, which gains two adapter tests (an agent phase whose usage.json counts every trial without agent output settles with no grader VM; no usage.json, one without the counts, or one trial of two keeps the grader hand-off). Searched the body for test_gcp_batch_runner, grader, regrade, agent phase and usage: its grader passages describe Skill2Env's separate grader image and Harbor's artifact contract, not the Batch agent-to-grader hand-off. Not re-read otherwise."
+  details: "Dependency-only: nothing this note describes changes; the GCP Batch hand-off change is in two-vm-gcp-batch.md."
 - note: "okf/research/reward-scoring-survey-2026-11-11.md"
   by: "claude/t33-regrade-build-failed"
   at: "2026-11-19T16:41:44Z"
@@ -40,3 +40,10 @@
   status: pass
   method: "Edited lines 1850-1853 of okf/architectures/run-outcome-classification.md and lines 873-876 of okf/runbooks/worker-loop.md to qualify agent-phase settlement with the usage record nonzero-trial count prerequisite, matching two-vm-gcp-batch.md."
   details: "Updated both OKF notes for the usage-record prerequisite on settled-at-agent gcpbatch jobs."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/t33-regrade-build-failed"
+  at: "2026-11-21T00:03:39Z"
+  kind: reread
+  status: pass
+  method: "Read lines 764-793 (phase hosts, Batch launch and credential passages) and 1036-1065 (hosted setup, phase VM Batch jobs, the reconcile's look at GcpBatchRunner handles) against the new runner tests, and searched the whole body for Batch, grader phase, agent phase, hand-off, usage.json, settle and trial; the rest of the 1142 lines was not read."
+  details: "The note describes Skill2Env's creator and validation phase VMs, not the ordinary lane's agent-to-grader hand-off or a settled-at-agent status; the two runner tests change nothing it states."

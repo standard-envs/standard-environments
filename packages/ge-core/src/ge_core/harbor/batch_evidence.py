@@ -407,6 +407,10 @@ def _agent_only_reason(trial: TaskPath, handle: GcpBatchHandle) -> _Reason | Non
     payload = _read_json(trial / "result.json")
     if payload is None:
         return "batch_grader_incomplete"
+    # A null or empty `exception_type` is refused below. A failure that names another
+    # job's trial id rests on the trial write keying on the UUID alone: ruled out by
+    # the principal (2026-11-20, #2397 closed) since each run has its own sandbox and
+    # fresh trial IDs.
     if (
         handle.settled_at_agent
         and not handle.graded_in_place
