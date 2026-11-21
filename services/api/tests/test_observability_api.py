@@ -771,6 +771,9 @@ async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
         )
     await session.flush()
     shutil.rmtree(local_output.parent.parent)
+    if tree == "local":
+        # The local job directory is present, with no usable trace in it.
+        Path(job.output_dir).mkdir(parents=True)
 
     async def lane_output_storage(job, phase: str):
         """The job's lane bucket."""

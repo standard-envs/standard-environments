@@ -1643,10 +1643,15 @@ the listing is a data gap and does not change the exit code. The control worker 
 runs one `refresh_stale_metrics` pass (`trace_metrics_refresh.py`) per start, re-reading every saved trace that is
 stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace that never saved is
 left to cold reads and the backfill CLI) through the same saver `trace-metrics-backfill`
-uses (8 at a time); each rewrite's commit projects its own lineage. A re-read that
-stores nothing (no trace was read, or only part of one, which still counts as `available`,
-or a regrade moved the trial during the read, which counts as `pending`)
-leaves the trace stale, so every later start lists it again. Since 2026-11-20 the pass logs
+uses (8 at a time). An empty local read of a finished trial with a stale projection
+marks it `files_not_on_host` when its output path is absent and it names no stored tree.
+The mark makes later starts and the backfill skip that row until the revision or
+extractor version changes or a shipped phase tree is recorded. A cold read can still
+fill it if the files become readable. The marker
+update triggers one refresh of the trial's task family for its job at commit, through
+the existing score projection queue. A read that stores nothing leaves the trace stale
+for the next start. This includes unreadable sources, partial traces (counted as
+`available`) and a regrade during the read (counted as `pending`). The pass logs
 `trace metrics refresh unsaved trial=… run=… tree=…` for each one, where `tree` is the tree
 it read: `stored` (a tree read from storage: the run's shipped phase tree, or a CLI import's
 snapshot in the default store), `local` (this host's tree, read when no stored tree was

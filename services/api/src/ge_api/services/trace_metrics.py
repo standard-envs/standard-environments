@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -20,9 +21,14 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import JobSubmission, Trial, TrialMetricProjection
+from ge_api.db.tables import (
+    JobProviderPhase,
+    JobSubmission,
+    Trial,
+    TrialMetricProjection,
+)
 from ge_api.schemas import TraceProjectionRead
-from ge_api.services.run_outputs import LaneOutputStorage
+from ge_api.services.run_outputs import LaneOutputStorage, phase_output_digests
 from ge_api.services.trace_tool_metrics import (
     MAX_TOOL_MAP_ENTRIES,
     RESULT_ERROR_FIELDS,
@@ -39,6 +45,7 @@ from ge_api.services.transcript_projection import run_in_projection_slot
 from ge_api.services.trial_artifacts import (
     MAX_TRAJECTORY_STRUCTURE,
     ResolvedTrialArtifacts,
+    has_trial_snapshot_reference,
     locate_trial_artifacts,
     project_single_step_transcript,
     projection_eligible,
@@ -95,6 +102,7 @@ Unsaved = Callable[[UUID, str], None]
 _TRACE_READ_LOCKS = tuple(asyncio.Lock() for _ in range(64))
 MAX_TRACE_PROJECTION_BYTES = 1_048_576
 _PROJECTION_LIMIT_REFUSAL = {"state": "unavailable", "reason": "projection_limit"}
+_MISSING_LOCAL_OUTPUT = {"state": "unavailable", "reason": "files_not_on_host"}
 
 
 def check_projection_limits(document: dict[str, Any]) -> None:
@@ -594,6 +602,73 @@ async def store_metrics(
     )
 
 
+def _output_dir_missing(output_dir: str) -> bool:
+    """Confirm that the path is absent, separately from an unreadable path."""
+    try:
+        Path(output_dir).stat()
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _has_shipped_phase_output() -> sa.Exists:
+    """A phase names a stored tree for the outer job."""
+    return (
+        sa.exists()
+        .where(
+            JobProviderPhase.job_id == JobSubmission.job_id,
+            JobProviderPhase.output_digest != "",
+        )
+        .correlate(JobSubmission)
+    )
+
+
+# The marker shares its projection revision contract with the selector and saver
+# in this file, so all three move together (#2535).
+async def _mark_missing_local_output(
+    session: AsyncSession,
+    trial: Trial,
+    job: JobSubmission,
+    cached: TrialMetricProjection,
+    revision: str,
+) -> bool:
+    """Replace the stale projection if both the source and cache still match."""
+    if has_trial_snapshot_reference(job) or any(phase_output_digests(job, ()).values()):
+        return False
+    statement = (
+        sa.update(TrialMetricProjection)
+        .where(
+            TrialMetricProjection.trial_id == trial.trial_id,
+            TrialMetricProjection.source_revision == cached.source_revision,
+            TrialMetricProjection.extractor_version == cached.extractor_version,
+            Trial.trial_id == TrialMetricProjection.trial_id,
+            Trial.job_id == JobSubmission.job_id,
+            Trial.artifacts_digest.is_not_distinct_from(trial.artifacts_digest),
+            Trial.finished_at == trial.finished_at,
+            Trial.harbor_payload == trial.harbor_payload,
+            JobSubmission.job_id == job.job_id,
+            JobSubmission.purged_at.is_(None),
+            JobSubmission.output_dir == job.output_dir,
+            JobSubmission.external_ref.is_not_distinct_from(job.external_ref),
+            JobSubmission.harbor_job_config == job.harbor_job_config,
+            ~_has_shipped_phase_output(),
+        )
+        .values(
+            source_revision=revision,
+            extractor_version=EXTRACTOR_VERSION,
+            document=_MISSING_LOCAL_OUTPUT,
+        )
+        .returning(TrialMetricProjection.trial_id)
+        .execution_options(synchronize_session=False)
+    )
+    if await session.scalar(statement) is None:
+        return False
+    await session.commit()
+    return True
+
+
 async def read_metrics(
     session: AsyncSession,
     principal: Principal,
@@ -873,6 +948,16 @@ async def trials_missing_metrics(
         session,
         TrialMetricProjection,
         {"extractor_version": EXTRACTOR_VERSION},
+        # Review note: handle digests are not read here. No handle gains a digest once
+        # its trial exists: worker `poll` writes a moved handle before it ingests, and
+        # `_recover_uncommitted_local_handle` only fills a job with no handle; a writer
+        # that breaks this must count handles here as `phase_output_digests` does.
+        current=sa.not_(
+            sa.and_(
+                TrialMetricProjection.document == _MISSING_LOCAL_OUTPUT,
+                _has_shipped_phase_output(),
+            )
+        ),
         limit=limit,
         stored_only=stored_only,
     )
@@ -945,18 +1030,36 @@ async def _project_metrics(
         limit_refused = True
     finally:
         await resolved.aclose()
-    current = await load(True)
+    missing_local_output = (
+        cached is not None
+        and cached.extractor_version <= EXTRACTOR_VERSION
+        and (
+            cached.extractor_version != EXTRACTOR_VERSION
+            or cached.source_revision != revision
+        )
+        and document is None
+        and not limit_refused
+        and resolved.tree is None
+        and trial.finished_at is not None
+        and job.output_dir is not None
+        and await asyncio.to_thread(_output_dir_missing, job.output_dir)
+    )
+    # The absence update checks its source in the statement, without the job lock.
+    current = await load(not missing_local_output)
     if current is None:
         return None
     if revision != source_revision(*current):
         stored_nothing(resolved)
         return {"state": "pending", "revision": source_revision(*current)}
-    # Missing and unfinished traces retry; completed terminal refusals are stable.
     if document is None:
         if limit_refused and current[0].finished_at is not None:
             await store_metrics(session, trial_id, revision, _PROJECTION_LIMIT_REFUSAL)
             await session.commit()
-        else:
+        elif not (
+            missing_local_output
+            and cached is not None
+            and await _mark_missing_local_output(session, *current, cached, revision)
+        ):
             stored_nothing(resolved)
         return {
             "state": "unavailable",

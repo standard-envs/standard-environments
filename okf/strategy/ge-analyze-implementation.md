@@ -1217,8 +1217,10 @@ When readable siblings survive permanent parse refusals, their partial projectio
 cached with coverage unchanged. Missing or transient siblings prevent that admission.
 Running traces remain uncached. Retained coverage counters are normalized to bounded
 nonnegative integers before projection.
-Missing or temporarily unreadable traces remain retryable without a permanent negative
-cache, since files can become readable without a database revision change.
+A stale projection marked `files_not_on_host` after a confirmed local absence is
+skipped by worker startup and backfill until its revision or extractor version changes
+or a shipped phase tree is recorded. Direct reads can still recover it when the files
+become readable. Temporarily unreadable sources remain eligible for background refresh.
 Public-round trials without jobs retain indexed measurements and unavailable trace
 coverage; the client skips their cold trace requests instead of showing retry errors.
 The browser coalesces trace progress over 100 ms before rebuilding chart reports;
