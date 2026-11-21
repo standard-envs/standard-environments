@@ -61,3 +61,31 @@
   status: pass
   method: "Re-read the heardRevision sentences against LiveEvents (frames map cleared in close and pruned in open); the rest of the note was not re-read."
   details: "PR 2562 round 2: the 'only rises' guarantee is qualified to a subject on the stream."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:39:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on the stored-row page read (the no-process-holds-a-list passage) against StoredAccountCatalogs.read in model_catalogs.py (a refused key reads its refusal before the owner check); the rest of the note was not re-read."
+  details: "PR 2562: the passage now says a refused key reads its own refusal whoever owns the group's list."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:39:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-keys copy rule (the paragraph before the roles-table check) against _PLATFORM_FUNDING in test_owner_keys_copy.py and the reworded Refresh catalog sentence in settings-credentials.json; searched the note for model-lists, Refresh models and Refresh catalog, which it does not describe; the rest was not re-read."
+  details: "PR 2562: the settings-credentials guide no longer says the lists have a platform key, which test_owner_keys_copy.py forbids, and its model-lists paragraph names a refused key's refusal."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:39:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the ADR for StoredAccountCatalogs, listed_with, unusable, refused and model_catalogs and read Decision 1, which defines the group entry and its unusable list; the picker read order is not described there. The rest of the ADR was not read."
+  details: "Named only because model_catalogs.py changed (a refused key reads its refusal before the owner check)."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:39:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the runbook for model_catalogs, StoredAccountCatalogs, listing and refus; the only hits are its resource list and an unrelated connection-refused line. The rest was not read."
+  details: "Named only because model_catalogs.py changed."
