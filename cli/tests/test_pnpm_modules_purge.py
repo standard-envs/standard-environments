@@ -43,9 +43,9 @@ def _workspaces() -> list[Path]:
     return sorted(Path(p) for p in listed if Path(p).name == "pnpm-workspace.yaml")
 
 
-def _reinstall_stale(scratch: Path, workspace: Path) -> str | None:
-    """Install a scratch copy of *workspace*'s root, mark its node_modules stale, and
-    reinstall with no TTY; the failure, or None once pnpm recreated the folder."""
+def _scratch_project(scratch: Path, workspace: Path) -> tuple[Path, str]:
+    """A project pinned to *workspace*'s root pnpm, with a local `file:` dependency and
+    no workspace file yet; the project and its pin."""
     pinned = json.loads((ROOT / workspace.parent / "package.json").read_text())[
         "packageManager"
     ]
@@ -55,7 +55,6 @@ def _reinstall_stale(scratch: Path, workspace: Path) -> str | None:
     )
     project = scratch / "project"
     project.mkdir()
-    shutil.copy(ROOT / workspace, project / "pnpm-workspace.yaml")
     (project / "package.json").write_text(
         json.dumps(
             {
@@ -66,24 +65,31 @@ def _reinstall_stale(scratch: Path, workspace: Path) -> str | None:
             }
         )
     )
-    version = _pnpm(project, "--version")
-    if version.returncode or version.stdout.strip() != pinned.removeprefix("pnpm@"):
-        pytest.skip(f"{pinned} cannot run here: {version.stdout}{version.stderr}")
+    return project, pinned
+
+
+def _reinstall_stale(project: Path, workspace: Path) -> str | None:
+    """Copy in *workspace*, install, mark node_modules stale and reinstall with no TTY;
+    the failure, or None once pnpm recreated the folder."""
+    shutil.copy(ROOT / workspace, project / "pnpm-workspace.yaml")
     # Review (pre-push), shown invalid: only the store is test temp; the pinned pnpm
     # lives in pnpm's own tool cache, which every real install of these roots fills.
-    store = ["--store-dir", str(scratch / "store")]
+    store = ["--store-dir", str(project.parent / "store")]
     first = _pnpm(project, "install", *store)
     if first.returncode:
-        return f"first install: {first.stdout}{first.stderr}"
+        return f"first install exit {first.returncode}: {first.stdout}{first.stderr}"
     modules = project / "node_modules" / ".modules.yaml"
     layout = LAYOUT.search(modules.read_text())
     if layout is None:
         return f"no layoutVersion in {modules.read_text()}"
     modules.write_text(LAYOUT.sub(rf"\g<1>{int(layout[2]) - 1}", modules.read_text()))
     done = _pnpm(project, "install", "--frozen-lockfile", *store)
-    rebuilt = LAYOUT.search(modules.read_text())
-    if done.returncode or rebuilt is None or rebuilt[2] != layout[2]:
+    if done.returncode:
         return f"reinstall exit {done.returncode}: {done.stdout}{done.stderr}"
+    rebuilt = LAYOUT.search(modules.read_text()) if modules.exists() else None
+    if rebuilt is None or rebuilt[2] != layout[2]:
+        wrote = rebuilt[2] if rebuilt else "none"
+        return f"reinstall wrote layout {wrote}, not {layout[2]}"
     if not (project / "node_modules" / "local-a" / "package.json").exists():
         return "reinstall left local-a out"
     return None
@@ -98,10 +104,18 @@ def test_a_stale_node_modules_is_recreated_without_a_tty(tmp_path: Path) -> None
     if not workspaces:
         pytest.skip("git lists no pnpm-workspace.yaml here")
 
-    failures = {
-        str(workspace.parent): failure
-        for index, workspace in enumerate(workspaces)
-        if (failure := _reinstall_stale(tmp_path / str(index), workspace))
-    }
+    failures: dict[str, str] = {}
+    unchecked: dict[str, str] = {}
+    for index, workspace in enumerate(workspaces):
+        project, pinned = _scratch_project(tmp_path / str(index), workspace)
+        version = _pnpm(project, "--version")
+        if version.returncode or version.stdout.strip() != pinned.removeprefix("pnpm@"):
+            unchecked[str(workspace.parent)] = (
+                f"{pinned}: {version.stdout}{version.stderr}"
+            )
+        elif failure := _reinstall_stale(project, workspace):
+            failures[str(workspace.parent)] = failure
 
     assert failures == {}
+    if unchecked:
+        pytest.skip(f"the pinned pnpm cannot run here: {unchecked}")

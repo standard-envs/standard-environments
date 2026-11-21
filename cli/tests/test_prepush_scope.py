@@ -2200,6 +2200,27 @@ def test_a_package_manifest_alone_selects_no_harbor_reader(
         assert not set(gate._shared_guard_readers(manifest)) & set(gate.HARBOR_READERS)
 
 
+def test_a_pnpm_workspace_edit_selects_the_purge_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The purge test reads every pnpm root from git, so no test names the workspace
+    file that changed; each tracked one, and a new root's, still selects it."""
+    root = Path(__file__).resolve().parents[2]
+    monkeypatch.chdir(root)
+    purge = "cli/tests/test_pnpm_modules_purge.py"
+    listed = subprocess.run(
+        ["git", "ls-files", "*pnpm-workspace.yaml"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+
+    assert listed
+    for workspace in [*listed, "new-root/pnpm-workspace.yaml"]:
+        assert purge in gate._shared_guard_readers(workspace), workspace
+
+
 def _venv_canary(monkeypatch: pytest.MonkeyPatch, log: Path) -> None:
     """Replace the gate's checks with a real child that logs the project environment it
     inherits and the folder it runs in."""

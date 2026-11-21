@@ -43,3 +43,10 @@
   status: pass
   method: "Re-read the Node package passage against the five pnpm-workspace.yaml files after the review round; other sections not re-read"
   details: "Adds that a developer's own pnpm install no longer asks before recreating node_modules"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2498-pnpm-no-tty-purge"
+  at: "2026-11-21T07:48:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the pnpm root paragraph against scripts/run_touched_tests.py SHARED_GUARD_INPUTS and cli/tests/test_pnpm_modules_purge.py after review round 1; other sections not re-read"
+  details: "Paragraph now says a change to any pnpm-workspace.yaml selects the purge test, which fails on a root pnpm cannot read and skips only when the pinned pnpm cannot run"
