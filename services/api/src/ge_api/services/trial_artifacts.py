@@ -3169,6 +3169,7 @@ _ATIF_SCHEMA_CHILD_KINDS = {
     "default": "value",
     "definitions": "map",
     "dependencies": "map",
+    "dependentRequired": "value_map",
     "dependentSchemas": "map",
     "deprecated": "value",
     "description": "value",
@@ -3296,6 +3297,8 @@ def _composite_events(
         if not frames:
             return None
         parent = frames[-1]
+        if parent.schema_kind == "value_map" and parent.is_object and token == "[":
+            return "value_array"
         if parent.schema_kind == "map" and parent.is_object:
             return "schema" if token == "{" else None
         if parent.schema_kind == "array" and not parent.is_object:
@@ -3305,7 +3308,7 @@ def _composite_events(
         kind = _ATIF_SCHEMA_CHILD_KINDS.get(parent.key or "")
         if kind == "schema_or_array":
             return {"{": "schema", "[": "array"}.get(token)
-        if (kind == "schema" or kind == "map") and token == "{":
+        if kind in {"schema", "map", "value_map"} and token == "{":
             return kind
         if kind in {"array", "value_array"} and token == "[":
             return kind
@@ -3316,7 +3319,7 @@ def _composite_events(
     ) -> bool:
         """Whether this direct trajectory container is structural ATIF data."""
         if schema_kind is not None:
-            return (token == "{" and schema_kind in {"map", "schema"}) or (
+            return (token == "{" and schema_kind in {"map", "schema", "value_map"}) or (
                 token == "[" and schema_kind in {"array", "value_array"}
             )
         if path is None:

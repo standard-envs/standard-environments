@@ -131,3 +131,17 @@
   status: unknown
   method: "Dependency-only: searched each note for ATIF, trajectory, schema, credential, redact, and tool-definition terms to find claims about streamed schema redaction; did not read these note bodies in full."
   details: "Impact dependencies only; docs-authoring's direct Traces summary was read and updated separately."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent6"
+  at: "2026-11-21T19:16:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory-redaction passage and the guide's Traces summary against dependentRequired classification, extension-key handling, and the download regressions."
+  details: "Documented recognized dependentRequired maps and the fail-closed boundary for unrecognized schema extensions."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-11-21T19:16:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory-redaction passage and the guide's Traces summary against dependentRequired classification, extension-key handling, and the download regressions."
+  details: "Documented recognized dependentRequired maps and the fail-closed boundary for unrecognized schema extensions."

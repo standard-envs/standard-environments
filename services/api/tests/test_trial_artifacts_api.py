@@ -4165,6 +4165,8 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     client, api_app, session, users, tmp_path
 ) -> None:
     """A large ATIF download keeps metadata and masks over-bound composites."""
+    from jsonschema import Draft202012Validator
+
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
     from ge_core.benchmark_agents.artifacts import messages_to_atif
 
@@ -4175,6 +4177,7 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     }
     credential = json.dumps(saved_login)
     span = len(json.dumps(saved_login, separators=(",", ":")))
+    dependent_required = [f"dependent_{index:03d}" for index in range(16)]
     oversized_login = {
         **saved_login,
         "extra_metadata": "x" * (span + 500),
@@ -4230,6 +4233,7 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
                     "duplicate_saved_login": None,
                     "parameters": {
                         "type": "object",
+                        "dependentRequired": {"request": dependent_required},
                         "description": "x" * (span + 500),
                         "default": oversized_login,
                         "properties": {
@@ -4387,7 +4391,14 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json() == expected_document
+    result = response.json()
+    assert result == expected_document
+    assert result["agent"]["tool_definitions"][0]["function"]["parameters"][
+        "dependentRequired"
+    ] == {"request": dependent_required}
+    Draft202012Validator.check_schema(
+        result["agent"]["tool_definitions"][0]["function"]["parameters"]
+    )
 
 
 async def test_download_keeps_over_span_schema_value_arrays_and_masks_enum_objects(
