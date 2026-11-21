@@ -729,15 +729,18 @@ def run(
                             start_new_session=True,
                             pass_fds=slot_fds,
                         )
-                        if holders and (owner := holders.get(lane)) is not None:
-                            note_holder(owner, process.pid)
-                        running[process.pid] = (process, lane, chunk, log)
-                        # A killed owner's folder and its tree wait for this lane.
+                        # A killed owner's folder and its tree wait for this lane, so
+                        # the record goes in before anything else can be killed.
                         inside = enclosing_gate_folder(cwd or os.getcwd())
                         vouched = [logs, *filter(None, [inside])]
                         markers[process.pid] = vouched
                         for vouched_folder in vouched:
-                            record_lane(vouched_folder, process.pid)
+                            record_lane(
+                                vouched_folder, process.pid, os.getpgid(process.pid)
+                            )
+                        if holders and (owner := holders.get(lane)) is not None:
+                            note_holder(owner, process.pid)
+                        running[process.pid] = (process, lane, chunk, log)
                         if not exits.add(process.pid):
                             completed.append(process.pid)
                 if not running:

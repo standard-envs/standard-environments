@@ -5,12 +5,16 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from uuid import uuid4
+
+import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
@@ -49,6 +53,13 @@ def test_a_gate_folder_is_removed_on_a_clean_exit(tmp_path, monkeypatch) -> None
         made = folder
     assert not made.exists()
     assert list(root.glob("ge-bounded-suite-*")) == []
+
+
+def _bare_env(**extra: str) -> dict[str, str]:
+    """The hook's environment: the bare interpreter, with no workspace venv or path."""
+    dropped = ("VIRTUAL_ENV", "PYTHONPATH", "UV_PROJECT_ENVIRONMENT", "PYTHONHOME")
+    clean = {name: value for name, value in os.environ.items() if name not in dropped}
+    return {**clean, **extra}
 
 
 def _own_repo(tmp_path: Path) -> Path:
@@ -363,7 +374,7 @@ def test_a_running_lane_is_recorded_until_its_group_ends(tmp_path, monkeypatch) 
     seen: list[tuple[Path, int]] = []
     dropped: list[tuple[Path, int]] = []
     monkeypatch.setattr(
-        bounded_suite, "record_lane", lambda where, pid: seen.append((where, pid))
+        bounded_suite, "record_lane", lambda where, pid, *_: seen.append((where, pid))
     )
     monkeypatch.setattr(
         bounded_suite, "forget_lane", lambda where, pid: dropped.append((where, pid))
@@ -379,6 +390,133 @@ def test_a_running_lane_is_recorded_until_its_group_ends(tmp_path, monkeypatch) 
     # The checkout it runs in is vouched for, as is the suite's own scratch.
     assert folder in {where for where, _ in seen}, seen
     assert {pid for _, pid in seen} == {pid for _, pid in dropped}
+
+
+def test_the_bare_hook_interpreter_can_import_the_gate_helper(tmp_path) -> None:
+    """The pre-push task gives the gate `uv run --no-project` Python, which has no
+    workspace packages on its path: the helper must still load and identify a pid."""
+    done = subprocess.run(
+        [
+            "uv",
+            "run",
+            "--no-project",
+            "python",
+            "-c",
+            "import sys; sys.path.insert(0, {scripts!r}); import gate_temp, os;"
+            "print(gate_temp._identity(os.getpid()) is not None)".format(
+                scripts=str(REPO / "scripts")
+            ),
+        ],
+        # A fresh checkout, as the hook's bare interpreter sees one: no .venv, so no
+        # workspace package on the path.
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=_bare_env(),
+    )
+
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.strip() == "True"
+
+
+def test_the_bare_gate_interpreter_prunes_through_the_entry_point(tmp_path) -> None:
+    """The `--run-gate` entry point prunes on start under the bare interpreter the hook
+    gives it — the check a push needs before any test runs."""
+    root = (
+        Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".cache" / "ge-gate-tmp" / REPO.name
+    )
+    stale = root / f"ge-prepush-tree-pytest-{uuid4().hex[:8]}"
+    try:
+        (stale).mkdir(parents=True)
+    except OSError:  # pragma: no cover - a read-only account
+        pytest.skip("the gate cache is not writable here")
+    (stale / OWNER_FILE).write_text("999999999\n")
+    paths = tmp_path / "paths.json"
+    paths.write_text('{"version": 2, "groups": []}\n', encoding="utf-8")
+    gate = REPO / "scripts" / "run_touched_tests.py"
+    try:
+        done = subprocess.run(
+            [
+                "uv",
+                "run",
+                "--no-project",
+                "python",
+                str(gate),
+                "--run-gate",
+                str(paths),
+            ],
+            cwd=REPO,
+            capture_output=True,
+            text=True,
+            timeout=180,
+            env=_bare_env(),
+        )
+    finally:
+        shutil.rmtree(stale, ignore_errors=True)
+
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert not stale.exists(), "the entry point did not prune the stale folder"
+
+
+def test_a_lane_is_recorded_at_its_process_start(tmp_path) -> None:
+    """A SIGKILL right after `Popen` must still leave the lane recorded, so the record
+    goes in before anything else touches the process."""
+    from scripts.lanes import bounded_suite
+
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-early"
+    tree = folder / "tree"
+    tree.mkdir(parents=True)
+    (tree / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    probe = tree / "test_a.py"
+    probe.write_text("def test_ok() -> None:\n    assert True\n")
+    seen: list[tuple[Path, int]] = []
+    real_popen = bounded_suite.subprocess.Popen
+
+    def watched(*args, **kwargs):
+        """Start the lane, then report the markers recorded by that point."""
+        process = real_popen(*args, **kwargs)
+        lanes = folder / "lanes"
+        seen.append(sorted(marker.name for marker in lanes.glob("*")))
+        return process
+
+    bounded_suite.subprocess.Popen = watched
+    try:
+        bounded_suite.run(
+            [[str(probe)]], bounded_suite.Budget("t", 1, 512, 1), [], cwd=str(tree)
+        )
+    finally:
+        bounded_suite.subprocess.Popen = real_popen
+
+    assert seen, "the lane was recorded only after the process had started"
+
+
+def test_a_lane_whose_leader_exited_is_live_while_its_group_runs(tmp_path) -> None:
+    """A leader that exits leaves subprocesses in its group behind: the marker names
+    the group too, so the prune keeps the checkout they still use."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-group"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    leader = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
+    )
+    try:
+        # The marker names the group only: the leader's pid is gone from it.
+        lanes = folder / "lanes"
+        lanes.mkdir()
+        (lanes / "999999998").write_text(
+            f"999999998 - {os.getpgid(leader.pid)}", encoding="utf-8"
+        )
+
+        removed = prune_gate_temp_dirs(root=root)
+
+        assert folder not in removed, "a live group's checkout was taken"
+        assert folder.is_dir()
+    finally:
+        leader.kill()
+        leader.wait()
 
 
 def test_a_lane_that_became_a_zombie_reads_as_dead(tmp_path) -> None:
@@ -448,6 +586,45 @@ def test_an_orphaned_registration_goes_even_without_a_folder(tmp_path, monkeypat
         check=True,
     ).stdout
     assert str(tree) not in listed, "git still lists the removed registration"
+
+
+def test_a_caller_pytest_root_beside_the_gate_root_is_kept(
+    tmp_path, monkeypatch
+) -> None:
+    """A sibling whose name merely starts with the root's characters is the caller's
+    own root, not one inside the gate."""
+    root = _gate_root(tmp_path)
+    sibling = root.parent / f"{root.name}-other"
+    sibling.mkdir()
+    monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(sibling))
+
+    with gate_temp_dir("ge-prepush-tree-", root=root):
+        assert os.environ["PYTEST_DEBUG_TEMPROOT"] == str(sibling)
+
+    assert os.environ["PYTEST_DEBUG_TEMPROOT"] == str(sibling)
+
+
+def test_a_prune_survives_a_folder_a_second_pruner_took(tmp_path, monkeypatch) -> None:
+    """Two gates can share a temp root: a lane folder removed between the check and
+    the read must not raise out of cleanup."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-raced"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    lanes = folder / "lanes"
+    lanes.mkdir()
+    (lanes / "999999998").write_text("999999998 - 0", encoding="utf-8")
+    real_iterdir = Path.iterdir
+
+    def racing(self):
+        """Take the folder as the other pruner would, then read it."""
+        if self.name == "lanes":
+            shutil.rmtree(folder, ignore_errors=True)
+        return real_iterdir(self)
+
+    monkeypatch.setattr(Path, "iterdir", racing)
+
+    prune_gate_temp_dirs(root=root)
 
 
 def test_a_scope_creates_a_root_that_is_not_there_yet(tmp_path) -> None:

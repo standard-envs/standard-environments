@@ -12,6 +12,19 @@ enforcing in review: the moment a service imports `LocalFileStorage`, the
 backend has been chosen at the wrong altitude.
 """
 
-from ge_core.config import Settings, get_settings
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # a reader sees the names; the import waits for first use
+    from ge_core.config import Settings, get_settings
 
 __all__ = ["Settings", "get_settings"]
+
+
+def __getattr__(name: str) -> object:
+    """Resolve `Settings` and `get_settings` on first use, so a module that needs only
+    the standard library (`ge_core.process_identity`) imports without settings."""
+    if name in __all__:
+        from ge_core import config
+
+        return getattr(config, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

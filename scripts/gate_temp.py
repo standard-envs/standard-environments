@@ -19,8 +19,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
 
-# Run as a script the sibling is importable; as `scripts.gate_temp` it is not.
-from ge_core.harbor_runtime import process_start_identity
+# The hook runs this with a bare interpreter that cannot see the workspace packages,
+# so the checkout's own ge-core joins the path when the import needs it.
+try:
+    from ge_core.process_identity import process_start_identity
+except ModuleNotFoundError:  # pragma: no cover - the hook's bare interpreter
+    import sys
+
+    checkout = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(checkout / "packages/ge-core/src"))
+    from ge_core.process_identity import process_start_identity
 
 # Run as a script the sibling is importable; as `scripts.gate_temp` it is not.
 try:
@@ -201,7 +209,9 @@ def gate_temp_dir(
     os.environ["TMPDIR"] = str(path)
     # A caller's own pytest root outside the gate is honoured: it is not ours to move.
     caller_pytest_root = saved["PYTEST_DEBUG_TEMPROOT"]
-    if caller_pytest_root is None or caller_pytest_root.startswith(str(root)):
+    recorded = Path(caller_pytest_root) if caller_pytest_root else None
+    inside_gate = recorded is not None and recorded.is_relative_to(root)
+    if caller_pytest_root is None or inside_gate:
         pytest_root = path / "pytest"
         pytest_root.mkdir(mode=0o700, exist_ok=True)
         os.environ["PYTEST_DEBUG_TEMPROOT"] = str(pytest_root)
@@ -240,11 +250,14 @@ def enclosing_gate_folder(path: Path | str) -> Path | None:
     return None
 
 
-def record_lane(folder: Path, pid: int) -> None:
-    """Record lane *pid* under *folder* while it runs, so a prune leaves it alone."""
+def record_lane(folder: Path, pid: int, group: int | None = None) -> None:
+    """Record lane *pid*, and the group it leads, under *folder* while it runs."""
     lanes = folder / LANES_DIR
     lanes.mkdir(mode=0o700, exist_ok=True)
-    (lanes / str(pid)).write_text(_marker_text(pid), encoding="utf-8")
+    text = _marker_text(pid)
+    if group is not None:
+        text = f"{text} {group}"
+    (lanes / str(pid)).write_text(text, encoding="utf-8")
 
 
 def forget_lane(folder: Path, pid: int) -> None:
@@ -353,13 +366,36 @@ def _marker_text(pid: int) -> str:
 
 
 def _marker_alive(marker: Path) -> bool:
-    """Whether the marker file *marker* names a live process."""
+    """Whether *marker* names a live process, or a group one of whose members still
+    runs: a lane's leader can exit while its subprocesses keep working."""
     try:
-        text = marker.read_text(encoding="utf-8").strip()
-        pid_text, _, identity = text.partition(" ")
+        fields = marker.read_text(encoding="utf-8").strip().split()
     except OSError:
         return False
-    return _alive(pid_text, None if identity in ("", "-") else identity)
+    if not fields:
+        return False
+    pid_text = fields[0]
+    identity = fields[1] if len(fields) > 1 else "-"
+    if _alive(pid_text, None if identity in ("", "-") else identity):
+        return True
+    return len(fields) > 2 and _group_alive(fields[2])
+
+
+def _group_alive(group_text: str) -> bool:
+    """Whether process group *group_text* still has a member, its leader included."""
+    try:
+        group = int(group_text)
+    except ValueError:
+        return False
+    if group <= 0:
+        return False
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def _lanes_alive(folder: Path) -> bool:
@@ -367,7 +403,12 @@ def _lanes_alive(folder: Path) -> bool:
     lanes = folder / LANES_DIR
     if not lanes.is_dir():
         return False
-    return any(_marker_alive(marker) for marker in lanes.iterdir())
+    try:
+        markers = list(lanes.iterdir())
+    except OSError:
+        # Another pruner took the folder between the check above and this read.
+        return False
+    return any(_marker_alive(marker) for marker in markers)
 
 
 def prune_gate_temp_dirs(
