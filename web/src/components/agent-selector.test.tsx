@@ -1300,7 +1300,8 @@ describe("AgentSelector", () => {
         items: [listed],
         total: 1,
         freshness: "fresh",
-        observedAt: "2026-11-21T12:00:00Z",
+        // Still older than the roster read, so only the once-per-read guard stops a loop.
+        observedAt: "2026-11-21T11:00:00Z",
       });
     const selector = (observedAt: string) => (
       <AgentSelector
@@ -1318,11 +1319,15 @@ describe("AgentSelector", () => {
     view.rerender(selector("2026-11-21T12:00:00Z"));
     await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
 
-    // The new listing matches that roster read, so nothing asks a third time.
+    // The answer is still older than that roster read, yet the same read asks only once.
     await act(async () => {
       await Promise.resolve();
     });
     expect(loadCredentialModels).toHaveBeenCalledTimes(2);
+
+    // A later roster read is a new reason to ask.
+    view.rerender(selector("2026-11-21T13:00:00Z"));
+    await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(3));
   });
 
   it("asks a held credential listing again when the viewer's listings change (PR 2552)", async () => {
