@@ -2035,9 +2035,8 @@ async def migrate_secret_store(
         # References are opaque `<backend>:<hex>` handles, never material, and
         # `credentials gc` prints them the same way; the operator needs them to fix it.
         raise ValueError(f"references with no material in the source: {missing}")
-    # A failed delete can leave a revoked secret's material; it must not come back.
-    # It stays in `source`, the rollback copy this migration never touches. The sweep
-    # reads only the store in use, so its retired-row rule does not reach that copy.
+    # A failed delete can leave a revoked secret's material; it must not come back, so
+    # it stays in `source`, the rollback copy this migration never touches.
     retired = (await _referenced_secret_refs(session)) - live
     moving = [ref for ref in material if ref not in retired]
     if dry_run:
