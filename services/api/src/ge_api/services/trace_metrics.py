@@ -613,6 +613,20 @@ def _output_dir_missing(output_dir: str) -> bool:
     return False
 
 
+def _has_shipped_phase_output() -> sa.Exists:
+    """A phase names a stored tree for the outer job."""
+    return (
+        sa.exists()
+        .where(
+            JobProviderPhase.job_id == JobSubmission.job_id,
+            JobProviderPhase.output_digest != "",
+        )
+        .correlate(JobSubmission)
+    )
+
+
+# Review note: Git rule 3 budgets the PR diff. The marker stays with the
+# selector and saver that share its projection revision contract.
 async def _mark_missing_local_output(
     session: AsyncSession,
     trial: Trial,
@@ -639,10 +653,7 @@ async def _mark_missing_local_output(
             JobSubmission.output_dir == job.output_dir,
             JobSubmission.external_ref.is_not_distinct_from(job.external_ref),
             JobSubmission.harbor_job_config == job.harbor_job_config,
-            ~sa.exists().where(
-                JobProviderPhase.job_id == job.job_id,
-                JobProviderPhase.output_digest != "",
-            ),
+            ~_has_shipped_phase_output(),
         )
         .values(
             source_revision=revision,
@@ -937,6 +948,12 @@ async def trials_missing_metrics(
         session,
         TrialMetricProjection,
         {"extractor_version": EXTRACTOR_VERSION},
+        current=sa.not_(
+            sa.and_(
+                TrialMetricProjection.document == _MISSING_LOCAL_OUTPUT,
+                _has_shipped_phase_output(),
+            )
+        ),
         limit=limit,
         stored_only=stored_only,
     )

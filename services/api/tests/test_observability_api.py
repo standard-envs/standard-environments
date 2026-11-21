@@ -714,6 +714,8 @@ async def test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_
     assert never.trial_id in await trials_missing_metrics(session)
 
 
+# Review note: Git rule 3 budgets the PR diff. These scenarios sit beside
+# the existing startup and cold-read tests for the same trace cache.
 async def _stale_trace_without_local_output(session, tmp_path, artifacts_digest=None):
     """Seed an old projection for a run whose output lives on another host."""
     task = await _task(
@@ -821,6 +823,102 @@ async def test_cold_read_marks_absence_and_recovers_when_output_returns(
     assert saved.document["trace_status"] == "available"
 
 
+async def test_start_pass_recovers_a_marked_trial_after_its_output_is_shipped(
+    session, users, tmp_path
+):
+    """Recording a Docker phase tree makes its marked trace eligible again."""
+    from test_score_projection import _sessions
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.trace_metrics import trials_missing_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    trial, job, saved, local_output = await _stale_trace_without_local_output(
+        session, tmp_path
+    )
+    sessions = _sessions(session)
+    await refresh_stale_metrics(sessions, storage=None, lane_output_storage=None)
+    await session.refresh(saved)
+    assert saved.document["reason"] == "files_not_on_host"
+    revision = source_revision(trial, job)
+    assert trial.trial_id not in await trials_missing_metrics(session)
+
+    bucket = LocalFileStorage(tmp_path / "lane-bucket")
+    stored = await bucket.put_dir_layered(local_output.parent.parent)
+    session.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase="grader",
+            provider="docker",
+            external_job_name=str(job.job_id),
+            output_digest=stored.digest,
+        )
+    )
+    await session.flush()
+    assert source_revision(trial, job) == revision
+    assert trial.trial_id in await trials_missing_metrics(session)
+
+    async def open_lane(job, phase: str):
+        """Open the shipped tree from the test lane bucket."""
+        return bucket
+
+    assert await refresh_stale_metrics(
+        sessions, storage=None, lane_output_storage=open_lane
+    ) == {"available": 1}
+    await session.refresh(saved)
+    assert saved.document["trace_status"] == "available"
+    assert trial.trial_id not in await trials_missing_metrics(session)
+
+
+async def test_absence_mark_refreshes_board_trace_metrics(
+    isolated_engine, tmp_path, monkeypatch
+):
+    """The marker's commit clears stale trace measurements and keeps the verdict."""
+    from committed_seed_support import committed_seed
+
+    from ge_api.db.tables import Trial, TrialMetricValue, TrialOutcome
+    from ge_api.services import trace_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
+
+    sessions, _, job_id, trial_id = await committed_seed(isolated_engine)
+    async with sessions() as session:
+        job = await session.get(JobSubmission, job_id)
+        trial = await session.get(Trial, trial_id)
+        job.output_dir = str(tmp_path / "missing-output")
+        await session.flush()
+        await trace_metrics.store_metrics(
+            session,
+            trial_id,
+            source_revision(trial, job),
+            {
+                "trace_status": "available",
+                "metrics": {"reasoning_tokens": trace_metrics.measurement(17)},
+            },
+        )
+        await session.commit()
+
+    metric = sa.select(TrialMetricValue.value).where(
+        TrialMetricValue.trial_id == trial_id,
+        TrialMetricValue.metric_key == "reasoning_tokens",
+    )
+    verdict = sa.select(
+        TrialOutcome.score_reward, TrialOutcome.eligible, TrialOutcome.solved
+    ).where(TrialOutcome.trial_id == trial_id)
+    async with sessions() as session:
+        assert await session.scalar(metric) == 17
+        prior_verdict = (await session.execute(verdict)).one()
+        assert prior_verdict.score_reward == 0.25
+
+    monkeypatch.setattr(trace_metrics, "EXTRACTOR_VERSION", EXTRACTOR_VERSION + 1)
+    assert await refresh_stale_metrics(
+        sessions, storage=None, lane_output_storage=None
+    ) == {"unavailable": 1}
+    async with sessions() as session:
+        assert await session.scalar(metric) is None
+        assert (await session.execute(verdict)).one() == prior_verdict
+
+
 async def test_absence_mark_preserves_metrics_saved_during_the_read(
     session, users, tmp_path, monkeypatch
 ):
@@ -850,7 +948,10 @@ async def test_absence_mark_preserves_metrics_saved_during_the_read(
     assert saved.document == projection
 
 
-@pytest.mark.parametrize("reference", ["phase", "handle", "retained-original"])
+@pytest.mark.parametrize(
+    "reference",
+    ["phase", "handle", "retained-original", "snapshot-cas", "snapshot-path"],
+)
 async def test_missing_local_trace_retries_when_a_stored_source_is_named(
     session, users, tmp_path, reference
 ):
@@ -859,9 +960,11 @@ async def test_missing_local_trace_retries_when_a_stored_source_is_named(
 
     from ge_api.db.tables import JobProviderPhase
     from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
+    from ge_core.adapters.local_storage import LocalFileStorage
 
     trial, job, saved, _ = await _stale_trace_without_local_output(session, tmp_path)
     digest = "sha256:" + "b" * 64
+    store = None
     if reference == "phase":
         session.add(
             JobProviderPhase(
@@ -874,17 +977,25 @@ async def test_missing_local_trace_retries_when_a_stored_source_is_named(
         )
     elif reference == "handle":
         job.external_ref = f'{{"grader":{{"output_digest":"{digest}"}}}}'
-    else:
+    elif reference == "retained-original":
         job.harbor_job_config = {
             "_cli_evidence_projection": {
                 "policy": "numeric-grading-v1",
                 "private_snapshot_digest": digest,
             }
         }
+    else:
+        store = LocalFileStorage(tmp_path / "empty-snapshot-store")
+        job.output_dir = (
+            f"cas:{digest}"
+            if reference == "snapshot-cas"
+            else str(tmp_path / "other-host" / digest.replace(":", "-"))
+        )
+    saved.source_revision = source_revision(trial, job)
     await session.flush()
     for _ in range(2):
         outcome = await refresh_stale_metrics(
-            _sessions(session), storage=None, lane_output_storage=None
+            _sessions(session), storage=store, lane_output_storage=None
         )
         assert outcome == {"unavailable": 1}
     await session.refresh(saved)

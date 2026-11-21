@@ -2975,8 +2975,9 @@ whose source revision or `EXTRACTOR_VERSION` changed. `ge-ingest trace-metrics-b
 can run the same refresh by hand. When an empty local read confirms the job's output
 path is absent and no stored tree is named, the shared metrics reader can mark a stale
 projection `files_not_on_host` at the current revision and extractor version. The
-marker skips further refreshes until either value changes, and an authorized cold read
-can replace it when the files become readable. Unreadable stores remain retryable.
+marker skips further refreshes until either value changes or a shipped phase tree is
+recorded. An authorized cold read can replace it when the files become readable.
+Unreadable stores remain retryable.
 Private and public reads apply the trace-visibility predicate before a cache lookup.
 After artifact I/O a normal cache write locks the job against purge. A marker write
 updates only a still-matching stale row and source without taking that job lock.

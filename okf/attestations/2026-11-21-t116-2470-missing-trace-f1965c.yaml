@@ -33,3 +33,31 @@
   status: unknown
   method: "Dependency-only: Searched and read the related CLI snapshot, trial reads, classification and retained solver output passages against the extracted projected-import predicate. Scope is artifact source selection; full architecture notes and deployments were outside this read."
   details: "The resolver reuses the same projection-policy predicate. Only trace metrics can now mark a stale cache on proven local absence."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane3"
+  at: "2026-11-21T06:46:22Z"
+  kind: reread
+  status: pass
+  method: "Read the changed refresh passes and Analyze cache passages against the shared selector, phase-tree lookup, and cold read. Scope excludes hosted execution."
+  details: "Record that a shipped phase makes the missing-local-output marker eligible again, and explain background skip versus direct read recovery."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane3"
+  at: "2026-11-21T06:46:22Z"
+  kind: reread
+  status: pass
+  method: "Read the changed refresh passes and Analyze cache passages against the shared selector, phase-tree lookup, and cold read. Scope excludes hosted execution."
+  details: "Record that a shipped phase makes the missing-local-output marker eligible again, and explain background skip versus direct read recovery."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/lane3"
+  at: "2026-11-21T06:46:22Z"
+  kind: reread
+  status: pass
+  method: "Read the changed refresh passes and Analyze cache passages against the shared selector, phase-tree lookup, and cold read. Scope excludes hosted execution."
+  details: "Record that a shipped phase makes the missing-local-output marker eligible again, and explain background skip versus direct read recovery."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/lane3"
+  at: "2026-11-21T06:55:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the trace-write queue and current trial metric passages against the committed marker test and score projector. Scope excludes other board architecture and hosted results."
+  details: "A shipped phase makes the absence marker eligible for background refresh. Board measurement and queue rules still use the existing score projector."

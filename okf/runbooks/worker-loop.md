@@ -1644,8 +1644,9 @@ stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace that never sa
 left to cold reads and the backfill CLI) through the same saver `trace-metrics-backfill`
 uses (8 at a time). An empty local read of a finished trial with a stale projection
 marks it `files_not_on_host` when its output path is absent and it names no stored tree.
-The mark's revision and version make later starts and the backfill skip that row until
-one changes. A cold read can still fill it if the files become readable. The marker
+The mark makes later starts and the backfill skip that row until the revision or
+extractor version changes or a shipped phase tree is recorded. A cold read can still
+fill it if the files become readable. The marker
 update triggers one refresh of the trial's task family for its job at commit, through
 the existing score projection queue. A read that stores nothing leaves the trace stale
 for the next start. This includes unreadable sources, partial traces (counted as
