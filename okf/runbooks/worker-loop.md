@@ -1384,7 +1384,7 @@ A plugin analysis is no job, so no lane claims it. The control worker's dispatch
 `dispatch_start_plugin_runs` starts one `PluginRunWorkflow` per queued analysis its own
 deployment launched (`analyses.deployment`, `ge_worker.plugin_runs`): a laptop stack and the
 VM share Cloud SQL, and each starts only its own. A row an older API wrote has no stamp, and
-the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, refreshes a sign-in due within its provider's `preflight_lead`, writes the run's secret (the value a trial of that CLI gets, from `credential.agent_secret`), runs one execution
+the first worker to look claims it; stage, launch and finish skip a row another stack owns. It stages the inputs, refreshes a sign-in due within its provider's `preflight_lead` (one still due because a running native-auth job holds it is refused, naming that job), writes the run's secret (the value a trial of that CLI gets, from `credential.agent_secret`), runs one execution
 of the Cloud Run job `GE_WORKER_PLUGIN_RUN_JOB` (default `ge-plugin-run`), or, for a manifest with
 `lane = "gcpbatch"` (2026-11-11), one GCP Batch job `ge-plugin-batch-<32 hex>` on the same image,
 labelled `ge-user` with the launcher when that id matches `[a-z0-9_-]{1,63}`, and otherwise unlabelled even where Google would accept it (#1796; a Cloud Run execution takes no labels)

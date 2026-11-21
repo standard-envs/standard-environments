@@ -624,6 +624,12 @@ provider, and the next attempt refreshes it (a plugin run in the batch before it
 a conversation in its first transaction). An unchanged ref, an API key and
 a replacement with token to spare are handed over as before.
 
+Since 2026-11-21 neither submit nor any launch rotates a sign-in that a running
+native-auth job holds (`native_holds`, ADR-0008 Decision 2); on every lane they use its
+stored token. Once that token has ended, submit refuses with 409 and a job launch nacks
+`credential_unusable`, both naming the holder (`Skill2Env job <id>`); a plugin run
+refuses such a sign-in while it is still due, naming the same job.
+
 ## Task secrets and the verifier handoff (2026-10-29)
 
 Harbor requires every no-default `${VAR}` in a task's `[verifier.env]` and

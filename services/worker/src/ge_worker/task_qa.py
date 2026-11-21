@@ -27,6 +27,7 @@ from ge_api.services.credentials import (
     preflight_lead,
     refresh_subscription_credential_if_due,
     refreshable_sign_in,
+    refuse_held_expired_sign_in,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
@@ -178,6 +179,7 @@ class TaskQaActivities:
                     user_id=credential.user_id,
                     within=preflight_lead(credential),
                 )
+                await refuse_held_expired_sign_in(db, credential)
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
             credential_id = credential.credential_id

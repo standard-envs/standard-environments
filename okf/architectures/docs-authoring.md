@@ -112,7 +112,9 @@ own (Everyone until saved). The Plugins guide's outside-the-app list names the O
 and its model-list section explains that a key awaiting its first check stays pending
 if a different key was refused. Its `settings-credentials-expiry-stops-conversations` paragraph says a
 conversation on a key or sign-in that is never refreshed stops when its expiry passes, and a Codex or
-Grok sign-in sets no such stop (`task-qa.md`). The CLI guide's Set up says `se` is not published and
+Grok sign-in sets no such stop (`task-qa.md`). Its `settings-credentials-refresh-sign-ins` paragraph
+says only a running Skill2Env conversion refreshes the sign-in it holds, and when a run, conversation
+or plugin run on that sign-in is refused (ADR-0008 Decision 2, 2026-11-21). The CLI guide's Set up says `se` is not published and
 runs from a checkout with the Python `cli/pyproject.toml` declares.
 `test_docs_seed_content.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
 payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster

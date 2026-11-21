@@ -46,6 +46,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     claim_credential_use,
     credential_health,
+    native_holds,
     preflight_lead,
     publish_rotated_sign_in,
     refresh_due,
@@ -484,7 +485,20 @@ class PluginRunActivities:
                 await _checked_role(session, analysis, role, frozen[role])
                 for role in found.role_names
             ]
-            if any(_unrotated(item.credential, rotated, moment) for item in checked):
+            unrotated = [
+                item.credential.credential_id
+                for item in checked
+                if _unrotated(item.credential, rotated, moment)
+            ]
+            if unrotated:
+                # A new login would replace the sign-in the holder writes back to.
+                holders = await native_holds(session, unrotated)
+                if holders:
+                    raise PluginRunUnavailable(
+                        f"the plugin's sign-in is due and only the running "
+                        f"{next(iter(holders.values()))} may refresh it; start it "
+                        "again when that job ends"
+                    )
                 raise PluginRunUnavailable(
                     "the plugin's sign-in is due and could not be refreshed; "
                     "start it again, or log in again if this repeats"

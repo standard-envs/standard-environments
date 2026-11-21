@@ -1,0 +1,67 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:29Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against credentials.py native_holds, _held_and_expired, refuse_held_expired_sign_in, _preflight_refresh_batch and refresh_subscription_credential_if_due, service.py _refresh_bound_sign_ins, plugin_runs.py launch and task_qa.py launch; the 7 new tests red on main and green after. The rest of each note was not re-read."
+  details: "Native sign-in hold on every rotation path (spec 35e): native_holds in credentials.py; submit, job, plugin and Task QA launches, usage reads, model listing and the plugin card leave a sign-in a running native-auth job holds unrotated; submit, job launch and Task QA refuse it once expired, naming the job; a plugin run's still-due refusal names the job."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:29Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against credentials.py native_holds, _held_and_expired, refuse_held_expired_sign_in, _preflight_refresh_batch and refresh_subscription_credential_if_due, service.py _refresh_bound_sign_ins, plugin_runs.py launch and task_qa.py launch; the 7 new tests red on main and green after. The rest of each note was not re-read."
+  details: "Native sign-in hold on every rotation path (spec 35e): native_holds in credentials.py; submit, job, plugin and Task QA launches, usage reads, model listing and the plugin card leave a sign-in a running native-auth job holds unrotated; submit, job launch and Task QA refuse it once expired, naming the job; a plugin run's still-due refusal names the job."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:29Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against credentials.py native_holds, _held_and_expired, refuse_held_expired_sign_in, _preflight_refresh_batch and refresh_subscription_credential_if_due, service.py _refresh_bound_sign_ins, plugin_runs.py launch and task_qa.py launch; the 7 new tests red on main and green after. The rest of each note was not re-read."
+  details: "Native sign-in hold on every rotation path (spec 35e): native_holds in credentials.py; submit, job, plugin and Task QA launches, usage reads, model listing and the plugin card leave a sign-in a running native-auth job holds unrotated; submit, job launch and Task QA refuse it once expired, naming the job; a plugin run's still-due refusal names the job."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:29Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against credentials.py native_holds, _held_and_expired, refuse_held_expired_sign_in, _preflight_refresh_batch and refresh_subscription_credential_if_due, service.py _refresh_bound_sign_ins, plugin_runs.py launch and task_qa.py launch; the 7 new tests red on main and green after. The rest of each note was not re-read."
+  details: "Native sign-in hold on every rotation path (spec 35e): native_holds in credentials.py; submit, job, plugin and Task QA launches, usage reads, model listing and the plugin card leave a sign-in a running native-auth job holds unrotated; submit, job launch and Task QA refuse it once expired, naming the job; a plugin run's still-due refusal names the job."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:29Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against credentials.py native_holds, _held_and_expired, refuse_held_expired_sign_in, _preflight_refresh_batch and refresh_subscription_credential_if_due, service.py _refresh_bound_sign_ins, plugin_runs.py launch and task_qa.py launch; the 7 new tests red on main and green after. The rest of each note was not re-read."
+  details: "Native sign-in hold on every rotation path (spec 35e): native_holds in credentials.py; submit, job, plugin and Task QA launches, usage reads, model listing and the plugin card leave a sign-in a running native-auth job holds unrotated; submit, job launch and Task QA refuse it once expired, naming the job; a plugin run's still-due refusal names the job."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:29Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against credentials.py native_holds, _held_and_expired, refuse_held_expired_sign_in, _preflight_refresh_batch and refresh_subscription_credential_if_due, service.py _refresh_bound_sign_ins, plugin_runs.py launch and task_qa.py launch; the 7 new tests red on main and green after. The rest of each note was not re-read."
+  details: "Native sign-in hold on every rotation path (spec 35e): native_holds in credentials.py; submit, job, plugin and Task QA launches, usage reads, model listing and the plugin card leave a sign-in a running native-auth job holds unrotated; submit, job launch and Task QA refuse it once expired, naming the job; a plugin run's still-due refusal names the job."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:29Z"
+  kind: reread
+  status: pass
+  method: "Read each edited passage against credentials.py native_holds, _held_and_expired, refuse_held_expired_sign_in, _preflight_refresh_batch and refresh_subscription_credential_if_due, service.py _refresh_bound_sign_ins, plugin_runs.py launch and task_qa.py launch; the 7 new tests red on main and green after. The rest of each note was not re-read."
+  details: "Native sign-in hold on every rotation path (spec 35e): native_holds in credentials.py; submit, job, plugin and Task QA launches, usage reads, model listing and the plugin card leave a sign-in a running native-auth job holds unrotated; submit, job launch and Task QA refuse it once expired, naming the job; a plugin run's still-due refusal names the job."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each body for native-auth, native_holds, refresh_due, preflight_refresh, refresh_subscription and sign-in refresh: campaigns and human-review-artifacts have no hit; temporal-orchestration's hits (pending native-auth jobs refresh at launch, no idle sweep, a refreshable sign-in arms no expiry wait) still hold. Not otherwise read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each body for native-auth, native_holds, refresh_due, preflight_refresh, refresh_subscription and sign-in refresh: campaigns and human-review-artifacts have no hit; temporal-orchestration's hits (pending native-auth jobs refresh at launch, no idle sweep, a refreshable sign-in arms no expiry wait) still hold. Not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/eq-35e-submit-native-hold"
+  at: "2026-11-21T16:08:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each body for native-auth, native_holds, refresh_due, preflight_refresh, refresh_subscription and sign-in refresh: campaigns and human-review-artifacts have no hit; temporal-orchestration's hits (pending native-auth jobs refresh at launch, no idle sweep, a refreshable sign-in arms no expiry wait) still hold. Not otherwise read."

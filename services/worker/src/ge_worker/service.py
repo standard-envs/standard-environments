@@ -1887,25 +1887,6 @@ class JobService:
             if (row.provider, row.kind) in REFRESHABLE
         }
         if owners:
-            # Review (2026-11-19), shown invalid: main also refused expired
-            # sign-ins held by a creator; waiting needs a new finish event.
-            active_native = await session.scalars(
-                sa.select(JobCredential.credential_id)
-                .join(JobSubmission, JobSubmission.job_id == JobCredential.job_id)
-                .where(
-                    JobSubmission.kind.in_(
-                        plugin.job_kind
-                        for plugin in task_creation_plugins()
-                        if plugin.owns_native_auth
-                    ),
-                    JobSubmission.status == RunStatus.RUNNING,
-                    JobSubmission.job_id != job.job_id,
-                    JobCredential.role == CredentialRole.AGENT,
-                )
-            )
-            for credential_id in active_native:
-                owners.pop(credential_id, None)
-        if owners:
             # Review finding declined: preparation writes stay in this launch
             # transaction; main.database_settings sizes the worker pool for
             # the job connection and the refresh connection per running VM.
@@ -1916,6 +1897,7 @@ class JobService:
                 run_seconds=job.harbor_job_config.get(
                     CREDENTIAL_RUN_SECONDS_CONFIG_KEY, 0.0
                 ),
+                except_job=job.job_id,
             )
             for row in rows:
                 if row.credential_id in owners:

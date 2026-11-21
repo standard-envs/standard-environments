@@ -91,9 +91,15 @@ not touch.
    plugin, conversation, model listing and usage launches refresh before use.
    A queued job retains submit's declared run duration in its configuration;
    older jobs without it use the provider's ordinary lead. Launches wait for
-   the credential refresh lock, but do not refresh a sign-in held by another
-   running native-auth job until that job ends. A creator's own claim does not
-   prevent its launch refresh. An expired access token for a refreshable
+   the credential refresh lock. While a running native-auth job holds a
+   sign-in, only that job rotates it: submit, job, plugin and conversation
+   launches, model listing, usage reads and the plugin card ask
+   `native_holds` and use the stored token. Submit, job launch and Task QA
+   refuse a held sign-in whose access token has ended, naming the holding
+   job (409 at `/jobs`); a plugin run refuses a held sign-in still due with
+   the same name, not a request to log in again; read-only paths never
+   refuse. A creator's own claim does not prevent its launch refresh. An
+   expired access token for a refreshable
    sign-in reports `expiring_soon`; a failed refresh of an expired token
    refuses the launch. A provider outage on a token still valid but short for
    the run keeps the existing warning and launch behavior. A provider refusal

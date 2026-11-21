@@ -48,6 +48,7 @@ from ge_api.db.tables import (
     Analysis,
     AnalysisRolePick,
     GatewayLoginModel,
+    JobCredential,
     JobGatewayRoute,
     JobLogRedactionContext,
     JobSubmission,
@@ -112,6 +113,7 @@ from ge_core.models.model_providers import (
 )
 from ge_core.models.saved_key_routes import saved_key_name
 from ge_core.models.task_secrets import provider_for_env
+from ge_core.plugins.registry import task_creation_plugins
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
@@ -549,6 +551,63 @@ def refresh_due(
     return credential.expires_at is None or credential.expires_at <= now + within
 
 
+async def native_holds(
+    session: AsyncSession,
+    credential_ids: Collection[UUID],
+    *,
+    except_job: UUID | None = None,
+) -> dict[UUID, str]:
+    """Map each of *credential_ids* held by a running native-auth job other than
+    *except_job* to its name; only that job rotates it until it ends (ADR-0008)."""
+    titles = {
+        plugin.job_kind: plugin.title
+        for plugin in task_creation_plugins()
+        if plugin.owns_native_auth
+    }
+    rows = await session.execute(
+        sa.select(JobCredential.credential_id, JobSubmission.kind, JobSubmission.job_id)
+        .join(JobSubmission, JobSubmission.job_id == JobCredential.job_id)
+        .where(
+            JobCredential.credential_id.in_(list(credential_ids)),
+            JobCredential.role == CredentialRole.AGENT,
+            JobSubmission.kind.in_(list(titles)),
+            JobSubmission.status == RunStatus.RUNNING,
+            JobSubmission.job_id.is_distinct_from(except_job),
+        )
+    )
+    return {
+        credential_id: f"{titles[kind]} job {job_id}"
+        for credential_id, kind, job_id in rows
+    }
+
+
+def _held_and_expired(
+    credential: UserCredential, holder: str, moment: datetime
+) -> CredentialUnusable | None:
+    """A launch's refusal of a held sign-in whose access token has ended; None while
+    the token works, so the launch uses it unrotated."""
+    if credential.expires_at is None or credential.expires_at > moment:
+        return None
+    return CredentialUnusable(
+        f"credential {credential.label!r} is expired and only the running {holder} "
+        "may refresh it; try again when that job ends"
+    )
+
+
+async def refuse_held_expired_sign_in(
+    session: AsyncSession, credential: UserCredential, moment: datetime | None = None
+) -> None:
+    """Refuse a launch whose sign-in a running native-auth job holds and whose access
+    token has ended, naming that job, as a job launch refuses it."""
+    holds = await native_holds(session, [credential.credential_id])
+    if credential.credential_id in holds:
+        refusal = _held_and_expired(
+            credential, holds[credential.credential_id], moment or datetime.now(UTC)
+        )
+        if refusal is not None:
+            raise refusal
+
+
 @dataclass(frozen=True, repr=False)
 class _StagedCredentialRefresh:
     credential_id: UUID
@@ -652,8 +711,10 @@ async def refresh_subscription_credential_if_due(
     within: timedelta,
     http: httpx.AsyncClient | None = None,
 ) -> UserCredential | None:
-    """Rotate the token when it expires inside `within`; None when it is not due.
-    Holds the credential's refresh lock for the rest of the transaction."""
+    """Rotate the token when it expires inside `within`; None when not due or a running
+    native-auth job holds it. A rotation keeps the refresh lock for the transaction."""
+    if await native_holds(session, [credential_id]):
+        return None
     staged = await _stage_credential_refresh(
         session,
         store,
@@ -816,13 +877,20 @@ async def refresh_due_sign_ins(
     now: datetime | None = None,
     http: httpx.AsyncClient | None = None,
     run_seconds: float = 0.0,
+    except_job: UUID | None = None,
 ) -> dict[UUID, str]:
     """Rotate *owners*' due sign-ins (id to owner) in one batch committed on its own, so
     a later failure keeps them; then raises a refusal or returns each new secret ref."""
     # Outside `_PREFLIGHT_REFRESH_ADMITTED`: two launches in a worker would refuse each
     # other, so each waits on the refresh locks in id order instead.
     refreshed, refusal = await _committed_refresh_batch(
-        session, store, owners, now=now, http=http, run_seconds=run_seconds
+        session,
+        store,
+        owners,
+        now=now,
+        http=http,
+        run_seconds=run_seconds,
+        except_job=except_job,
     )
     if refusal is not None:
         raise refusal
@@ -837,6 +905,7 @@ async def _committed_refresh_batch(
     now: datetime | None,
     http: httpx.AsyncClient | None,
     run_seconds: float = 0.0,
+    except_job: UUID | None = None,
 ) -> tuple[dict[UUID, str], CredentialUnusable | None]:
     """`_preflight_refresh_batch` in its own transaction on *session*'s bind; a borrowed
     connection keeps its owner's transaction through a savepoint."""
@@ -853,6 +922,7 @@ async def _committed_refresh_batch(
             now=now,
             http=http,
             run_seconds=run_seconds,
+            except_job=except_job,
         )
 
 
@@ -864,10 +934,12 @@ async def _preflight_refresh_batch(
     now: datetime | None,
     http: httpx.AsyncClient | None,
     run_seconds: float = 0.0,
+    except_job: UUID | None = None,
 ) -> tuple[dict[UUID, str], CredentialUnusable | None]:
     """Refresh each due credential; return each rotated id's new ref and any refusal. A
     token is due when it ends before *run_seconds* plus its row's lead (`run_lead`)."""
     moment = now or datetime.now(UTC)
+    holds = await native_holds(session, list(owners), except_job=except_job)
     refreshed: dict[UUID, str] = {}
     staged_refreshes: list[_StagedCredentialRefresh] = []
     refusal: CredentialUnusable | None = None
@@ -881,6 +953,12 @@ async def _preflight_refresh_batch(
             continue
         lead = preflight_lead(credential, run_seconds)
         if not refresh_due(credential, within=lead, now=moment):
+            continue
+        if credential_id in holds:
+            # Review (2026-11-19), shown invalid: main also refused expired
+            # sign-ins held by a creator; waiting needs a new finish event.
+            held = _held_and_expired(credential, holds[credential_id], moment)
+            refusal = refusal or held
             continue
         try:
             staged = await _stage_credential_refresh(

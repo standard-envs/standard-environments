@@ -848,7 +848,9 @@ an access token, not a refresh bundle. Workers refresh only provider/kind pairs 
 `credentials.REFRESHABLE`, each with its provider's `preflight_lead`, so raw Claude tokens
 are launched without a Codex refresh. A refreshable sign-in past its access-token expiry
 remains eligible for launch so that the launch can refresh it; an idle sign-in is
-not refreshed on a timer. The session's secret holds `credential.agent_secret`'s
+not refreshed on a timer. A sign-in a running native-auth job holds is not refreshed:
+the launch hands over its stored token, and once that token has ended it raises
+`CredentialUnusable` naming the job (`refuse_held_expired_sign_in`, ADR-0008 Decision 2). The session's secret holds `credential.agent_secret`'s
 value, which for its three CLIs is the stored secret unchanged. A conversation's launch and a
 plugin run's launch each set the credential's `last_used_at`, so Settings shows the key's use, when
 the stored time is missing or over five minutes old (`LAST_USED_WINDOW`), in a transaction holding
