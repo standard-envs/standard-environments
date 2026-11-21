@@ -26,13 +26,12 @@ from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.gate_temp import forget_lane, gate_temp_dir, record_lane
+from scripts.gate_temp import forget_lane, gate_root, gate_temp_dir, record_lane
 from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_FILE
 from scripts.suite_lock import (
     CloneLease,
     acquire_slots,
     free_slots,
-    make_gate_temp_dir,
     note_holder,
     serial_options,
     slot_environment,
@@ -659,9 +658,7 @@ def run(
             end_lanes(pids)
 
     with (
-        gate_temp_dir(
-            "ge-bounded-suite-", root=Path(make_gate_temp_dir()), signals=False
-        ) as logs,
+        gate_temp_dir("ge-bounded-suite-", root=gate_root(), signals=False) as logs,
         contextlib.closing(_Exits()) as exits,
     ):
         # This folder owns TMPDIR now, so each chunk writes inside it and a killed run
@@ -800,7 +797,7 @@ def main() -> int:
         flush=True,
     )
     if locked:
-        os.environ["TMPDIR"] = make_gate_temp_dir()
+        os.environ["TMPDIR"] = str(gate_root())
     clone = CloneLease.inherited(clone_path) if clone_path else None
     released = False
     if clone is not None:

@@ -26,3 +26,10 @@
   status: pass
   method: "Read the merge-check temp paragraph against the lane-marker and staging changes in scripts/gate_temp.py and bounded_suite (record_lane, forget_lane); the rest of the note was not re-read."
   details: "Attested: a folder still being built is not a leftover, and a dead owner's folder stays while a lane it started still records its pid."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2504-gate-temp"
+  at: "2026-11-21T07:05:00Z"
+  kind: reread
+  status: pass
+  method: "Read the merge-check temp paragraph against gate_root() and the lane-backed worktree wait in scripts/gate_temp.py, and bounded_suite's scratch root; the rest of the note was not re-read."
+  details: "Attested: the suite takes the recorded gate root, and a stale registration waits while a lane it started still records its pid."

@@ -18,6 +18,7 @@ from scripts.gate_temp import (  # noqa: E402
     GATE_ROOT_ENV,
     OWNER_FILE,
     forget_lane,
+    gate_root,
     gate_temp_dir,
     prune_gate_temp_dirs,
     record_lane,
@@ -230,6 +231,48 @@ def test_every_nested_scope_is_cleaned_before_a_signal_ends_the_gate(tmp_path) -
 
     assert not outer.exists(), "the outer scope survived"
     assert not inner.exists(), "the inner scope survived"
+
+
+def test_a_stale_registration_waits_while_its_lanes_run(tmp_path) -> None:
+    """A SIGKILLed owner's workers keep running in their own sessions; their tree must
+    not be pulled out from under them."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-stale"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    tree = folder / "tree"
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", "--quiet", str(tree), "HEAD"],
+        cwd=REPO,
+        check=True,
+    )
+    record_lane(folder, os.getpid())
+
+    assert str(tree) not in [str(path) for path in prune_gate_temp_dirs(root=root)]
+    assert tree.is_dir()
+
+    forget_lane(folder, os.getpid())
+    prune_gate_temp_dirs(root=root)
+    assert not tree.exists()
+    listed = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert str(tree) not in listed
+
+
+def test_the_gate_root_honours_the_recorded_one(tmp_path, monkeypatch) -> None:
+    """A suite opened inside a pushed tree keeps the root its gate recorded."""
+    recorded = tmp_path / "recorded"
+    recorded.mkdir()
+    monkeypatch.setenv(GATE_ROOT_ENV, str(recorded))
+    monkeypatch.chdir(recorded)
+
+    assert gate_root() == recorded
+    assert gate_root(root=tmp_path) == tmp_path
 
 
 def test_the_prune_leaves_a_folder_building_before_its_marker(tmp_path) -> None:

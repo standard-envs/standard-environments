@@ -35,6 +35,7 @@ __all__ = [
     "LANES_DIR",
     "OWNER_FILE",
     "forget_lane",
+    "gate_root",
     "record_lane",
     "gate_temp_dir",
     "prune_gate_temp_dirs",
@@ -57,7 +58,7 @@ _Handler = Callable[[int, FrameType | None], object] | int | None
 _ENV = ("TMPDIR", "PYTEST_DEBUG_TEMPROOT")
 
 
-def _gate_root(worktree: str | None, root: Path | None) -> Path:
+def gate_root(worktree: str | None = None, root: Path | None = None) -> Path:
     """The gate's temp root: the caller's, else the one this run recorded, else the
     worktree's own folder. A gate that stepped into its pushed tree keeps the root it
     started from, so a nested scope lands under the folder the next gate prunes."""
@@ -191,7 +192,7 @@ def gate_temp_dir(
     A caller that already turns SIGTERM, SIGINT and SIGHUP into an unwinding stop
     passes `signals=False`, so this leaves its handlers alone.
     """
-    root = _gate_root(worktree, root)
+    root = gate_root(worktree, root)
     # A folder is built under a name the prune ignores, given its marker, then renamed:
     # a concurrent gate can never see a gate-named folder that has no owner yet.
     staging = Path(tempfile.mkdtemp(prefix=f".{prefix}", dir=root))
@@ -304,13 +305,14 @@ def prune_gate_temp_dirs(
     Only folders this module names under the gate's temp root are considered, and only
     their own worktree registrations, so a lane's checkout is never touched.
     """
-    root = _gate_root(worktree, root)
+    root = gate_root(worktree, root)
     removed: list[Path] = []
     for tree in _registrations():
         folder = tree.parent
         if folder.parent != root or not _is_gate_folder(folder):
             continue
-        if _owner_alive(folder):
+        if _in_use(folder):
+            # A worker in its own session may still have this tree as its cwd.
             continue
         subprocess.run(
             ["git", "worktree", "remove", "--force", str(tree)],
