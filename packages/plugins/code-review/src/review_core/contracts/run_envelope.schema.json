@@ -234,7 +234,7 @@
               "compliance",
               "language"
             ],
-            "description": "Kind of issue."
+            "description": "Kind of issue: the finding's own reviewer. The allOf below holds this rule, and the loader rejects a run that breaks it."
           },
           "reviewer": {
             "type": "string",
@@ -295,7 +295,121 @@
           "fingerprint",
           "also_raised_by"
         ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "reviewer": {
+                  "const": "security"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "category": {
+                  "const": "security"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "reviewer": {
+                  "const": "tests"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "category": {
+                  "const": "tests"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "reviewer": {
+                  "const": "correctness"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "category": {
+                  "const": "correctness"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "reviewer": {
+                  "const": "architecture"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "category": {
+                  "const": "architecture"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "reviewer": {
+                  "const": "code_quality"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "category": {
+                  "const": "code_quality"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "reviewer": {
+                  "const": "compliance"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "category": {
+                  "const": "compliance"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "reviewer": {
+                  "const": "language"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "category": {
+                  "const": "language"
+                }
+              }
+            }
+          }
+        ]
       }
     }
   },

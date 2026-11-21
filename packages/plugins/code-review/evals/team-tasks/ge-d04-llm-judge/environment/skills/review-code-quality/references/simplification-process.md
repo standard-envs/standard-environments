@@ -127,21 +127,21 @@ Scan for these patterns — each one is a concrete signal, not a vague smell:
 | Over-engineered patterns | Factory-for-a-factory, strategy-with-one-strategy | Replace with the simple direct approach |
 | Redundant type assertions | Casting to a type that's already inferred | Remove the assertion |
 
-### Step 3: Apply Changes Incrementally
+### Step 3: Recommend Changes Incrementally
 
-Make one simplification at a time. Run tests after each change. **Submit refactoring changes separately from feature or bug fix changes.** A PR that refactors and adds a feature is two PRs — split them.
+Recommend one simplification per finding, so the author can apply and test each one alone. **Refactoring changes belong apart from feature or bug fix changes.** A PR that refactors and adds a feature is two PRs; say so when a diff mixes them.
 
 ```
-FOR EACH SIMPLIFICATION:
-1. Make the change
-2. Run the test suite
-3. If tests pass → commit (or continue to next simplification)
-4. If tests fail → revert and reconsider
+FOR EACH SIMPLIFICATION THE DIFF MAKES, CHECK:
+1. Does it stand apart from the diff's other simplifications?
+2. Do the tests that covered the code still cover it, unmodified?
+3. Does it keep the behavior for every input (Principle 1)?
+4. Would a failing test point to this simplification alone?
 ```
 
-Avoid batching multiple simplifications into a single untested change. If something breaks, you need to know which simplification caused it.
+A diff that batches several simplifications into a single untested change is worth a finding: if something breaks, no one can tell which simplification caused it.
 
-**The Rule of 500:** If a refactoring would touch more than 500 lines, invest in automation (codemods, sed scripts, AST transforms) rather than making the changes by hand. Manual edits at that scale are error-prone and exhausting to review.
+**The Rule of 500:** If a refactoring touches more than 500 lines by hand, recommend automation (codemods, sed scripts, AST transforms) instead. Manual edits at that scale are error-prone and exhausting to review.
 
 ### Step 4: Verify the Result
 
@@ -155,7 +155,7 @@ COMPARE BEFORE AND AFTER:
 - Would a teammate approve this change?
 ```
 
-If the "simplified" version is harder to understand or review, revert. Not every simplification attempt succeeds.
+If the "simplified" version is harder to understand or review, report that and recommend keeping the original. Not every simplification attempt succeeds.
 ## Language-Specific Guidance
 
 ### TypeScript / JavaScript
@@ -252,7 +252,7 @@ def process(data):
 - Refactoring code outside the scope of the current task without being asked
 
 ## Refinement process
-You will analyze recently modified code and apply refinements that:
+Recommend refinements to recently modified code that:
 1. **Preserve Functionality**: Never change what the code does - only how it does it. All original features, outputs, and behaviors must remain intact.
 3. **Enhance Clarity**: Simplify code structure by:
 
@@ -274,5 +274,5 @@ You will analyze recently modified code and apply refinements that:
 5. **Focus Scope**: Only refine code that has been recently modified or touched in the current session, unless explicitly instructed to review a broader scope.
 
 ## Safety checks and unshipped interfaces
-An interface or data shape that existed only in an earlier iteration of the current unshipped scope is not protected behavior once you verify it has no deployed, persisted, public, external, dependent-branch, or in-repo caller outside the resolved scope. Remove that compatibility path only when every required caller update fits the existing mutation boundary; otherwise preserve it.
+An interface or data shape that existed only in an earlier iteration of the current unshipped scope is not protected behavior once you verify it has no deployed, persisted, public, external, dependent-branch, or in-repo caller outside the resolved scope. Recommend removing that compatibility path only when every required caller update fits in the same pull request; otherwise recommend keeping it.
 **Never simplify away a safety check.** Preserve trust-boundary validation, data-loss protection, security checks, and accessibility affordances. Skip any finding that would thin or remove one.

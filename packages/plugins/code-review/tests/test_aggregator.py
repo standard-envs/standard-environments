@@ -112,12 +112,41 @@ def test_a_finding_filed_under_another_reviewers_category_is_dropped() -> None:
         load_findings({"schema_version": 1, "reviewer": "security", "findings": [wrong]})
 
 
+def test_the_schemas_hold_that_a_findings_category_is_its_own_reviewer() -> None:
+    """For every reviewer, the run's schema rejects a finding filed under another's category, as its
+    loader does; the reviewer's own schema, a Codex output schema, can only say so."""
+    import jsonschema
+
+    contracts = PACKAGE / "src/review_core/contracts"
+    findings = json.loads((contracts / "findings.schema.json").read_text())
+    category = findings["properties"]["findings"]["items"]["properties"]["category"]
+    assert "the finding's own reviewer" in category["description"]
+    run = json.loads((contracts / "run_envelope.schema.json").read_text())
+    check = jsonschema.Draft7Validator(run["properties"]["findings"]["items"])
+    for name in REVIEWERS:
+        finding = _finding(category=name, reviewer=name, fingerprint="f", also_raised_by=[])
+        assert not list(check.iter_errors(finding)), name
+        for other in set(REVIEWERS) - {name}:
+            assert list(check.iter_errors({**finding, "category": other})), (name, other)
+
+
 def test_no_reviewer_skill_asks_for_a_field_the_findings_contract_lacks() -> None:
     """These fields come from the format the skills were ported from; a file using one fails."""
     absent = ("suggested_fix", "autofix_class", "residual_risks", "testing_gaps")
     for skill in sorted((PACKAGE / "src/plugin/skills").glob("review-*/SKILL.md")):
         text = skill.read_text(encoding="utf-8")
         assert not [name for name in absent if name in text], skill.parent.name
+
+
+def test_no_reviewer_reference_tells_the_reviewer_to_edit_test_or_commit() -> None:
+    """A reviewer writes only its findings file, so a reference it reads has it recommend a change,
+    never make, test, commit or revert one."""
+    edits = re.compile(r"make the change|\brun (the )?tests?\b|apply refinements"
+                       r"|→ (commit|revert)\b", re.IGNORECASE)  # fmt: skip
+    for ref in sorted((PACKAGE / "src/plugin/skills").glob("review-*/references/*.md")):
+        lines = ref.read_text(encoding="utf-8").splitlines()
+        found = [line for line in lines if edits.search(line)]
+        assert not found, (str(ref.relative_to(PACKAGE)), found)
 
 
 def test_a_reviewer_skill_names_the_severities_the_validator_checks() -> None:
