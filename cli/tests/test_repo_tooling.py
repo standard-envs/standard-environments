@@ -34,6 +34,7 @@ from scripts.surface_map import dotted_names, is_source
 HOOK_TOOLING_FILES = (
     "run_touched_tests.py",
     "surface_map.py",
+    "compile_graph.py",
     "import_cache.py",
     "review_receipt.py",
     "suite_lock.py",

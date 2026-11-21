@@ -23,6 +23,7 @@ from typing import Any
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
     import surface_map
+    from compile_graph import compile_graph, reached, reads_graph
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from polling_parser_install import ensure_parser_installed
@@ -30,6 +31,7 @@ try:
     from surface_map import test_roots
 except ModuleNotFoundError:
     from scripts import surface_map
+    from scripts.compile_graph import compile_graph, reached, reads_graph
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
     from scripts.polling_parser_install import ensure_parser_installed
@@ -1154,99 +1156,17 @@ NODE_PACKAGE_GRAPHS: dict[str, tuple[str, tuple[str, ...]]] = {
     "motion/": ("motion/tsconfig.json", MOTION_INSTALL),
 }
 
-# What tsc can compile or resolve; a change to anything else never reads a graph.
-TSC_SUFFIXES = frozenset(
-    {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"}
-)
-
-# The files a package's node_modules is installed from.
-PACKAGE_MANIFESTS = ("package.json", "pnpm-lock.yaml", "package-lock.json")
-
-# Each declaration file's runtime module, which a package's tests load instead.
-DECLARATION_RUNTIMES = {".d.ts": ".js", ".d.mts": ".mjs", ".d.cts": ".cjs"}
-
-
-def _graph_entries(root: Path, path: Path) -> list[str]:
-    """The repository files one compiled *path* stands for: itself, its runtime module,
-    and the manifests of the nearest package under *root* that holds it."""
-    name = path.as_posix()
-    runtimes = [
-        name.removesuffix(declaration) + runtime
-        for declaration, runtime in DECLARATION_RUNTIMES.items()
-        if name.endswith(declaration)
-    ]
-    package = next(
-        (
-            folder
-            for folder in path.parents
-            if (root / folder / "package.json").is_file()
-        ),
-        None,
-    )
-    manifests = [
-        (package / manifest).as_posix()
-        for manifest in PACKAGE_MANIFESTS
-        if package is not None and (root / package / manifest).is_file()
-    ]
-    return [name, *runtimes, *manifests]
-
-
-@functools.cache
-def compile_graph(root: str, prefix: str) -> frozenset[str] | None:
-    """The repository files under *root* that *prefix*'s own tsc compiles or installs
-    from, installing that tsc when absent; None when either step fails."""
-    tsconfig, install = NODE_PACKAGE_GRAPHS[prefix]
-    tsc = Path(root, prefix, "node_modules", ".bin", "tsc")
-    if not tsc.is_file():
-        installed = subprocess.run(
-            list(install), cwd=root, capture_output=True, text=True, check=False
-        )
-        if installed.returncode or not tsc.is_file():
-            return None
-    # Review (pre-push), shown invalid: no timeout, as Code rule 12 allows no cap
-    # without a recorded incident, and no tsc hang is on record.
-    listed = subprocess.run(
-        [str(tsc), "-p", tsconfig, "--listFilesOnly"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if listed.returncode:
-        return None
-    base = Path(root)
-    files = (Path(line).resolve() for line in listed.stdout.splitlines() if line)
-    return frozenset(
-        entry
-        for path in files
-        if path.is_relative_to(base)
-        and "node_modules" not in path.relative_to(base).parts
-        for entry in _graph_entries(base, path.relative_to(base))
-    )
-
-
-def _reads_graph(path: str) -> bool:
-    """Whether a change to *path* can alter a compile graph: TS, JS, JSON or a
-    package manifest."""
-    return Path(path).suffix in TSC_SUFFIXES or Path(path).name in PACKAGE_MANIFESTS
-
-
-def _reached(path: str, graph: frozenset[str]) -> bool:
-    """Whether *graph* holds a file in *path*'s folder, to two levels, where a deleted
-    file may have been compiled; tsc skips a missing import and still exits 0."""
-    folder = Path(path).parent.parts[:2]
-    return any(Path(name).parent.parts[:2] == folder for name in graph)
-
 
 def _compiles(prefix: str, paths: list[str]) -> bool:
     """Whether *prefix*'s compile graph holds a changed path that can alter it; a
     missing graph, or a deleted path in a folder the graph reaches, selects it."""
-    changed = [p for p in paths if _reads_graph(p)]
-    if prefix not in NODE_PACKAGE_GRAPHS or not changed:
+    changed = [p for p in paths if reads_graph(p)]
+    # A pushed tree from before the package existed has nothing of it to break.
+    if prefix not in NODE_PACKAGE_GRAPHS or not changed or not Path(prefix).is_dir():
         return False
-    graph = compile_graph(str(Path.cwd().resolve()), prefix)
+    graph = compile_graph(str(Path.cwd().resolve()), *NODE_PACKAGE_GRAPHS[prefix])
     return graph is None or any(
-        p in graph or (not Path(p).exists() and _reached(p, graph)) for p in changed
+        p in graph or (not Path(p).exists() and reached(p, graph)) for p in changed
     )
 
 

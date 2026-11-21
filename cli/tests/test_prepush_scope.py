@@ -20,7 +20,9 @@ REAL_COMPILE_GRAPH = gate.compile_graph
 def _empty_compile_graph(monkeypatch: pytest.MonkeyPatch) -> None:
     """Give every selection here an empty Motion graph, whatever tsc this machine has;
     a test of the graph itself puts `REAL_COMPILE_GRAPH` back."""
-    monkeypatch.setattr(gate, "compile_graph", lambda root, prefix: frozenset())
+    monkeypatch.setattr(
+        gate, "compile_graph", lambda root, tsconfig, install: frozenset()
+    )
 
 
 def _commit(repo: Path, files: dict[str, str]) -> str:
@@ -2107,14 +2109,11 @@ def test_motion_sources_are_owned_by_their_node_package() -> None:
     assert gate.node_packages(paths) == ["motion/"]
 
 
+# The real-graph tests below read motion's graph the way the gate does, running
+# motion's install first in a tree without it, so a scratch tree runs them too.
 ROOT = Path(__file__).resolve().parents[2]
-needs_motion_tsc = pytest.mark.skipif(
-    not (ROOT / "motion/node_modules/.bin/tsc").is_file(),
-    reason="motion's tsc is not installed (pnpm --dir motion install)",
-)
 
 
-@needs_motion_tsc
 def test_a_web_file_motion_imports_also_runs_the_motion_package(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2125,7 +2124,6 @@ def test_a_web_file_motion_imports_also_runs_the_motion_package(
     assert gate.node_packages(changed) == ["motion/"]
 
 
-@needs_motion_tsc
 def test_a_web_file_motion_compiles_through_another_import_runs_motion(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2136,7 +2134,6 @@ def test_a_web_file_motion_compiles_through_another_import_runs_motion(
     assert gate.node_packages(["web/src/data/client.ts"]) == ["motion/"]
 
 
-@needs_motion_tsc
 def test_a_web_page_motion_does_not_compile_leaves_motion_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -2146,7 +2143,6 @@ def test_a_web_page_motion_does_not_compile_leaves_motion_out(
     assert gate.node_packages(["web/src/app/page.tsx"]) == []
 
 
-@needs_motion_tsc
 def test_motions_graph_holds_every_web_file_its_sources_import() -> None:
     """Each web file motion imports through `@/` is in the graph its tsc lists."""
     imported = {
@@ -2159,8 +2155,26 @@ def test_motions_graph_holds_every_web_file_its_sources_import() -> None:
         for name in imported
         for path in (ROOT / "web/src").glob(f"{name}.ts*")
     }
-    graph = REAL_COMPILE_GRAPH(str(ROOT), "motion/")
+    graph = REAL_COMPILE_GRAPH(str(ROOT), *gate.NODE_PACKAGE_GRAPHS["motion/"])
     assert files and graph is not None and files <= graph
+
+
+def test_no_package_motion_compiles_links_a_local_folder() -> None:
+    """Motion's graph lists the same repo files cold or installed only while no package
+    it compiles links a local folder, which tsc would reach through node_modules."""
+    graph = REAL_COMPILE_GRAPH(str(ROOT), *gate.NODE_PACKAGE_GRAPHS["motion/"])
+    assert graph is not None
+    manifests = [name for name in graph if name.endswith("package.json")]
+    linked = [
+        (manifest, name)
+        for manifest in manifests
+        for field in ("dependencies", "devDependencies", "optionalDependencies")
+        for name, spec in json.loads((ROOT / manifest).read_text())
+        .get(field, {})
+        .items()
+        if spec.startswith((".", "/", "link:", "file:", "workspace:", "portal:"))
+    ]
+    assert manifests and linked == []
 
 
 def _stub_tsc(root: Path, listed: list[str]) -> Path:
@@ -2188,6 +2202,7 @@ def test_a_failed_install_or_tsc_runs_motion(
     """When motion's install fails, installs no tsc, or its tsc fails, a changed TS
     path outside motion runs Motion's check."""
     root = tmp_path.resolve()
+    (root / "motion").mkdir()
     for install in (["false"], ["true"]):
         _use_graph(root, monkeypatch, install)
         assert gate.node_packages(["web/src/page.tsx"]) == ["motion/"]
@@ -2200,6 +2215,35 @@ def test_a_failed_install_or_tsc_runs_motion(
     assert gate.node_packages(["web/src/page.tsx"]) == ["motion/"]
 
 
+def test_an_install_or_tsc_that_cannot_start_runs_motion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An install command that is not there, or a tsc that cannot be executed, fails
+    closed like a failed run instead of stopping the gate (#2530 review)."""
+    root = tmp_path.resolve()
+    (root / "motion").mkdir()
+    _use_graph(root, monkeypatch, [str(root / "no-such-pnpm")])
+    assert gate.node_packages(["web/src/page.tsx"]) == ["motion/"]
+
+    tsc = root / "motion/node_modules/.bin/tsc"
+    tsc.parent.mkdir(parents=True)
+    tsc.write_text("#!/bin/sh\necho\n")
+    _use_graph(root, monkeypatch, ["false"])
+    assert gate.node_packages(["web/src/page.tsx"]) == ["motion/"]
+
+
+def test_a_tree_without_motion_never_selects_it_through_the_graph(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A branch pushed from before motion existed has no `motion/` to install or break,
+    so its web changes run no Motion check (#2530 review)."""
+    root = tmp_path.resolve()
+    (root / "web/src").mkdir(parents=True)
+    (root / "web/src/page.tsx").write_text("export {};\n")
+    _use_graph(root, monkeypatch, ["false"])
+    assert gate.node_packages(["web/src/page.tsx", "web/src/gone.ts"]) == []
+
+
 def test_a_missing_tsc_is_installed_and_its_graph_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2207,6 +2251,7 @@ def test_a_missing_tsc_is_installed_and_its_graph_read(
     graph that tsc lists, as a fresh scratch tree must."""
     root = (tmp_path / "repo").resolve()
     (root / "web/src").mkdir(parents=True)
+    (root / "motion").mkdir()
     (root / "web/src/page.tsx").write_text("export {};\n")
     stub = _stub_tsc(root, [str(root / "web/src/used.ts")])
     bin_dir = "motion/node_modules/.bin"
@@ -2236,7 +2281,7 @@ def test_the_graph_holds_compiled_files_runtime_modules_and_package_manifests(
     tsc.parent.mkdir(parents=True)
     tsc.symlink_to(_stub_tsc(root, listed))
     _use_graph(root, monkeypatch, ["false"])
-    assert REAL_COMPILE_GRAPH(str(root), "motion/") == {
+    assert REAL_COMPILE_GRAPH(str(root), *gate.NODE_PACKAGE_GRAPHS["motion/"]) == {
         "web/src/used.ts",
         "web/src/lib/patterns.d.mts",
         "web/src/lib/patterns.mjs",
@@ -2255,9 +2300,10 @@ def test_a_deleted_path_runs_motion_only_in_a_folder_its_graph_reaches(
     """A deleted path in a folder the graph reaches runs Motion's check, since tsc
     cannot list it; a present path, or one deleted elsewhere, runs nothing."""
     (tmp_path / "web/src").mkdir(parents=True)
+    (tmp_path / "motion").mkdir()
     (tmp_path / "web/src/other.ts").write_text("export {};\n")
     graph = frozenset({"web/src/lib/kept.ts"})
-    monkeypatch.setattr(gate, "compile_graph", lambda root, prefix: graph)
+    monkeypatch.setattr(gate, "compile_graph", lambda root, tsconfig, install: graph)
     monkeypatch.chdir(tmp_path)
     assert gate.node_packages(["web/src/other.ts"]) == []
     assert gate.node_packages(["web/src/gone.ts"]) == ["motion/"]

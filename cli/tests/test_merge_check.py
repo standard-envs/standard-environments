@@ -82,6 +82,7 @@ SCRIPT_ROOT = Path(__file__).resolve().parents[2]
 for _file in (
     "scripts/run_touched_tests.py",
     "scripts/surface_map.py",
+    "scripts/compile_graph.py",
     "scripts/import_cache.py",
     "scripts/polling_parser_install.py",
     "scripts/suite_lock.py",
