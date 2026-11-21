@@ -6,12 +6,13 @@ import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Lock
 
 from langchain_core.tools import BaseTool, ToolException, tool
 
+from .._time import utc
 from ..advisories import OSVClient, OSVError, lowest_clear_version
 from ..monitoring import MonitoringClient, MonitoringError, Series
 from ..monitoring.iam import IamClient, IamError
@@ -42,6 +43,23 @@ def _when(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+# Alert text can ask for any time (review of PR #1660, 2026-11-09): reads stay a day either side of the email.
+INCIDENT_MARGIN = timedelta(days=1)
+
+
+def incident_window(received_at: datetime) -> tuple[datetime, datetime]:
+    """The span Monitoring, Logging and alert reads may cover: the margin either side of the email's receipt."""
+    return received_at - INCIDENT_MARGIN, received_at + INCIDENT_MARGIN
+
+
+def _inside(window: tuple[datetime, datetime], start: str, end: str | None = None) -> tuple[datetime, datetime]:
+    """Parse the model's times, refusing any outside the alert's window, which the alert text cannot move."""
+    first, last = utc(_when(start)), utc(_when(end)) if end is not None else window[1]
+    if first < window[0] or last > window[1]:
+        raise ValueError(f"reads cover only {window[0].isoformat()} to {window[1].isoformat()}, around this alert")
+    return first, last
+
+
 def _summary(series: Series) -> dict[str, object]:
     """Reduce a time series to what triage reads: labels, extent, extremes and false samples."""
     points = series.points
@@ -69,9 +87,10 @@ def read_tools(
     repo_dir: Path,
     run_dir: Path,
     record_start: re.Pattern[str],
+    window: tuple[datetime, datetime],
     web: WebClient | None = None,
 ) -> list[BaseTool]:
-    """Build the agent's tools; none can write outside the run's own evidence."""
+    """Build the agent's tools; none can write outside the run's own evidence or read outside `window`."""
     site = web or WebClient(sites=())
     # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
     evidence_lock = Lock()
@@ -81,7 +100,7 @@ def read_tools(
     def gcp_alerts(opened_after: str) -> str:
         """List Google Cloud alerts, open and closed, opened at or after `opened_after`, each with its policy name then.
         `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
-        alerts = monitoring.alerts(opened_after=_when(opened_after))
+        alerts = monitoring.alerts(opened_after=_inside(window, opened_after)[0])
         with evidence_lock:
             evidence = run_dir / GCP_ALERTS_FILE
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}
@@ -111,14 +130,16 @@ def read_tools(
     def metric_summary(filter: str, start: str, end: str) -> str:
         """Summarize the Cloud Monitoring series matching a filter over (start, end], times RFC 3339 with a timezone.
         Per series: labels, point count, first, last, min, max, and how many samples were false (uptime checks)."""
-        return json.dumps([_summary(s) for s in monitoring.time_series(filter, start=_when(start), end=_when(end))])
+        first, last = _inside(window, start, end)
+        return json.dumps([_summary(s) for s in monitoring.time_series(filter, start=first, end=last)])
 
     @tool
     @_reported
     def log_records(filter: str, start: str, end: str) -> str:
         """Return Cloud Logging records matching a filter within [start, end], oldest first, times RFC 3339 with a zone.
         A traceback is joined onto the record it belongs to."""
-        entries = logs.entries(filter, start=_when(start), end=_when(end))
+        first, last = _inside(window, start, end)
+        entries = logs.entries(filter, start=first, end=last)
         return json.dumps(
             [
                 {

@@ -13,7 +13,7 @@
 
 | Method and path | What the plugin sends | What it reads from the answer | Call site |
 | --- | --- | --- | --- |
-| POST `/v2/entries:list` | JSON body: `resourceNames: ["projects/{project}"]`, `filter: "({agent filter}) AND timestamp>=\"{start}\" AND timestamp<=\"{end}\""`, `orderBy: "timestamp asc"`, `pageSize: 1000`. Later pages add `pageToken`. Times are UTC RFC 3339 (`_time.py:13-16`), fraction only with microseconds. Header `Authorization: Bearer <token>`. | `entries[]`: `insertId`, `timestamp` (required), `logName`, `jsonPayload.message`, else `textPayload`, `jsonPayload.container.id`, `jsonPayload.container.metadata["com.docker.compose.service"]`. Also `nextPageToken`. A missing `entries` key means no entries. | `src/graph/alert_triage/monitoring/logs.py:98-119` (call at `:108`), `:32-43` (parse) |
+| POST `/v2/entries:list` | JSON body: `resourceNames: ["projects/{project}"]`, `filter: "timestamp>=\"{start}\" AND timestamp<=\"{end}\" AND ({agent filter})"`, `orderBy: "timestamp asc"`, `pageSize: 1000`. Later pages add `pageToken`. Times are UTC RFC 3339 (`_time.py:13-16`), fraction only with microseconds. Header `Authorization: Bearer <token>`. | `entries[]`: `insertId`, `timestamp` (required), `logName`, `jsonPayload.message`, else `textPayload`, `jsonPayload.container.id`, `jsonPayload.container.metadata["com.docker.compose.service"]`. Also `nextPageToken`. A missing `entries` key means no entries. | `src/graph/alert_triage/monitoring/logs.py:98-119` (call at `:108`), `:32-43` (parse) |
 
 This is the only Logging call. Paging repeats it until a page has no `nextPageToken` (logs.py:117-119). There is no cap on pages or entries.
 

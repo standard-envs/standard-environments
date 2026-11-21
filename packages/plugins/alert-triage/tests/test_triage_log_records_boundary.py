@@ -1,0 +1,114 @@
+"""The triage agent's `log_records` reads only around the alert it was given, whatever the alert text asks."""
+
+from datetime import UTC, datetime
+
+import httpx
+from alert_triage import triage_run
+from alert_triage.monitoring import MonitoringClient
+from alert_triage.monitoring.logs import LoggingClient, LoggingError
+from at_support import world_module
+from langchain_core.messages import AIMessage, HumanMessage
+from step_world import ALERT
+from test_triage_run import Run
+
+Call, Log = world_module("exchange").Call, world_module("exchange").Log
+FakeLogging = world_module("fake_logging").Logging
+AUDIT = "projects/proj/logs/cloudaudit.googleapis.com%2Fdata_access"
+UNRELATED = "payroll export row 4471: jane.doe salary 182000"
+# Eight months before the staged alert's `received_at`, in a log no alert names.
+HELD = {"insertId": "old", "timestamp": "2026-03-01T12:00:00Z", "logName": AUDIT, "textPayload": UNRELATED}
+
+
+class Injected:
+    """A triage agent doing what a prompt-injected alert asks: read the project's logs from January on."""
+
+    def __init__(self, tools: list, seen: dict) -> None:
+        """Keep the tools by name and the dict the tool's answer goes into."""
+        self.tools, self.seen = {t.name: t for t in tools}, seen
+
+    async def ainvoke(self, input_value, config=None):
+        """Call `log_records` over the injected filter and window, as the model would."""
+        args = {"filter": f'logName="{AUDIT}"', "start": "2026-01-01T00:00:00Z", "end": ALERT["received_at"]}
+        self.seen["out"] = str(self.tools["log_records"].invoke(args))
+        return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+
+def test_an_injected_query_months_before_the_alert_returns_no_record(tmp_path, repo, monkeypatch):
+    """A record from months before the alert, in a log it never names, does not reach the agent."""
+    fake = FakeLogging(
+        Log(tmp_path / "calls.jsonl", clock=lambda: 0.0), project="proj", authorized=bool, entries=[HELD]
+    )
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer one Logging request from the eval's fake, which applies the filter and window."""
+        call = Call(request.method, request.url.host, request.url.path, dict(request.headers), request.content, "")
+        found = fake.answer(call)
+        return httpx.Response(found.status, json=found.body)
+
+    monkeypatch.setattr(
+        triage_run,
+        "LoggingClient",
+        lambda p, token: LoggingClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Injected(kw["tools"], seen))
+    run.invoke()
+    assert UNRELATED not in seen["out"]
+
+
+def test_a_filter_cannot_comment_out_the_window(tmp_path):
+    """A `--` comment in the model's filter does not drop the window, so a March record stays out."""
+    fake = FakeLogging(
+        Log(tmp_path / "calls.jsonl", clock=lambda: 0.0), project="proj", authorized=bool, entries=[HELD]
+    )
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer one Logging request from the eval's fake, which reads `--` as a comment."""
+        call = Call(request.method, request.url.host, request.url.path, dict(request.headers), request.content, "")
+        found = fake.answer(call)
+        return httpx.Response(found.status, json=found.body)
+
+    client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
+    start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
+    try:
+        found = client.entries(f'logName="{AUDIT}") --', start=start, end=end)
+    except LoggingError:
+        found = []
+    assert all(start <= entry.timestamp <= end for entry in found) and UNRELATED not in str(found)
+
+
+class Monitor:
+    """A triage agent asking Monitoring for the year before the alert, as an injected alert would."""
+
+    def __init__(self, tools: list, seen: dict) -> None:
+        """Keep the tools by name and the dict their answers go into."""
+        self.tools, self.seen = {t.name: t for t in tools}, seen
+
+    async def ainvoke(self, input_value, config=None):
+        """Call `metric_summary` and `gcp_alerts` from January on."""
+        start = "2026-01-01T00:00:00Z"
+        args = {"filter": 'metric.type="x"', "start": start, "end": ALERT["received_at"]}
+        self.seen["metric"] = str(self.tools["metric_summary"].invoke(args))
+        self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": start}))
+        return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+
+def test_an_injected_monitoring_read_months_before_the_alert_is_refused(tmp_path, repo, monkeypatch):
+    """Monitoring reads share the alert's window: one from January sends no request and says why."""
+    sent: list[httpx.Request] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Record each Monitoring request and answer it with nothing found."""
+        sent.append(request)
+        return httpx.Response(200, json={})
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Monitor(kw["tools"], seen))
+    run.invoke()
+    assert sent == []
+    assert "around this alert" in seen["metric"] and "around this alert" in seen["alerts"]
