@@ -8,6 +8,7 @@ from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from run_groups_api_support import (
     USER,
     _bare_sandboxes,
@@ -245,6 +246,11 @@ async def test_batch_source_requires_bound_attested_agent_evidence(
     assert evidence["outcome"] == (
         "failed" if damage in {"failed", "reward_mixed"} else "unknown"
     )
+    if damage == "reward_mixed":
+        from ge_api.services.regrade import agent_phase_failure
+
+        failure = agent_phase_failure(result)
+        assert failure is not None and failure.retryable
     if damage in {"failed", "reward_mixed"}:
         response = await _regrade(client, group_id, f"failed-source-{damage}")
         assert response.status_code == 202 and response.json()["created_count"] == 0
@@ -387,3 +393,107 @@ async def test_unknown_source_follows_legacy_regrade_eligibility(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
     )
     assert direct.status_code == status, direct.text
+
+
+async def test_regrade_rechecks_an_original_trial_failed_by_backfill(
+    client, session, tmp_path, bundle_storage, batch_source_case
+) -> None:
+    """A later source failure is not hidden by a replacement's earlier record."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+    from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, AttemptFailure
+    from ge_core.harbor.batch_evidence import inspect_batch_runs, tree_digest
+    from ge_core.ports.runner import RunStatus
+
+    _, source, task, _, phase_dir, handle = batch_source_case
+    source.status = RunStatus.SUCCEEDED
+    source.terminal_status = RunStatus.SUCCEEDED
+    source.failure_stage = None
+    source.failure_reason = None
+    source.sandbox_graded_in_place = True
+    original = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    await session.flush()
+
+    job_dir = tmp_path / "attested" / str(source.job_id)
+    agent_phase = job_dir / "agent"
+    shutil.copytree(phase_dir, agent_phase)
+    output = agent_phase / "jobs" / str(source.job_id)
+    result_path = next(output.glob("*/result.json"))
+    raw = json.loads(result_path.read_text())
+    raw.update(
+        {
+            "id": str(original.trial_id),
+            "trial_name": original.trial_name,
+            "task_name": task.name,
+            "started_at": "2026-11-20T06:00:00Z",
+            "finished_at": "2026-11-20T06:01:00Z",
+            "agent_result": {"n_input_tokens": 10},
+            "verifier_result": {"rewards": {"reward": 0.5}},
+            "exception_info": None,
+        }
+    )
+    result_path.write_text(json.dumps(raw))
+    handle.phase = BatchPhase.AGENT
+    handle.graded_in_place = True
+    handle.grader = None
+    handle.agent.output_digest = tree_digest(agent_phase)
+    (job_dir / "handle.json").write_text(handle.model_dump_json())
+    evidence = inspect_batch_runs(
+        output, expected_platform_job_id=source.job_id, trial_ids=[original.trial_id]
+    )[original.trial_id]
+    assert evidence.authority == "batch_attested"
+    await ingest_trial_result(
+        session,
+        raw,
+        job_id=source.job_id,
+        submitted_by=USER,
+        _task_id_override=task.task_id,
+        _evidence=_TrialEvidence(authority=evidence.authority),
+    )
+    await session.refresh(original)
+    response = await client.post(
+        f"/trials/{original.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert replacement.source_agent_provenance["outcome"] == "succeeded"
+    _fail(replacement, stage="grader", reason="grader_transport")
+    child = await _keep_trial(session, replacement, task, tmp_path, bundle_storage)
+    await session.flush()
+    await fail_stored_attempt(
+        session,
+        original,
+        AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "failed", False),
+    )
+    await session.flush()
+    await ingest_trial_result(
+        session,
+        {
+            "id": str(child.trial_id),
+            "trial_name": child.trial_name,
+            "task_name": child.task_name,
+            "started_at": "2026-11-20T06:00:00Z",
+            "finished_at": "2026-11-20T06:01:00Z",
+            "agent_result": {"n_input_tokens": 10},
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        },
+        job_id=replacement.job_id,
+        submitted_by=USER,
+        _evidence=_TrialEvidence(
+            authority="invalid", reason="batch_regrade_agent_elsewhere"
+        ),
+    )
+    reward = await session.scalar(
+        sa.select(TrialReward).where(TrialReward.trial_id == child.trial_id)
+    )
+    assert reward is not None and reward.status == "errored"
+    detail = await client.get(f"/trials/{child.trial_id}", headers=as_user(USER))
+    assert detail.status_code == 200, detail.text
+    assert (
+        detail.json()["grading_retry_reason"] == "source agent failed; rerun the agent"
+    )
+    retry = await client.post(
+        f"/trials/{child.trial_id}/retry-grading", headers=as_user(USER)
+    )
+    assert retry.status_code == 409, retry.text

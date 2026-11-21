@@ -290,6 +290,8 @@ while gcpbatch can also verify its retained agent phase without an ingested sour
 stores an errored grade with its reason when the source check refuses. Unknown records
 and legacy rows without provenance use the same source-evidence path; no rows are
 backfilled. That path can accept an unattested source trial, tracked in #2472.
+An ordinary source trial reclassified as an agent failure also errors a later
+replacement grade, even if the replacement recorded an earlier successful outcome.
 An agent-phase exception whose reward Harbor may count is recorded as unknown; the
 existing source check and grading evidence determine whether a replacement grade counts.
 On those lanes, a verifier-failed source whose completed agent steps record zero

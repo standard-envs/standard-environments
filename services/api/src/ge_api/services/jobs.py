@@ -2255,6 +2255,8 @@ async def retry_grading_job(
         retry_of_trial_id=trial.trial_id,
         grading_purpose=purpose,
         source_agent_job_id=grading.source_agent_job_id or source.job_id,
+        # Review: the locked trial rules out an original's no-Trial CAS read;
+        # a replacement copies its record without reading the source tree.
         source_agent_provenance=await source_agent_provenance(
             session, grading, storage
         ),

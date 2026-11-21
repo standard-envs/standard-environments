@@ -114,6 +114,7 @@ def agent_phase_failure(payload: Mapping[str, Any]) -> AttemptFailure | None:
         ]
     failure = classify_agent_record(checked) or classify_step_failures(checked)
     if failure is not None:
+        # Review: retryability can help a new agent run; this retained answer failed.
         return failure
     if pending:
         return unknown_source_agent_failure()
@@ -344,6 +345,13 @@ async def resolve_regrade_roots(
             else {}
         )
         for start_id, root in resolved.items():
+            if root.source_agent_job_id is None and not root.cyclic:
+                failure = source_agent_trial_failure(
+                    [root.trial.harbor_payload], require_output=False
+                )
+                if failure is not None:
+                    resolved[start_id] = RegradeRoot(root.trial, None, failure)
+                continue
             if root.source_agent_job_id is not None and not root.cyclic:
                 root_job = (
                     root_jobs.get(root.trial.job_id)

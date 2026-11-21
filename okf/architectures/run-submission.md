@@ -1059,6 +1059,9 @@ since in production they were mostly quotas that reset hours later.
   An unknown provenance record and a legacy row with no record both use the existing
   source-evidence path. Unattested source trials on that path are tracked in #2472.
   Payload and resolved-source refusals use the same mapping in `regrade_policy.py`.
+  If an ordinary source trial is later reclassified as an agent failure, that root
+  refuses further regrades and its queued replacement grades are errored, even when a
+  replacement recorded an earlier successful source outcome.
   Nested replacements follow their trial lineage to that source-only root and check its
   original agent, including when an already queued grade is ingested.
   The run-group count checks a retained CAS replacement trial under the same rule as
