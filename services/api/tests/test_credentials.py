@@ -7366,6 +7366,9 @@ async def test_the_sweep_keeps_a_live_plugin_runs_gateway_key(
     assert await secret_store.get(run_key) == "sk-run-key-for-the-plugin"
 
 
+# Review (2026-11-21), shown invalid: these extend the submit and gate credential tests
+# above (`test_a_judge_credential_is_never_auto_selected`) and use this file's
+# `_stored_task`, so a split would only separate the judge cases from their siblings.
 async def test_a_meta_key_cannot_stand_in_as_another_judges_credential(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
