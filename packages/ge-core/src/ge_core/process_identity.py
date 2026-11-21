@@ -1,8 +1,7 @@
 """Which process a pid names right now, without importing the workspace.
 
-A pid can be reused once its process ends, so a marker that keeps only the number is
-ambiguous. This reads the kernel's own start identity and needs only the standard
-library, so the pre-push hook's bare interpreter can use it.
+A pid can be reused, so a marker keeping only the number is ambiguous; this reads the
+kernel's own start identity with the standard library alone.
 """
 
 from __future__ import annotations

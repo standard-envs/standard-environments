@@ -21,6 +21,9 @@ from types import FrameType
 
 # The hook runs this with a bare interpreter that cannot see the workspace packages,
 # so the checkout's own ge-core joins the path when the import needs it.
+# The hook runs this with a bare interpreter that cannot see the workspace packages,
+# so the checkout's own ge-core joins the path when the import needs it. A revision
+# older than `process_identity` keeps the helper in harbor_runtime, so both are read.
 try:
     from ge_core.process_identity import process_start_identity
 except ModuleNotFoundError:  # pragma: no cover - the hook's bare interpreter
@@ -28,7 +31,10 @@ except ModuleNotFoundError:  # pragma: no cover - the hook's bare interpreter
 
     checkout = Path(__file__).resolve().parents[1]
     sys.path.insert(0, str(checkout / "packages/ge-core/src"))
-    from ge_core.process_identity import process_start_identity
+    try:
+        from ge_core.process_identity import process_start_identity
+    except ModuleNotFoundError:  # a revision predating the extracted module
+        from ge_core.harbor_runtime import process_start_identity
 
 # Run as a script the sibling is importable; as `scripts.gate_temp` it is not.
 try:
@@ -131,7 +137,7 @@ def _remove(path: Path) -> None:
 
 
 class _Owned:
-    """One gate folder: the marker lock it holds and the handlers that remove it."""
+    """One gate folder: the marker naming this process, and its cleanup handlers."""
 
     def __init__(self, path: Path) -> None:
         """Own *path*: hold its marker's lock until the scope ends."""
@@ -202,7 +208,7 @@ def gate_temp_dir(
     # A folder is built under a name the prune ignores, given its marker, then renamed:
     # a concurrent gate can never see a gate-named folder that has no owner yet.
     staging = Path(tempfile.mkdtemp(prefix=_staging_prefix(prefix), dir=root))
-    (staging / OWNER_FILE).write_text(f"{_marker_text(os.getpid())}\n")
+    _write_marker(staging / OWNER_FILE, f"{_marker_text(os.getpid())}\n")
     path = staging.with_name(staging.name[1:])
     staging.rename(path)
     saved = {name: os.environ.get(name) for name in _ENV}
@@ -257,7 +263,7 @@ def record_lane(folder: Path, pid: int, group: int | None = None) -> None:
     text = _marker_text(pid)
     if group is not None:
         text = f"{text} {group}"
-    (lanes / str(pid)).write_text(text, encoding="utf-8")
+    _write_marker(lanes / str(pid), text)
 
 
 def forget_lane(folder: Path, pid: int) -> None:
@@ -357,6 +363,13 @@ def _zombie(pid: int) -> bool:
         check=False,
     )
     return done.returncode == 0 and done.stdout.strip().startswith("Z")
+
+
+def _write_marker(marker: Path, text: str) -> None:
+    """Write *marker* whole: another gate's prune reads it only once it is complete."""
+    partial = marker.with_name(f".{marker.name}.{os.getpid()}")
+    partial.write_text(text, encoding="utf-8")
+    os.replace(partial, marker)
 
 
 def _marker_text(pid: int) -> str:

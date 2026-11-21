@@ -11,6 +11,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 from uuid import uuid4
 
@@ -388,8 +389,8 @@ def test_a_running_lane_is_recorded_until_its_group_ends(tmp_path, monkeypatch) 
 
     assert code == 0
     # The checkout it runs in is vouched for, as is the suite's own scratch.
-    assert folder in {where for where, _ in seen}, seen
-    assert {pid for _, pid in seen} == {pid for _, pid in dropped}
+    assert (folder, seen[0][1]) in seen, seen
+    assert sorted(set(seen)) == sorted(set(dropped)), (seen, dropped)
 
 
 def test_the_bare_hook_interpreter_can_import_the_gate_helper(tmp_path) -> None:
@@ -422,41 +423,31 @@ def test_the_bare_hook_interpreter_can_import_the_gate_helper(tmp_path) -> None:
 
 def test_the_bare_gate_interpreter_prunes_through_the_entry_point(tmp_path) -> None:
     """The `--run-gate` entry point prunes on start under the bare interpreter the hook
-    gives it — the check a push needs before any test runs."""
-    root = (
-        Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".cache" / "ge-gate-tmp" / REPO.name
-    )
-    stale = root / f"ge-prepush-tree-pytest-{uuid4().hex[:8]}"
+    gives it, in the folder that run owns — the check a push needs before any test."""
+    cache = Path(pwd.getpwuid(os.geteuid()).pw_dir) / ".cache" / "ge-gate-tmp"
+    run_root = cache / tmp_path.name
+    stale = run_root / f"ge-prepush-tree-pytest-{uuid4().hex[:8]}"
     try:
-        (stale).mkdir(parents=True)
+        stale.mkdir(parents=True)
     except OSError:  # pragma: no cover - a read-only account
         pytest.skip("the gate cache is not writable here")
     (stale / OWNER_FILE).write_text("999999999\n")
     paths = tmp_path / "paths.json"
     paths.write_text('{"version": 2, "groups": []}\n', encoding="utf-8")
     gate = REPO / "scripts" / "run_touched_tests.py"
-    try:
-        done = subprocess.run(
-            [
-                "uv",
-                "run",
-                "--no-project",
-                "python",
-                str(gate),
-                "--run-gate",
-                str(paths),
-            ],
-            cwd=REPO,
-            capture_output=True,
-            text=True,
-            timeout=180,
-            env=_bare_env(),
-        )
-    finally:
-        shutil.rmtree(stale, ignore_errors=True)
+    done = subprocess.run(
+        ["uv", "run", "--no-project", "python", str(gate), "--run-gate", str(paths)],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=_bare_env(),
+    )
+    gone = not stale.exists()
+    shutil.rmtree(stale, ignore_errors=True)
 
     assert done.returncode == 0, done.stderr[-2000:]
-    assert not stale.exists(), "the entry point did not prune the stale folder"
+    assert gone, "the entry point did not prune the stale folder"
 
 
 def test_a_lane_is_recorded_at_its_process_start(tmp_path) -> None:
@@ -489,7 +480,7 @@ def test_a_lane_is_recorded_at_its_process_start(tmp_path) -> None:
     finally:
         bounded_suite.subprocess.Popen = real_popen
 
-    assert seen, "the lane was recorded only after the process had started"
+    assert any(seen), f"the lane had no marker when Popen returned: {seen}"
 
 
 def test_a_lane_whose_leader_exited_is_live_while_its_group_runs(tmp_path) -> None:
@@ -503,12 +494,12 @@ def test_a_lane_whose_leader_exited_is_live_while_its_group_runs(tmp_path) -> No
         [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
     )
     try:
-        # The marker names the group only: the leader's pid is gone from it.
+        # A real leader: its own pid leads the group, as the launcher's does.
         lanes = folder / "lanes"
         lanes.mkdir()
-        (lanes / "999999998").write_text(
-            f"999999998 - {os.getpgid(leader.pid)}", encoding="utf-8"
-        )
+        group = os.getpgid(leader.pid)
+        assert group == leader.pid, "the fixture's leader must lead its own group"
+        (lanes / str(group)).write_text(f"{group} - {group}", encoding="utf-8")
 
         removed = prune_gate_temp_dirs(root=root)
 
@@ -532,6 +523,18 @@ def test_a_lane_that_became_a_zombie_reads_as_dead(tmp_path) -> None:
     if pid == 0:  # pragma: no cover - the child ends at once
         os._exit(0)
     try:
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            state = subprocess.run(
+                ["ps", "-o", "stat=", "-p", str(pid)],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout.strip()
+            if state.startswith("Z"):
+                break
+            time.sleep(0.02)
+        assert state.startswith("Z"), f"the child is not a zombie: {state!r}"
         (lanes / str(pid)).write_text(str(pid))
         removed = prune_gate_temp_dirs(root=root)
         assert folder in removed, "an ended lane kept its folder alive"
@@ -625,6 +628,27 @@ def test_a_prune_survives_a_folder_a_second_pruner_took(tmp_path, monkeypatch) -
     monkeypatch.setattr(Path, "iterdir", racing)
 
     prune_gate_temp_dirs(root=root)
+
+
+def test_a_marker_is_written_whole_or_not_at_all(tmp_path, monkeypatch) -> None:
+    """A concurrent prune must never read a half-written marker: the file appears only
+    once its text is complete."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-atomic"
+    folder.mkdir()
+    seen: list[str] = []
+    real_replace = os.replace
+
+    def watching(src, dst):
+        """Read the marker from the reader's side just before it is published."""
+        seen.append(Path(dst).read_text() if Path(dst).exists() else "")
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", watching)
+    gate_temp._write_marker(folder / OWNER_FILE, "123 456\n")
+
+    assert seen == [""], seen
+    assert (folder / OWNER_FILE).read_text() == "123 456\n"
 
 
 def test_a_scope_creates_a_root_that_is_not_there_yet(tmp_path) -> None:
@@ -774,9 +798,9 @@ def test_a_staging_folder_killed_before_its_marker_is_pruned(tmp_path) -> None:
     """A SIGKILL between mkdtemp and the marker leaves a hidden folder whose name
     carries the dead pid, and nothing else would ever remove it."""
     root = _gate_root(tmp_path)
-    dead = root / ".ge-prepush-tree-999999999-abc123"
+    dead = root / ".ge-prepush-tree-999999999-deadbeefdeadbeef"
     dead.mkdir()
-    live = root / f".ge-prepush-tree-{os.getpid()}-xyz789"
+    live = root / f".ge-prepush-tree-{os.getpid()}-{gate_temp._identity(os.getpid())}"
     live.mkdir()
     _claim(live)
 
@@ -817,7 +841,9 @@ def test_the_prune_takes_a_staging_folder_whose_builder_reused_its_pid(
     a killed builder left is leftover."""
     root = _gate_root(tmp_path)
     stale = Path(
-        tempfile.mkdtemp(prefix=f".ge-prepush-tree-{os.getpid()}-deadbeef-", dir=root)
+        tempfile.mkdtemp(
+            prefix=f".ge-prepush-tree-{os.getpid()}-deadbeefdeadbeef-", dir=root
+        )
     )
 
     removed = prune_gate_temp_dirs(root=root)

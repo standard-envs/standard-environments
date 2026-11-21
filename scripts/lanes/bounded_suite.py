@@ -729,6 +729,8 @@ def run(
                             start_new_session=True,
                             pass_fds=slot_fds,
                         )
+                        # Tracked first, so a marker write that fails still stops it.
+                        running[process.pid] = (process, lane, chunk, log)
                         # A killed owner's folder and its tree wait for this lane, so
                         # the record goes in before anything else can be killed.
                         inside = enclosing_gate_folder(cwd or os.getcwd())
@@ -740,7 +742,6 @@ def run(
                             )
                         if holders and (owner := holders.get(lane)) is not None:
                             note_holder(owner, process.pid)
-                        running[process.pid] = (process, lane, chunk, log)
                         if not exits.add(process.pid):
                             completed.append(process.pid)
                 if not running:
