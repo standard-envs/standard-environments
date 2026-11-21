@@ -234,21 +234,36 @@ def existing(paths: list[str]) -> list[str]:
 
 @functools.cache
 def _web_test_texts(tree: str) -> tuple[tuple[str, str], ...]:
-    """Read every web test file under *tree*'s `web/src`."""
+    """Read every web test under *tree*, as `test_kind` defines one."""
+    tests = (
+        (str(test.relative_to(tree)), test)
+        for root in ("web/src", "web/scripts")
+        for test in sorted(Path(tree, root).rglob("*.test.*"))
+    )
     return tuple(
-        (str(test.relative_to(tree)), test.read_text(errors="ignore"))
-        for suffix in WEB_SOURCE_TEST_SUFFIXES
-        for test in sorted(Path(tree, "web/src").rglob(f"*{suffix}"))
+        (name, test.read_text(errors="ignore"))
+        for name, test in tests
+        if test_kind(name) == "web"
     )
 
 
 def web_readers(paths: list[str]) -> list[str]:
-    """Web tests naming a changed file outside `web/`, such as the API contract."""
-    named = [path for path in paths if not path.startswith("web/")]
+    """Web tests naming a changed file outside `web/` by its path or its import path,
+    which drops a script's extension and an index's name."""
+    scripts = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+    names: set[str] = set()
+    for path in paths:
+        if not path.startswith("web/"):
+            suffix = Path(path).suffix
+            stem = path.removesuffix(suffix) if suffix in scripts else path
+            names.update({stem, stem.removesuffix("/index")})
+    if not names:
+        return []
+    named = re.compile(
+        "|".join(re.escape(name) + r"(?![\w/-])" for name in sorted(names))
+    )
     return [
-        test
-        for test, text in _web_test_texts(str(Path.cwd()))
-        if any(path in text for path in named)
+        test for test, text in _web_test_texts(str(Path.cwd())) if named.search(text)
     ]
 
 

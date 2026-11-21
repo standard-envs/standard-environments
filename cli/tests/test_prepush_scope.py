@@ -1538,28 +1538,90 @@ def test_selected_python_tests_run_through_the_bounded_runner(
     assert "-n" not in command
 
 
+VITEST = ["pnpm", "--dir", "web", "exec", "vitest", "run"]
+ZERO_IMPORT = 'import { q } from "../../../services/zero/src/queries";\n'
+ZERO_EXTRA = 'import { q } from "../../../services/zero/src/queries-extra";\n'
+VIEWER_READ = 'read("../packages/ge-okf/src/graph_viewer.html")\n'
+
+
+def web_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, files: dict[str, str]
+) -> list[list[str]]:
+    """Build a web tree from *files* and return the commands `run` is given."""
+    monkeypatch.chdir(tmp_path)
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    (tmp_path / "web/node_modules").mkdir()
+    monkeypatch.setattr(gate, "link_zero_packages", lambda: None)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    return commands
+
+
 def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A web test that reads a changed API file runs by itself, a file no web test names
     runs nothing, and a full web run already includes the reader."""
-    monkeypatch.chdir(tmp_path)
-    tests = tmp_path / "web/src/lib"
-    tests.mkdir(parents=True)
-    (tests / "catalog.test.ts").write_text('read("../services/api/openapi.json")\n')
-    (tests / "other.test.ts").write_text("it('works', () => {})\n")
-    (tmp_path / "web/node_modules").mkdir()
-    monkeypatch.setattr(gate, "link_zero_packages", lambda: None)
-    commands: list[list[str]] = []
-    monkeypatch.setattr(gate, "run", commands.append)
-    vitest = ["pnpm", "--dir", "web", "exec", "vitest", "run"]
+    commands = web_tree(
+        tmp_path,
+        monkeypatch,
+        {
+            "web/src/lib/catalog.test.ts": 'read("../services/api/openapi.json")\n',
+            "web/src/lib/other.test.ts": "it('works', () => {})\n",
+        },
+    )
     gate.execute(["services/api/openapi.json"])
-    assert commands == [[*vitest, "src/lib/catalog.test.ts"]]
+    assert commands == [[*VITEST, "src/lib/catalog.test.ts"]]
     commands.clear()
     gate.execute(["services/api/unread.json"])
     assert commands == []
     gate.execute(["services/api/openapi.json"], full_web=True)
-    assert commands == [vitest]
+    assert commands == [VITEST]
+
+
+def test_a_web_test_importing_a_changed_script_without_its_extension_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An import leaves the extension off, so the changed file matches without it, and
+    an import whose name only starts like the file's is not that file."""
+    commands = web_tree(
+        tmp_path,
+        monkeypatch,
+        {
+            "web/src/lib/zero.test.ts": ZERO_IMPORT,
+            "web/src/lib/extra.test.ts": ZERO_EXTRA,
+        },
+    )
+    gate.execute(["services/zero/src/queries.ts"])
+    assert commands == [[*VITEST, "src/lib/zero.test.ts"]]
+    commands.clear()
+    gate.execute(["services/zero/src/query.ts"])
+    assert commands == []
+
+
+def test_a_web_test_importing_a_changed_index_by_its_folder_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder import reaches its index file, so a changed index matches the folder."""
+    commands = web_tree(
+        tmp_path, monkeypatch, {"web/src/lib/zero.test.ts": ZERO_IMPORT}
+    )
+    gate.execute(["services/zero/src/queries/index.ts"])
+    assert commands == [[*VITEST, "src/lib/zero.test.ts"]]
+
+
+def test_a_web_script_test_naming_a_changed_file_runs_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A test under web/scripts is a web test, so it runs when the template it reads
+    changes and no web/src test names it."""
+    commands = web_tree(
+        tmp_path, monkeypatch, {"web/scripts/viewer.test.mjs": VIEWER_READ}
+    )
+    gate.execute(["packages/ge-okf/src/graph_viewer.html"])
+    assert commands == [[*VITEST, "scripts/viewer.test.mjs"]]
 
 
 def test_full_cli_option_cannot_select_repository_wide_tests(
