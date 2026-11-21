@@ -1206,8 +1206,20 @@ def _build_without_zero(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "uv").write_text(
-        '#!/bin/bash\ncase " $* " in *" zero "*) exit 1 ;; esac\n'
-        'echo "$*" >> "$RUNNER_TEMP/built"\necho \'{"ref": "r"}\'\n'
+        '#!/bin/bash\ncase "$4" in\n'
+        f"  control-plane) digest={'a' * 64};;\n"
+        f"  web) digest={'b' * 64};;\n"
+        f"  plugin-run) digest={'c' * 64};;\n"
+        "  zero) exit 1;;\n  *) exit 2;;\nesac\n"
+        'echo "$*" >> "$RUNNER_TEMP/built"\n'
+        'tag="r/ge/$4:sha-$COMMIT"; provenance=""\n'
+        'if [[ " $* " == *" --build-record "* ]]; then\n'
+        '  tag="r/ge/$4:content-$digest"\n'
+        '  provenance=\',"build_source":"\'"$COMMIT"\'"\'\n'
+        "fi\n"
+        'printf \'{"image":"%s","tag":"%s","commit":"%s",'
+        '"ref":"r/ge/%s@sha256:%s"%s}\\n\' '
+        '"$4" "$tag" "$COMMIT" "$4" "$digest" "$provenance"\n'
     )
     (bin_dir / "uv").chmod(0o755)
     return subprocess.run(
@@ -1217,6 +1229,7 @@ def _build_without_zero(
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "RUNNER_TEMP": str(tmp_path),
             "COMMIT": "c" * 40,
+            "GITHUB_RUN_ATTEMPT": "2",
         },
         capture_output=True,
         text=True,
@@ -1236,12 +1249,28 @@ def test_a_failed_zero_image_on_merge_leaves_it_to_deploy(tmp_path: Path) -> Non
     calls = (tmp_path / "built").read_text().splitlines()
     assert len(calls) == 3
     assert all("--reuse --build-record" in call for call in calls)
-    assert "plugin-run" in calls[-1] and "--base-ref r" in calls[-1]
-    assert json.loads((tmp_path / "hosted-image-build.json").read_text()) == [
-        {"ref": "r"},
-        {"ref": "r"},
-        {"ref": "r"},
-    ]
+    plugin_args = calls[-1].split()
+    assert plugin_args[3] == "plugin-run"
+    assert plugin_args[plugin_args.index("--base-ref") + 1] == (
+        "r/ge/control-plane@sha256:" + "a" * 64
+    )
+    assert json.loads((tmp_path / "hosted-image-build.json").read_text()) == {
+        "run_attempt": 2,
+        "images": [
+            {
+                "image": image,
+                "tag": f"r/ge/{image}:content-" + digest * 64,
+                "ref": f"r/ge/{image}@sha256:" + digest * 64,
+                "commit": "c" * 40,
+                "build_source": "c" * 40,
+            }
+            for image, digest in (
+                ("control-plane", "a"),
+                ("plugin-run", "c"),
+                ("web", "b"),
+            )
+        ],
+    }
 
 
 def test_a_release_whose_zero_image_cannot_be_built_leaves_the_hold_to_the_zero_step(

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent4-fu2"
+  at: "2026-11-21T20:07:52Z"
+  kind: reread
+  status: pass
+  method: "Read the container replacement, configuration restart and Build record paragraphs against ge-release.sh apply/swap, hosted_build_record.py and build-images.yml. The rest of the runbook was not reread."
+  details: "Correct repeated control-plane digest and explicit API/web swaps; document exact-name artifact selection across no-op Builds, attempt checks and old-format rebuild fallback."

@@ -97,10 +97,12 @@ jobs:
             rm -f "$rows/zero.json"
             echo "::warning title=Zero image not built::the next merge retries"
           fi
-          jq -s . "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"
+          jq -s --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            '{run_attempt: $attempt, images: .}' "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"
       - name: Retain the hosted image build record
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: hosted-image-build-${{ github.run_attempt }}
+          name: hosted-image-build
+          overwrite: true
           path: ${{ runner.temp }}/hosted-image-build.json

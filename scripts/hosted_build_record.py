@@ -1,4 +1,4 @@
-"""Read the hosted-image record produced by the preceding successful Build run."""
+"""Read the hosted-image record produced by the most recent eligible Build run."""
 
 from __future__ import annotations
 
@@ -17,48 +17,53 @@ _NAME = "hosted-image-build"
 _FILE = f"{_NAME}.json"
 
 
-def _api(repository: str, path: str) -> bytes:
-    """Read one Actions API response with the job's GitHub credential."""
+def _api(repository: str, path: str, *, paginate: bool = False) -> bytes:
+    """Read an Actions response, following listing pages only when requested."""
     return subprocess.run(
-        ["gh", "api", f"repos/{repository}/actions/{path}"],
+        [
+            "gh",
+            "api",
+            f"repos/{repository}/actions/{path}",
+            *(["--paginate", "--slurp"] if paginate else []),
+        ],
         check=True,
         capture_output=True,
     ).stdout
 
 
+def _previous_artifact(repository: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Select the newest record from successful official main Build producers."""
+    pages = json.loads(_api(repository, f"artifacts?name={_NAME}", paginate=True))
+    artifacts = [artifact for page in pages for artifact in page["artifacts"]]
+    if any(type(artifact["id"]) is not int for artifact in artifacts):
+        raise ValueError("unexpected Build artifact id")
+    for artifact in sorted(
+        artifacts, key=lambda item: (item["created_at"], item["id"]), reverse=True
+    ):
+        if artifact["name"] != _NAME or artifact["expired"] is not False:
+            continue
+        run_id = artifact["workflow_run"]["id"]
+        if type(run_id) is not int:
+            raise ValueError("unexpected Build producer id")
+        run = json.loads(_api(repository, f"runs/{run_id}"))
+        if (
+            run["path"] == _WORKFLOW
+            and run["head_branch"] == "main"
+            and run["event"] == "workflow_run"
+            and run["conclusion"] == "success"
+            and run["head_repository"]["full_name"] == repository
+            and type(run["id"]) is int
+            and run["id"] == run_id
+            and type(run["run_attempt"]) is int
+        ):
+            return artifact, run
+    raise ValueError("missing or expired Build artifact")
+
+
 def previous_build(repository: str) -> list[Any]:
-    """Load one immutable record from the official successful Build workflow."""
+    """Load one immutable record, or rebuild when its evidence cannot be verified."""
     try:
-        listed = json.loads(
-            _api(
-                repository,
-                "workflows/build-images.yml/runs?"
-                "branch=main&event=workflow_run&status=success&per_page=1",
-            )
-        )
-        (run,) = listed["workflow_runs"]
-        if (
-            run["path"] != _WORKFLOW
-            or run["head_branch"] != "main"
-            or run["event"] != "workflow_run"
-            or run["conclusion"] != "success"
-            or run["head_repository"]["full_name"] != repository
-            or type(run["id"]) is not int
-            or type(run["run_attempt"]) is not int
-        ):
-            raise ValueError("unexpected Build producer")
-        name = f"{_NAME}-{run['run_attempt']}"
-        artifacts = json.loads(
-            _api(repository, f"runs/{run['id']}/artifacts?name={name}")
-        )
-        (artifact,) = artifacts["artifacts"]
-        if (
-            artifact["name"] != name
-            or artifact["expired"] is not False
-            or artifact["workflow_run"]["id"] != run["id"]
-            or type(artifact["id"]) is not int
-        ):
-            raise ValueError("missing or expired Build artifact")
+        artifact, run = _previous_artifact(repository)
         archive = _api(repository, f"artifacts/{artifact['id']}/zip")
         digest = "sha256:" + hashlib.sha256(archive).hexdigest()
         if artifact["digest"] != digest:
@@ -67,9 +72,14 @@ def previous_build(repository: str) -> list[Any]:
             if files.namelist() != [_FILE]:
                 raise ValueError("unexpected Build archive contents")
             record = json.loads(files.read(_FILE))
-        if not isinstance(record, list):
-            raise ValueError("unexpected Build artifact record")
-        return record
+        if (
+            not isinstance(record, dict)
+            or type(record.get("run_attempt")) is not int
+            or record["run_attempt"] != run["run_attempt"]
+            or not isinstance(record.get("images"), list)
+        ):
+            raise ValueError("unexpected Build artifact record or attempt")
+        return record["images"]
     except (
         KeyError,
         TypeError,
