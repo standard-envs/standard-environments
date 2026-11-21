@@ -47,6 +47,7 @@ from ge_api.services.campaigns import (
     read_campaign,
     start_campaign,
 )
+from ge_api.services.jobs import ModelAdmission
 from ge_api.services.round_completion import (
     RoundGap,
     TaskSource,
@@ -66,6 +67,7 @@ def campaign_launcher(
     harness_registry: HarnessRegistry,
     image_publisher: ImagePublisher,
     image_liveness: ImageLivenessDep,
+    model_admission: ModelAdmission,
     rerun_of: UUID | None = None,
 ) -> Launch:
     """The ordinary group launch with a campaign set on it by the server, and marked
@@ -85,6 +87,7 @@ def campaign_launcher(
             image_liveness,
             rerun_of=rerun_of,
             campaign_id=campaign_id,
+            model_admission=model_admission,
         )
 
     return launch
@@ -128,6 +131,7 @@ async def start_campaign_route(
 ) -> CampaignJoinRead:
     """A duplicate answers with the campaign to land on and how its setup differs; a
     round to convert is read first, and a round no longer offered answers 409."""
+    admission = await ModelAdmission().prime(session, catalogs)
     converting: RoundGap | None = None
     # Review finding shown not to hold here: a completion slipping between this read and
     # the claim needs the caller to launch both at once, a completion's own plan and
@@ -149,6 +153,7 @@ async def start_campaign_route(
         harness_registry,
         image_publisher,
         image_liveness,
+        admission,
     )
     try:
         with http_refusals():
@@ -237,6 +242,7 @@ async def join_campaign_route(
 ) -> CampaignJoinRead:
     """Claim what is open in the range and launch it on the caller's credential, held
     while the campaign fills."""
+    admission = await ModelAdmission().prime(session, catalogs)
     launch = campaign_launcher(
         principal,
         session,
@@ -246,6 +252,7 @@ async def join_campaign_route(
         harness_registry,
         image_publisher,
         image_liveness,
+        admission,
     )
     with http_refusals():
         return await join_campaign(session, principal, campaign_id, body, launch=launch)

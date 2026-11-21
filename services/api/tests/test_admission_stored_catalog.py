@@ -1,0 +1,402 @@
+"""37: a launch admits against the stored public list while it is under a day old."""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import replace
+from datetime import datetime
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+from run_groups_api_support import (
+    USER,
+    _benchmark,
+    _comparison,
+    _request,
+    _versioned_codex_launch,
+)
+from test_jobs_api import (  # noqa: F401  (task is a fixture)
+    _RecordingGatewayRouteLifecycle,
+    _with_gateway_registry,
+    _with_meter,
+    task,
+)
+from test_platform_catalogs import (  # noqa: F401  (wakes is a fixture)
+    _ENDPOINT,
+    _catalog,
+    _Gateway,
+    _service,
+    wakes,
+)
+
+from ge_api.db.clock import database_now
+from ge_api.db.tables import JobSubmission, PlatformCatalog, RunGroup, UserCredential
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    ModelAdmission,
+    validate_models_for_selected_credential,
+)
+from ge_api.services.platform_catalogs import (
+    StoredPlatformCatalog,
+    store_platform_catalog,
+    stored_gateway_models,
+    stored_platform_catalogs,
+)
+from ge_api.testing import as_user, worker_sessions
+from ge_core.adapters.cheaperinference_catalog import PRICE_MAX_AGE
+from ge_core.adapters.model_catalogs import (
+    build_model_catalog_service,
+    unavailable_catalog,
+)
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
+from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.ports.model_gateway import CatalogUnavailableReason, ModelCatalog
+
+TIERED = "deepseek/deepseek-v4-flash"
+_DOWN = unavailable_catalog(
+    MODEL_PROVIDERS["openrouter"],
+    "openrouter",
+    CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+)
+
+
+def _tiered(at: datetime) -> ModelCatalog:
+    """OpenRouter's list at *at*: one model listing reasoning tiers, one without."""
+    base = _catalog(at, TIERED, "acme/alpha")
+    return replace(
+        base,
+        models=tuple(
+            replace(model, efforts=("low", "medium", "high"))
+            if model.provider_model_id == TIERED
+            else model
+            for model in base.models
+        ),
+    )
+
+
+def _key() -> dict[CredentialRole, UserCredential]:
+    """An OpenRouter key bound to the agent role, as a native launch selects it."""
+    return {
+        CredentialRole.AGENT: UserCredential(
+            credential_id=uuid4(),
+            user_id="user-openrouter",
+            provider=CredentialProvider.OPENROUTER,
+            kind=CredentialKind.API_KEY,
+            secret_ref="file:openrouter",
+        )
+    }
+
+
+async def _admit(session, service, model: str) -> dict[str, ModelCatalog]:
+    """A native launch's membership check for one `openrouter/` model."""
+    return await validate_models_for_selected_credential(
+        session,
+        models=[f"openrouter/{model}"],
+        selected=_key(),
+        catalogs=[],
+        service=service,
+    )
+
+
+async def test_a_launch_admits_from_a_row_under_a_day_old_without_asking(
+    session,
+) -> None:
+    """A fresh row admits its models with no live read, and a newer snapshot that drops
+    a model refuses it from then on, still with no live read."""
+    sessions = worker_sessions(session)
+    await store_platform_catalog(
+        session,
+        "openrouter",
+        _catalog(await database_now(session), "acme/alpha", "acme/retired"),
+    )
+    gateway = _Gateway()
+
+    served = await _admit(session, _service(sessions, gateway), "acme/retired")
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), "acme/alpha")
+    )
+    with pytest.raises(JobSubmissionRefused, match="acme/retired"):
+        await _admit(session, _service(sessions, gateway), "acme/retired")
+
+    assert {m.provider_model_id for m in served["openrouter"].models} == {
+        "acme/alpha",
+        "acme/retired",
+    }
+    assert gateway.asked == []
+
+
+@pytest.mark.parametrize("row", ["missing", "expired"])
+async def test_a_missing_or_expired_row_is_fetched_once_logged_and_rewritten(
+    session,
+    wakes,  # noqa: F811
+    caplog,
+    row,
+) -> None:
+    """Priming reads a missing or day-old row live once, logs the row's age, and stores
+    the list, so the launch and the next one read the row; equal lists wake nobody."""
+    sessions = worker_sessions(session)
+    now = await database_now(session)
+    if row == "expired":
+        await store_platform_catalog(
+            session, "openrouter", _catalog(now - PRICE_MAX_AGE, "acme/alpha")
+        )
+    gateway = _Gateway(_catalog(now, "acme/alpha"))
+    service = _service(sessions, gateway)
+    caplog.set_level(logging.ERROR, logger="ge_api.services.platform_catalogs")
+
+    admission = await ModelAdmission().prime(session, service)
+    await admission(
+        session,
+        models=["openrouter/acme/alpha"],
+        selected=_key(),
+        catalogs=[],
+        service=service,
+    )
+    await _admit(session, service, "acme/alpha")
+
+    assert len(gateway.asked) == 1
+    stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert stored is not None and stored.observed_at > now
+    said = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    expected = (
+        r"openrouter has no stored list"
+        if row == "missing"
+        else r"openrouter stored list is 1 day, 0:00:\d+\.\d+ old"
+    )
+    assert any(re.search(expected, line) for line in said), said
+    assert wakes == (["platform_models"] if row == "missing" else [])
+
+
+async def test_a_failed_fetch_on_an_expired_row_refuses_as_today_and_asks_once(
+    session,
+) -> None:
+    """Past a day and with OpenRouter down, the launch keeps today's refusal; the row
+    stands and the request asks OpenRouter once, not once per check."""
+    sessions = worker_sessions(session)
+    now = await database_now(session)
+    await store_platform_catalog(
+        session, "openrouter", _catalog(now - PRICE_MAX_AGE, "acme/alpha")
+    )
+    gateway = _Gateway(_DOWN)
+    service = _service(sessions, gateway)
+
+    admission = await ModelAdmission().prime(session, service)
+    with pytest.raises(JobSubmissionRefused, match="openrouter catalog provider_un"):
+        await admission(
+            session,
+            models=["openrouter/acme/alpha"],
+            selected=_key(),
+            catalogs=[],
+            service=service,
+        )
+
+    assert len(gateway.asked) == 1
+    stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert stored is not None and stored.observed_at == now - PRICE_MAX_AGE
+
+
+async def test_no_transaction_is_open_on_the_submit_session_during_the_fetch(
+    session,
+) -> None:
+    """Priming ends the submit session's read before asking OpenRouter, so a slow answer
+    holds no pooled connection."""
+    sessions = worker_sessions(session)
+    held: list[bool] = []
+
+    async with sessions() as submit:
+
+        class _Watching(_Gateway):
+            """The live side, noting whether the submit session holds a transaction."""
+
+            async def list_models(self, credential, freshness):
+                """Note the submit session's state, then answer."""
+                held.append(submit.in_transaction())
+                return await super().list_models(credential, freshness)
+
+        gateway = _Watching(_catalog(await database_now(session), "acme/alpha"))
+        await ModelAdmission().prime(submit, _service(sessions, gateway))
+
+    assert held == [False]
+
+
+async def test_a_row_that_no_longer_validates_reads_as_no_row(session, caplog) -> None:
+    """A stored model missing a required field: both readers say no row and log it, and
+    admission asks OpenRouter live (#6)."""
+    sessions = worker_sessions(session)
+    session.add(
+        PlatformCatalog(
+            provider_id="openrouter",
+            endpoint=_ENDPOINT,
+            models=[{"provider_model_id": "acme/alpha", "price": None}],
+            observed_at=await database_now(session),
+        )
+    )
+    await session.flush()
+    gateway = _Gateway(_catalog(await database_now(session), "acme/alpha"))
+    caplog.set_level(logging.ERROR, logger="ge_api.services.platform_catalogs")
+
+    assert await StoredPlatformCatalog(sessions, "openrouter").read() is None
+    assert await stored_gateway_models(session, "openrouter") is None
+    await _admit(session, _service(sessions, gateway), "acme/alpha")
+
+    assert len(gateway.asked) == 1
+    assert any(
+        "openrouter" in r.getMessage() and r.levelno == logging.ERROR
+        for r in caplog.records
+    )
+
+
+def _platform(api_app, session, tmp_path, gateway: _Gateway) -> None:
+    """The owner-funded gateway route on production's catalog wiring, over *gateway*."""
+    _with_meter(api_app, tmp_path, max_job_usd=50.0)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="mini-swe-agent")
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    api_app.state.model_catalogs = build_model_catalog_service(
+        gateway,
+        secret_store=api_app.state.services.secrets,
+        stored=stored_platform_catalogs(worker_sessions(session)),
+    )
+
+
+def _run(effort: str | None) -> dict[str, object]:
+    """A gateway-routed mini-swe-agent run of the tiered model at *effort*, or none."""
+    return {
+        "agents": [],
+        "targets": [{"harness": "mini-swe-agent", "provider_model_id": TIERED}],
+        "gateway": "litellm",
+        "agent_options": {"reasoning_effort": effort} if effort else {},
+        "n_attempts": 1,
+        "sandbox": {"provider": "docker"},
+    }
+
+
+async def test_a_fresh_row_admits_a_named_effort_while_openrouter_is_down(
+    client,
+    api_app,
+    session,
+    task,  # noqa: F811
+    tmp_path,
+) -> None:
+    """The named level is checked against the fresh row and reaches the job config; the
+    live answer, here a failure, is never read."""
+    gateway = _Gateway(_DOWN)
+    _platform(api_app, session, tmp_path, gateway)
+    await store_platform_catalog(
+        session, "openrouter", _tiered(await database_now(session))
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "mini-swe-agent", "provider_model_id": TIERED}],
+            "gateway": "litellm",
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    job = await session.get(JobSubmission, response.json()["job_id"])
+    assert job is not None
+    assert job.harbor_job_config["agents"][0]["kwargs"]["reasoning_effort"] == "high"
+    assert gateway.asked == []
+
+
+async def test_a_fresh_row_refuses_a_tiered_model_named_with_no_effort(
+    client,
+    api_app,
+    session,
+    task,  # noqa: F811
+    tmp_path,
+) -> None:
+    """The fresh row says the model lists tiers, so a launch naming no level is refused
+    without a live read, where a failed live read used to wave it through."""
+    gateway = _Gateway(_DOWN)
+    _platform(api_app, session, tmp_path, gateway)
+    await store_platform_catalog(
+        session, "openrouter", _tiered(await database_now(session))
+    )
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "mini-swe-agent", "provider_model_id": TIERED}],
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "needs a reasoning effort" in response.json()["detail"]
+    assert gateway.asked == []
+
+
+@pytest.mark.parametrize(("row", "gets"), [("fresh", 0), ("missing", 1)])
+async def test_a_sixteen_task_group_asks_openrouter_at_most_once(
+    client, api_app, session, users, tmp_path, row, gets
+) -> None:
+    """A group of 16 tasks admits each job's named level from one read: none on a fresh
+    row, one on a missing row, where every job used to ask (16)."""
+    gateway = _Gateway(_tiered(await database_now(session)))
+    _platform(api_app, session, tmp_path, gateway)
+    if row == "fresh":
+        await store_platform_catalog(
+            session, "openrouter", _tiered(await database_now(session))
+        )
+    dataset_id, tasks = await _benchmark(session, count=16)
+    body = _request(dataset_id, tasks, key=f"eq-37-group-{row}")
+    body["run"] = _run("high")
+
+    response = await client.post(
+        "/run-groups", json=body, headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 202, response.text
+    assert len(gateway.asked) == gets
+
+
+async def test_a_refused_comparison_arm_commits_the_refreshed_row_and_no_run(
+    client, api_app, session, users
+) -> None:
+    """A miss is stored before the first write: the request's commits carry the list and
+    never a group or job of arm 1, which arm 2's refusal then rolls back."""
+    request = await _versioned_codex_launch(client, session, None, enabled=True)
+    gateway = _Gateway(_catalog(await database_now(session), "acme/alpha"))
+    api_app.state.model_catalogs = build_model_catalog_service(
+        gateway,
+        secret_store=api_app.state.services.secrets,
+        stored=stored_platform_catalogs(worker_sessions(session)),
+    )
+    body = _comparison(
+        request,
+        "eq-37-comparison",
+        {"harness_versions": {"codex": "0.156.1"}},
+        {"harness_versions": {"codex": "0.155.0"}, "models": ["openai/gpt-unlisted"]},
+    )
+    commits: list[bool] = []
+
+    def note(sync_session) -> None:
+        """Whether this commit would write a group or job."""
+        held = [*sync_session.new, *sync_session.identity_map.values()]
+        commits.append(any(isinstance(o, (JobSubmission, RunGroup)) for o in held))
+
+    sa.event.listen(session.sync_session, "before_commit", note)
+    try:
+        response = await client.post(
+            "/run-groups/comparisons", json=body, headers=as_user(USER)
+        )
+    finally:
+        sa.event.remove(session.sync_session, "before_commit", note)
+
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"].startswith("compared version 2"), response.text
+    assert len(gateway.asked) == 1
+    assert await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert commits and not any(commits), commits

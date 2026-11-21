@@ -501,6 +501,7 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
+    admission = await ModelAdmission().prime(session, catalogs)
     with http_refusals():
         return await submit_group(
             principal,
@@ -512,6 +513,7 @@ async def create_run_group(
             body,
             image_publisher,
             image_liveness,
+            model_admission=admission,
         )
 
 
@@ -527,6 +529,8 @@ async def submit_group(
     image_liveness: ImageLiveness | None,
     rerun_of: UUID | None = None,
     campaign_id: UUID | None = None,
+    *,
+    model_admission: ModelAdmission,
 ) -> RunGroupRead:
     """Prepare, check and fan out one group, or replay the one its key already made;
     *rerun_of* marks it as Run again's rerun, *campaign_id* as that campaign's join."""
@@ -585,7 +589,7 @@ async def submit_group(
         resolved_sandboxes=resolved,
         credential_preflight=credential_preflight,
         continuations=continuations,
-        model_admission=ModelAdmission(),
+        model_admission=model_admission,
         campaign_id=campaign_id,
     )
     if rerun_of is not None:
@@ -653,6 +657,7 @@ async def create_run_group_comparison(
 ) -> RunGroupComparisonRead:
     """Create every compared version in this request's one transaction, or none.
     Every check that can refuse runs for every version before anything leaves it."""
+    admission = await ModelAdmission().prime(session, catalogs)
     proposal = None
     if body.qa_proposal_id:
         from ge_api.services.task_qa_proposals import (
@@ -677,6 +682,7 @@ async def create_run_group_comparison(
             body,
             image_publisher,
             image_liveness,
+            model_admission=admission,
         )
     if proposal is not None:
         from ge_api.services.task_qa_proposals import record_experiment_result
@@ -696,6 +702,8 @@ async def submit_comparison(
     image_publisher: ImagePublishStarter | None,
     image_liveness: ImageLiveness | None,
     rerun_of: UUID | None = None,
+    *,
+    model_admission: ModelAdmission,
 ) -> RunGroupComparisonRead:
     """Prepare, check and fan out every sibling of one comparison, or replay them;
     *rerun_of* marks them as Run again's rerun of that comparison."""
@@ -817,8 +825,6 @@ async def submit_comparison(
             for sibling, entry in zip(siblings, prepared, strict=True)
         ],
     )
-    # Versions sharing a credential and models read its stored lists once.
-    model_admission = ModelAdmission()
     await credential_preflight(
         [
             credential_id

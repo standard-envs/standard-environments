@@ -449,17 +449,34 @@ which that provider's page reads take (a gateway provider's `platform-gateway` r
 is its own). A display
 read (`DISPLAY_ALLOW_STALE`) of that provider takes the row through
 `StoredPlatformCatalog` and serves it as fresh at any age, stamped with the row's
-`observed_at`; before the first write it answers `provider_unavailable`. Admission
-(`ADMISSION_FRESH`, which includes the model check of a launch on a native key,
-`validate_models_for_selected_credential`) and a credential's own list still fetch
-live, and the gateway holds nothing for a keyless list. The worker's start pass and
+`observed_at`; before the first write it answers `provider_unavailable`. A launch
+reads the same row only while it is less than `PRICE_MAX_AGE` (24 hours) old
+(`admission_snapshot`). The native-key model check
+(`validate_models_for_selected_credential`), the gateway route's launch-option check
+(`gateway_option_models`), its effort-tier check and its frozen reasoning default all
+take the row through the request's `ModelAdmission`, so a run group of any size reads
+it once. The jobs, run-group, comparison, campaign start and join, and rerun routes
+read it before the request's first write (`ModelAdmission.prime`). A row that is
+missing, empty, a day old or more, or no longer validates is logged as an error, with
+its age when it is too old. The request then fetches the list live once, with no
+transaction open on its session, and stores it (`refresh_stored_catalog`). If that fetch fails, the launch is refused as before
+(`openrouter catalog <reason>`) and the row stands. Every one of those routes reads the
+row whether or not it uses OpenRouter, so an expired row costs the next submit of any
+kind one fetch. Concurrent misses each fetch and store, and the advisory lock below
+keeps the newest list. Plugin runs, Harbor checks and agent retries read the row when
+first needed and, on a miss, fetch live without storing. A model OpenRouter retires
+stays admissible until the row is next written, at most a day later. A stored model
+that no longer validates makes both `StoredPlatformCatalog` and `stored_gateway_models`
+return no list and log an error. A credential's own list still fetches live, and the gateway holds nothing
+for a keyless list. The worker's start pass and
 the admin refresh (`POST /settings/credentials/catalogs/refresh`) fetch live and store
 through `refresh_platform_catalogs`; no schedule row does (Code rule 10), so a display
 read serves a list as old as the last of those two writes. `store_platform_catalog`
 holds a per-provider advisory lock from its read to the commit and leaves a row whose
 `observed_at` is newer than
 the snapshot, so two writers cannot both report a change and a slow fetch cannot
-replace a newer list; `refresh_platform_catalogs` stamps each catalog with the
+replace a newer list; `refresh_stored_catalog`, which the sync and a launch's miss
+share, stamps each catalog with the
 database's `clock_timestamp()` read just before it asks, not the fetching process's
 clock and not when the reply lands, so a fetch sent first never outranks one sent after
 it, from whichever process. The
