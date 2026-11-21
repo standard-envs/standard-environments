@@ -948,6 +948,10 @@ async def trials_missing_metrics(
         session,
         TrialMetricProjection,
         {"extractor_version": EXTRACTOR_VERSION},
+        # Review note: handle digests are not read here. No handle gains a digest once
+        # its trial exists: worker `poll` writes a moved handle before it ingests, and
+        # `_recover_uncommitted_local_handle` only fills a job with no handle; a writer
+        # that breaks this must count handles here as `phase_output_digests` does.
         current=sa.not_(
             sa.and_(
                 TrialMetricProjection.document == _MISSING_LOCAL_OUTPUT,
