@@ -942,6 +942,32 @@ def _stage_ge_core(repo: Path) -> None:
     shutil.copytree(source, repo / "packages" / "ge-core" / "src")
 
 
+def _restore_aliased_checkout(real: Path, fixture: Path, original: bytes) -> None:
+    """Write the checkout back only when the fixture path is that same file."""
+    if (
+        fixture.exists()
+        and fixture.resolve() == real.resolve()
+        and real.read_bytes() != original
+    ):
+        real.write_bytes(original)
+
+
+def test_a_checkout_edit_stays_when_the_fixture_is_a_copy(tmp_path: Path) -> None:
+    """Cleanup restores a checkout file only when the fixture path is that file."""
+    real = tmp_path / "task.py"
+    real.write_text("original\n", encoding="utf-8")
+    original = real.read_bytes()
+    copy = tmp_path / "copy.py"
+    copy.write_text("original\n", encoding="utf-8")
+    real.write_text("developer edit\n", encoding="utf-8")
+
+    _restore_aliased_checkout(real, copy, original)
+
+    assert real.read_text(encoding="utf-8") == "developer edit\n"
+    _restore_aliased_checkout(real, real, original)
+    assert real.read_bytes() == original
+
+
 def test_a_ge_core_fixture_does_not_write_into_the_checkout(tmp_path: Path) -> None:
     """A fixture path under packages/ge-core is written in the temporary repo."""
     real = Path(__file__).parents[2] / "packages/ge-core/src/ge_core/models/task.py"
@@ -962,8 +988,7 @@ def test_a_ge_core_fixture_does_not_write_into_the_checkout(tmp_path: Path) -> N
         assert staged == b"VALUE = 1\n"
         assert not (repo / "packages" / "ge-core").is_symlink()
     finally:
-        if real.read_bytes() != original:
-            real.write_bytes(original)
+        _restore_aliased_checkout(real, target, original)
 
 
 def _hook_make_calls_for_change(

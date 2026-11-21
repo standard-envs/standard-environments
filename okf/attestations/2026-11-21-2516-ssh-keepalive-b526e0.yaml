@@ -26,3 +26,17 @@
   status: pass
   method: "Re-read the deadline sentences against scripts/ssh_keepalive.sh; the rest of the runbook was not re-read"
   details: "The grace KILL stays armed after the probe leader exits, so a grandchild that ignored TERM and still holds the probe output is killed too."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T23:23:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh and the Makefile install-hooks target after the review fixes; the rest of the runbook was not re-read"
+  details: "An encoded slash ends the host before the port split. The deadline stays armed when the probe leader exits before TERM. install-hooks writes the GIT_SSH path it measured. A simple ssh is not judged by a default ssh -G."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T23:23:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the empty-answer sentences against scripts/ssh_keepalive.sh after the simple-ssh wording; the rest of the runbook was not re-read"
+  details: "An empty answer is handed to default ssh -G only when the command's first word is not ssh. A simple ssh is not."

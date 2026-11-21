@@ -52,8 +52,9 @@ percent_decode() {
 case ${1-} in
   ssh://* | git+ssh://* | ssh+git://*)
     host=${1#*://}
-    host=${host%%/*}
+    # Decode before the path split: git treats %2F as the slash that ends the host.
     host=$(percent_decode "$host")
+    host=${host%%/*}
     case $host in
       *\]:* | [!\[]*:*)
         port=${host##*:}
@@ -151,16 +152,14 @@ alarm $deadline;
 while (waitpid($pid, 0) < 0) {
     last unless $! == EINTR;
 }
-if ($phase == 0) {
-    alarm 0;
-} else {
-    # The leader can exit on TERM while a grandchild ignores it and holds
-    # the pipe. The grace KILL stays armed until it fires.
+# The leader can exit before TERM, or on it, while a grandchild holds the
+# pipe. An empty group is not signalled: its id can be reused.
+if ($phase > 0 || kill(0, -$pid)) {
     while ($phase < 2) {
         sleep 2;
     }
-    alarm 0;
 }
+alarm 0;
 ' "$probe_deadline" "$@"
 }
 
@@ -206,6 +205,10 @@ case $variant in
       plink | putty | tortoiseplink) probe= ;;
     esac
     ;;
+  # Review (PR 2580), shown invalid: simple is not probed. git's simple variant
+  # does not use -G, and a simple ssh may not answer it. The ControlMaster
+  # warning asks only when the probe would run. A keepalive that lives only in
+  # a -F file is not seen; an interval written in the command still is.
   simple | plink | putty | tortoiseplink) probe= ;;
 esac
 if [ "$warn_only" = 1 ]; then
@@ -230,14 +233,28 @@ fi
 # The runbook keeps that answer so a slow ssh -G is not replaced by -F /dev/null,
 # which would drop the config the probe was reading. A named interval reaches the
 # gate when the command is not judged as ssh.
+# The first ServerAliveInterval written in the command, or empty.
+command_interval() {
+  printf '%s\n' "$command" |
+    grep -Eio "serveraliveinterval[[:space:]=]+[^[:space:]\"']+" |
+    sed -n '1s/^[A-Za-z]*[[:space:]=]*//p'
+}
+
 case ${probe:-0}:$base in
   1: | 1:ssh) ;;
+  0:ssh)
+    # simple is not probed, so a -F file is not read. Default ssh -G would
+    # ignore that file and can pass on the user's own config.
+    named=$(command_interval)
+    if [ -n "$named" ]; then
+      require_perl
+      interval=$(ask ssh "$named") || true
+    fi
+    ;;
   *)
     [ -n "$interval" ] || {
       require_perl
-      interval=$(ask ssh "$(printf '%s\n' "$command" |
-        grep -Eio "serveraliveinterval[[:space:]=]+[^[:space:]\"']+" |
-        sed -n '1s/^[A-Za-z]*[[:space:]=]*//p')") || true
+      interval=$(ask ssh "$(command_interval)") || true
     }
     ;;
 esac

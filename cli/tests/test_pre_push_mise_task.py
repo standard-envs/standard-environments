@@ -685,6 +685,9 @@ def test_install_hooks_leaves_the_clones_own_ssh_alone(
     assert asked.exists() == asks
 
 
+# Review (PR 2580), shown invalid: these cases stay beside _ssh_push and the hook
+# copy. CLAUDE.md sets no file length, and a split would export those private
+# helpers. The file crossed 1000 lines because the cases share them.
 @pytest.mark.parametrize(
     ("url", "argv"),
     [
@@ -697,6 +700,7 @@ def test_install_hooks_leaves_the_clones_own_ssh_alone(
         ("git@github%2ecom:acme/repo.git", ["-G", "--", "git@github%2ecom"]),
         ("ssh://git@github.com%00/acme/repo.git", ["-G", "--", "git@github.com%00"]),
         ("ssh://git@ex%0aample.com/acme/repo.git", ["-G", "--", "git@ex\nample.com"]),
+        ("ssh://git@localhost%2facme/repo.git", ["-G", "--", "git@localhost"]),
     ],
     ids=[
         "encoded-dot",
@@ -705,6 +709,7 @@ def test_install_hooks_leaves_the_clones_own_ssh_alone(
         "scp-stays-encoded",
         "nul-stays",
         "newline-kept",
+        "encoded-slash",
     ],
 )
 def test_a_percent_encoded_url_host_is_judged_by_its_decoded_name(
@@ -770,7 +775,48 @@ def test_install_hooks_sets_a_keepalive_for_openssh_git_ssh(tmp_path) -> None:
         capture_output=True,
         text=True,
     )
-    assert kept.stdout.strip() == "ssh -o ServerAliveInterval=60"
+    assert kept.stdout.strip() == f"{ssh} -o ServerAliveInterval=60"
+
+
+def test_install_hooks_keeps_the_git_ssh_binary_it_measured(tmp_path) -> None:
+    """install-hooks writes the GIT_SSH it probed, not the ssh that PATH would run."""
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
+    } | NO_GIT_CONFIG
+    base["PATH"] = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    subprocess.run(["git", "init", "-q"], cwd=repo, env=base, check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    _command(tmp_path / "bin", "ssh", "print('serveraliveinterval 60')\n")
+    chosen = _command(tmp_path / "opt", "ssh", "print('serveraliveinterval 0')\n")
+
+    subprocess.run(
+        ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],
+        cwd=repo,
+        env=base | {"GIT_SSH": str(chosen)},
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    kept = subprocess.run(
+        ["git", "config", "core.sshCommand"],
+        cwd=repo,
+        env=base,
+        capture_output=True,
+        text=True,
+    )
+    assert kept.stdout.strip() == f"{chosen} -o ServerAliveInterval=60"
 
 
 @pytest.mark.parametrize(
@@ -892,6 +938,23 @@ def test_a_simple_variant_uses_the_interval_the_command_names(tmp_path) -> None:
     assert done.returncode == 5, done.stderr
     assert called.exists()
     assert not asked.exists()
+
+
+def test_a_simple_ssh_does_not_take_the_default_config_keepalive(tmp_path) -> None:
+    """A simple ssh is not probed, so a keepalive only in the default config does
+    not pass a command whose -F file was not read."""
+    done, called = _ssh_push(
+        tmp_path,
+        "git@github.com:acme/repo.git",
+        env={
+            "GIT_SSH_COMMAND": "ssh -F keepalive_config",
+            "GIT_SSH_VARIANT": "simple",
+        },
+        keepalive_argv=GITHUB,
+    )
+
+    assert done.returncode == 1, done.stderr
+    assert not called.exists()
 
 
 def test_a_locking_wrapper_reaches_the_gate_on_the_named_interval(tmp_path) -> None:
@@ -1017,12 +1080,14 @@ def test_a_wrapper_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
 def test_a_grandchild_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
     """A child that ignores TERM and keeps the probe's stdout open is killed with
     the group, and the named interval still reaches the gate."""
+    started = tmp_path / "grandchild-started"
     _command(
         tmp_path / "bin",
         "hold-ssh",
         "import os, signal, time\n"
         "if os.fork() == 0:\n"
         "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"    open({str(started)!r}, 'w').close()\n"
         "    time.sleep(30)\n"
         "    os._exit(0)\n"
         "time.sleep(30)\n",
@@ -1070,6 +1135,68 @@ def test_a_grandchild_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
 
     assert done.returncode == 5, done.stderr
     assert called.exists()
+    assert started.exists()
+
+
+def test_a_grandchild_that_exits_before_term_cannot_hold_the_probe(tmp_path) -> None:
+    """A wrapper that exits before the deadline cannot leave a child holding the
+    probe's stdout; the named interval still reaches the gate."""
+    started = tmp_path / "grandchild-started"
+    _command(
+        tmp_path / "bin",
+        "hold-ssh",
+        "import os, signal, time\n"
+        "if os.fork() == 0:\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"    open({str(started)!r}, 'w').close()\n"
+        "    time.sleep(30)\n"
+        "    os._exit(0)\n"
+        "os._exit(0)\n",
+    )
+    repo = _hook_repo(tmp_path)
+    called = tmp_path / "mise-called"
+    _command(
+        tmp_path / "bin",
+        "ssh",
+        "import sys\n"
+        f"print('serveraliveinterval', 60 if sys.argv[1:] == {WRAPPED!r} else 0)\n",
+    )
+    _command(
+        tmp_path / "bin",
+        "mise",
+        f"open({str(called)!r}, 'w').close()\nraise SystemExit(5)\n",
+    )
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name
+        not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
+    }
+    base |= {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **NO_GIT_CONFIG}
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    command = f"{tmp_path / 'bin' / 'hold-ssh'} -o ServerAliveInterval=60"
+    done = subprocess.run(
+        [
+            str(repo / ".githooks" / "pre-push"),
+            "origin",
+            "git@github.com:acme/repo.git",
+        ],
+        cwd=repo,
+        env=base | {"GIT_SSH_COMMAND": command},
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+
+    assert done.returncode == 5, done.stderr
+    assert called.exists()
+    assert started.exists()
 
 
 def test_an_exec_probe_passes_the_interval_it_is_given(tmp_path) -> None:

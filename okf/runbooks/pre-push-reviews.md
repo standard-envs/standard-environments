@@ -111,7 +111,8 @@ unset variant keep basename detection. `ssh`, and any other value, is asked for 
 OpenSSH. `simple`, `plink`, `putty` and `tortoiseplink` are not asked. A URL-form host
 (`ssh://`, `git+ssh://` or `ssh+git://`) is percent-decoded before the host and port are
 split, as git decodes it (`github%2ecom` is `github.com`, `%3a` is the port colon, `%00`
-stays because git leaves it, and a decoded newline is kept); an scp-form host is not. Only the answer to `ssh -G [-p <port>] -- <host>` counts. That answer
+stays because git leaves it, a decoded newline is kept, and an encoded slash ends the
+host: `localhost%2facme` is `localhost`, measured 2026-11-21); an scp-form host is not. Only the answer to `ssh -G [-p <port>] -- <host>` counts. That answer
 reads the command's own `-F` and `-o` and the URL's port, and OpenSSH keeps the first
 `ServerAliveInterval` it is given, so `-o ServerAliveInterval=0 -o ServerAliveInterval=60`
 sends none and is refused. An interval counts only above zero and under that 361 s cutoff,
@@ -121,12 +122,13 @@ selects decides. git never asks `plink`, `putty` or `tortoiseplink`, and neither
 check. The probe's process group is sent TERM at 5 s and KILL one second later if it is still
 running (locking-wrapper stall, #2516, 2026-11-21: `ssh -G` took 0.008-0.010 s, and a
 wrapper holding its lock never returned), so a program that ignores TERM cannot hold the
-push. The grace KILL stays armed after the leader exits, so a grandchild that ignored
-TERM and still holds the probe's output is killed too. The deadline is a perl process; when perl is not on PATH the script says so and
+push. The deadline stays armed after the leader exits, including when it exits before
+TERM, so a grandchild that still holds the probe's output is killed too. An empty group
+is not signalled, because its id can be reused. The deadline is a perl process; when perl is not on PATH the script says so and
 exits 2, and the hook and `make install-hooks` stop on that instead of treating it as a
 missing keepalive. A probed `ssh` keeps that answer, including an empty one when the
-deadline kills it. Any other empty
-answer is read by plain `ssh -G` with the first `ServerAliveInterval` the command's text
+deadline kills it. An empty answer from a command whose first word is not `ssh`
+is read by plain `ssh -G` with the first `ServerAliveInterval` the command's text
 names and `-F /dev/null`, so OpenSSH reads its units (`10m` is 600 s and is refused). With
 no interval in the text, OpenSSH's own config decides: on a host whose ssh reports 0,
 `plink` is refused. `GIT_SSH` is one program path, which git runs only when neither command
@@ -139,8 +141,11 @@ it has; a custom `GIT_SSH` is named, because install-hooks will not replace it; 
 script about every remote's push URL, without the shell's own `GIT_SSH_COMMAND` (which
 outranks `core.sshCommand` and may be unset in the next shell). It sets `core.sshCommand`
 to `ssh -o ServerAliveInterval=60` only when one URL has no keepalive, the clone has no
-`core.sshCommand`, and no `GIT_SSH` other than OpenSSH is set. A custom `GIT_SSH` is left
-in place. It warns when the probe would run and the resolved host's `controlmaster` is on (`true`,
+`core.sshCommand`, and no `GIT_SSH` other than OpenSSH is set. When that OpenSSH is
+`GIT_SSH`, the value is that path plus the interval, so the config does not switch to
+whichever `ssh` is on `PATH`. A custom `GIT_SSH` is left
+in place. A `simple` command whose first word is `ssh` is not judged by a default
+`ssh -G`; only an interval written in the command counts. It warns when the probe would run and the resolved host's `controlmaster` is on (`true`,
 `auto`, `ask` or `autoask`) and `controlpath` is set and not `none`: a running ControlMaster
 keeps its own ServerAliveInterval, so that master has to be restarted with one set, and the
 target never sets `ControlPath=none`. A `simple`, `plink`, `putty` or `tortoiseplink` variant
