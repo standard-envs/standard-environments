@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
@@ -400,6 +401,7 @@ async def test_a_wait_row_acts_when_its_due_time_fires_and_not_before() -> None:
     row = FakeRow(Phase.WAIT)
     acted: list[datetime] = []
     started: list[datetime] = []
+    real: list[float] = []
 
     @activity.defn(name="job_state")
     async def state(step: JobStep) -> JobState:
@@ -407,15 +409,19 @@ async def test_a_wait_row_acts_when_its_due_time_fires_and_not_before() -> None:
         now = activity.info().current_attempt_scheduled_time
         if row.not_before is None:
             started.append(now)
+            real.append(time.monotonic())
             row.not_before = now + timedelta(seconds=90)
         elif row.phase is Phase.WAIT and now >= row.not_before:
             row.phase = Phase.ADMIT
             acted.append(now)
+            real.append(time.monotonic())
         return JobState(row.phase, row.not_before)
 
     row.state = state  # type: ignore[method-assign]
     assert (await _run(row))[0] == "done"
-    assert timedelta(seconds=90) <= acted[0] - started[0] < timedelta(seconds=92)
+    # A skipped clock also counts real time: the act may trail by what really passed.
+    late = timedelta(seconds=92 + real[1] - real[0])
+    assert timedelta(seconds=90) <= acted[0] - started[0] < late
 
 
 async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
@@ -424,6 +430,7 @@ async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
     row = FakeRow(Phase.WAIT)
     acted: list[datetime] = []
     started: list[datetime] = []
+    real: list[float] = []
 
     @activity.defn(name="job_state")
     async def state(step: JobStep) -> JobState:
@@ -431,10 +438,12 @@ async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
         now = activity.info().current_attempt_scheduled_time
         if row.not_before is None:
             started.append(now)
+            real.append(time.monotonic())
             row.not_before = now + timedelta(seconds=90)
         elif row.phase is Phase.WAIT and now >= row.not_before:
             row.phase = Phase.ADMIT
             acted.append(now)
+            real.append(time.monotonic())
         return JobState(row.phase, row.not_before)
 
     row.state = state  # type: ignore[method-assign]
@@ -461,7 +470,9 @@ async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
                 waker.cancel()
     assert row.calls[:4] == ["bind", "look_later", "bind", "look_later"]
     assert row.dues[0] == row.dues[1] == row.not_before
-    assert timedelta(seconds=90) <= acted[0] - started[0] < timedelta(seconds=92)
+    # A skipped clock also counts real time: the act may trail by what really passed.
+    late = timedelta(seconds=92 + real[1] - real[0])
+    assert timedelta(seconds=90) <= acted[0] - started[0] < late
 
 
 async def test_a_launch_left_unchanged_arms_its_retry_then_recovers() -> None:
@@ -653,6 +664,8 @@ class FakeDispatch:
         self.next_looks: list[float | None] = []
         #: Workflow-clock times the due-look pass was scheduled at.
         self.due_at: list[datetime] = []
+        #: `time.monotonic()` at each due-look pass, the real time between two passes.
+        self.real_at: list[float] = []
         # Review finding shown invalid: the fake's activities are `async def`, which
         # Temporal runs on the worker's event loop, the test's own, and the condition
         # binds that loop on first use, so creating it here is safe.
@@ -664,6 +677,7 @@ class FakeDispatch:
         """Record the due-look pass and return the scripted seconds to the next look."""
         self.passes.append("due")
         self.due_at.append(activity.info().current_attempt_scheduled_time)
+        self.real_at.append(time.monotonic())
         return self.next_looks.pop(0) if self.next_looks else None
 
     @activity.defn(name="dispatch_start_workflows")
@@ -800,7 +814,9 @@ async def test_a_stored_look_still_wakes_its_due_rows_alone_on_time() -> None:
         "start", "admit", "plugins", "task-qa", "awaiters", "due", "due"
     ]  # fmt: skip
     first, alone = fake.due_at[:2]
-    assert timedelta(seconds=6) <= alone - first <= timedelta(seconds=8)
+    # A skipped clock also counts real time: the pass may trail by what really passed.
+    real = fake.real_at[1] - fake.real_at[0]
+    assert timedelta(seconds=6) <= alone - first <= timedelta(seconds=8 + real)
 
 
 async def test_a_look_that_keeps_failing_never_shortens_the_sleep() -> None:
