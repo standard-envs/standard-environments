@@ -199,10 +199,8 @@ async def grant_se_key(
         # A key deleted meanwhile took its row with it; its stop may predate the mint.
         # The row stays released (review 2026-11-21): reopened, a stop after the owner's
         # reactivation would keep the key a lost mint made.
-        # A failed mint may still have made the key, and a stop whose release is still
-        # committing looks unreleased here (review 2026-11-21), so a failed mint asks.
-        # With no stop, the ask keeps the working key (review 2026-11-21): its first
-        # recorded call confirms minted_at, and revoking its SE key revokes it too.
+        # A failed mint asks a stop: its key may exist, and a release still committing
+        # is unseen; with no stop, the ask keeps a working key (review 2026-11-21).
         if not minted or not still_works or stopped_meanwhile:
             session.add(
                 GatewaySyncAsk(
