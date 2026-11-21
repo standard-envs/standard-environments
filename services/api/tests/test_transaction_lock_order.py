@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_campaigns_api import _other_run, _range
 from test_campaigns_custom_api import _community, _seed_committed, _start
-from test_custom_benchmark_rounds_api import OWNER, _benchmark, _group, _trial
+from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest, _group, _trial
 from test_live_run_group_retry_writes import _retry_group
 from test_round_completion_api import OTHER
 from test_z_harbor_dataset_concurrency import committed_session_scope
@@ -34,15 +34,22 @@ from ge_api.db.tables import (
     LeaderboardModelSettings,
     RunGroupAttemptCurrentExecution,
     ScoreRefreshQueue,
+    Task,
     TrialOutcome,
     TrialReward,
     User,
 )
 from ge_api.deps import get_session
 from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
-from ge_api.services import campaign_cells, campaigns, score_projection
+from ge_api.services import (
+    campaign_cells,
+    campaigns,
+    comparison_verdicts,
+    score_projection,
+)
 from ge_api.services.analyze_parts import mark_boards, marks_of
 from ge_api.services.campaigns import end_campaign
+from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
 from ge_api.services.lock_order import LockOrderError, reach
 from ge_api.testing import as_user
@@ -255,6 +262,71 @@ async def test_a_jobs_end_and_a_campaign_end_finish_without_deadlock(
             await _settled(observer, world)
 
 
+async def test_a_repoint_follows_the_tile_of_a_score_it_projects(
+    isolated_engine, monkeypatch
+):
+    """A grade still queued for the moved family projects inside the repoint, and its
+    job's tile and comparisons follow it there."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _claimed_world(factory)
+    tile = sa.select(CampaignTask.state).where(
+        CampaignTask.campaign_id == world.campaign.campaign_id,
+        CampaignTask.task_id == world.t1.task_id,
+    )
+    # A raw commit skips the session's projector, so the grade stays queued.
+    async with isolated_engine.begin() as raw:
+        await raw.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == world.j1.job_id)
+            .values(status=RunStatus.SUCCEEDED)
+        )
+        await raw.execute(
+            sa.insert(TrialReward).values(
+                trial_id=world.tr.trial_id,
+                dimension="reward",
+                value=0.5,
+                status=RewardStatus.SCORED,
+            )
+        )
+    async with factory() as observer:
+        assert await observer.scalar(tile) == "claimed"
+        assert await observer.scalar(
+            sa.select(sa.func.count()).where(
+                ScoreRefreshQueue.task_name == world.t1.name
+            )
+        )
+    seen: list[set[UUID]] = []
+    original = comparison_verdicts.follow_comparisons
+
+    async def watched(session, job_ids):
+        """Record the jobs the repoint hands its comparison step, then follow them."""
+        seen.append(set(job_ids))
+        await original(session, job_ids)
+
+    monkeypatch.setattr(comparison_verdicts, "follow_comparisons", watched)
+    async with factory() as fork:
+        old = await fork.get_one(Task, world.t1.task_id)
+        new = Task(
+            org=old.org,
+            name=old.name,
+            version=old.version + 1,
+            digest=_digest(f"new-{uuid4()}"),
+            archive_digest=_digest(f"archive-{uuid4()}"),
+            contributor_id=OWNER,
+            title="Updated task",
+        )
+        fork.add(new)
+        await repoint_members(
+            fork, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), old, new
+        )
+        await fork.commit()
+    async with factory() as observer:
+        assert await observer.scalar(tile) == "finished"
+    assert seen == [{world.j1.job_id}]
+
+
 async def _skip_world(factory) -> SimpleNamespace:
     """A benchmark over a graded family (one ungraded trial) and a family nothing ran,
     both held by one model setup's board, with a queue row for each left to drain."""
@@ -390,6 +462,21 @@ async def test_a_released_savepoints_lock_still_counts_to_the_outer_commit(
         assert reach(session, "marks", "first") is False
         with pytest.raises(LockOrderError, match=r"'families'.*'marks'"):
             reach(session, "families", "second")
+
+
+async def test_an_open_savepoints_lock_is_held_after_a_child_records_a_later_stage(
+    isolated_engine,
+):
+    """A lock an open savepoint holds is not asked again, and does not raise once a
+    released child savepoint has begun a later stage."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session, session.begin(), session.begin_nested():
+        reach(session, "families", "first")
+        async with session.begin_nested():
+            reach(session, "marks", "second")
+        assert reach(session, "families", "first") is False
 
 
 async def test_a_rolled_back_savepoints_lock_is_forgotten_and_asked_again(

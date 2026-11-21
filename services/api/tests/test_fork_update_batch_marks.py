@@ -269,6 +269,22 @@ async def test_repoint_batches_board_marks_and_preserves_each_owner(session, use
     assert counts[1] <= counts[0] + 8, counts
 
 
+async def test_batch_marks_read_the_saved_groups_once(session, users):
+    """The batch reads each owner's saved groups once and orders every board by it."""
+    old, _, benchmarks = await _memberships(session, 2)
+    await drain_score_queue(session, rebuild=False)
+    ids = [benchmark.benchmark_id for benchmark in benchmarks]
+    with _statements(session) as statements:
+        await mark_member_boards_batch(session, ids, {old.task_id: (old.org, old.name)})
+    reads = [
+        statement
+        for statement in statements
+        if statement.lstrip().startswith("SELECT")
+        and "leaderboard_groups.definition" in statement
+    ]
+    assert len(reads) == 1, reads
+
+
 async def test_batch_marks_a_group_with_more_task_ids_than_asyncpg_bind_limit(
     session, users
 ):

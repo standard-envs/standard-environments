@@ -2101,11 +2101,10 @@ async def mark_member_boards_batch(
     if not affected:
         return
 
-    current = await _member_group_definitions(session, list(affected))
     positions = {
         (owner, group.group_id): position
-        for owner, stored in current.items()
-        for position, group in enumerate(saved_groups(stored))
+        for owner in affected
+        for position, group in enumerate(groups[owner])
     }
     pairs = sorted(positions)
     owner_group = (AnalyzeGroupStats.benchmark_id, AnalyzeGroupStats.group_id)

@@ -69,17 +69,14 @@ def reach(session: AsyncSession | Session, stage: str, key: str = "") -> bool:
     """Begin *stage* for lock *key*; False when the whole transaction holds it already.
     A stage earlier than one begun raises, since no retry makes the held locks safe."""
     chain = _open(session)
-    # A released savepoint's locks stay held to the outer commit, so its records stay;
-    # `_forget_rolled_back` drops them when a rollback to it releases the locks.
+    # A savepoint's locks, open or released, stay held to the outer commit, so its
+    # records stay; `_forget_rolled_back` drops them when a rollback releases the locks.
     outer = chain[-1] if chain else None
     locks = [
         lock for lock in session.info.get(_LOCKS, ()) if _outermost(lock[2]) is outer
     ]
     session.info[_LOCKS] = locks
-    if key and any(
-        lock[:2] == (stage, key) and (lock[2] is outer or lock[2] not in chain)
-        for lock in locks
-    ):
+    if key and any(lock[:2] == (stage, key) for lock in locks):
         return False
     began = max((STAGES.index(lock[0]) for lock in locks), default=0)
     if STAGES.index(stage) < began:

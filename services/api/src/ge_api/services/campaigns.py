@@ -1400,6 +1400,9 @@ async def _end(
             )
         )
     ):
+        # Review (a fence that closes joins before the scan so none can overtake) does
+        # not hold: the overtaking join must commit inside this one end's window, the
+        # next end reads its group, and a fence is campaign state every join must check.
         raise CampaignRefused("a join landed while this ended; end it again")
     now = datetime.now(UTC)
     for campaign in live:

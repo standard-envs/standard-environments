@@ -32,6 +32,7 @@ from ge_api.db.tables.task_qa import (
     TaskQaTurn,
 )
 from ge_api.schemas import CustomBenchmarkWrite
+from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     CustomBenchmarkConflict,
@@ -791,6 +792,10 @@ class BuilderTools:
             for parent, fork_id in added.items()
         }
         remaining = len(missing) - len(chunk)
+        if created and not forks and remaining:
+            # No fork marked this new benchmark and no finish follows, so its board,
+            # which says it is empty, is marked here.
+            await mark_member_boards(self.db, target)
         if not remaining:
             undone = await self._finish(
                 lists, listing, statuses, benchmark_id, list(live)
