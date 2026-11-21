@@ -954,3 +954,33 @@ async def test_a_close_from_a_replaced_run_spares_the_bind_that_overtook_it(
         )
     ).one()
     assert (run, status) == ("r2", EndpointStatus.CONNECTED)
+
+
+@pytest.mark.parametrize("op", ["Login", "Ping", "CloseProxy"])
+async def test_every_writing_op_rereads_the_row_under_its_lock(
+    client: httpx.AsyncClient, users: dict[str, str], session, op: str
+) -> None:
+    """Like a bind, a login, heartbeat or close decides on the row it locked, so a
+    reconnect committed during its lookup is the one it sees."""
+    user, token, _ = await _registered(client, users["contributor"])
+    request = (
+        _op("Login", user=user, metas={"token": token}, run_id="r1")
+        if op == "Login"
+        else _proxy_op(op, user, token, proxy_name=f"{user}.models")
+    )
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        """Keep each SQL statement the operation sends."""
+        statements.append(statement)
+
+    engine = (await session.connection()).sync_engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        response = await client.post(f"/relay/plugin/{PLUGIN}", json=request)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert response.json()["reject"] is False
+    assert any("FROM model_endpoints" in s and "FOR UPDATE" in s for s in statements), (
+        statements
+    )
