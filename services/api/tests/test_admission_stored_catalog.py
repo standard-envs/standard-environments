@@ -14,6 +14,7 @@ from run_groups_api_support import (
     USER,
     _benchmark,
     _comparison,
+    _group_count,
     _request,
     _versioned_codex_launch,
 )
@@ -443,6 +444,8 @@ async def test_a_refused_comparison_arm_commits_the_refreshed_row_and_no_run(
         {"harness_versions": {"codex": "0.156.1"}},
         {"harness_versions": {"codex": "0.155.0"}, "models": ["openai/gpt-unlisted"]},
     )
+    await session.commit()
+    jobs_before = await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))
     commits: list[bool] = []
 
     def note(sync_session) -> None:
@@ -461,5 +464,9 @@ async def test_a_refused_comparison_arm_commits_the_refreshed_row_and_no_run(
     assert response.status_code == 409, response.text
     assert response.json()["detail"].startswith("compared version 2"), response.text
     assert len(gateway.asked) == 1
-    assert await session.get(PlatformCatalog, "openrouter", populate_existing=True)
     assert commits and not any(commits), commits
+    # The suite's session never rolls back; get_session does, on the refusal.
+    await session.rollback()
+    jobs = await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))
+    assert (await _group_count(session), jobs) == (0, jobs_before)
+    assert await session.get(PlatformCatalog, "openrouter", populate_existing=True)
