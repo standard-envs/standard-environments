@@ -145,6 +145,52 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
     assert str(folder / "tree") not in listed
 
 
+def test_the_prune_drops_a_stale_tree_of_another_clone(tmp_path) -> None:
+    """Two checkouts who share this temp root: a dead folder's tree may belong to the
+    other clone, and its registration goes with it."""
+    root = _gate_root(tmp_path)
+    other = tmp_path / "other-clone"
+    other.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=other, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+        cwd=other,
+        check=True,
+    )
+    folder = root / "ge-prepush-tree-foreign"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    tree = folder / "tree"
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", "--quiet", str(tree), "HEAD"],
+        cwd=other,
+        check=True,
+    )
+
+    prune_gate_temp_dirs(root=root)
+
+    assert not folder.exists()
+    listed = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=other,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert str(tree) not in listed
+
+
 def test_the_prune_removes_only_the_gates_own_dead_folders(
     tmp_path, monkeypatch
 ) -> None:

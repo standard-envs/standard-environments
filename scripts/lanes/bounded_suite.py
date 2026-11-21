@@ -70,7 +70,6 @@ SKIPPED = frozenset(
     {"node_modules", "build", "dist", "venv", "CVS", "_darcs", "{arch}"}
 )
 #: Where chunk logs go when the caller named no TMPDIR: never the OS temp folder.
-LOGS = Path.home() / ".cache" / "ge-bounded-suite"
 #: How long the scope probe may wait on a user bus before the run goes uncapped.
 PROBE_SECONDS = 30
 #: The limits the probe scope asks for, and its cgroup's files once they hold.
@@ -647,8 +646,6 @@ def run(
     if share := environment.get(SHARE):
         args = (int(share), lambda: list(running), over, stop)
         threading.Thread(target=guard, args=args, daemon=True).start()
-    scratch = Path(environment.get("TMPDIR") or LOGS)
-    scratch.mkdir(parents=True, exist_ok=True)
     stops = _Stops()
 
     def end(pids: list[int]) -> None:
@@ -667,6 +664,11 @@ def run(
         ) as logs,
         contextlib.closing(_Exits()) as exits,
     ):
+        # This folder owns TMPDIR now, so each chunk writes inside it and a killed run
+        # leaves neither a numbered basetemp nor a log behind.
+        environment["TMPDIR"] = str(logs)
+        if temp_root := os.environ.get("PYTEST_DEBUG_TEMPROOT"):
+            environment["PYTEST_DEBUG_TEMPROOT"] = temp_root
         try:
             stops.take()
             while pending or running:

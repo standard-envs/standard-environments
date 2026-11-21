@@ -22,8 +22,12 @@ from typing import Any
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
     import surface_map
+<<<<<<< HEAD
     from compile_graph import compile_graph, reached, reads_graph
     from gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
+=======
+    from gate_temp import gate_temp_dir, prune_gate_temp_dirs
+>>>>>>> 50c62c3e5 (Fix the gate import path, hand the owned TMPDIR to lanes, and drop another clone's stale tree)
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from polling_parser_install import ensure_parser_installed

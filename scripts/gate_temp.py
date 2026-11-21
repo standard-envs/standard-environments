@@ -47,6 +47,22 @@ def _tree_of(path: Path) -> Path:
     return path / "tree"
 
 
+def _owning_git_dir(tree: Path) -> Path | None:
+    """The `.git` of the clone that registered *tree*, from its own gitdir pointer.
+
+    Two checkouts sharing a folder name share the temp root, so a folder's tree can
+    belong to the other clone; that clone is the only one that can drop it.
+    """
+    try:
+        pointer = (tree / ".git").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not pointer.startswith("gitdir:"):
+        return None
+    admin = Path(pointer.removeprefix("gitdir:").strip())
+    return admin.parent.parent if admin.parent.name == "worktrees" else None
+
+
 def _forget_worktree(path: Path) -> None:
     """Remove *path*'s own worktree registration: a killed gate leaves it behind."""
     tree = _tree_of(path)
@@ -54,6 +70,14 @@ def _forget_worktree(path: Path) -> None:
         return
     subprocess.run(
         ["git", "worktree", "remove", "--force", str(tree)],
+        capture_output=True,
+        check=False,
+    )
+    owner = _owning_git_dir(tree)
+    if owner is None:
+        return
+    subprocess.run(
+        ["git", f"--git-dir={owner}", "worktree", "remove", "--force", str(tree)],
         capture_output=True,
         check=False,
     )
@@ -134,7 +158,9 @@ def gate_temp_dir(
     (path / OWNER_FILE).write_text(f"{os.getpid()}\n", encoding="utf-8")
     saved = {name: os.environ.get(name) for name in _ENV}
     os.environ["TMPDIR"] = str(path)
-    os.environ["PYTEST_DEBUG_TEMPROOT"] = str(path / "pytest")
+    pytest_root = path / "pytest"
+    pytest_root.mkdir(mode=0o700, exist_ok=True)
+    os.environ["PYTEST_DEBUG_TEMPROOT"] = str(pytest_root)
     owned = _Owned(path)
     if signals:
         owned.install()
