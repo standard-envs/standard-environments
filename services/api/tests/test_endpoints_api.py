@@ -4755,15 +4755,15 @@ async def test_a_background_reprobe_ends_before_its_claim_expires(
 
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
-    claim = timedelta(seconds=2)
+    claim = timedelta(seconds=4)
     monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", claim)
     server = GatedServer(LLAMA_CPP_ROUTES)
     api_app.state.endpoint_transport = server
     try:
         read = await client.get("/agents", headers=as_user(users["contributor"]))
         # The gate never opens: only a whole-probe deadline ends the re-probe, and it
-        # must end, merge included, before the claim expires.
-        await asyncio.wait_for(beside(), timeout=claim.total_seconds())
+        # must end, merge included, well before the claim (a full-claim deadline fails).
+        await asyncio.wait_for(beside(), timeout=claim.total_seconds() * 0.75)
     finally:
         server.gate.set()
 

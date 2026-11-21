@@ -967,6 +967,8 @@ async def _reprobe(
         try:
             # 2026-11-21, PR 1906 review (reproduced): a server dripping bytes under the
             # 10 s per-read bound held this probe past its claim, so it ends first.
+            # Review (PR 2499, drop that date) shown invalid: Code rule 12 keeps a cap's
+            # dated incident beside it.
             async with asyncio.timeout(REPROBE_BACKOFF.total_seconds() / 2):
                 found = await _probe_at(*route, store, resolver, transport)
         except TimeoutError:
