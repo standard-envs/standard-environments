@@ -1918,19 +1918,67 @@ time.sleep(30)
             os.kill(child_pid, signal.SIGKILL)
 
 
-async def _await_pid_written(pid_written: asyncio.Future[int], timeout: float) -> int:
+async def _await_pid_written(
+    pid_written: asyncio.Future[int], pid_file: Path, timeout: float
+) -> int:
     """Wait for the child PID without losing it when readiness times out."""
-    return await asyncio.wait_for(asyncio.shield(pid_written), timeout=timeout)
+    await asyncio.wait_for(asyncio.shield(pid_written), timeout=timeout)
+    return int(pid_file.read_text().splitlines()[0])
 
 
-async def test_a_pid_readiness_timeout_leaves_the_pid_available_for_cleanup() -> None:
+async def _close_pid_readiness(server: asyncio.Server) -> None:
+    """Close the readiness server and its clients before process cleanup."""
+    server.close()
+    server.close_clients()
+    await server.wait_closed()
+
+
+async def test_a_pid_readiness_timeout_leaves_the_pid_available_for_cleanup(
+    tmp_path: Path,
+) -> None:
     """Cleanup can still receive and stop a child that starts after the deadline."""
     pid_written: asyncio.Future[int] = asyncio.get_running_loop().create_future()
     with pytest.raises(TimeoutError):
-        await _await_pid_written(pid_written, timeout=0)
+        await _await_pid_written(pid_written, tmp_path / "pids", timeout=0)
     assert not pid_written.cancelled()
     pid_written.set_result(123)
     assert await pid_written == 123
+
+
+async def test_pid_readiness_uses_the_file_not_the_socket_pid(tmp_path: Path) -> None:
+    """A caller of the readiness socket cannot choose the process to clean up."""
+    pid_file = tmp_path / "pids"
+    pid_file.write_text("123\n")
+    signalled: asyncio.Future[int] = asyncio.get_running_loop().create_future()
+    signalled.set_result(456)
+    assert await _await_pid_written(signalled, pid_file, timeout=1) == 123
+
+
+async def test_pid_readiness_shutdown_closes_a_stalled_client() -> None:
+    """Server cleanup finishes even when a connected client sends nothing."""
+    connected = asyncio.Event()
+
+    async def stall(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Hold a real connection until the server or client closes it."""
+        connected.set()
+        try:
+            await reader.read()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(stall, "127.0.0.1", 0)
+    _, client = await asyncio.open_connection(
+        "127.0.0.1", server.sockets[0].getsockname()[1]
+    )
+    try:
+        await connected.wait()
+        await asyncio.wait_for(_close_pid_readiness(server), timeout=1)
+    finally:
+        client.close()
+        await client.wait_closed()
+        server.close()
+        await server.wait_closed()
 
 
 async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
@@ -2007,7 +2055,7 @@ while True:
         supervisor_pid = int(handle.external_ref)
         await asyncio.wait_for(pid_file_opened, timeout=5)
         allow_write.set()
-        harbor_pid = await _await_pid_written(pid_written, timeout=5)
+        harbor_pid = await _await_pid_written(pid_written, child_pids, timeout=5)
         secret_file = runner.job_dir(spec.job_id) / "secrets" / "codex-auth.json"
         runtime_record = runner.job_dir(spec.job_id) / "runtime.json"
         assert secret_file.exists()
@@ -2047,12 +2095,13 @@ while True:
     finally:
         allow_write.set()
         if harbor_pid is None:
-            with contextlib.suppress(asyncio.TimeoutError):
-                harbor_pid = await asyncio.wait_for(
-                    asyncio.shield(pid_written), timeout=5
+            with contextlib.suppress(
+                asyncio.TimeoutError, OSError, ValueError, IndexError
+            ):
+                harbor_pid = await _await_pid_written(
+                    pid_written, child_pids, timeout=5
                 )
-        readiness_server.close()
-        await readiness_server.wait_closed()
+        await _close_pid_readiness(readiness_server)
         if supervisor_pid is not None and _pid_alive_for_test(supervisor_pid):
             with contextlib.suppress(ProcessLookupError, ChildProcessError):
                 os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
