@@ -730,15 +730,23 @@ async def _append_members(
 async def _mark_member_boards(
     session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
 ) -> None:
-    """Mark the stored boards that compare the member list, after it changed."""
+    """Mark the stored boards that compare the member list, after it changed, and bring
+    its pinned campaigns' tiles to the new list (`follow_members`)."""
     # Review finding (PR 1174, the import cycle lets leaderboard code break member
     # writes) does not hold: `mark_saved_groups` only writes marks and rebuilds nothing
     # in this commit. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import mark_member_boards
+    from ge_api.services.campaign_cells import follow_members
+    from ge_api.services.score_projection import project_before_locks
 
+    # Queued scores project before the marks, as a repoint's do (`lock_order.STAGES`).
+    projected = await project_before_locks(
+        session, [benchmark.benchmark_id], defer=True
+    )
     await mark_member_boards(
         session, benchmark, await _member_families(session, changed)
     )
+    await follow_members(session, [benchmark.benchmark_id], projected)
 
 
 async def _mark_member_boards_batch(

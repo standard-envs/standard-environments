@@ -269,7 +269,10 @@ the commit (see "Marks and the rebuild"). The writers:
   member list and the tasks the settings select, so each public member edit
   (`create_custom_benchmark`, `append_forks`, `append_owned_tasks`, `set_member_order`,
   `replace_owned_tasks`) and the settings route call `mark_member_boards` once, on the
-  final member list. Any other group names its own tasks, so it is marked only when a member
+  final member list. A member edit first projects its transaction's queued scores
+  (`project_before_locks` with `defer`, as a repoint does) and after the marks brings the
+  benchmark's pinned campaigns to the list (`follow_members`, [campaigns](campaigns.md)).
+  Any other group names its own tasks, so it is marked only when a member
   version it names, or any version of a family it compares, is dropped or added. Moving a
   member to another version of its task (`repoint_members`) batches `_mark_member_boards_batch` with
   `[old.task_id, new.task_id]` over the moved benchmarks, marking each one's model-group settings,

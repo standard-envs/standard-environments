@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-21T23:50:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Pinned tasks on Community and Locked at start rules against campaign_cells.follow_members and _match_members, custom_benchmarks._mark_member_boards, task_deletion.mark_removed and run_group_retries._runnable_retry_task; the other rules were not re-read."
+  details: "A member edit or member version delete now brings every starting, filling or open campaign to the benchmark's list: tiles of departed families are deleted, new families open tiles, ordinals and task_total follow, and a removed task no longer retries through its campaign."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-21T23:50:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs section against fork_run_returns.return_removed_forks and return_runs and the order_benchmark_tasks route; the rest of the note was not re-read."
+  details: "An admin's member edit returns each dropped fork after its commit; a refused fork keeps its runs and does not fail the edit; non-admin edits, builder drafts and repository replaces return nothing."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-21T23:50:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the member-edit paragraph (A benchmark's members or leaderboard settings change) against custom_benchmarks._mark_member_boards and the drain paragraph above it; the rest of the note was not re-read."
+  details: "Member edits now project queued scores with defer before their marks and then follow pinned campaigns."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-21T23:50:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed. Searched both for campaign, returned, return runs and by hand: no match. Neither note was read in full."
+  details: "custom-benchmarks.md now says an admin's member edit returns dropped forks; the builder's private drafts return none."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-21T23:50:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed. Searched both for campaign, returned, return runs and by hand: no match. Neither note was read in full."
+  details: "custom-benchmarks.md now says an admin's member edit returns dropped forks; the builder's private drafts return none."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-21T23:50:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/campaigns.json and custom-benchmarks.json changed. Searched it for campaign: its lines 156-182 cover guide import and section bindings, which this change does not touch (a new rules-table row and one reworded paragraph, no new section or id). Not read in full."
+  details: "Content-only guide edits: a Benchmark edits row in the campaigns rules table and the custom-benchmarks return paragraph."

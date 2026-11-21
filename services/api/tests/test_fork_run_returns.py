@@ -29,6 +29,8 @@ from test_fork_update_catchup import _push
 from test_fork_updates_edge_cases import _image
 
 from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
     JobSubmission,
     ScoreRefreshQueue,
     Task,
@@ -141,6 +143,70 @@ async def test_a_returned_forks_run_counts_on_the_source_benchmark_until_undone(
     )
     assert undone.status_code == 204, undone.text
     assert await _counted(session, library.dataset) == []
+
+
+async def _drop_members(client, session, owner: str, *members: Task) -> list[UUID]:
+    """Save an empty member list over *owner*'s benchmark of *members*; the forks
+    returned afterwards."""
+    benchmark = CustomBenchmark(
+        owner_id=owner,
+        name="Holds forks",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add_all(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=ordinal,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+        for ordinal, task in enumerate(members)
+    )
+    await session.commit()
+    dropped = await client.put(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        json={
+            "task_ids": [],
+            "expected_task_ids": [str(task.task_id) for task in members],
+        },
+        headers=as_user(owner),
+    )
+    assert dropped.status_code == 200, dropped.text
+    return list(await session.scalars(sa.select(TaskRunReturn.fork_task_id)))
+
+
+async def test_an_admin_dropping_an_unedited_fork_returns_its_runs(
+    client, session, library
+) -> None:
+    """An admin's removal of an unedited fork counts its runs on its Library parent, as
+    the return button does."""
+    returned = await _drop_members(client, session, CURATOR, library.fork)
+
+    assert returned == [library.fork.task_id]
+    assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
+
+
+async def test_a_dropped_fork_that_cannot_be_returned_keeps_its_runs(
+    client, session, library
+) -> None:
+    """An edited fork's runs stay where they ran, and its removal still saves."""
+    edited = await _fork(session, library.parent, seed="edited", version=2)
+
+    assert await _drop_members(client, session, CURATOR, edited) == []
+
+
+async def test_a_contributor_dropping_their_fork_keeps_its_runs(
+    client, session, library
+) -> None:
+    """Returning runs is an admin's call, so a contributor's removal leaves them."""
+    library.fork.org = library.fork.contributor_id = READER
+    await session.commit()
+
+    assert await _drop_members(client, session, READER, library.fork) == []
 
 
 async def test_a_returned_forks_run_reaches_every_read_of_the_source_benchmark(

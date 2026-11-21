@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterable
 from uuid import UUID
 
@@ -21,6 +22,8 @@ from ge_api.services.fork_lineage import unedited_forks
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
+
+logger = logging.getLogger(__name__)
 
 
 class ForkRunReturnMissing(LookupError):
@@ -118,6 +121,38 @@ async def return_runs(
     if row is None:
         raise ForkRunReturnRefused(_IMAGES_DIFFER)
     return row
+
+
+async def return_removed_forks(
+    session: AsyncSession,
+    principal: Principal,
+    storage: ObjectStorage,
+    task_ids: Iterable[UUID],
+) -> list[UUID]:
+    """Return each fork an admin's committed member edit dropped, as the return route
+    would; one that route would refuse keeps its runs where they are."""
+    if not principal.is_admin:
+        return []
+    forks = list(
+        await session.scalars(
+            sa.select(Task.task_id)
+            .where(
+                Task.task_id == sa.any_(uuid_array(task_ids)),
+                Task.forked_from_digest.is_not(None),
+            )
+            .order_by(Task.task_id)
+        )
+    )
+    returned = []
+    for fork_task_id in forks:
+        try:
+            await return_runs(session, principal, storage, fork_task_id)
+        except ForkRunReturnRefused as refused:
+            await session.rollback()
+            logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
+            continue
+        returned.append(fork_task_id)
+    return returned
 
 
 async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:

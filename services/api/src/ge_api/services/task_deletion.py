@@ -28,6 +28,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.bundles import lock_task_identity
+from ge_api.services.campaign_cells import follow_members
 from ge_api.services.fork_run_returns import undo_return
 from ge_api.services.human_review_access import task_versions
 from ge_api.services.owned_run_deletion import (
@@ -507,17 +508,18 @@ Removed = tuple[list[CustomBenchmark], UUID, tuple[str, str]]
 
 async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> None:
     """Project the queued family rows once, as a repoint's do before its first mark,
-    then mark each benchmark that held a removed version, in id order."""
+    then mark each benchmark that held a removed version, in id order, and its tiles."""
     held: dict[UUID, tuple[CustomBenchmark, dict[UUID, tuple[str, str]]]] = {}
     for listed, task_id, family in removed:
         for benchmark in listed:
             held.setdefault(benchmark.benchmark_id, (benchmark, {}))[1][task_id] = (
                 family
             )
-    await project_before_locks(session, sorted(held))
+    projected = await project_before_locks(session, sorted(held), defer=True)
     for benchmark_id in sorted(held):
         benchmark, changed = held[benchmark_id]
         await mark_member_boards(session, benchmark, changed, cause="removal")
+    await follow_members(session, sorted(held), projected)
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:
