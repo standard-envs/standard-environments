@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -901,14 +901,16 @@ async def test_a_bind_is_dated_after_its_lock_wait(
     assert locked and seen is not None and seen >= locked[-1]
 
 
-async def test_a_close_from_a_replaced_run_spares_the_bind_that_overtook_it(
+@pytest.mark.parametrize("op", ["Login", "Ping", "CloseProxy"])
+async def test_a_replaced_runs_late_op_spares_the_bind_that_overtook_it(
     client: httpx.AsyncClient,
     users: dict[str, str],
     session,
     monkeypatch: pytest.MonkeyPatch,
+    op: str,
 ) -> None:
-    """A close looked up before a new run bound checks ownership on the committed row,
-    so the old run's close leaves the new binding connected."""
+    """A login, heartbeat or close looked up before a new run bound checks ownership
+    on the committed row, so the old run neither extends nor ends the new binding."""
     from ge_api.services import relay_plugin
     from ge_core.models.self_hosted import EndpointStatus
 
@@ -928,32 +930,41 @@ async def test_a_close_from_a_replaced_run_spares_the_bind_that_overtook_it(
     real_authenticated = relay_plugin._authenticated
 
     async def authenticated(db, *args, **kwargs):
-        """The real lookup, then run r2 binding behind it."""
+        """The real lookup, then run r2 binding behind it a minute ago."""
         endpoint = await real_authenticated(db, *args, **kwargs)
         await (await db.connection()).execute(
             sa.update(ModelEndpoint)
             .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
-            .values(relay_run_id="r2", status=EndpointStatus.CONNECTED)
+            .values(
+                relay_run_id="r2",
+                status=EndpointStatus.CONNECTED,
+                last_seen_at=sa.func.clock_timestamp() - sa.text("interval '1 minute'"),
+            )
         )
         return endpoint
 
     monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
-    close = _proxy_op(
-        "CloseProxy", user, token, run_id="r1", proxy_name=f"{user}.models"
+    late = (
+        _op("Login", user=user, metas={"token": token}, run_id="r1")
+        if op == "Login"
+        else _proxy_op(op, user, token, run_id="r1", proxy_name=f"{user}.models")
     )
-    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=close)).json()[
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=late)).json()[
         "reject"
     ] is False
     headers = as_user(users["contributor"])
     (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
-    run, status = (
+    run, status, seen = (
         await session.execute(
-            sa.select(ModelEndpoint.relay_run_id, ModelEndpoint.status).where(
-                ModelEndpoint.endpoint_id == UUID(row["endpoint_id"])
-            )
+            sa.select(
+                ModelEndpoint.relay_run_id,
+                ModelEndpoint.status,
+                ModelEndpoint.last_seen_at,
+            ).where(ModelEndpoint.endpoint_id == UUID(row["endpoint_id"]))
         )
     ).one()
     assert (run, status) == ("r2", EndpointStatus.CONNECTED)
+    assert seen < datetime.now(UTC) - timedelta(seconds=30)
 
 
 @pytest.mark.parametrize("op", ["Login", "Ping", "CloseProxy"])

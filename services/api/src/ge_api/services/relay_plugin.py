@@ -82,6 +82,10 @@ async def decide(
         return accept()
     # Ownership and transitions read the committed row under its lock, not the lookup's;
     # clearing an already-null date would otherwise write nothing.
+    # Review (2026-11-21), shown invalid: this adds no heartbeat wait behind a slow
+    # refresh. Its `probed_at` UPDATE flushes before `_register_models`, so a
+    # heartbeat's own UPDATE already waited on that row lock until the refresh
+    # committed; the lock only moves that wait ahead of the ownership check.
     await session.refresh(
         endpoint,
         ["status", "last_seen_at", "relay_run_id", "last_probe_at", "probed_at"],
