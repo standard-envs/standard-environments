@@ -536,6 +536,7 @@ async def test_distinct_builds_follow_optional_aggregate_allowance(
     from ge_core.config import RunnerCloudBuildSettings
     from ge_core.harbor.pin import HarborPin
     from ge_orchestrator import runner_build_executor as executor
+    from ge_orchestrator.runner_build_events import BuildEvents
 
     config = RunnerCloudBuildSettings(
         project="runner-project",
@@ -543,6 +544,7 @@ async def test_distinct_builds_follow_optional_aggregate_allowance(
         source_bucket="runner-source",
         toolchain_image="registry.test/toolchain@sha256:" + "1" * 64,
         service_account="build@runner-project.iam.gserviceaccount.com",
+        events_subscription_prefix="runner-events",
         **(
             {"max_builds_per_day": 3, "max_reserved_runtime_seconds_per_day": 4500}
             if daily_limits
@@ -566,6 +568,9 @@ async def test_distinct_builds_follow_optional_aggregate_allowance(
     monkeypatch.setattr(executor.activity, "info", lambda: info)
     monkeypatch.setattr(executor.activity, "heartbeat", lambda *_: None)
     monkeypatch.setattr(executor, "cloud_build_settings", lambda: config)
+    events = BuildEvents()
+    events.connection_changed(True)
+    monkeypatch.setattr(executor, "build_events", events)
     monkeypatch.setattr(
         executor,
         "harbor_pin",
