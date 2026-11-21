@@ -122,6 +122,8 @@ SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
 def _partial_shapes() -> tuple[Any, ...]:
     """`SHAPES` in the `regex` module, whose partial matching finds a match a window's
     end cuts off; imported here, as the verifier image installs ge-core without it."""
+    # Review (pre-push) shown invalid: no verifier code reaches this, since ge-criteria
+    # uses only Scrubber, scrub and scrub_keyed_value, never the forced-cut path.
     import regex
 
     return tuple(

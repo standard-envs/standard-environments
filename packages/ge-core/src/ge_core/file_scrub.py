@@ -154,8 +154,8 @@ def scrubbed_text_chunks(
                     # one registered secret and waits for its end, so it can pass
                     # `max_buffer_chars` by that secret's length, which the scrubber
                     # already holds several times over in the secret's encoded forms.
-                    # A shape match or keyed value waits for its end the same way.
                     wait = len(buffer) + max_buffer_chars
+                    # Shape and keyed matches wait too; the owner sets the bound.
                     continue
             yield scrubber(buffer[:cut])
             buffer = buffer[cut:]
