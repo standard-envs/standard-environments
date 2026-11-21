@@ -2726,14 +2726,11 @@ async def lock_family_owners(session: AsyncSession, families: Iterable[Family]) 
     """Take the owner locks of every owner holding these families or a returned fork's
     parent, which is the set `mark_family_boards` marks, before any mark."""
     changed = await _with_returned_parents(session, families)
-    await lock_owners(
-        session,
-        {
-            owner
-            for kind in BOARD_OWNERS
-            for owner in await kind.holdings(session, changed, None)
-        },
-    )
+    seen: set[UUID] = set()
+    # A holder committed while a lock is awaited shows in the next read.
+    while owners := {o for _, o in await family_owners(session, changed)} - seen:
+        await lock_owners(session, owners)
+        seen |= owners
 
 
 async def _with_returned_parents(

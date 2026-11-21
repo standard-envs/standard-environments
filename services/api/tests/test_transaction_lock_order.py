@@ -29,6 +29,8 @@ from ge_api.db.tables import (
     AnalyzeModelStats,
     Campaign,
     CampaignTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
     JobSubmission,
     LeaderboardModelGroup,
     LeaderboardModelSettings,
@@ -42,6 +44,7 @@ from ge_api.db.tables import (
 from ge_api.deps import get_session
 from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
 from ge_api.services import (
+    analyze_stats,
     campaign_cells,
     campaigns,
     comparison_verdicts,
@@ -510,6 +513,50 @@ async def test_marks_then_a_drain_in_one_transaction_raises_naming_both(
         rows = (await session.execute(sa.select(*score_projection.QUEUE_COLUMNS))).all()
         with pytest.raises(LockOrderError, match=r"'families'.*'marks'"):
             await score_projection.drain(session, rows)
+
+
+async def test_an_owner_that_lands_while_owners_are_locked_is_locked_before_any_mark(
+    session, users, monkeypatch
+):
+    """Review (Codex P2): a benchmark that holds the family only after the first owner
+    read is locked by the re-read, so no mark asks for a new owner lock."""
+    _first, [task] = await _benchmark(session, 1)
+    family = {(task.org, task.name)}
+    real = analyze_stats.lock_owners
+    landed: list[UUID] = []
+
+    async def landing(held, owners):
+        """Take the locks, then land a second benchmark holding the family."""
+        await real(held, owners)
+        if landed:
+            return
+        second = CustomBenchmark(
+            owner_id=OWNER,
+            name=f"late-{uuid4().hex}",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        held.add(second)
+        await held.flush()
+        held.add(
+            CustomBenchmarkTask(
+                benchmark_id=second.benchmark_id,
+                ordinal=0,
+                task_id=task.task_id,
+                task_digest=task.digest,
+            )
+        )
+        await held.flush()
+        landed.append(second.benchmark_id)
+
+    monkeypatch.setattr(analyze_stats, "lock_owners", landing)
+    await analyze_stats.lock_family_owners(session, family)
+    reach(session, "marks", "board")
+
+    await analyze_stats.mark_family_boards(session, family)
+
+    assert landed
 
 
 async def test_publishing_a_one_task_dataset_projects_its_family_before_the_marks(

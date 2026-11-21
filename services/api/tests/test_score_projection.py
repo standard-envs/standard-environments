@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from asyncpg.exceptions import DeadlockDetectedError
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -486,6 +487,67 @@ async def test_a_failed_projection_keeps_the_write_and_the_next_change_retries_i
     assert await _queued(session, task) == []
     assert (await _outcome(session, trial)).eligible
     assert (await _outcome(session, second)).eligible
+
+
+def _deadlocked_family_locks(monkeypatch, times: int) -> list[int]:
+    """Make the first *times* family lock calls fail as a deadlock does; returns a
+    list that gains one item per call."""
+    real = score_projection.lock_families
+    calls: list[int] = []
+
+    async def flaky(session, families):
+        """Raise the driver's deadlock error for the first calls, then lock as usual."""
+        calls.append(1)
+        if len(calls) <= times:
+            raise DBAPIError(
+                "SELECT pg_advisory_xact_lock(hashtext(k))",
+                {},
+                DeadlockDetectedError("deadlock detected"),
+            )
+        await real(session, families)
+
+    monkeypatch.setattr(score_projection, "lock_families", flaky)
+    return calls
+
+
+async def test_a_family_lock_that_keeps_failing_keeps_the_write_and_queues_the_rows(
+    session, users, monkeypatch
+):
+    """Review (Greptile P1): a deadlock on the drain's family lock leaves its rows
+    queued and stamped, as the per-family savepoint did; the caller's write commits."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    calls = _deadlocked_family_locks(monkeypatch, score_projection.TRANSIENT_ATTEMPTS)
+
+    await _commit(session)
+
+    assert len(calls) == score_projection.TRANSIENT_ATTEMPTS
+    failed = await _queued(session, task)
+    assert failed
+    assert all(row.failed_at and "deadlock" in row.last_error for row in failed)
+    assert await session.get(Trial, trial.trial_id) is not None
+    assert await _outcome(session, trial) is None
+    monkeypatch.undo()
+    _second_job, second = await _trial(session, group, task, reward=0.7)
+    await _commit(session)
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).eligible
+    assert (await _outcome(session, second)).eligible
+
+
+async def test_a_family_lock_that_fails_once_is_retried_and_the_family_projects(
+    session, users, monkeypatch
+):
+    """The drain's family lock runs under `_isolated`, so one transient failure is
+    retried and the family projects in the same commit."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    _deadlocked_family_locks(monkeypatch, 1)
+
+    await _commit(session)
+
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).eligible
 
 
 async def test_the_start_up_pass_projects_rows_another_transaction_left(session, users):

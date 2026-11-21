@@ -1171,7 +1171,12 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     with _lap(laps, "skip"):
         queued = await skip_unscored(session, queued, skipped)
     # The skip only try-locked its families, so a commit that skips all blocks on none.
-    await lock_families(session, {(row.task_org, row.task_name) for row in queued})
+    families = {(row.task_org, row.task_name) for row in queued}
+    failed = 0
+    # A lock that fails queues its rows for the next change, as a failed family does.
+    if error := await _isolated(session, partial(lock_families, session, families)):
+        await _fail(session, [row.queue_id for row in queued], "families", error)
+        failed, queued = len(families), []
     tally.looping = time.monotonic()
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
@@ -1202,7 +1207,7 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         *(await run_families(session, asked_runs)),
     }
     await lock_family_owners(session, boards)
-    failed = await _mark_skipped(session, skipped) if skipped else 0
+    failed += await _mark_skipped(session, skipped) if skipped else 0
     projected = tally.projected
     for (org, name), plan in plans.items():
         ids = [row.queue_id for row in plan.rows]

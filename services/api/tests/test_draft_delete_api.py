@@ -18,6 +18,8 @@ import test_run_groups_drafts as drafts
 
 from ge_api.db.tables import (
     Contributor,
+    CustomBenchmark,
+    CustomBenchmarkTask,
     DraftQualityCheckRun,
     DraftRevision,
     DraftRevisionGateResult,
@@ -604,6 +606,72 @@ async def _published_private(session, revision: DraftRevision) -> Task:
     published.org, published.contributor_id = OWNER, OWNER
     await session.commit()
     return published
+
+
+async def _later_revision(session, revision: DraftRevision) -> DraftRevision:
+    """The draft's next revision, under digests no task carries yet."""
+    later = DraftRevision(
+        revision_id=uuid4(),
+        draft_id=revision.draft_id,
+        parent_revision_id=revision.revision_id,
+        sequence=revision.sequence + 1,
+        manifest_digest=rounds._digest(f"manifest-{uuid4()}"),
+        harbor_digest=rounds._digest(f"harbor-{uuid4()}"),
+        created_by=OWNER,
+    )
+    session.add(later)
+    await session.flush()
+    return later
+
+
+async def _holding(session, task: Task) -> CustomBenchmark:
+    """An owner's benchmark whose one member is *task*."""
+    benchmark = CustomBenchmark(
+        owner_id=OWNER,
+        name=f"holds-{uuid4().hex}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=0,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+    )
+    await session.flush()
+    return benchmark
+
+
+async def test_a_delete_marks_the_benchmarks_of_every_published_version_once(
+    client, session, users, bundle_storage
+) -> None:
+    """Review: the confirm removes both versions, then marks once, so the second one's
+    queued row never asks for its family lock after the first's marks."""
+    _, revision = await _draft(session, bundle_storage)
+    first = await _published_private(session, revision)
+    second = await _published_private(session, await _later_revision(session, revision))
+    benchmarks = [await _holding(session, first), await _holding(session, second)]
+    await session.commit()
+    preview = await _preview(client, revision.draft_id)
+    assert preview.status_code == 200, preview.text
+
+    confirm = await _confirm(client, revision.draft_id, preview.json()["preview_token"])
+
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["outcome"] == "deleted"
+    for version in (first, second):
+        assert await _gone(session, Task, Task.task_id == version.task_id)
+    for benchmark in benchmarks:
+        assert not await _gone(
+            session,
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == benchmark.benchmark_id,
+        )
 
 
 def _before_the_locks(monkeypatch, land) -> None:

@@ -33,6 +33,7 @@ from ge_api.db.tables import (
     JobSubmission,
     LeaderboardGroup,
     RunGroupAttemptExecution,
+    ScoreRefreshQueue,
 )
 from ge_api.services import campaign_cells, score_projection
 from ge_api.services.campaign_reconcile import ABANDONED_AFTER, reconcile_campaigns
@@ -162,6 +163,30 @@ async def test_a_failed_projection_keeps_its_task_until_the_score_lands(
     await drain_score_queue(session)
     await session.commit()
 
+    [scored, _] = await _cells(session, started["campaign_id"])
+    assert (scored.state, scored.reward) == ("finished", 0.5)
+
+
+async def test_a_queued_score_is_projected_before_the_sweep_holds_its_campaigns(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """The sweep projects a queued score before it holds its campaigns, so it commits
+    and the cell finishes; projecting after the hold raises `LockOrderError`."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+
+    async def broken(*_args, **_kwargs):
+        """Fail the projection inside the job's own commit."""
+        raise RuntimeError("projection failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(score_projection, "project_changes", broken)
+        await _land(session, jobs[0], reward=0.5)
+    queued = sa.select(sa.func.count(ScoreRefreshQueue.queue_id))
+    assert await session.scalar(queued)
+
+    await reconcile_campaigns(session)
+
+    assert await session.scalar(queued) == 0
     [scored, _] = await _cells(session, started["campaign_id"])
     assert (scored.state, scored.reward) == ("finished", 0.5)
 
