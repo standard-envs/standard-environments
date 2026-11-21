@@ -15,7 +15,8 @@ case ${1-} in
   --control) warn_only=1; shift ;;
 esac
 
-# Decode %HH the way git decodes a URL host. A % without two hex digits stays.
+# Decode %HH the way git decodes a URL host. A % without two hex digits stays,
+# and so does %00, which git leaves in the host.
 percent_decode() {
   rest=$1
   decoded=
@@ -27,7 +28,13 @@ percent_decode() {
         pair=$(printf '%.2s' "$rest")
         case $pair in
           [0-9A-Fa-f][0-9A-Fa-f])
-            decoded=$decoded$(printf '%b' "$(printf '\\%03o' "$((0x$pair))")")
+            if [ "$pair" = 00 ]; then
+              decoded=$decoded%$pair
+            else
+              # A trailing x keeps a decoded newline, which $(...) would strip.
+              byte=$(printf '%b' "$(printf '\\%03o' "$((0x$pair))")x")
+              decoded=$decoded${byte%x}
+            fi
             rest=${rest#??}
             ;;
           *) decoded=$decoded% ;;
@@ -118,6 +125,7 @@ run_g() {
   # program that ignores TERM cannot hold the push (#2516).
   perl -MPOSIX -e '
 use POSIX qw(setpgid);
+use Errno qw(EINTR);
 my $deadline = shift @ARGV;
 my $pid = fork();
 die "fork: $!\n" unless defined $pid;
@@ -139,10 +147,10 @@ local $SIG{ALRM} = sub {
     }
 };
 alarm $deadline;
-waitpid($pid, 0);
+while (waitpid($pid, 0) < 0) {
+    last unless $! == EINTR;
+}
 alarm 0;
-kill "KILL", -$pid;
-waitpid($pid, 0);
 ' "$probe_deadline" "$@"
 }
 
@@ -174,6 +182,10 @@ warn_control() {
   case $cpath in
     "" | none) return 0 ;;
   esac
+  # Review (pre-push), shown invalid: "running" is the master this config would
+  # keep, which is what ssh -G can show. `ssh -O check` would talk to a master
+  # and can stall the way the deadline exists to stop, and the warning stays the
+  # controlmaster and controlpath tokens.
   echo "a running ControlMaster for $host keeps its own ServerAliveInterval; restart that master with ServerAliveInterval set" >&2
 }
 

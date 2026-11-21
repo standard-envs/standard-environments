@@ -695,14 +695,23 @@ def test_install_hooks_leaves_the_clones_own_ssh_alone(
             ["-G", "-p", "2222", "--", "git@github.com"],
         ),
         ("git@github%2ecom:acme/repo.git", ["-G", "--", "git@github%2ecom"]),
+        ("ssh://git@github.com%00/acme/repo.git", ["-G", "--", "git@github.com%00"]),
+        ("ssh://git@ex%0aample.com/acme/repo.git", ["-G", "--", "git@ex\nample.com"]),
     ],
-    ids=["encoded-dot", "encoded-dot-upper", "encoded-port", "scp-stays-encoded"],
+    ids=[
+        "encoded-dot",
+        "encoded-dot-upper",
+        "encoded-port",
+        "scp-stays-encoded",
+        "nul-stays",
+        "newline-kept",
+    ],
 )
 def test_a_percent_encoded_url_host_is_judged_by_its_decoded_name(
     tmp_path, url, argv
 ) -> None:
-    """git decodes %HH in an ssh:// host, including a %3a port, and leaves an scp-form
-    host encoded; the check asks ssh -G about that same host."""
+    """git decodes %HH in an ssh:// host, keeps a decoded newline, and leaves %00 and
+    an scp-form host encoded; the check asks ssh -G about that same host."""
     done, called = _ssh_push(tmp_path, url, keepalive_argv=argv)
 
     assert done.returncode == 5, done.stderr

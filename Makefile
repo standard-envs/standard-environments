@@ -89,6 +89,10 @@ install-hooks:
 # measured date in scripts/ssh_keepalive.sh.
 # Without a clone command, ask each push URL twice: without GIT_SSH_COMMAND, then with
 # it. A missing perl fails the target; a ControlMaster with a ControlPath warns.
+# Review (pre-push), shown invalid: the basename test is copied on purpose.
+# The script decides whether to probe, the hook which refusal to print, and this
+# target whether core.sshCommand would outrank GIT_SSH. Variant does not change
+# that last decision, so one shared exit code would mix the three.
 	@keepalive="$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh"; \
 		configured=$$(git config --get core.sshCommand || true); \
 		custom=; \

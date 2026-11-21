@@ -110,8 +110,8 @@ the check follows `GIT_SSH_VARIANT` or, when that is unset, `ssh.variant`. `auto
 unset variant keep basename detection. `ssh`, and any other value, is asked for `-G` as
 OpenSSH. `simple`, `plink`, `putty` and `tortoiseplink` are not asked. A URL-form host
 (`ssh://`, `git+ssh://` or `ssh+git://`) is percent-decoded before the host and port are
-split, as git decodes it (`github%2ecom` is `github.com`, and `%3a` is the port colon); an
-scp-form host is not. Only the answer to `ssh -G [-p <port>] -- <host>` counts. That answer
+split, as git decodes it (`github%2ecom` is `github.com`, `%3a` is the port colon, `%00`
+stays because git leaves it, and a decoded newline is kept); an scp-form host is not. Only the answer to `ssh -G [-p <port>] -- <host>` counts. That answer
 reads the command's own `-F` and `-o` and the URL's port, and OpenSSH keeps the first
 `ServerAliveInterval` it is given, so `-o ServerAliveInterval=0 -o ServerAliveInterval=60`
 sends none and is refused. An interval counts only above zero and under that 361 s cutoff,
