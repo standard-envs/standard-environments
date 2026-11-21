@@ -554,6 +554,79 @@ it("keeps the button pending until a launched offer is refreshed", async () => {
   );
 });
 
+it("keeps a second trial pending when the first finishes", async () => {
+  /** Pending is per trial: A's success must not enable B's still-running press. */
+  const OTHER = "36af7554-ad7d-4141-b9bb-d31b12933aa3";
+  const OTHER_TASK = "0e9d1c2b-3a4f-4b5c-8d6e-7f8091a2b3c6";
+  let releaseA: ((response: Response) => void) | undefined;
+  let releaseB: ((response: Response) => void) | undefined;
+  let aDone = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        if (body.newer_task_id === NEWER_TASK) {
+          return new Promise<Response>((resolve) => {
+            releaseA = resolve;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          releaseB = resolve;
+        });
+      }
+      const other = String(url).includes(OTHER);
+      if (!other && aDone) {
+        return Response.json({
+          ...TRIAL_DETAIL,
+          grading_retryable: false,
+          grading_retry_reason: "agent execution did not complete",
+          latest_version_rerun: null,
+        });
+      }
+      return Response.json({
+        ...TRIAL_DETAIL,
+        trial_id: other ? OTHER : TRIAL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: {
+          group_id: other ? "73e9790c-66c5-489b-90de-09fe18ed07fa" : RERUN_GROUP,
+          task_id: other ? OTHER_TASK : NEWER_TASK,
+          version: 5,
+        },
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await vi.waitFor(() => expect(releaseA).toBeDefined());
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await vi.waitFor(() => expect(releaseB).toBeDefined());
+
+  aDone = true;
+  releaseA?.(Response.json(rerunGroupWire(), { status: 202 }));
+  await vi.waitFor(() =>
+    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled(),
+  );
+  releaseB?.(Response.json(rerunGroupWire("73e9790c-66c5-489b-90de-09fe18ed07fa"), { status: 202 }));
+});
+
 it("does not carry a finished rerun to another trial", async () => {
   /** A cached control reused for trial B must not claim A's new run. */
   const OTHER = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
