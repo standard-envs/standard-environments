@@ -517,9 +517,9 @@ budget, and gateway identity before returning the active job. A new job instead
 requires a fresh credential-scoped catalog whose model price was observed less
 than 24 hours ago and no more than five minutes in the future.
 
-The public OpenRouter list a launch checks against is its stored row, read once per
-request before the first write, and fetched again only when it is missing or a day
-old; [the platform gateway note](platform-gateway.md) lists the routes and checks.
+The public OpenRouter list a launch or an agent retry checks against is its stored row,
+read once per request before the first write, and fetched again only when it is missing
+or a day old; [the platform gateway note](platform-gateway.md) lists the routes and checks.
 
 ## Retry and presentation
 

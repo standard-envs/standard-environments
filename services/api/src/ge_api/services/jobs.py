@@ -1487,6 +1487,7 @@ async def retry_agent_job(
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     may_spend_owner_keys: bool,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
+    model_admission: ModelAdmission | None = None,
 ) -> JobSubmission:
     """Create or replay one immutable replacement for a failed agent attempt."""
     grouped = await session.get(RunGroupJob, source_job_id) is not None or bool(
@@ -1633,6 +1634,7 @@ async def retry_agent_job(
             service=catalogs,
             agents=agents,
             harness_versions=_frozen_harness_versions(source.harbor_job_config),
+            admission=model_admission,
         )
     else:
         selected_credentials = {}
@@ -3036,7 +3038,10 @@ class ModelAdmission:
     ) -> ModelAdmission:
         """Read each stored public list before the request's first write; a missing or
         day-old row is fetched once, with no transaction open, and stored."""
-        # Imported here: platform_catalogs imports this module through live_changes.
+        # Review (PR 2570: an import cycle) does not hold: platform_catalogs imports
+        # this module through live_changes, so it is imported here, as
+        # `run_group_lanes` and `run_group_retries` are; breaking the cycle moves the
+        # `platform_models` notify.
         from ge_api.services.platform_catalogs import (
             admission_snapshot,
             refresh_stored_catalog,
@@ -3074,24 +3079,27 @@ class ModelAdmission:
             return await catalogs.catalog(
                 provider_id, credential=credential, freshness=freshness
             )
-        # Review (pre-push, 0297b35e67): plugin runs, Harbor checks and agent retries
-        # reach here unprimed, and that stands. On a miss each asks OpenRouter at most
-        # once per check, never more often than before ticket 37.
+        # Review (PR 2570: the live fetch holds a connection) does not hold: plugin runs
+        # and Harbor checks reach here unprimed with their transaction open from earlier
+        # reads, and on a miss fetch once per check holding it, as main did at
+        # b853bed68b; a session of its own would take a second connection.
         if provider_id not in self._public:
             self._public[provider_id] = await admission_snapshot(
                 session, provider_id
             ) or await catalogs.catalog(
                 provider_id, freshness=FreshnessRequirement.ADMISSION_FRESH
             )
+        # Review (PR 2570: re-check the day limit partway through) does not hold: one
+        # request's jobs admit against the one list it read, as they share their models.
         snapshot = self._public[provider_id]
-        if (
-            freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
-            and snapshot.freshness is CatalogFreshness.UNAVAILABLE
+        if freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE and (
+            snapshot.freshness is CatalogFreshness.UNAVAILABLE or not snapshot.models
         ):
             # This reads the stored row and makes no live request, so the frozen
             # reasoning default keeps its row at any age, as before ticket 37. Review
             # (pre-push, c1eed801bb: an unprimed display read goes live) does not hold:
             # API callers pass a primed admission, and the CLI's service stores no list.
+            # Review (PR 2570: a row read per child job) does not hold: main did too.
             return await catalogs.catalog(provider_id, freshness=freshness)
         return snapshot
 

@@ -119,6 +119,9 @@ class _Listing:
     async def list_models(self, credential, freshness) -> ModelCatalog:
         """The fixed catalog this fake answers with."""
         now = datetime.now(UTC)
+        # A stale answer is the gateway's `_fallback`: past fresh, in its stale window.
+        stale = self._freshness is CatalogFreshness.STALE
+        observed_at = now - timedelta(minutes=10) if stale else now
         return ModelCatalog(
             provider=self._provider,
             credential_id=None,
@@ -126,9 +129,9 @@ class _Listing:
             freshness=self._freshness,
             reason=self._reason,
             models=self._models,
-            observed_at=now,
-            fresh_until=now + timedelta(minutes=5),
-            stale_until=None,
+            observed_at=observed_at,
+            fresh_until=observed_at + timedelta(minutes=5),
+            stale_until=observed_at + timedelta(minutes=30) if stale else None,
         )
 
 

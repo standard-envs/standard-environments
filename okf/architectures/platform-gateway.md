@@ -457,7 +457,8 @@ whatever its row holds (`_public_stored_ids` in `jobs.py`). The native-key model
 (`gateway_option_models`), its effort-tier check and its frozen reasoning default all
 take the row through the request's `ModelAdmission`, so a run group of any size reads
 it once. The jobs, run-group, comparison, campaign start and join, and rerun routes
-read it before the request's first write (`ModelAdmission.prime`). A row that is
+read it before the request's first write (`ModelAdmission.prime`), and so does
+an agent retry (`POST /jobs/{job_id}/retry-agent`). A row that is
 missing, empty, a day old or more, or no longer validates is logged as an error, with
 its age when it is too old. The request then fetches the list live once, with no
 transaction open on its session, and stores it (`refresh_stored_catalog`). If that fetch fails, the row stands and, as before,
@@ -466,15 +467,19 @@ refuses (`Gateway capabilities are unavailable`), while the effort-tier check an
 reasoning default refuse nothing, so a gateway launch with no launch options still queues,
 unless it runs on an own key whose model only OpenRouter prices: `own_key_catalog` borrows
 no price from a list that is not fresh, and `admit_own_key_price` refuses the unpriced model. The frozen reasoning default still
-reads the row at any age, as before. Every one of those routes reads the
+reads the row at any age when that fetch fails or lists no models, as before. Every one of those routes reads the
 row whether or not it uses OpenRouter, so while a row is expired every submit of any
 kind fetches once, until one stores a usable list. Concurrent misses each fetch and
-store, and the advisory lock below keeps the newest list. Plugin runs, Harbor checks and
-agent retries read the row when first needed and, on a miss, fetch live without storing,
-once per check, so a plugin run fetches once per role. Own-key pricing does not read
+store, and the advisory lock below keeps the newest list. Plugin runs and Harbor checks
+read the row when first needed and, on a miss, fetch live without storing,
+once per check, so a plugin run fetches once per role. They are not primed: rows are
+locked before their check (a Harbor check's task or draft, a watched board's group and
+watch), so a prime would have to sit above the lock in both Harbor check routes and all
+four plugin-run callers. On a miss their fetch holds the transaction their earlier reads
+opened, as it did before ticket 37. Own-key pricing does not read
 the row: `own_key_catalog` asks OpenRouter live once per job, primed or not, as before
 this change, so an own-key run group of 4 tasks asks 4 times. A model OpenRouter retires
-stays admissible until the row is next written, at most a day later. A stored model
+stays admissible until the row is replaced or turns a day old. A stored model
 that no longer validates makes both `StoredPlatformCatalog` and `stored_gateway_models`
 return no list and log an error. A credential's own list still fetches live, and the gateway holds nothing
 for a keyless list. The worker's start pass and

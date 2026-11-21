@@ -572,6 +572,7 @@ async def retry_agent(
 ) -> JobSubmissionRead:
     """Retry an eligible owned job and return its caller-scoped evidence."""
     request = body or AgentRetryRequest()
+    admission = await ModelAdmission().prime(session, catalogs)
     try:
         job = await retry_agent_job(
             session,
@@ -587,6 +588,7 @@ async def retry_agent(
             gateway_route_lifecycle=services.gateway_route_lifecycle,
             may_spend_owner_keys=may_spend_owner_keys(principal, services.settings),
             lane_refusal=services.settings.runner.lane_refusal,
+            model_admission=admission,
         )
     except SpendRefused as exc:
         raise HTTPException(
