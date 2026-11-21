@@ -50,8 +50,10 @@ from pathlib import Path
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import CredentialConflict, register_credential
+from ge_api.services.task_qa import mark_expiring_sessions
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -347,6 +349,10 @@ async def _backfill_expiry(
         return False
     existing.expires_at = candidate.expires_at
     await session.flush()
+    # A live conversation on this sign-in waits with no deadline, so a wake has it
+    # read this expiry.
+    if await mark_expiring_sessions(session, credential_id=existing.credential_id):
+        wake_dispatcher_on_commit(session.sync_session)
     return True
 
 

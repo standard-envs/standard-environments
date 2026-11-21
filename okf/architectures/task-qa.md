@@ -882,7 +882,8 @@ status sweep finding access gone (every `poll_interval_seconds`) sets `look_at`
 (`temporal-orchestration.md`), while a credential that is never refreshed (an API key given an
 expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
 deadline at `Seen.expires_at` (re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside`
-waking live pre-deploy sessions once at control-worker startup; a signal that finds no workflow
+waking live pre-deploy sessions once at control-worker startup, and a re-import that fills in a held
+sign-in's expiry setting `look_at` on its live sessions for the dispatcher's next `wake_due`; a signal that finds no workflow
 (`NOT_FOUND`) clears the look, and any other RPC failure keeps `look_at` for each later `wake_due`
 pass to retry). A sign-in that each launch refreshes
 (a `SUBSCRIPTION_REFRESH` row: Codex, Grok) arms no deadline, because past `expires_at` it reads

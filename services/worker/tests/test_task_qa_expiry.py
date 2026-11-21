@@ -271,6 +271,108 @@ async def test_an_expiry_filled_in_while_waiting_arms_the_deadline_at_the_next_w
     assert row.execution is not None and set(jobs.cancelled) == {row.execution}
 
 
+async def _live_sign_in_awaiting_its_expiry(sessions, store) -> tuple[str, Discovered]:
+    """A running conversation on a Claude Code sign-in with no expiry, its workflow id,
+    and the re-import that reads the sign-in's expiry."""
+    from ge_worker.task_qa import task_qa_workflow_id
+
+    token = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    session_id = await seed_conversation(
+        sessions,
+        store,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=token,
+    )
+    async with sessions() as db, db.begin():
+        row = await db.get_one(TaskQaSession, session_id)
+        row.status = "running"
+        await db.flush()
+        # The `mark_look_at` trigger marked that move; clear it as its wake would.
+        await db.execute(
+            sa.update(TaskQaSession)
+            .where(TaskQaSession.session_id == session_id)
+            .values(look_at=None)
+        )
+    found = Discovered(
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude-code",
+        secret=token,
+        source="test",
+        expires_at=datetime.now(UTC) + timedelta(hours=2),
+    )
+    return task_qa_workflow_id(session_id, row.generation), found
+
+
+async def _signalled_by_next_wake_due(sessions) -> list[str]:
+    """The workflows the dispatcher's next `wake_due` pass signals for `qa-test`."""
+    from test_look_at import _Client
+
+    client = _Client()
+    await JobActivities(
+        SimpleNamespace(sessionmaker=sessions, deployment="qa-test"),  # type: ignore[arg-type]
+        client,
+        SimpleNamespace(control_task_queue="qa-control"),  # type: ignore[arg-type]
+        host_queue=None,
+    ).wake_due()
+    return client.signals
+
+
+async def test_an_expiry_backfilled_onto_a_live_conversation_wakes_it(
+    sessions, store, monkeypatch
+) -> None:
+    """Backfilling a live conversation's sign-in expiry marks its `look_at` and asks a
+    dispatcher wake on commit, so the next `wake_due` signals its Task QA workflow."""
+    from ge_api.db import session as db_session
+
+    workflow_id, found = await _live_sign_in_awaiting_its_expiry(sessions, store)
+    asked = _asyncio.Event()
+
+    async def wake_dispatcher() -> None:
+        """Record the dispatcher wake the backfill's commit asks for."""
+        asked.set()
+
+    monkeypatch.setattr(db_session, "_waker", wake_dispatcher)
+    async with sessions() as db, db.begin():
+        assert await _backfill_expiry(db, found, user_id=ADMIN, salt=SALT)
+
+    await _asyncio.wait_for(asked.wait(), timeout=5)
+    assert await _signalled_by_next_wake_due(sessions) == [workflow_id]
+
+
+async def test_credentials_import_marks_a_live_conversation_whose_expiry_it_fills(
+    sessions, store, monkeypatch
+) -> None:
+    """`ge credentials import`, a process with no dispatcher waker, marks the live
+    conversation whose expiry it backfills, so the next `wake_due` signals it."""
+    import argparse
+
+    from ge_api import cli as api_cli
+    from ge_api.db import session as db_session
+    from ge_api.services import credential_import
+
+    workflow_id, found = await _live_sign_in_awaiting_its_expiry(sessions, store)
+
+    @contextlib.asynccontextmanager
+    async def scope() -> Any:
+        """The CLI's commit-on-success session, on the test database."""
+        async with sessions() as db, db.begin():
+            yield db
+
+    secrets = SimpleNamespace(default_user_id=ADMIN, fingerprint_salt=SALT)
+    monkeypatch.setattr(db_session, "_waker", None)
+    settings = SimpleNamespace(secrets=secrets)
+    monkeypatch.setattr(api_cli, "get_settings", lambda: settings)
+    monkeypatch.setattr(api_cli, "build_secret_store", lambda _settings: store)
+    monkeypatch.setattr(api_cli, "session_scope", scope)
+    monkeypatch.setattr(credential_import, "discover", lambda **_: [found])
+
+    imported = argparse.Namespace(as_user=None, include_env=False, dry_run=False)
+    assert await api_cli._run_credentials_import(imported) == 0
+    assert await _signalled_by_next_wake_due(sessions) == [workflow_id]
+
+
 async def test_a_worker_clock_behind_the_deadline_revokes_without_a_zero_second_timer(
     sessions, store, tmp_path
 ) -> None:
@@ -638,6 +740,9 @@ async def test_a_session_running_before_deploy_adopts_the_expiry_deadline_on_sta
                     wake_expiring_sessions_beside(service, job_activities.wake_task_qa)
                     await asyncio.wait_for(poll_events[1].wait(), timeout=5)
                     assert jobs.cancelled == []
+                    # Review: "replay keeps the untimed wait" does not hold. The patch
+                    # id names each wait (`CREDENTIAL_EXPIRY/<n>`), so the wait after
+                    # this wake is past the recorded history and arms the deadline.
                     await asyncio.wait_for(handle.result(), timeout=5)
             finally:
                 await background.stop_beside()

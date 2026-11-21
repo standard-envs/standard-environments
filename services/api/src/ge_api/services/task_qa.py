@@ -32,7 +32,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaSession, TaskQaTurn
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.authoring import AuthoringNotFound, get_draft
-from ge_api.services.credentials import credential_health
+from ge_api.services.credentials import credential_health, refreshable_sign_in
 from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound, load_owned
 from ge_api.services.jobs import JobSubmissionRefused
 from ge_api.services.plugin_runs import (
@@ -633,6 +633,44 @@ async def runtime_allowed(
         raise HTTPException(
             403, "The conversation owner or credential owner is inactive"
         )
+
+
+async def mark_expiring_sessions(
+    db: AsyncSession,
+    *,
+    deployment: str | None = None,
+    credential_id: UUID | None = None,
+) -> list[UUID]:
+    """Set `look_at` on live conversations whose sign-in expiry arms a deadline, so the
+    next wake reads that expiry; returns all of them, whether marked earlier or now."""
+    live = TaskQaSession.status.in_(("starting", "running"))
+    expiring = (
+        sa.select(TaskQaSession.session_id)
+        .join(
+            UserCredential, UserCredential.credential_id == TaskQaSession.credential_id
+        )
+        .where(
+            live,
+            UserCredential.expires_at.is_not(None),
+            sa.not_(refreshable_sign_in()),
+        )
+    )
+    if deployment is not None:
+        expiring = expiring.where(TaskQaSession.deployment == deployment)
+    if credential_id is not None:
+        expiring = expiring.where(TaskQaSession.credential_id == credential_id)
+    session_ids = list(await db.scalars(expiring))
+    if session_ids:
+        await db.execute(
+            sa.update(TaskQaSession)
+            .where(
+                TaskQaSession.session_id.in_(session_ids),
+                live,
+                TaskQaSession.look_at.is_(None),
+            )
+            .values(look_at=sa.func.now())
+        )
+    return session_ids
 
 
 def artifact_download(

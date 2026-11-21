@@ -924,7 +924,13 @@ authorization and durable evidence rules.
     one-shot `wait_condition` deadline at `Seen.expires_at` (`task-qa-credential-expiry-v1/<waits>`,
     re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside` waking live
     expiring sessions once at control-worker startup) for a credential that is never refreshed;
-    a sign-in that each launch refreshes (a `SUBSCRIPTION_REFRESH` row) arms none. The `_legacy_pause` branches and the `job_poll`,
+    a sign-in that each launch refreshes (a `SUBSCRIPTION_REFRESH` row) arms none. Both that
+    start pass and an import that backfills a held sign-in's expiry (`_backfill_expiry`) mark
+    the live sessions with `ge_api.services.task_qa.mark_expiring_sessions`. The import then
+    asks a dispatcher wake on commit, and `wake_due` signals each marked session. In
+    `ge credentials import`, which has no dispatcher waker, the reconcile's dispatcher nudge
+    runs that pass. A secret replace (`replace_credential_secret`) marks nothing, because it
+    stores `_row_expiry`, which is None for every sign-in that is never refreshed. The `_legacy_pause` branches and the `job_poll`,
     `job_prepare` and `job_prepare_once` activity loops were deleted once no open execution
     predated those markers, and the dispatcher's three older patches are deprecated the
     same way. A history recorded before a marker no longer replays. The `deprecate_patch`
