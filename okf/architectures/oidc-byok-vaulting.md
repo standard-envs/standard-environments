@@ -292,7 +292,10 @@ refused before `submit` like an agent or judge key. `GET /settings/credential-op
 The token reaches only the verifier or environment of the submitter's own run that
 declares the variable, the same trust a judge credential has. Live previews mask it
 by the `huggingface-token` shape in `sensitive-key-policy.json`; ingest masks every
-live secret of the user.
+live secret of the user. Live previews (`replaceShape` in `credential-patterns.mjs`) and
+the Python scrubber (`scrubber.LinearShape`) try the `oauth-jwt` and `private-key` shapes
+only where a match can start. Hostile text then masks in linear time, with the same
+matches (2026-11-21: 256 KiB of `eyJ-` had taken 17 s in the browser).
 
 ## Provider allowance (2026-11-05)
 

@@ -6,6 +6,8 @@
 export function isSensitiveKey(key: any): boolean;
 /** Whether global exact-value replacement cannot corrupt ordinary output. */
 export function isSafeExactSecret(secret: any): boolean;
+/** `text.replace(pattern, marker)`, trying a quadratic shape only where a match can start, in linear time. */
+export function replaceShape(name: any, pattern: any, text: any, marker: any): any;
 /** Replace each registered exact secret in text, then anything credential-shaped, with a marker. */
 export function redactSecrets(text: any, exactSecrets?: any[]): string;
 /** Scrub JSON source without discarding its original non-secret byte layout. */

@@ -228,9 +228,59 @@ function redactPrepared(text, prepared) {
     out = out.split(form).join("«redacted:exact-secret»");
   }
   for (const { name, pattern } of CREDENTIAL_PATTERNS) {
-    out = out.replace(pattern, `\u00abredacted:${name}\u00bb`);
+    out = replaceShape(name, pattern, out, `\u00abredacted:${name}\u00bb`);
   }
   return redactKeyedJsonStrings(out);
+}
+
+const JWT_RUN = /[A-Za-z0-9_-]*/y;
+const PEM_END = /-----END [A-Z ]*PRIVATE KEY-----/y;
+
+/** Past a failed `\beyJ`'s base64url run, where every later `eyJ` fails too (scrubber.py `_jwt_resume`). */
+function jwtResume(text, start) {
+  if (start && /\w/.test(text[start - 1])) return start + 1;
+  JWT_RUN.lastIndex = start + 3;
+  JWT_RUN.exec(text);
+  return JWT_RUN.lastIndex;
+}
+
+/** The end of the last END line, past which no BEGIN can close (scrubber.py `_pem_window`). */
+function pemWindow(text) {
+  for (let at = text.lastIndexOf("-----END "); at >= 0; at = text.lastIndexOf("-----END ", at - 1)) {
+    PEM_END.lastIndex = at;
+    if (PEM_END.exec(text)) return PEM_END.lastIndex;
+    if (at === 0) break;
+  }
+  return 0;
+}
+
+/** Shapes whose regex rescans the rest of the text from every failed start (scrubber.py `_LINEAR_RULES`). */
+const LINEAR_RULES = {
+  "oauth-jwt": { literal: "eyJ", resume: jwtResume, window: (text) => text.length },
+  "private-key": { literal: "-----BEGIN ", resume: (_text, start) => start + 1, window: pemWindow },
+};
+
+/** `text.replace(pattern, marker)`, trying a quadratic shape only where a match can start, in linear time. */
+export function replaceShape(name, pattern, text, marker) {
+  const rule = LINEAR_RULES[name];
+  if (!rule) return text.replace(pattern, marker);
+  const end = rule.window(text);
+  const scope = end === text.length ? text : text.slice(0, end);
+  const sticky = new RegExp(pattern.source, "y");
+  let out = "";
+  let last = 0;
+  let at = 0;
+  let start;
+  while (at < end && (start = text.indexOf(rule.literal, at)) >= 0 && start < end) {
+    sticky.lastIndex = start;
+    if (sticky.exec(scope)) {
+      out += text.slice(last, start) + marker;
+      last = at = Math.max(sticky.lastIndex, start + 1);
+    } else {
+      at = rule.resume(text, start);
+    }
+  }
+  return out + text.slice(last);
 }
 
 /** Replace each registered exact secret in text, then anything credential-shaped, with a marker. */

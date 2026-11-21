@@ -1,0 +1,14 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/fix-scrub-linear-shapes"
+  at: "2026-11-21T19:32:05Z"
+  kind: reread
+  status: pass
+  method: "Read the added Masking paragraph against redact._shapes and scrubber.linear_shape, and the added live-preview sentence against credential-patterns.mjs replaceShape and scrubber.LinearShape; test_scrubber_linear_shapes.py and credential-patterns-linear.test.ts fail on main's timing and pass here. The rest of both notes was not re-read."
+  details: "JWT and PEM shapes are searched only from possible starts, in linear time, with unchanged matches."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/fix-scrub-linear-shapes"
+  at: "2026-11-21T19:32:05Z"
+  kind: reread
+  status: pass
+  method: "Read the added Masking paragraph against redact._shapes and scrubber.linear_shape, and the added live-preview sentence against credential-patterns.mjs replaceShape and scrubber.LinearShape; test_scrubber_linear_shapes.py and credential-patterns-linear.test.ts fail on main's timing and pass here. The rest of both notes was not re-read."
+  details: "JWT and PEM shapes are searched only from possible starts, in linear time, with unchanged matches."

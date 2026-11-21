@@ -8,10 +8,12 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+from ge_core.scrubber import linear_shape
+
 
 def _shapes(policy: dict[str, Any]) -> list[tuple[str, re.Pattern[str]]]:
     """Compile a policy's named patterns."""
-    return [(row["name"], re.compile(row["pattern"])) for row in policy["shapes"]]
+    return [(row["name"], linear_shape(row["name"], re.compile(row["pattern"]))) for row in policy["shapes"]]
 
 
 # General-environments' own list, so the two never differ.
