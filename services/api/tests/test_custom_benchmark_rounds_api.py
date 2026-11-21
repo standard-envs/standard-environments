@@ -66,6 +66,7 @@ from ge_api.services.custom_benchmark_run_scores import (
 )
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.group_owners import benchmark_owner
+from ge_api.services.run_group_settlement import unsettled
 from ge_api.testing import (
     as_user,
     drain_score_queue,
@@ -370,6 +371,64 @@ async def _replaced_slot(
         previous = job
     assert graded is not None
     return graded
+
+
+async def _running_current(
+    session, group: RunGroup, task: Task, launch: JobSubmission
+) -> None:
+    """Leave the scored launch on attempt 0 and a RUNNING job as the current one."""
+    if await session.get(RunGroupTarget, (group.group_id, 0)) is None:
+        session.add(
+            RunGroupTarget(
+                group_id=group.group_id, ordinal=0, harness="codex", model_name="m"
+            )
+        )
+        session.add(
+            RunGroupSampleOrdinal(
+                group_id=group.group_id, sample_ordinal=0, n_attempts=group.n_attempts
+            )
+        )
+    await session.flush()
+    slot = RunGroupAttemptSlot(
+        slot_id=uuid4(),
+        group_id=group.group_id,
+        task_id=task.task_id,
+        target_ordinal=0,
+        sample_ordinal=0,
+    )
+    session.add(slot)
+    await session.flush()
+    ids = dict(slot_id=slot.slot_id, group_id=group.group_id, task_id=task.task_id)
+    session.add(RunGroupAttemptInitialJob(**ids, job_id=launch.job_id))
+    session.add(RunGroupAttemptExecution(**ids, attempt_number=0, job_id=launch.job_id))
+    await session.flush()
+    running = JobSubmission(
+        job_id=uuid4(),
+        kind="harbor_run",
+        submitted_by=group.submitted_by,
+        task_id=task.task_id,
+        status=RunStatus.RUNNING,
+        harbor_job_config={},
+        estimated_usd=None,
+    )
+    session.add(running)
+    await session.flush()
+    session.add(
+        RunGroupAttemptExecution(
+            **ids,
+            attempt_number=1,
+            job_id=running.job_id,
+            predecessor_attempt_number=0,
+            predecessor_job_id=launch.job_id,
+        )
+    )
+    await session.flush()
+    session.add(
+        RunGroupAttemptCurrentExecution(
+            slot_id=slot.slot_id, attempt_number=1, job_id=running.job_id
+        )
+    )
+    await session.flush()
 
 
 async def _slot_revision(session, group: RunGroup, task: Task) -> str:
@@ -1613,6 +1672,95 @@ async def test_a_finished_run_outside_saved_comparisons_asks_for_rounds(
     assert missed_id in stored
 
 
+def _comparison_on(task: Task) -> dict:
+    """One saved comparison whose definition is exactly `task`."""
+    return {
+        "group_id": str(uuid4()),
+        "name": "Kept",
+        "legacy": False,
+        "task_ids": [str(task.task_id)],
+        "task_version_from": 1,
+        "task_version_to": 1,
+        "harness_versions": {"codex": ["1.0.0"]},
+        "task_versions": "combine",
+        "harnesses": "combine",
+        "harness_version_mode": "combine",
+    }
+
+
+async def test_a_finished_run_outside_saved_comparisons_stays_updating(
+    client, session, users
+) -> None:
+    """A finished run outside every saved comparison stays updating until stored."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    kept = await _group(session, benchmark, tasks[:1])
+    await _trial(session, kept, tasks[0], reward=1.0)
+    await drain_score_queue(session, rebuild=False)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await _save_comparisons(session, benchmark, [_comparison_on(tasks[0])])
+    benchmark_id, kept_id = benchmark.benchmark_id, kept.group_id
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    missed = await _group(session, benchmark, tasks[1:])
+    await _trial(session, missed, tasks[1], reward=0.5)
+    missed_id = missed.group_id
+    await drain_score_queue(session, rebuild=False)
+    session.info["score_projector"] = False
+    page = SimpleNamespace(benchmark_id=benchmark_id)
+    gap = await _rounds(client, page)
+    assert gap.status_code == 200, gap.text
+    body = gap.json()
+    assert (body["scores_updating"], body["scores_stale"]) == (True, False)
+    assert str(missed_id) not in {row["group_id"] for row in body["items"]}
+    assert [row["score"] for row in body["items"]] == [1.0]
+    kept_only = await _rounds(client, page, group_id=str(kept_id))
+    assert kept_only.status_code == 200, kept_only.text
+    assert kept_only.json()["scores_updating"] is False
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    session.expire_all()
+    session.info["score_projector"] = False
+    done = await _rounds(client, page)
+    assert done.status_code == 200, done.text
+    assert done.json()["scores_updating"] is False
+    assert str(missed_id) in {row["group_id"] for row in done.json()["items"]}
+
+
+async def test_a_going_run_outside_saved_comparisons_stays_settled(
+    client, session, users
+) -> None:
+    """A run still going does not light stored rounds while one trial is scored."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    kept = await _group(session, benchmark, tasks[:1])
+    await _trial(session, kept, tasks[0], reward=1.0)
+    await drain_score_queue(session, rebuild=False)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await _save_comparisons(session, benchmark, [_comparison_on(tasks[0])])
+    benchmark_id = benchmark.benchmark_id
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    going = await _group(session, benchmark, tasks[1:])
+    launch, trial = await _trial(session, going, tasks[1], reward=0.5)
+    await _running_current(session, going, tasks[1], launch)
+    going_id = going.group_id
+    assert await unsettled(session, [going_id], paused=False)
+    await drain_score_queue(session, rebuild=False)
+    assert await unsettled(session, [going_id], paused=False)
+    scope = private_group_scope(
+        benchmark_id, OWNER, Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    )
+    visible = set(
+        await session.scalars(sa.select(eligible_round_trials(scope).c.trial_id))
+    )
+    assert trial.trial_id in visible
+    session.info["score_projector"] = False
+    page = SimpleNamespace(benchmark_id=benchmark_id)
+    response = await _rounds(client, page)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["scores_updating"] is False
+    assert str(going_id) not in {row["group_id"] for row in body["items"]}
+
+
 async def test_a_hidden_run_does_not_light_stored_round_flags(
     client, session, users
 ) -> None:
@@ -1820,14 +1968,33 @@ async def test_stored_offset_matches_the_live_page(
     assert stored.json()["items"][0]["score"] == 0.0
 
 
-def _is_split_rounds_count(statement) -> bool:
-    """The rounds total alone: both stored tables, a count, and no page payload."""
+async def test_a_bad_stored_payload_is_served_live(client, session, users) -> None:
+    """A stored round payload the read cannot parse is served from the live build."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await _store(session, benchmark)
+    stored = await session.scalar(
+        sa.select(StoredBenchmarkRoundRow).where(
+            StoredBenchmarkRoundRow.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    assert stored is not None
+    stored.payload = {}
+    await session.flush()
+    session.info["score_projector"] = False
+    response = await _rounds(client, benchmark)
+    assert response.status_code == 200, response.text
+    assert [row["score"] for row in response.json()["items"]] == [1.0]
+
+
+def _is_rounds_count(statement) -> bool:
+    """A rounds total: both stored tables and a count, split or beside the page."""
     text = str(statement.compile(compile_kwargs={"literal_binds": False})).lower()
     return (
         "count(" in text
         and "stored_benchmark_round_rows" in text
         and "stored_benchmark_rounds" in text
-        and "payload" not in text
     )
 
 
@@ -1849,15 +2016,13 @@ async def test_a_count_and_page_share_one_generation(
     stored.score = 4.0
     stored.payload = {**stored.payload, "score": 4.0}
     await session.flush()
+    real_execute = AsyncSession.execute
     real_scalar = AsyncSession.scalar
     moved = False
 
-    async def _move_after_split_count(self, statement, *args, **kwargs):
-        """After that split count returns, move the generation it counted."""
+    async def _shift() -> None:
+        """Move the generation the count already read, once."""
         nonlocal moved
-        result = await real_scalar(self, statement, *args, **kwargs)
-        if moved or not _is_split_rounds_count(statement):
-            return result
         moved = True
         header = await session.get(StoredBenchmarkRounds, benchmark.benchmark_id)
         assert header is not None
@@ -1874,15 +2039,36 @@ async def test_a_count_and_page_share_one_generation(
             stamped = await nested.get(StoredBenchmarkRounds, benchmark.benchmark_id)
             assert stamped is not None
             stamped.computed_at = authorized_at + timedelta(seconds=5)
+
+    async def _move_after_count_execute(self, statement, *args, **kwargs):
+        """After the rounds count returns, replay it and move that generation."""
+        result = await real_execute(self, statement, *args, **kwargs)
+        if moved or not _is_rounds_count(statement):
+            return result
+        rows = result.all()
+        await _shift()
+        return SimpleNamespace(
+            all=lambda: rows,
+            one_or_none=lambda: rows[0] if rows else None,
+        )
+
+    async def _move_after_count_scalar(self, statement, *args, **kwargs):
+        """After a split rounds count returns, move the generation it counted."""
+        result = await real_scalar(self, statement, *args, **kwargs)
+        if moved or not _is_rounds_count(statement):
+            return result
+        await _shift()
         return result
 
-    monkeypatch.setattr(AsyncSession, "scalar", _move_after_split_count)
+    monkeypatch.setattr(AsyncSession, "execute", _move_after_count_execute)
+    monkeypatch.setattr(AsyncSession, "scalar", _move_after_count_scalar)
     response = await _rounds(client, benchmark)
     assert response.status_code == 200, response.text
     body = response.json()
     assert not (body["total"] > 0 and body["items"] == [])
     assert body["total"] == 1
     assert [row["score"] for row in body["items"]] == [4.0]
+    assert moved is True
 
 
 def test_run_scores_guide_names_the_coverage_fallback() -> None:

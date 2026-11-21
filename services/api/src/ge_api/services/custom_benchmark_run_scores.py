@@ -13,6 +13,8 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
+from pydantic import ValidationError
+from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
@@ -21,6 +23,7 @@ from ge_api.db.tables import (
     AnalyzeJudgeStats,
     CustomBenchmark,
     RunGroup,
+    RunGroupAttemptSlot,
     RunGroupTask,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
@@ -43,6 +46,7 @@ from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_groups import private_group_scope, saved_groups
 from ge_api.services.retained_metrics import retained_metrics_from_row
+from ge_api.services.run_group_settlement import _unsettled
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import run_group_evidence_allowed
 from ge_core.ports.identity import Principal
@@ -55,7 +59,8 @@ class CustomBenchmarkRounds:
     rows: list[CustomBenchmarkRoundRead]
     total: int
     unattributed: list[CustomBenchmarkUnattributedFailuresRead]
-    #: Queued or failed projection, or a mark on a board this read passes.
+    #: Queued or failed projection, a mark on a board this read passes, or a
+    #: finished eligible trial this read covers that the stored page lacks.
     updating: bool = False
     stale: bool = False
 
@@ -437,49 +442,58 @@ async def stored_rounds_page(
         .correlate(totals)
         .lateral("stored_rounds_page")
     )
-    found = (
+    header_row = (
         await session.execute(
             sa.select(
                 totals.c.unattributed_failures,
                 totals.c.total,
                 totals.c.ranked_ids,
-                page.c.group_id,
-                page.c.payload,
-                page.c.complete,
-                page.c.score,
-                page.c.completed_at,
-                page.c.config_digest,
-                page.c.round_number,
+                sa.func.jsonb_agg(
+                    aggregate_order_by(
+                        page.c.payload,
+                        page.c.complete.desc(),
+                        page.c.score.desc(),
+                        page.c.completed_at.desc(),
+                        page.c.group_id,
+                        page.c.config_digest,
+                        page.c.round_number,
+                    ),
+                    type_=JSONB,
+                )
+                .filter(page.c.payload.is_not(None))
+                .label("payloads"),
             )
             .select_from(totals)
             .outerjoin(page, sa.true())
-            .order_by(
-                page.c.complete.desc(),
-                page.c.score.desc(),
-                page.c.completed_at.desc(),
-                page.c.group_id,
-                page.c.config_digest,
-                page.c.round_number,
+            .group_by(
+                totals.c.unattributed_failures,
+                totals.c.total,
+                totals.c.ranked_ids,
             )
         )
-    ).all()
-    if not found:
+    ).one_or_none()
+    if header_row is None:
         return None
-    header_row = found[0]
     ranked = set(header_row.ranked_ids or [])
-    page_rows = [row for row in found if row.payload is not None]
-    shown = {row.group_id for row in page_rows}
-    failures = [
-        item
-        for item in (
+    try:
+        rows = [
+            CustomBenchmarkRoundRead.model_validate(item)
+            for item in (header_row.payloads or [])
+        ]
+        parsed = [
             CustomBenchmarkUnattributedFailuresRead.model_validate(raw)
             for raw in header_row.unattributed_failures
-        )
+        ]
+    except ValidationError:
+        return None
+    shown = {row.group_id for row in rows}
+    failures = [
+        item
+        for item in parsed
         if group_id in (None, item.group_id)
         and (item.group_id in shown or (offset == 0 and item.group_id not in ranked))
     ]
     updating, stale = await _stored_rounds_flags(session, header, principal, group_id)
-    rows = [CustomBenchmarkRoundRead.model_validate(row.payload) for row in page_rows]
     return CustomBenchmarkRounds(
         rows, int(header_row.total or 0), failures, updating, stale
     )
@@ -559,18 +573,54 @@ async def _stored_flag_scope(
     )
 
 
+async def _finished_trial_missing(
+    session: AsyncSession,
+    header: StoredBenchmarkRounds,
+    principal: Principal,
+    group_id: UUID | None,
+) -> bool:
+    """Whether this read covers a finished eligible trial the stored page lacks.
+    Graded and ungraded stay separate statements; their CTE names collide."""
+    benchmark = await session.get(CustomBenchmark, header.benchmark_id)
+    if benchmark is None:
+        return False
+    scope = private_group_scope(header.benchmark_id, benchmark.owner_id, principal)
+    stored_ids = uuid_array(header.page_trial_ids)
+    for ungraded in (False, True):
+        eligible = eligible_round_trials(scope, ungraded=ungraded)
+        settled = ~_unsettled(
+            RunGroupAttemptSlot.group_id == sa.cast(eligible.c.round_pool, sa.Uuid),
+            paused=False,
+        ).exists()
+        filters = [
+            eligible.c.trial_id != sa.all_(stored_ids),
+            settled,
+        ]
+        if group_id is not None:
+            filters.append(eligible.c.round_pool == str(group_id))
+        if await session.scalar(
+            sa.select(sa.literal(True)).select_from(eligible).where(*filters).limit(1)
+        ):
+            return True
+    return False
+
+
 async def _stored_rounds_flags(
     session: AsyncSession,
     header: StoredBenchmarkRounds,
     principal: Principal,
     group_id: UUID | None,
 ) -> tuple[bool, bool]:
-    """Updating while a covered task is queued or a board this read passes is marked;
-    stale stays a failed projection, and a definition mark still serves stored rows."""
+    """Queued task, a passed board's mark, or a finished eligible trial this read
+    covers that the stored page lacks; stale stays a failed projection."""
     task_ids, board_ids = await _stored_flag_scope(session, header, principal, group_id)
     updating, stale = await scores_state(session, task_ids)
     if board_ids:
         updating = updating or bool(await marks_of(session, board_ids))
+    if not updating and await _finished_trial_missing(
+        session, header, principal, group_id
+    ):
+        updating = True
     return updating, stale
 
 

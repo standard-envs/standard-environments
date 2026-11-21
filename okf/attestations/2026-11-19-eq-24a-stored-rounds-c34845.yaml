@@ -70,3 +70,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched docs-authoring.md for Run scores, stored rounds, scores_updating and computed_at: no matches. Named because docs_seed/custom-benchmarks.json is in its covers list and that seed gained the Run scores paragraph, which custom-benchmarks.md now states. Not read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-21T03:17:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed and this note sources it. Searched this note for scores_updating and a finished eligible trial missing from the stored rounds page. The rounds paragraph at lines 128-134 still says a covered reader is served stored rows and a completed run outside every saved comparison asks for the rebuild, and does not describe that missing-trial flag. Other scores_updating hits are board and stored-page flags, not that rounds condition. Not read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-21T03:17:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because okf/datasets/custom-benchmarks.md changed and this note lists it as a source. Searched this note for scores_updating, stored rounds, StoredBenchmark and a missing finished trial. No matches. Broader round and scores hits are the custom-benchmarks source link and fork-member wording, not the rounds page flag. Not read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/eq/24a-stored-rounds"
+  at: "2026-11-21T03:17:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/src/ge_api/docs_seed/custom-benchmarks.json changed and this note covers docs_seed JSON. Searched this note for scores_updating, stored rounds and Run scores. No matches. docs_seed hits are the covers list and the Initial guides paragraph on tabs and fork updates, not the Run scores updating sentence. Not read otherwise."

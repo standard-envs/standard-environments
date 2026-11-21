@@ -972,8 +972,9 @@ evaluation-config digest and one attempt number. After a pass, a covered reader
 the header's `computed_at` moved after it was authorized, the read is still the live
 build. A stored read keeps `scores_updating` on while a mark is
 held on the boards this read passes (every group board and the judge board, or, for a
-named run, the comparison groups whose definition covers that run) or the score queue
-holds one of the tasks this read covers; `scores_stale` stays a failed projection, and
+named run, the comparison groups whose definition covers that run), the score queue
+holds one of the tasks this read covers, or a finished eligible trial this read covers
+is missing from the stored page; `scores_stale` stays a failed projection, and
 a definition mark still serves the stored rows. A named run the viewer cannot see does
 not light `scores_updating` or `scores_stale`. The read writes no `completed_rounds`
 or `round_analyses` rows. A dataset's rounds are not this route. It reuses the public
