@@ -1,0 +1,37 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2485-handle-identity"
+  at: "2026-11-21T23:47:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GCP Batch retained-evidence passage (lines 1107-1120) against _checked_source_provenance, _SourceProvenanceState.compared and _verified_handle in run_group_retries.py, retained_agent_provenance in regrade.py and attested_agent_trial/_phases_reason in batch_evidence.py; the rest of the note was not re-read."
+  details: "The locked check compares the handle's provider and the five fields attested_agent_trial reads instead of its full bytes, so runner rewrites of a finished handle no longer refuse a checked outcome (#2485)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2485-handle-identity"
+  at: "2026-11-21T23:47:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed; searched for runner handle, _checked_source_provenance, retained source agent, source_agent_provenance, attested_agent_trial and provenance: no passage describes the retry's locked source-provenance compare (human-review-artifacts' provenance is the review artifact's, task-qa's is server provenance, worker-loop's runner_handles lines are launch recovery); the rest of each note was not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2485-handle-identity"
+  at: "2026-11-21T23:47:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed; searched for runner handle, _checked_source_provenance, retained source agent, source_agent_provenance, attested_agent_trial and provenance: no passage describes the retry's locked source-provenance compare (human-review-artifacts' provenance is the review artifact's, task-qa's is server provenance, worker-loop's runner_handles lines are launch recovery); the rest of each note was not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2485-handle-identity"
+  at: "2026-11-21T23:47:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed; searched for runner handle, _checked_source_provenance, retained source agent, source_agent_provenance, attested_agent_trial and provenance: no passage describes the retry's locked source-provenance compare (human-review-artifacts' provenance is the review artifact's, task-qa's is server provenance, worker-loop's runner_handles lines are launch recovery); the rest of each note was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2485-handle-identity"
+  at: "2026-11-21T23:47:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed; searched for runner handle, _checked_source_provenance, retained source agent, source_agent_provenance, attested_agent_trial and provenance: no passage describes the retry's locked source-provenance compare (human-review-artifacts' provenance is the review artifact's, task-qa's is server provenance, worker-loop's runner_handles lines are launch recovery); the rest of each note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2485-handle-identity"
+  at: "2026-11-21T23:47:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-submission.md changed; searched for runner handle, _checked_source_provenance, retained source agent, source_agent_provenance, attested_agent_trial and provenance: no passage describes the retry's locked source-provenance compare (human-review-artifacts' provenance is the review artifact's, task-qa's is server provenance, worker-loop's runner_handles lines are launch recovery); the rest of each note was not read."

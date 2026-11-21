@@ -27,7 +27,7 @@ from test_run_groups_api_regrade import (
 from ge_api.db.tables import JobSubmission, RunnerHandle
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SuiteSession, as_user, write_bundle
-from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord, TerminalFailure
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.ports.identity import Principal, Role
 
@@ -332,11 +332,52 @@ async def test_batch_provenance_reads_storage_before_retry_locks(
                 )
 
 
-@pytest.mark.parametrize("changed", ["ref", "handle"])
+def _agent(handle: GcpBatchHandle, **fields) -> GcpBatchHandle:
+    """*handle* with its agent phase record changed."""
+    return handle.model_copy(update={"agent": handle.agent.model_copy(update=fields)})
+
+
+# The handle fields `attested_agent_trial` reads; changing one or the provider refuses.
+_VERIFIED_REWRITES = {
+    "job_id": lambda h: h.model_copy(update={"job_id": uuid4()}),
+    "regrade_source": lambda h: h.model_copy(update={"regrade_source_job_id": uuid4()}),
+    "agent_state": lambda h: _agent(h, state="FAILED"),
+    "agent_harbor_status": lambda h: _agent(h, harbor_status="failed"),
+    "agent_output_digest": lambda h: _agent(h, output_digest=f"sha256:{'c' * 64}"),
+}
+# Runner rewrites that leave those fields: `_terminal` with `_release`'s hold release,
+# and a placement field.
+_UNVERIFIED_REWRITES = {
+    "terminal": lambda h: _agent(
+        h, reservation=None, reservation_state="released"
+    ).model_copy(
+        update={
+            "advance_pending": None,
+            "terminal_status": "failed",
+            "terminal_failure": TerminalFailure(
+                stage="grader", reason="capacity_unavailable", retryable=True
+            ),
+        }
+    ),
+    "region": lambda h: h.model_copy(update={"region": "other"}),
+}
+
+
+async def _rewrite_handle(session, job_id: UUID, rewrite) -> None:
+    """Store the source's handle as *rewrite* makes it from the stored one."""
+    row = await session.get(RunnerHandle, job_id)
+    assert row is not None
+    row.handle = rewrite(
+        GcpBatchHandle.model_validate_json(row.handle)
+    ).model_dump_json()
+
+
+@pytest.mark.parametrize("changed", ["ref", "provider", *_VERIFIED_REWRITES])
 async def test_prefetched_batch_provenance_refuses_a_changed_source(
     session, bundle_storage, batch_source_case, changed
 ) -> None:
-    """A cached outcome cannot outlive a changed source ref or handle."""
+    """A cached outcome cannot outlive a changed source ref, handle provider, or any
+    handle field the tree read verified."""
     from ge_api.services.run_group_retries import (
         _checked_source_provenance,
         _prefetch_source_provenance,
@@ -351,17 +392,43 @@ async def test_prefetched_batch_provenance_refuses_a_changed_source(
     assert snapshots[source.job_id].outcome["outcome"] == "succeeded"
     if changed == "ref":
         source.retained_output_ref = f"cas:sha256:{'b' * 64}:{source.job_id}"
+    elif changed == "provider":
+        row = await session.get(RunnerHandle, source.job_id)
+        assert row is not None
+        row.provider = "docker"
     else:
-        handle = await session.get(RunnerHandle, source.job_id)
-        assert handle is not None
-        data = json.loads(handle.handle)
-        data["region"] = "other"
-        handle.handle = json.dumps(data)
+        await _rewrite_handle(session, source.job_id, _VERIFIED_REWRITES[changed])
     await session.flush()
     with pytest.raises(
         RunGroupRefused, match="retained source agent outcome is unavailable"
     ):
         await _checked_source_provenance(session, source, bundle_storage, snapshots)
+
+
+@pytest.mark.parametrize("rewrite", list(_UNVERIFIED_REWRITES))
+async def test_a_handle_rewrite_outside_the_verified_fields_keeps_the_outcome(
+    session, bundle_storage, batch_source_case, rewrite
+) -> None:
+    """The runner rewrites a finished handle (terminal status, released holds) without
+    touching what the tree read verified, so the checked outcome stands (#2485)."""
+    from ge_api.services.run_group_retries import (
+        _checked_source_provenance,
+        _prefetch_source_provenance,
+    )
+
+    _, source, _, _, _, _ = batch_source_case
+    snapshots = await _prefetch_source_provenance(
+        SuiteSession(session), [source.job_id], bundle_storage
+    )
+    await _rewrite_handle(session, source.job_id, _UNVERIFIED_REWRITES[rewrite])
+    await session.flush()
+
+    outcome = await _checked_source_provenance(
+        session, source, bundle_storage, snapshots
+    )
+
+    assert outcome is not None
+    assert outcome["outcome"] == "succeeded"
 
 
 async def test_run_group_source_task_digest_cannot_change(
