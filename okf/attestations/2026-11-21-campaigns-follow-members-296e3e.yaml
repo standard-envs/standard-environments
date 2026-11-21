@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Named because docs_seed/campaigns.json and custom-benchmarks.json changed. Searched it for campaign: its lines 156-182 cover guide import and section bindings, which this change does not touch (a new rules-table row and one reworded paragraph, no new section or id). Not read in full."
   details: "Content-only guide edits: a Benchmark edits row in the campaigns rules table and the custom-benchmarks return paragraph."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-21T23:59:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs section against fork_run_returns.return_removed_forks after its new catch-all branch; the rest of the note was not re-read."
+  details: "A dropped fork whose return raises any error now keeps its runs, is logged, and the forks after it are still returned; the edit still saves."

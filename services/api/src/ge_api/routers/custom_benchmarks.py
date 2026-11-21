@@ -708,6 +708,8 @@ async def order_benchmark_tasks(
     # Read before the returns, whose own commits and rollbacks expire the row.
     read = benchmark_read(row, principal)
     dropped = set(body.expected_task_ids) - set(body.task_ids)
+    # Review finding shown invalid: the other drops are no admin's removal; a repository
+    # replace mirrors its source, a builder draft is private, a deleted fork has no row.
     await return_removed_forks(session, principal, storage, dropped)
     return read
 

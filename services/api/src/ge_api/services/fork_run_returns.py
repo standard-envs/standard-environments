@@ -130,7 +130,7 @@ async def return_removed_forks(
     task_ids: Iterable[UUID],
 ) -> list[UUID]:
     """Return each fork an admin's committed member edit dropped, as the return route
-    would; one that route would refuse keeps its runs where they are."""
+    would; one it refuses or whose return fails keeps its runs, and the rest go on."""
     if not principal.is_admin:
         return []
     forks = list(
@@ -150,6 +150,13 @@ async def return_removed_forks(
         except ForkRunReturnRefused as refused:
             await session.rollback()
             logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
+            continue
+        except Exception:
+            # The edit has committed, so one fork's failure must not answer 500 for it.
+            await session.rollback()
+            logger.exception(
+                "dropped fork %s kept its runs after an error", fork_task_id
+            )
             continue
         returned.append(fork_task_id)
     return returned
