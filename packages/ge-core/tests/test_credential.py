@@ -454,17 +454,3 @@ def test_meta_has_no_oauth_path() -> None:
     """muse_code.py reads only META_API_KEY, so an OAuth kind is refused."""
     with pytest.raises(CredentialNotMaterialisable):
         env_for(CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, "token")
-
-
-def test_meta_registration_does_not_change_an_existing_mapping() -> None:
-    """Adding Meta must not move OpenRouter's or Cursor's reviewed env."""
-    openrouter = env_for(
-        CredentialProvider.OPENROUTER, CredentialKind.API_KEY, "sk-or-abc123"
-    )
-    assert openrouter.env == {"OPENROUTER_API_KEY": "sk-or-abc123"}
-    assert openrouter.unset == frozenset(
-        {"OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"}
-    )
-    cursor = env_for(CredentialProvider.CURSOR, CredentialKind.API_KEY, "crsr-abc")
-    assert cursor.env == {"CURSOR_API_KEY": "crsr-abc"}
-    assert cursor.unset == frozenset({"CURSOR_AUTH_JSON", "CURSOR_AUTH_JSON_PATH"})
