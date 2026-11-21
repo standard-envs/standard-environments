@@ -12,7 +12,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import ROUND_CEILING, Decimal
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -1574,20 +1574,33 @@ def _is_grader_regrade(source: JobSubmission) -> bool:
     )
 
 
+class _SourceProvenanceState(NamedTuple):
+    """The stored source fields a pre-read Batch outcome depends on, compared again
+    under the retry lock; the tree read takes its inputs by name."""
+
+    retained_output_ref: str | None
+    task_id: UUID | None
+    environment: str
+    source_agent_job_id: UUID | None
+    retry_of_trial_id: UUID | None
+    task_digest: str | None
+    handle: tuple[str, str] | None
+
+
 # Review: the snapshot's readers are the retry coordinator's pre-lock and locked phases;
 # keeping them together exposes the shared candidate and identity checks.
 @dataclass(frozen=True, slots=True)
 class _SourceProvenanceSnapshot:
     """A Batch provenance result and the stored identity that was read for it."""
 
-    state: tuple[Any, ...]
+    state: _SourceProvenanceState
     outcome: dict[str, Any] | None
     error: TaskStorageUnreachable | None = None
 
 
 async def _source_provenance_state(
     session: AsyncSession, source: JobSubmission
-) -> tuple[Any, ...]:
+) -> _SourceProvenanceState:
     """Read the source ref, task and handle without taking a new lock."""
     # Review: the group task's (task_id, task_digest) FK pins a slot's task, so its
     # digest cannot change in place while the slot exists.
@@ -1601,14 +1614,14 @@ async def _source_provenance_state(
             )
         )
     ).one_or_none()
-    return (
-        source.retained_output_ref,
-        source.task_id,
-        source.environment,
-        source.source_agent_job_id,
-        source.retry_of_trial_id,
-        digest,
-        tuple(handle) if handle is not None else None,
+    return _SourceProvenanceState(
+        retained_output_ref=source.retained_output_ref,
+        task_id=source.task_id,
+        environment=source.environment,
+        source_agent_job_id=source.source_agent_job_id,
+        retry_of_trial_id=source.retry_of_trial_id,
+        task_digest=digest,
+        handle=(handle.provider, handle.handle) if handle is not None else None,
     )
 
 
@@ -1626,7 +1639,7 @@ async def _prefetch_source_provenance(
     sources = await session.scalars(
         sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
     )
-    states: dict[UUID, tuple[Any, ...]] = {}
+    states: dict[UUID, _SourceProvenanceState] = {}
     for source in sources:
         if (
             (
@@ -1649,10 +1662,13 @@ async def _prefetch_source_provenance(
         await session.close()
     snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
     for job_id, state in states.items():
-        ref, _, _, _, _, digest, handle = state
         try:
             outcome = await retained_agent_provenance(
-                job_id, ref, handle, digest, storage
+                job_id,
+                state.retained_output_ref,
+                state.handle,
+                state.task_digest,
+                storage,
             )
             snapshots[job_id] = _SourceProvenanceSnapshot(state, outcome)
         except TaskStorageUnreachable as exc:

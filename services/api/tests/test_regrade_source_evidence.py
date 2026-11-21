@@ -67,23 +67,40 @@ async def test_automatic_batch_retry_records_the_verified_source_outcome(
     assert reads == [source.job_id]
 
 
+async def test_source_state_names_the_fields_the_tree_read_takes(
+    session,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """The pre-lock tree read takes the source's ref, task digest and handle by name,
+    so adding a compared field cannot hand it another field's value."""
+    from ge_api.services.run_group_retries import _source_provenance_state
+
+    _, source, task, _, _, handle = batch_source_case
+    state = await _source_provenance_state(session, source)
+    assert state.retained_output_ref == source.retained_output_ref
+    assert state.task_digest == task.digest
+    assert state.handle == ("gcpbatch", handle.model_dump_json())
+
+
+@pytest.mark.parametrize("name", ["lock.json", "result.json"])
 async def test_transient_attestation_read_outage_returns_retryable_error(
     client,
     session,
     monkeypatch,
     batch_source_case,  # noqa: F811
     bundle_storage,
+    name,
 ) -> None:
-    """A fetch outage on the retained trial's lock reports the retryable 503 and
-    stores no replacement, instead of recording an unknown outcome."""
+    """A fetch outage on the retained trial's lock or result reports the retryable 503
+    and stores no replacement, instead of recording an unknown outcome."""
     from ge_core.task_tree import ManifestPath
 
     group_id, source, *_ = batch_source_case
     real = ManifestPath.read_bytes
 
-    def lock_outage(self):
-        """Fail the trial lock's lazy fetch as a dropped storage connection does."""
-        if self.name == "lock.json" and self.parent.parent.name == str(source.job_id):
+    def outage(self):
+        """Fail the trial file's lazy fetch as a dropped storage connection does."""
+        if self.name == name and self.parent.parent.name == str(source.job_id):
             raise ConnectionError("source store connection dropped")
         return real(self)
 
@@ -91,9 +108,9 @@ async def test_transient_attestation_read_outage_returns_retryable_error(
         """Classify the dropped connection as transient, as the GCS adapter does."""
         return isinstance(exc, ConnectionError)
 
-    monkeypatch.setattr(ManifestPath, "read_bytes", lock_outage)
+    monkeypatch.setattr(ManifestPath, "read_bytes", outage)
     monkeypatch.setattr(type(bundle_storage), "is_transient", is_transient)
-    response = await _regrade(client, group_id, "lock-read-outage")
+    response = await _regrade(client, group_id, f"{name}-read-outage")
     assert response.status_code == 503, response.text
     assert (
         await session.scalar(
