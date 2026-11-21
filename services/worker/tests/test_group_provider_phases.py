@@ -153,6 +153,18 @@ async def test_quota_sizing_reads_the_park_before_the_resume_poll_returns(
     assert unkept + sum(count for _, _, count in kept) == 2
 
 
+def _batch_ref(job: JobSubmission, job_name: str) -> str:
+    """The external_ref a gcpbatch row holds in production: its typed handle's JSON."""
+    typed = GcpBatchHandle(
+        job_id=job.job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        agent=PhaseRecord(job_name=job_name),
+    )
+    return typed.model_dump_json()
+
+
 async def test_a_checkpoint_records_provider_metadata(
     session, users, monkeypatch
 ) -> None:
@@ -161,7 +173,7 @@ async def test_a_checkpoint_records_provider_metadata(
     await session.commit()
     job.status = RunStatus.RUNNING
     job.workflow_run_id = "run"
-    job.external_ref = "before"
+    job.external_ref = _batch_ref(job, "before")
     await session.commit()
     runner = PlacementFakeRunner()
     service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
@@ -174,7 +186,7 @@ async def test_a_checkpoint_records_provider_metadata(
 
     monkeypatch.setattr(service, "_record_provider_metadata", record)
     await service._checkpoint_runner_preparation(
-        session, job, "secured", preparing=True
+        session, job, _batch_ref(job, "secured"), preparing=True
     )
     assert recorded == [job.job_id]
 
