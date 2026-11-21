@@ -3840,6 +3840,9 @@ class GcpBatchRunner:
         hold: ReservationHold | None = None,
     ) -> RunHandle:
         """Release a grader hold once there is no live Batch job to consume it."""
+        # Review finding shown invalid: placement looks up a grader whose create
+        # reply was lost and rechecks Cancel before create. Status uses the Batch
+        # job state. Both paths release the hold here once no live grader can use it.
         clients = await self._c()
         record = typed.live()
         if hold is not None and hold.name != record.reservation:

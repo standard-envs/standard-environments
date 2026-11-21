@@ -145,9 +145,16 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
         agent=PhaseRecord(job_name="ge-x-agent-r9", attempt=2, region="us-west4"),
         graded_in_place=version >= 6,
         trees=CAS if version >= 3 else None,
-    ).model_dump(mode="json")
+    ).model_dump(
+        mode="json",
+        exclude={
+            "grader_cancel_job_name",
+            "grader_cancel_requested_at",
+            "grader_cancel_sent",
+            "settled_at_agent",
+        },
+    )
     historical["schema_version"] = version
-    historical.pop("grader_cancel_requested_at")
     if version < 8:
         historical.pop("pause_cancel_requested_at")
         historical.pop("user_paused_at")
@@ -172,7 +179,10 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
         pause_cancel_requested_at=None,
         user_paused_at=None,
         observed_group_pause_at=historical.get("observed_group_pause_at"),
+        grader_cancel_job_name=None,
         grader_cancel_requested_at=None,
+        grader_cancel_sent=False,
+        settled_at_agent=False,
     )
     expected["agent"] = dict(
         historical["agent"], runner_preparation_slot_acquired_at=None

@@ -1,0 +1,28 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/lane3"
+  at: "2026-11-21T03:19:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the schema 7\u20139 compatibility and grader provisioning paragraphs of the architecture and the two-VM decision of the ADR. Compared the schema-8 writer at 0a9521392^ to handle.py and tested the v2\u2013v8 upgrades. Confirmed the adapter AST matches 1b84089a0 and reviewed its placement, cancellation and settlement branches."
+  details: "Coverage now verifies the three legacy grader-cancel defaults. The runner receives a review evidence comment."
+- note: "okf/adrs/adr-0004-two-vm-isolated-execution.md"
+  by: "codex/lane3"
+  at: "2026-11-21T03:19:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the schema 7\u20139 compatibility and grader provisioning paragraphs of the architecture and the two-VM decision of the ADR. Compared the schema-8 writer at 0a9521392^ to handle.py and tested the v2\u2013v8 upgrades. Confirmed the adapter AST matches 1b84089a0 and reviewed its placement, cancellation and settlement branches."
+  details: "Coverage now verifies the three legacy grader-cancel defaults. The runner receives a review evidence comment."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/lane3"
+  at: "2026-11-21T03:19:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the two notes for their gcp_batch_runner.py references and for grader_cancel, pending grader and grader stop. The source references are the scope of this check. The adapter AST matches 1b84089a0."
+  details: "OKF impact maps the adapter comment to these notes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane3"
+  at: "2026-11-21T03:19:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the two notes for their gcp_batch_runner.py references and for grader_cancel, pending grader and grader stop. The source references are the scope of this check. The adapter AST matches 1b84089a0."
+  details: "OKF impact maps the adapter comment to these notes."
