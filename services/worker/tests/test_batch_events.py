@@ -21,11 +21,20 @@ import pytest
 import sqlalchemy as sa
 from google.api_core.exceptions import DeadlineExceeded
 from google.pubsub_v1.types import PubsubMessage, PullResponse, ReceivedMessage
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis, GatewayCallRecord, JobSubmission, User
+from ge_api.db.tables import (
+    Analysis,
+    GatewayCallRecord,
+    JobSubmission,
+    SeKeyAccess,
+    User,
+)
+from ge_api.db.tables.identity import ApiKey
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.api_keys import list_own_keys_with_gateway_access
 from ge_core.adapters.cloud_run_jobs import ExecutionState, ExecutionView
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -1320,6 +1329,325 @@ async def test_a_call_record_notice_persists_trace_fields_and_accepts_legacy_not
     ) == (None, None, None, None, None, None, None, None)
     assert subscription.acked == ["ack-enriched", "ack-dup", "ack-legacy"]
     assert subscription.nacked == []
+
+
+async def test_store_call_records_confirms_unminted_se_keys_once_per_batch(
+    sessions,
+) -> None:
+    """One batch UPDATE confirms unminted SE keys from call records; a second batch
+    for a confirmed key updates zero rows and leaves xmin untouched."""
+    t_early = datetime(2026, 11, 18, 10, 0, tzinfo=UTC)
+    t_later = datetime(2026, 11, 18, 11, 0, tzinfo=UTC)
+    t_second = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
+    async with sessions() as session:
+        session.add(User(user_id="live-check", role=Role.CONTRIBUTOR))
+        await session.flush()
+        session.add_all(
+            [
+                ApiKey(
+                    prefix="aaaaaaaaaaaa",
+                    user_id="live-check",
+                    salt="s1",
+                    key_hash="h1",
+                ),
+                ApiKey(
+                    prefix="bbbbbbbbbbbb",
+                    user_id="live-check",
+                    salt="s2",
+                    key_hash="h2",
+                ),
+                ApiKey(
+                    prefix="cccccccccccc",
+                    user_id="live-check",
+                    salt="s3",
+                    key_hash="h3",
+                ),
+            ]
+        )
+        await session.flush()
+        session.add_all(
+            [
+                SeKeyAccess(
+                    prefix="aaaaaaaaaaaa",
+                    user_id="live-check",
+                    gateway_id="https://gw.test",
+                ),
+                SeKeyAccess(
+                    prefix="bbbbbbbbbbbb",
+                    user_id="live-check",
+                    gateway_id="https://gw.test",
+                ),
+                SeKeyAccess(
+                    prefix="cccccccccccc",
+                    user_id="live-check",
+                    gateway_id="https://gw.test",
+                    released_at=t_early,
+                ),
+            ]
+        )
+        await session.commit()
+
+    def _notice_for(ack_id: str, obj: str, **fields: str | None) -> Received:
+        """Build a call-record notice with a unique objectId and overridden metadata."""
+        base = _call_record_notice(ack_id=ack_id, **fields)
+        return dataclasses.replace(
+            base, attributes={**base.attributes, "objectId": obj}
+        )
+
+    executed: list[tuple[str, int]] = []
+
+    def _record_sql(_conn, cursor, statement, _params, _ctx, _many) -> None:
+        """Capture each executed SQL statement and affected row count."""
+        executed.append((statement, cursor.rowcount))
+
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        sessions, DEPLOYMENT, Waker(), [(GATEWAY_CALL_EVENTS, subscription)]
+    )
+    sync_engine = sessions.kw["bind"].sync_engine
+    event.listen(sync_engine, "after_cursor_execute", _record_sql)
+    try:
+        batch1 = [
+            _notice_for(
+                "ack-a2",
+                "users/live-check/sessions/s/a2.json.gz",
+                se_key_prefix="aaaaaaaaaaaa",
+                started_at=t_later.isoformat().replace("+00:00", "Z"),
+            ),
+            _notice_for(
+                "ack-a1",
+                "users/live-check/sessions/s/a1.json.gz",
+                se_key_prefix="aaaaaaaaaaaa",
+                started_at=t_early.isoformat().replace("+00:00", "Z"),
+            ),
+            _notice_for(
+                "ack-b1",
+                "users/live-check/sessions/s/b1.json.gz",
+                se_key_prefix="bbbbbbbbbbbb",
+                started_at=t_later.isoformat().replace("+00:00", "Z"),
+            ),
+            _notice_for(
+                "ack-c1",
+                "users/live-check/sessions/s/c1.json.gz",
+                se_key_prefix="cccccccccccc",
+                started_at=t_early.isoformat().replace("+00:00", "Z"),
+            ),
+            _notice_for(
+                "ack-job",
+                "users/live-check/sessions/s/j1.json.gz",
+                key_kind="job",
+                se_key_prefix="aaaaaaaaaaaa",
+                started_at=t_early.isoformat().replace("+00:00", "Z"),
+            ),
+        ]
+        await consumer.handle(GATEWAY_CALL_EVENTS, subscription, batch1)
+        batch1_sql = list(executed)
+        executed.clear()
+    finally:
+        event.remove(sync_engine, "after_cursor_execute", _record_sql)
+
+    table_sql_1 = [
+        (sql, rc)
+        for sql, rc in batch1_sql
+        if "gateway_call_records" in sql or "se_key_access" in sql
+    ]
+    assert not any(sql.lstrip().upper().startswith("SELECT") for sql, _ in table_sql_1)
+    se_updates_1 = [(sql, rc) for sql, rc in table_sql_1 if "se_key_access" in sql]
+    assert len(table_sql_1) == 2
+    assert len(se_updates_1) == 1
+    assert se_updates_1[0][1] == 2
+
+    async with sessions() as session:
+        rows = {
+            r.prefix: r.minted_at
+            for r in (await session.scalars(sa.select(SeKeyAccess))).all()
+        }
+        xmin_before = await session.scalar(
+            sa.text(
+                "SELECT xmin::text FROM se_key_access WHERE prefix = 'aaaaaaaaaaaa'"
+            )
+        )
+        listed = await list_own_keys_with_gateway_access(session, "live-check")
+    assert rows == {
+        "aaaaaaaaaaaa": t_early,
+        "bbbbbbbbbbbb": t_later,
+        "cccccccccccc": None,
+    }
+    assert {key.prefix: reaches for key, reaches in listed} == {
+        "aaaaaaaaaaaa": True,
+        "bbbbbbbbbbbb": True,
+        "cccccccccccc": False,
+    }
+
+    event.listen(sync_engine, "after_cursor_execute", _record_sql)
+    try:
+        batch2 = [
+            _notice_for(
+                "ack-a3",
+                "users/live-check/sessions/s/a3.json.gz",
+                se_key_prefix="aaaaaaaaaaaa",
+                started_at=t_second.isoformat().replace("+00:00", "Z"),
+            ),
+        ]
+        await consumer.handle(GATEWAY_CALL_EVENTS, subscription, batch2)
+        batch2_sql = list(executed)
+        executed.clear()
+
+        batch3 = [
+            _notice_for(
+                "ack-j2",
+                "users/live-check/sessions/s/j2.json.gz",
+                key_kind="job",
+                se_key_prefix=None,
+                started_at=t_second.isoformat().replace("+00:00", "Z"),
+            ),
+        ]
+        await consumer.handle(GATEWAY_CALL_EVENTS, subscription, batch3)
+        batch3_sql = list(executed)
+    finally:
+        event.remove(sync_engine, "after_cursor_execute", _record_sql)
+
+    table_sql_2 = [
+        (sql, rc)
+        for sql, rc in batch2_sql
+        if "gateway_call_records" in sql or "se_key_access" in sql
+    ]
+    assert not any(sql.lstrip().upper().startswith("SELECT") for sql, _ in table_sql_2)
+    se_updates_2 = [(sql, rc) for sql, rc in table_sql_2 if "se_key_access" in sql]
+    assert all(rc == 0 for _, rc in se_updates_2)
+    assert not any("se_key_access" in sql for sql, _ in batch3_sql)
+
+    async with sessions() as session:
+        row_a = await session.get(SeKeyAccess, "aaaaaaaaaaaa")
+        xmin_after = await session.scalar(
+            sa.text(
+                "SELECT xmin::text FROM se_key_access WHERE prefix = 'aaaaaaaaaaaa'"
+            )
+        )
+    assert row_a is not None and row_a.minted_at == t_early
+    assert xmin_after == xmin_before
+
+
+@pytest.mark.parametrize(
+    "started_at", [None, "not-a-timestamp"], ids=["missing", "unparseable"]
+)
+async def test_store_call_records_uses_clock_fallback_without_valid_started_at(
+    sessions, monkeypatch: pytest.MonkeyPatch, started_at: str | None
+) -> None:
+    """An SE call notice with missing or unparseable started_at stamps minted_at from
+    the worker clock."""
+    import ge_worker.batch_events as batch_events_mod
+
+    fixed_now = datetime(2026, 11, 20, 9, 15, 0, tzinfo=UTC)
+
+    class _FixedDateTime(datetime):
+        """Datetime subclass pinned to *fixed_now* for `now()` calls."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """Return the controlled confirmation timestamp."""
+            return fixed_now if tz is None else fixed_now.astimezone(tz)
+
+    monkeypatch.setattr(batch_events_mod, "datetime", _FixedDateTime)
+    prefix = "1234567890ab" if started_at is None else "1234567890cd"
+    async with sessions() as session:
+        session.add(User(user_id="live-check", role=Role.CONTRIBUTOR))
+        await session.flush()
+        session.add(
+            ApiKey(
+                prefix=prefix,
+                user_id="live-check",
+                salt="s-fb",
+                key_hash="h-fb",
+            )
+        )
+        await session.flush()
+        session.add(
+            SeKeyAccess(
+                prefix=prefix,
+                user_id="live-check",
+                gateway_id="https://gw.test",
+                minted_at=None,
+            )
+        )
+        await session.commit()
+
+    notice = dataclasses.replace(
+        _call_record_notice(
+            ack_id=f"ack-{prefix}", se_key_prefix=prefix, started_at=started_at
+        ),
+        attributes={
+            **_call_record_notice(
+                ack_id=f"ack-{prefix}", se_key_prefix=prefix, started_at=started_at
+            ).attributes,
+            "objectId": f"users/live-check/sessions/s/{prefix}.json.gz",
+        },
+    )
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        sessions, DEPLOYMENT, Waker(), [(GATEWAY_CALL_EVENTS, subscription)]
+    )
+    await consumer.handle(GATEWAY_CALL_EVENTS, subscription, [notice])
+
+    async with sessions() as session:
+        row = await session.get(SeKeyAccess, prefix)
+    assert row is not None and row.minted_at == fixed_now
+
+
+async def test_store_call_records_confirms_a_key_only_from_its_owners_call(
+    sessions,
+) -> None:
+    """A call record naming another user's SE key leaves that key unconfirmed, while
+    the owner's own call in the same batch confirms theirs."""
+    started = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
+    async with sessions() as session:
+        session.add(User(user_id="live-check", role=Role.CONTRIBUTOR))
+        await session.flush()
+        for prefix in ("dddddddddddd", "eeeeeeeeeeee"):
+            session.add(
+                ApiKey(prefix=prefix, user_id="live-check", salt="s", key_hash="h")
+            )
+        await session.flush()
+        for prefix in ("dddddddddddd", "eeeeeeeeeeee"):
+            session.add(
+                SeKeyAccess(
+                    prefix=prefix, user_id="live-check", gateway_id="https://gw.test"
+                )
+            )
+        await session.commit()
+
+    def _notice(prefix: str, user_id: str) -> Received:
+        """A call notice recorded for *user_id* that names SE key *prefix*."""
+        base = _call_record_notice(
+            ack_id=f"ack-{prefix}",
+            se_key_prefix=prefix,
+            user_id=user_id,
+            started_at=started.isoformat().replace("+00:00", "Z"),
+        )
+        name = f"users/{user_id}/sessions/s/{prefix}.json.gz"
+        return dataclasses.replace(
+            base, attributes={**base.attributes, "objectId": name}
+        )
+
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        sessions, DEPLOYMENT, Waker(), [(GATEWAY_CALL_EVENTS, subscription)]
+    )
+    await consumer.handle(
+        GATEWAY_CALL_EVENTS,
+        subscription,
+        [
+            _notice("dddddddddddd", "someone-else"),
+            _notice("eeeeeeeeeeee", "live-check"),
+        ],
+    )
+
+    async with sessions() as session:
+        rows = {
+            r.prefix: r.minted_at
+            for r in (await session.scalars(sa.select(SeKeyAccess))).all()
+        }
+    assert rows == {"dddddddddddd": None, "eeeeeeeeeeee": started}
 
 
 PLUGIN_BATCH_JOB = (

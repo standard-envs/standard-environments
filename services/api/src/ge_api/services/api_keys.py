@@ -12,9 +12,12 @@ import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.tables import User
+from ge_api.db.tables.gateway_routes import SeKeyAccess
 from ge_api.db.tables.identity import ApiKey, ApiKeyEvent
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.last_used import LAST_USED_WINDOW, stamp_last_used
+from ge_api.services.se_key_access import se_key_reaches_models_expr
 from ge_core.ports.identity import Principal
 
 _SECRET_BYTES = 32
@@ -207,18 +210,24 @@ def _event(prefix: str, user_id: str, action: str, actor: str) -> ApiKeyEvent:
     return ApiKeyEvent(prefix=prefix, user_id=user_id, action=action, actor=actor)
 
 
-async def list_own_keys(session: AsyncSession, user_id: str) -> list[ApiKey]:
-    """*user_id*'s live keys, newest first."""
+async def list_own_keys_with_gateway_access(
+    session: AsyncSession, user_id: str
+) -> list[tuple[ApiKey, bool]]:
+    """*user_id*'s live keys, newest first, paired with gateway model readiness."""
     now = datetime.now(UTC)
-    rows = await session.scalars(
-        sa.select(ApiKey)
-        .where(
-            ApiKey.user_id == user_id,
-            _live_key_at(now),
+    rows = (
+        await session.execute(
+            sa.select(
+                ApiKey,
+                se_key_reaches_models_expr(now).label("reaches_models"),
+            )
+            .join(User, User.user_id == ApiKey.user_id)
+            .outerjoin(SeKeyAccess, SeKeyAccess.prefix == ApiKey.prefix)
+            .where(ApiKey.user_id == user_id, _live_key_at(now))
+            .order_by(ApiKey.created_at.desc(), ApiKey.prefix)
         )
-        .order_by(ApiKey.created_at.desc(), ApiKey.prefix)
-    )
-    return list(rows)
+    ).all()
+    return [(row, bool(reaches)) for row, reaches in rows]
 
 
 async def issue_own_key(

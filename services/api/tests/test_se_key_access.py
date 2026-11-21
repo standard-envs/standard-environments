@@ -15,8 +15,10 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
 from sqlalchemy import event
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from test_migrations import _alembic_config
 
 from ge_api.db.tables import (
     GatewayKeyCredential,
@@ -27,15 +29,17 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.identity import ApiKey, Identity, IdentityDeletion
 from ge_api.services import se_key_access
+from ge_api.services.api_keys import list_own_keys_with_gateway_access
 from ge_api.services.credentials import register_credential
 from ge_api.services.se_key_access import (
     drain_sync_asks,
     hold_on_first_use,
+    se_key_reaches_models,
     settle_record_switch,
     settle_saved_key,
 )
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
-from ge_api.testing import as_user, worker_sessions
+from ge_api.testing import as_user, temporary_migrated_database, worker_sessions
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialKind, CredentialProvider
@@ -988,6 +992,7 @@ def test_the_checked_in_openapi_names_the_gateway_fields_settings_returns() -> N
     assert {"reaches_models", "gateway_base_url"} <= set(
         schemas["ApiKeyCreated"]["properties"]
     )
+    assert "reaches_models" in schemas["ApiKeyRead"]["properties"]
     assert "gateway_env" in schemas["UserCredentialRead"]["properties"]
 
 
@@ -1355,3 +1360,289 @@ async def test_the_reconcile_wakes_the_consumer_only_while_an_ask_waits(
     with _notified(session) as sent:
         assert await se_key_access.wake_for_waiting_syncs(sessions) is True
     assert sent == [(QUEUE_CHANNEL, se_key_access.SYNC_RECONCILE_SUBJECT)]
+
+
+BEFORE_MINTED_AT = "9a3c7e51d2f4"
+
+
+async def test_list_api_keys_reports_reaches_models_from_minted_at(
+    client, session, users, gateway, api_app
+):
+    """GET and POST report reaches_models only for minted, unreleased SE keys."""
+    made_a = await _se_key(client)
+    prefix_a = made_a["api_key"]["prefix"]
+    assert made_a["reaches_models"] is True
+    assert made_a["api_key"]["reaches_models"] is True
+
+    gateway.failing.add("mint")
+    made_b = await _se_key(client)
+    prefix_b = made_b["api_key"]["prefix"]
+    gateway.failing.clear()
+    assert made_b["reaches_models"] is False
+    assert made_b["api_key"]["reaches_models"] is False
+
+    _switch(api_app, byok=False, lifecycle=gateway)
+    made_c = await _se_key(client)
+    prefix_c = made_c["api_key"]["prefix"]
+    _switch(api_app, byok=True, lifecycle=gateway)
+    assert made_c["reaches_models"] is False
+    assert made_c["api_key"]["reaches_models"] is False
+
+    row_a = await session.get(SeKeyAccess, prefix_a, populate_existing=True)
+    row_b = await session.get(SeKeyAccess, prefix_b, populate_existing=True)
+    assert (
+        row_a is not None and row_a.minted_at is not None and row_a.released_at is None
+    )
+    assert row_b is not None and row_b.minted_at is None and row_b.released_at is None
+    assert await session.get(SeKeyAccess, prefix_c, populate_existing=True) is None
+
+    listed = (await client.get(KEYS, headers=as_user(OWNER))).json()
+    assert {item["prefix"]: item["reaches_models"] for item in listed} == {
+        prefix_a: True,
+        prefix_b: False,
+        prefix_c: False,
+    }
+
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(is_active=False)
+    )
+    await session.commit()
+    await _drain(session, gateway, api_app)
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(is_active=True)
+    )
+    await session.commit()
+
+    released_a = await session.get(SeKeyAccess, prefix_a, populate_existing=True)
+    assert released_a is not None
+    assert released_a.minted_at is not None and released_a.released_at is not None
+    after = (await client.get(KEYS, headers=as_user(OWNER))).json()
+    assert {item["prefix"]: item["reaches_models"] for item in after} == {
+        prefix_a: False,
+        prefix_b: False,
+        prefix_c: False,
+    }
+
+
+@pytest.mark.parametrize(
+    ("race", "already_minted"),
+    [
+        ("revoke", False),
+        ("deactivate", False),
+        ("revoke", True),
+        ("deactivate", True),
+    ],
+    ids=[
+        "revoke-mid-mint",
+        "deactivate-mid-mint",
+        "revoke-already-minted",
+        "deactivate-already-minted",
+    ],
+)
+async def test_revoke_or_deactivate_mid_mint_reports_reaches_models_false_before_drain(
+    client, session, users, gateway, api_app, race: str, already_minted: bool
+) -> None:
+    """Mid-mint revoke or deactivation reports reaches_models=False before drain (even
+    with minted_at already set) and still revokes the key in LiteLLM."""
+    earlier = datetime(2026, 11, 18, 12, 0, tzinfo=UTC)
+
+    async def race_during_mint() -> None:
+        """Revoke or deactivate the owner and mark released_at mid-mint."""
+        if already_minted:
+            await session.execute(
+                sa.update(SeKeyAccess)
+                .where(SeKeyAccess.user_id == OWNER)
+                .values(minted_at=earlier)
+            )
+        if race == "revoke":
+            await session.execute(
+                sa.update(ApiKey)
+                .where(ApiKey.user_id == OWNER, ApiKey.revoked_at.is_(None))
+                .values(revoked_at=datetime.now(UTC))
+            )
+        else:
+            await session.execute(
+                sa.update(User).where(User.user_id == OWNER).values(is_active=False)
+            )
+        await session.execute(
+            sa.update(SeKeyAccess)
+            .where(SeKeyAccess.user_id == OWNER)
+            .values(released_at=datetime.now(UTC))
+        )
+        await session.commit()
+
+    gateway.during["mint"] = race_during_mint
+
+    made = await _se_key(client)
+    prefix = made["api_key"]["prefix"]
+
+    assert made["reaches_models"] is False
+    assert made["api_key"]["reaches_models"] is False
+    assert await se_key_reaches_models(session, prefix) is False
+    access = await session.get(SeKeyAccess, prefix, populate_existing=True)
+    assert access is not None and access.released_at is None
+    if not already_minted:
+        assert access.minted_at is None
+    listed_before = await list_own_keys_with_gateway_access(session, OWNER)
+    if race == "revoke":
+        assert listed_before == []
+    else:
+        assert [(row.prefix, reaches) for row, reaches in listed_before] == [
+            (prefix, False)
+        ]
+    assert ("se_key", prefix) in set(await _asks(session))
+
+    await _drain(session, gateway, api_app)
+    assert gateway.named("revoke_se_key") == [
+        ("revoke_se_key", prefix, gateway.gateway_id)
+    ]
+    released = await session.get(SeKeyAccess, prefix, populate_existing=True)
+    assert released is not None and released.released_at is not None
+    assert await se_key_reaches_models(session, prefix) is False
+
+
+async def test_confirmed_key_reports_reaches_models_false_when_owner_inactive(
+    client, session, users, gateway, api_app
+) -> None:
+    """An already-confirmed key stops reporting reaches_models=True as soon as its
+    owner is deactivated, before stop_se_key drains, and drain still revokes LiteLLM."""
+    made = await _se_key(client)
+    prefix = made["api_key"]["prefix"]
+    assert made["reaches_models"] is True
+    assert await se_key_reaches_models(session, prefix) is True
+    gateway.calls.clear()
+
+    await session.execute(
+        sa.update(User).where(User.user_id == OWNER).values(is_active=False)
+    )
+    await session.commit()
+
+    assert await se_key_reaches_models(session, prefix) is False
+    listed_before = await list_own_keys_with_gateway_access(session, OWNER)
+    assert [(row.prefix, reaches) for row, reaches in listed_before] == [
+        (prefix, False)
+    ]
+
+    await _drain(session, gateway, api_app)
+    assert gateway.named("revoke_se_key") == [
+        ("revoke_se_key", prefix, gateway.gateway_id)
+    ]
+    assert await se_key_reaches_models(session, prefix) is False
+
+
+async def test_se_key_minted_at_migration_backfills_confirmed_rows_only_and_round_trips(
+    database_url: str,
+) -> None:
+    """Backfill minted_at only from matching SE gateway_call_records; unminted
+    legacy rows stay NULL and report reaches_models=False."""
+    created = datetime(2026, 11, 15, 10, 0, tzinfo=UTC)
+    first_call = datetime(2026, 11, 16, 12, 0, tzinfo=UTC)
+    fallback_created = datetime(2026, 11, 16, 15, 30, tzinfo=UTC)
+    later_call = datetime(2026, 11, 17, 12, 0, tzinfo=UTC)
+    released_at = datetime(2026, 11, 18, 0, 0, tzinfo=UTC)
+    with temporary_migrated_database(database_url, purpose="se-key-minted-at") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        async_engine = create_async_engine(url)
+        try:
+            command.downgrade(config, BEFORE_MINTED_AT)
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role) VALUES "
+                        "('ana', 'contributor'), ('bob', 'contributor')"
+                    )
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO api_keys "
+                        "(prefix, user_id, salt, key_hash, created_at) VALUES "
+                        "('aaaaaaaaaaaa', 'ana', 's1', 'h1', :created), "
+                        "('bbbbbbbbbbbb', 'ana', 's2', 'h2', :created), "
+                        "('cccccccccccc', 'ana', 's3', 'h3', :created), "
+                        "('dddddddddddd', 'ana', 's4', 'h4', :created), "
+                        "('eeeeeeeeeeee', 'ana', 's5', 'h5', :created), "
+                        "('ffffffffffff', 'ana', 's6', 'h6', :created)"
+                    ),
+                    {"created": created},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO se_key_access "
+                        "(prefix, user_id, gateway_id, released_at) VALUES "
+                        "('aaaaaaaaaaaa', 'ana', 'https://gw.test', NULL), "
+                        "('bbbbbbbbbbbb', 'ana', 'https://gw.test', NULL), "
+                        "('cccccccccccc', 'ana', 'https://gw.test', NULL), "
+                        "('dddddddddddd', 'ana', 'https://gw.test', :released_at), "
+                        "('eeeeeeeeeeee', 'ana', 'https://gw.test', NULL), "
+                        "('ffffffffffff', 'ana', 'https://gw.test', NULL)"
+                    ),
+                    {"released_at": released_at},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO gateway_call_records "
+                        "(object_name, call_id, user_id, key_kind, se_key_prefix, "
+                        "status, started_at, created_at) VALUES "
+                        "('obj-b2', 'c1', 'ana', 'se', 'bbbbbbbbbbbb', "
+                        "'success', :later, :later), "
+                        "('obj-b1', 'c2', 'ana', 'se', 'bbbbbbbbbbbb', "
+                        "'failure', :first, :first), "
+                        "('obj-legacy', 'c3', 'ana', 'se', NULL, "
+                        "'success', :first, :first), "
+                        "('obj-rel', 'c4', 'ana', 'se', 'dddddddddddd', "
+                        "'success', :first, :first), "
+                        "('obj-job', 'c5', 'ana', 'job', 'eeeeeeeeeeee', "
+                        "'success', :first, :first), "
+                        "('obj-bob', 'c6', 'bob', 'se', 'eeeeeeeeeeee', "
+                        "'success', :first, :first), "
+                        "('obj-null-started', 'c7', 'ana', 'se', 'ffffffffffff', "
+                        "'success', NULL, :fallback_created)"
+                    ),
+                    {
+                        "first": first_call,
+                        "later": later_call,
+                        "fallback_created": fallback_created,
+                    },
+                )
+
+            command.upgrade(config, "head")
+            with engine.connect() as conn:
+                rows = dict(
+                    conn.execute(
+                        sa.text("SELECT prefix, minted_at FROM se_key_access")
+                    ).all()
+                )
+            assert rows == {
+                "aaaaaaaaaaaa": None,
+                "bbbbbbbbbbbb": first_call,
+                "cccccccccccc": None,
+                "dddddddddddd": None,
+                "eeeeeeeeeeee": None,
+                "ffffffffffff": fallback_created,
+            }
+            async with async_sessionmaker(async_engine, expire_on_commit=False)() as s:
+                listed = await list_own_keys_with_gateway_access(s, "ana")
+            assert {key.prefix: reaches for key, reaches in listed} == {
+                "aaaaaaaaaaaa": False,
+                "bbbbbbbbbbbb": True,
+                "cccccccccccc": False,
+                "dddddddddddd": False,
+                "eeeeeeeeeeee": False,
+                "ffffffffffff": True,
+            }
+
+            command.downgrade(config, BEFORE_MINTED_AT)
+            with engine.connect() as conn:
+                down_cols = {
+                    col["name"] for col in sa.inspect(conn).get_columns("se_key_access")
+                }
+                kept = conn.scalar(sa.text("SELECT count(*) FROM se_key_access"))
+            assert "minted_at" not in down_cols
+            assert kept == 6
+
+            command.upgrade(config, "head")
+            command.check(config)
+        finally:
+            await async_engine.dispose()
+            engine.dispose()

@@ -46,6 +46,9 @@ __all__ = [
     "grant_se_key",
     "hold_on_first_use",
     "run_gateway_sync",
+    "se_key_reaches_models",
+    "se_key_reaches_models_expr",
+    "se_key_works_expr",
     "settle_record_switch",
     "settle_saved_key",
     "stop_se_key",
@@ -73,6 +76,40 @@ def _log_pending(what: str, exc: Exception) -> None:
     )
 
 
+def se_key_works_expr(now: datetime) -> sa.ColumnElement[bool]:
+    """SQL predicate: SE key is unrevoked, unexpired, and its owner can sign in."""
+    return sa.and_(
+        ApiKey.revoked_at.is_(None),
+        sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
+        can_sign_in(),
+    )
+
+
+def se_key_reaches_models_expr(now: datetime) -> sa.ColumnElement[bool]:
+    """SQL predicate: confirmed minted, not released, and key and owner still work."""
+    return sa.func.coalesce(
+        sa.and_(
+            SeKeyAccess.minted_at.is_not(None),
+            SeKeyAccess.released_at.is_(None),
+            se_key_works_expr(now),
+        ),
+        sa.false(),
+    )
+
+
+async def se_key_reaches_models(session: AsyncSession, prefix: str) -> bool:
+    """Whether *prefix* currently satisfies `se_key_reaches_models_expr`."""
+    now = datetime.now(UTC)
+    reaches = await session.scalar(
+        sa.select(se_key_reaches_models_expr(now))
+        .select_from(ApiKey)
+        .join(User, User.user_id == ApiKey.user_id)
+        .outerjoin(SeKeyAccess, SeKeyAccess.prefix == ApiKey.prefix)
+        .where(ApiKey.prefix == prefix)
+    )
+    return bool(reaches)
+
+
 async def _still_works(session: AsyncSession, access: SeKeyAccess) -> bool:
     """Whether this SE key's owner can sign in and the key is live and unexpired."""
     now = datetime.now(UTC)
@@ -80,12 +117,7 @@ async def _still_works(session: AsyncSession, access: SeKeyAccess) -> bool:
         sa.select(sa.literal(True))
         .select_from(ApiKey)
         .join(User, User.user_id == ApiKey.user_id)
-        .where(
-            ApiKey.prefix == access.prefix,
-            ApiKey.revoked_at.is_(None),
-            sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
-            can_sign_in(),
-        )
+        .where(ApiKey.prefix == access.prefix, se_key_works_expr(now))
     )
     return bool(works)
 
@@ -123,8 +155,8 @@ async def grant_se_key(
     expires_in_days: int | None,
     byok_enabled: bool,
 ) -> bool:
-    """Mint a just-issued SE key's LiteLLM key while its text exists; False when the
-    mint failed, though a key LiteLLM made unseen is still revoked with the SE key."""
+    """Mint a just-issued SE key's LiteLLM key while its text exists; True only if the
+    key then reaches models; an unseen LiteLLM key is still revoked with the SE key."""
     if lifecycle is None or not byok_enabled:
         return False
     # The row commits before the mint, so a key whose answer was lost is on record.
@@ -153,8 +185,9 @@ async def grant_se_key(
     # A revoke during the mint may be settled before the key exists, so ask again.
     try:
         access = await session.get(SeKeyAccess, prefix, populate_existing=True)
+        still_works = access is not None and await _still_works(session, access)
         # A key deleted meanwhile took its row with it; its stop may predate the mint.
-        if access is None or not await _still_works(session, access):
+        if not still_works:
             if access is not None:
                 access.released_at = None
             session.add(
@@ -162,6 +195,10 @@ async def grant_se_key(
                     kind="se_key", subject=prefix, gateway_id=lifecycle.gateway_id
                 )
             )
+        elif minted and access is not None:
+            access.minted_at = datetime.now(UTC)
+        await session.flush()
+        reaches = await se_key_reaches_models(session, prefix)
         await session.commit()
     except Exception as exc:  # noqa: BLE001 -- the key is issued; only models are off
         _log_pending(prefix, exc)
@@ -170,7 +207,7 @@ async def grant_se_key(
         with suppress(Exception):
             await lifecycle.revoke_se_key(prefix, gateway_id=lifecycle.gateway_id)
         return False
-    return minted
+    return reaches
 
 
 def _saved_key_state(credential: UserCredential) -> tuple[str, str, bool]:
