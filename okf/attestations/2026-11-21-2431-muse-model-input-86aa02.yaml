@@ -1,0 +1,84 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Muse Code section against _with_shape_prefix, the agent-selector free-text branch, runTargetRefusal and isFreeTextModel, and the ModelCatalogState bullet against AgentModelCatalogRead.prefix plus the deferred and primary catalog call sites. Did not re-read the rest of either note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): the roster adds prefix on a matching credential's catalog, the shared agent card shows that prefix plus a text field on run setup, the benchmark launcher and Settings plugins, an empty field omits the model, and Run again has no model field."
+- note: "okf/schemas/agent-roster.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Muse Code section against _with_shape_prefix, the agent-selector free-text branch, runTargetRefusal and isFreeTextModel, and the ModelCatalogState bullet against AgentModelCatalogRead.prefix plus the deferred and primary catalog call sites. Did not re-read the rest of either note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): the roster adds prefix on a matching credential's catalog, the shared agent card shows that prefix plus a text field on run setup, the benchmark launcher and Settings plugins, an empty field omits the model, and Run again has no model field."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
+- note: "okf/architectures/run-submission.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "lane7/2431-muse-model-input"
+  at: "2026-11-21T19:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for muse, shape-admitted, free-text, AgentModelCatalog and a model-picker claim. Hits are key or path prefixes, the Meta env_for sentence, launch-option controls, and an unrelated self-hosted meta/muse-glimmer example. None states the catalog wire or the model control. Did not read the rest of any note."
+  details: "Shape-admitted free-text model (2026-11-21, issue 2431): named only because schemas.py, run-setup.json, run-setup.tsx, client.ts, test_credentials.py, test_docs_seed_content.py or test_migrations.py changed; no change to these notes."
