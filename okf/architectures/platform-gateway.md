@@ -460,11 +460,13 @@ read it before the request's first write (`ModelAdmission.prime`). A row that is
 missing, empty, a day old or more, or no longer validates is logged as an error, with
 its age when it is too old. The request then fetches the list live once, with no
 transaction open on its session, and stores it (`refresh_stored_catalog`). If that fetch fails, the launch is refused as before
-(`openrouter catalog <reason>`) and the row stands. Every one of those routes reads the
-row whether or not it uses OpenRouter, so an expired row costs the next submit of any
-kind one fetch. Concurrent misses each fetch and store, and the advisory lock below
-keeps the newest list. Plugin runs, Harbor checks and agent retries read the row when
-first needed and, on a miss, fetch live without storing. A model OpenRouter retires
+(`openrouter catalog <reason>`) and the row stands. The frozen reasoning default still
+reads the row at any age, as before. Every one of those routes reads the
+row whether or not it uses OpenRouter, so while a row is expired every submit of any
+kind fetches once, until one stores a usable list. Concurrent misses each fetch and
+store, and the advisory lock below keeps the newest list. Plugin runs, Harbor checks and
+agent retries read the row when first needed and, on a miss, fetch live without storing,
+once per check, so a plugin run fetches once per role. A model OpenRouter retires
 stays admissible until the row is next written, at most a day later. A stored model
 that no longer validates makes both `StoredPlatformCatalog` and `stored_gateway_models`
 return no list and log an error. A credential's own list still fetches live, and the gateway holds nothing

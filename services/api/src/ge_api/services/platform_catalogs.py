@@ -172,6 +172,9 @@ async def refresh_stored_catalog(
     # The database clock stamps when the fetch is sent, so every writer orders by
     # one clock whatever its own process clock says.
     sent_at = await database_now(session)
+    # Review (pre-push, 0297b35e67): committing *session* stands. The fetch needs its
+    # read transaction closed either way, and the one caller, `ModelAdmission.prime`,
+    # runs before the request's first write, so no caller writes are pending here.
     await session.commit()
     # Review (stamp after the gateway's DNS and slot wait) does not hold: that
     # wait sits inside `asyncio.timeout(5)`, so a loser's list is at most 5 s

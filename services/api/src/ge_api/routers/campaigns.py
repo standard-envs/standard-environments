@@ -131,6 +131,9 @@ async def start_campaign_route(
 ) -> CampaignJoinRead:
     """A duplicate answers with the campaign to land on and how its setup differs; a
     round to convert is read first, and a round no longer offered answers 409."""
+    # Review (pre-push, 0297b35e67): priming before `start_campaign` stands. Priming
+    # later would let a day-old row's refresh commit the campaign row that `_reserve`
+    # flushes before the duplicate check answers or the launch runs.
     admission = await ModelAdmission().prime(session, catalogs)
     converting: RoundGap | None = None
     # Review finding shown not to hold here: a completion slipping between this read and

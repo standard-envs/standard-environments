@@ -2963,7 +2963,11 @@ async def validate_models_for_selected_credential(
                     service,
                     row.id,
                     credential=ref,
-                    freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
+                    freshness=(
+                        FreshnessRequirement.ADMISSION_FRESH
+                        if row.id in service.stored_provider_ids()
+                        else FreshnessRequirement.DISPLAY_ALLOW_STALE
+                    ),
                 )
                 if rejected_elsewhere(
                     served_cache[row.id], credential
@@ -3031,6 +3035,10 @@ class ModelAdmission:
 
         if catalogs is None:
             return self
+        # Review (pre-push, 0297b35e67): priming every stored list, whatever the launch
+        # uses, stands. Its fetch must come before the first write. An outage costs each
+        # submit one fetch within the gateway's 5 s deadline; a backoff would need a
+        # failure time stored on the row, as one held in memory breaks Code rule 13.
         for provider_id in catalogs.stored_provider_ids():
             snapshot = await admission_snapshot(session, provider_id)
             if snapshot is None:
@@ -3049,21 +3057,32 @@ class ModelAdmission:
         credential: ModelCredentialRef | None = None,
         freshness: FreshnessRequirement = FreshnessRequirement.ADMISSION_FRESH,
     ) -> ModelCatalog:
-        """A stored public list as primed, else read from its row, else fetched live
-        once and not stored; any other provider's list at *freshness*."""
+        """A stored public list as primed, else its row, else fetched live once and not
+        stored (a display read after a failed fetch takes the row at any age)."""
         from ge_api.services.platform_catalogs import admission_snapshot
 
         if provider_id not in catalogs.stored_provider_ids():
             return await catalogs.catalog(
                 provider_id, credential=credential, freshness=freshness
             )
+        # Review (pre-push, 0297b35e67): plugin runs, Harbor checks and agent retries
+        # reach here unprimed, and that stands. On a miss each asks OpenRouter at most
+        # once per check, never more often than before ticket 37.
         if provider_id not in self._public:
             self._public[provider_id] = await admission_snapshot(
                 session, provider_id
             ) or await catalogs.catalog(
                 provider_id, freshness=FreshnessRequirement.ADMISSION_FRESH
             )
-        return self._public[provider_id]
+        snapshot = self._public[provider_id]
+        if (
+            freshness is FreshnessRequirement.DISPLAY_ALLOW_STALE
+            and snapshot.freshness is CatalogFreshness.UNAVAILABLE
+        ):
+            # This reads the stored row and makes no live request, so the frozen
+            # reasoning default keeps its row at any age, as before ticket 37.
+            return await catalogs.catalog(provider_id, freshness=freshness)
+        return snapshot
 
     async def digests(
         self, session: AsyncSession, harness_versions: Mapping[str, str]

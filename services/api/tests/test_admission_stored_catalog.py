@@ -17,6 +17,7 @@ from run_groups_api_support import (
     _request,
     _versioned_codex_launch,
 )
+from test_gateway_catalog_reasoning import _intent
 from test_jobs_api import (  # noqa: F401  (task is a fixture)
     _RecordingGatewayRouteLifecycle,
     _with_gateway_registry,
@@ -36,6 +37,7 @@ from ge_api.db.tables import JobSubmission, PlatformCatalog, RunGroup, UserCrede
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
+    _with_catalog_reasoning,
     validate_models_for_selected_credential,
 )
 from ge_api.services.platform_catalogs import (
@@ -195,6 +197,37 @@ async def test_a_failed_fetch_on_an_expired_row_refuses_as_today_and_asks_once(
     assert len(gateway.asked) == 1
     stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
     assert stored is not None and stored.observed_at == now - PRICE_MAX_AGE
+
+
+async def test_a_failed_fetch_keeps_the_expired_rows_reasoning_default(
+    session,
+) -> None:
+    """With the row a day old and OpenRouter down, a platform route still freezes the
+    provider's default effort from the row at any age, as before, and asks once."""
+    sessions = worker_sessions(session)
+    now = await database_now(session)
+    expired = _tiered(now - PRICE_MAX_AGE)
+    expired = replace(
+        expired,
+        models=tuple(
+            replace(model, default_effort="medium")
+            if model.provider_model_id == TIERED
+            else model
+            for model in expired.models
+        ),
+    )
+    await store_platform_catalog(session, "openrouter", expired)
+    gateway = _Gateway(_DOWN)
+    service = _service(sessions, gateway)
+
+    admission = await ModelAdmission().prime(session, service)
+    frozen = await _with_catalog_reasoning(
+        _intent(f"openrouter/{TIERED}"), service, session=session, admission=admission
+    )
+
+    assert frozen.model_supports_reasoning is True
+    assert frozen.model_default_reasoning_effort == "medium"
+    assert len(gateway.asked) == 1
 
 
 async def test_no_transaction_is_open_on_the_submit_session_during_the_fetch(

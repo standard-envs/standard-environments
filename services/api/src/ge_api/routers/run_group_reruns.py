@@ -56,6 +56,9 @@ async def rerun_run_group(
 ) -> RunGroupRead:
     """A new group from the stored launch over its source's current tasks; a comparison
     sibling reruns the whole comparison, linked again, and answers with its new self."""
+    # Review (pre-push, 0297b35e67): priming before `rerun_request` stands. Priming
+    # after it would let a day-old row's refresh commit this session and release its
+    # lock.
     admission = await ModelAdmission().prime(session, catalogs)
     with http_refusals():
         submit = await rerun_request(
