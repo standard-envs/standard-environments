@@ -376,3 +376,100 @@ async def test_old_kind_refresh_marks_only_its_asked_keys_pending(session, all_k
     )
     assert first_catalog.reason == "listing"
     assert second_catalog.reason == ("listing" if all_keys else "credential_unusable")
+
+
+async def test_legacy_key_request_does_not_merge_into_a_different_key(session):
+    """A legacy refresh for B survives a newer per-key request for A."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+    await _ask(session, user_id, A)
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    row.requested = [
+        *row.requested,
+        {
+            "credential_id": str(B),
+            "version": "*",
+            "requested_at": datetime.now(UTC).isoformat(),
+            "claimed_until": None,
+            "attempts": 0,
+        },
+    ]
+    await session.flush()
+
+    [first] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert first.sign_in == A
+    await record_listing(
+        session,
+        group=first,
+        version="*",
+        models=MODELS,
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    [second] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert second.sign_in == B
+
+
+@pytest.mark.parametrize("old_request", ["all", "named", "per_sign_in"])
+async def test_start_pass_does_not_duplicate_an_old_pending_request(
+    session, old_request
+):
+    """Old all-key, named-group and per-sign-in requests cover their actual keys."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+    if old_request == "per_sign_in":
+        await _ask(session, user_id, A)
+        row = await read_listing(session, user_id=user_id, harness=OPENAI)
+        row.requested = [
+            {
+                "credential_id": str(A),
+                "version": "*",
+                "requested_at": row.requested[0]["requested_at"],
+                "claimed_until": None,
+                "attempts": 0,
+            }
+        ]
+        await session.flush()
+    else:
+        assert await request_listing(
+            session,
+            user_id=user_id,
+            harness=OPENAI,
+            kind=KEY,
+            version="*",
+            asked=A if old_request == "named" else None,
+        )
+    queued = await request_unlisted_groups(session, baked={OPENAI: "*"})
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert queued == (0 if old_request == "all" else 1)
+    new_keys = [request["sign_in"] for request in row.requested if "sign_in" in request]
+    assert new_keys == ([] if old_request == "all" else [str(B)])
+
+
+async def test_legacy_key_does_not_narrow_an_old_all_keys_request(session):
+    """Combining old asks must not turn a request for all keys into one for B."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+    await request_listing(
+        session, user_id=user_id, harness=OPENAI, kind=KEY, version="*"
+    )
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    row.requested = [
+        *row.requested,
+        {
+            "credential_id": str(B),
+            "version": "*",
+            "requested_at": datetime.now(UTC).isoformat(),
+            "claimed_until": None,
+            "attempts": 0,
+        },
+    ]
+    await session.flush()
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert claim.sign_in in {A, B}
+    assert {request["sign_in"] for request in row.requested} == {str(A), str(B)}

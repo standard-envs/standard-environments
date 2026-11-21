@@ -97,7 +97,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    T14b moves an attributable direct-provider kind entry to its live `listed_with`
    key; a page read for another key can list it live until its own list is stored. It keeps requests, including old
    kind-wide requests, which a new claim expands to the named keys or to all live
-   keys when none was named. An outgoing old writer can still store a kind entry
+   keys when none was named. Old per-sign-in asks cannot merge into another key's
+   request, and the start pass recognizes old pending asks before queueing a new one.
+   An outgoing old writer can still store a kind entry
    during deploy; the new reader ignores that entry until the key is listed again.
    Downgrade restores the newest good live-key entry to the shared kind.
 2. **The main VM maintains stored lists.** Its CLI listing consumer, enabled by

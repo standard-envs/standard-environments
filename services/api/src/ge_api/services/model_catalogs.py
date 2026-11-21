@@ -24,12 +24,12 @@ from ge_api.services.user_cli_models import (
     UNVERSIONED,
     ListingGroup,
     ListingVersionRefused,
-    asks_for,
     group_entries,
     legacy_request_sign_ins,
     listing_key,
     listing_sign_in,
     read_listing,
+    request_covers,
     unusable_sign_ins,
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
@@ -110,15 +110,7 @@ async def _group_queued(
     if row is None or not row.requested:
         return False
     group = _group_of(provider, credential)
-    if any(asks_for(pending, group) for pending in row.requested):
-        return True
-    if group.sign_in is not None and any(
-        pending.get("kind") == group.kind.value
-        and pending.get("sign_in") is None
-        and (not pending["asked"] or str(group.sign_in) in pending["asked"])
-        for pending in row.requested
-        if "kind" in pending
-    ):
+    if any(request_covers(pending, group) for pending in row.requested):
         return True
     legacy = legacy_request_sign_ins(row.requested)
     if not legacy:

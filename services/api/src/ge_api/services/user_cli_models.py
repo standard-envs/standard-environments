@@ -47,6 +47,7 @@ __all__ = [
     "next_listing_delay",
     "read_listing",
     "record_listing",
+    "request_covers",
     "request_listing",
     "request_sign_in_listings",
     "request_unlisted_groups",
@@ -295,6 +296,22 @@ def asks_for(request: Mapping[str, Any], group: ListingGroup) -> bool:
     return request.get("kind") == group.kind.value and request.get("sign_in") == own
 
 
+def request_covers(request: Mapping[str, Any], group: ListingGroup) -> bool:
+    """A current or old pending request covers this key's listing."""
+    if asks_for(request, group):
+        return True
+    if group.sign_in is None:
+        return False
+    own = str(group.sign_in)
+    if request.get("credential_id") == own and "kind" not in request:
+        return True
+    return (
+        request.get("kind") == group.kind.value
+        and request.get("sign_in") is None
+        and (not request["asked"] or own in request["asked"])
+    )
+
+
 def _after_listing(
     request: dict[str, Any], group: ListingGroup, version: str
 ) -> dict[str, Any] | None:
@@ -361,7 +378,9 @@ def _grouped(
             (
                 index
                 for index, held in enumerate(grouped)
-                if held["kind"] == kind and held["claimed_until"] is None
+                if held["kind"] == kind
+                and held["claimed_until"] is None
+                and (not per_credential or held.get("sign_in") in (None, sign_in))
             ),
             None,
         )
@@ -370,12 +389,15 @@ def _grouped(
             leased is None or datetime.fromisoformat(leased) <= now
         ):
             held = grouped[waiting]
-            if sign_in not in held["asked"]:
+            if sign_in not in held["asked"] and not (
+                per_credential and held.get("sign_in") is None and not held["asked"]
+            ):
                 grouped[waiting] = {**held, "asked": [*held["asked"], sign_in]}
             continue
         grouped.append(
             {
                 "kind": kind,
+                **({"sign_in": sign_in} if per_credential else {}),
                 "asked": [sign_in],
                 "version": request["version"],
                 "requested_at": request["requested_at"],
@@ -583,7 +605,7 @@ async def request_unlisted_groups(
                     # A migrated refusal can cover only some live sign-ins. The claim
                     # folds legacy per-sign-in requests into the group's request.
                     if held is not None and any(
-                        asks_for(r, group) for r in held.requested
+                        request_covers(r, group) for r in held.requested
                     ):
                         continue
                     if (

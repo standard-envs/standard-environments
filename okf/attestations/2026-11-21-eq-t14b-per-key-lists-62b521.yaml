@@ -33,3 +33,10 @@
   status: pass
   method: "Read the modified listing, roster and Credentials guide passages against StoredAccountCatalogs.read, user_cli_models.py, cli_model_listing.py, credentials.py and settings-credentials.json; the rest of each note was not re-read."
   details: "Direct provider keys store separate lists; page reads fall back live for a missing or failed list, while a stored credential refusal remains scoped to that key."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T20:34:50Z"
+  kind: reread
+  status: pass
+  method: "Read the migration and queued-request passages against request_covers, _grouped and request_unlisted_groups; other sections were not re-read."
+  details: "Old per-sign-in and kind-wide requests preserve key identity and prevent duplicate start-pass requests during a mixed-version rollout."
