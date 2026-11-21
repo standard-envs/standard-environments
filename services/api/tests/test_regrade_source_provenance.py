@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -74,10 +75,34 @@ async def batch_source_case(
     trial_id = uuid4()
     result = json.loads((trial_dir / "result.json").read_text())
     result["id"] = str(trial_id)
+    result["config"]["job_id"] = str(source.job_id)
+    result["config"]["verifier"]["disable"] = True
+    result["verifier_result"] = None
+    result["verifier"] = None
     (trial_dir / "result.json").write_text(json.dumps(result))
+    shutil.rmtree(trial_dir / "verifier")
+    job_result_path = job_dir / "result.json"
+    job_result = json.loads(job_result_path.read_text())
+    job_result["id"] = str(source.job_id)
+    for evaluation in job_result["stats"]["evals"].values():
+        evaluation["metrics"] = []
+        evaluation["reward_stats"] = {}
+    job_result_path.write_text(json.dumps(job_result))
     lock = json.loads((trial_dir / "lock.json").read_text())
     lock["task"]["digest"] = tasks[0].digest
+    lock["verifier"]["disable"] = True
     (trial_dir / "lock.json").write_text(json.dumps(lock))
+    config_path = trial_dir / "config.json"
+    config = json.loads(config_path.read_text())
+    config["job_id"] = str(source.job_id)
+    config["verifier"] = {"disable": True}
+    config_path.write_text(json.dumps(config))
+    job_lock_path = job_dir / "lock.json"
+    job_lock = json.loads(job_lock_path.read_text())
+    for locked_trial in job_lock["trials"]:
+        locked_trial["task"]["digest"] = tasks[0].digest
+        locked_trial["verifier"]["disable"] = True
+    job_lock_path.write_text(json.dumps(job_lock))
     state = phase_dir / "evidence" / (".harbor-state-" + "a" * 32)
     state.mkdir(parents=True)
     (state / "hmac.key").write_bytes(b"k")
@@ -143,6 +168,156 @@ async def test_attested_cas_source_without_trial_survives_grader_failure(
         JobSubmission, UUID(again.json()["replacement_job_ids"][0])
     )
     assert successor.source_agent_provenance == replacement.source_agent_provenance
+
+
+@pytest.mark.parametrize("path", ["operator", "automatic"])
+async def test_batch_provenance_reads_storage_before_retry_locks(
+    api_app, isolated_engine, bundle_storage, monkeypatch, path
+) -> None:
+    """A slow Batch tree read holds none of the retry's database locks."""
+    import test_run_groups_api_retry as retry_tests
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.services.run_group_retries import (
+        GradingRegrade,
+        retry_run_group_failures,
+        schedule_automatic_run_group_retries,
+    )
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    make_request = retry_tests._request_with_retry
+
+    def single_attempt(*args, **kwargs):
+        """Create a single-slot group that can regrade retained Batch output."""
+        request = make_request(*args, **kwargs)
+        request["run"]["n_attempts"] = 1
+        return request
+
+    monkeypatch.setattr(retry_tests, "_request_with_retry", single_attempt)
+    ((group_id, source_id),) = await retry_tests._failed_retry_sources(
+        api_app, factory, ["cas-locks"]
+    )
+    digest = "sha256:" + "a" * 64
+    async with factory.begin() as seed:
+        from ge_api.db.tables import RunGroupAttemptExecution
+
+        source = await seed.get(JobSubmission, source_id)
+        assert source is not None
+        source.environment = "gcpbatch"
+        source.failure_stage = "grader"
+        source.failure_reason = "capacity_unavailable"
+        source.failure_retryable = True
+        source.retained_output_ref = f"cas:{digest}:{source_id}"
+        handle = GcpBatchHandle(
+            job_id=source_id,
+            project="p",
+            region="r",
+            bucket="b",
+            phase=BatchPhase.GRADER,
+            agent=PhaseRecord(
+                state="SUCCEEDED", harbor_status="succeeded", output_digest=digest
+            ),
+            grader=PhaseRecord(state="FAILED"),
+        )
+        seed.add(
+            RunnerHandle(
+                job_id=source_id, provider="gcpbatch", handle=handle.model_dump_json()
+            )
+        )
+        if path == "operator":
+            await seed.execute(
+                sa.update(RunGroupAttemptExecution)
+                .where(RunGroupAttemptExecution.job_id == source_id)
+                .values(
+                    automatic_retry_decision="replacement_refused",
+                    automatic_retry_error="capacity unavailable",
+                    automatic_retry_evaluated_at=datetime.now(UTC),
+                )
+            )
+
+    class TreeReadReached(Exception):
+        """Stop the request once it reaches the storage boundary."""
+
+    async with factory() as retry:
+
+        async def probe(*args, **kwargs):
+            """Check this retry transaction's locks at the real tree-read entrypoint."""
+            rows = await retry.scalars(
+                sa.text(
+                    "SELECT coalesce(c.relname, 'advisory') FROM pg_locks l "
+                    "LEFT JOIN pg_class c ON c.oid = l.relation "
+                    "WHERE l.pid = pg_backend_pid() AND l.granted AND "
+                    "(l.locktype = 'advisory' OR (l.mode = 'RowShareLock' AND "
+                    "c.relname IN ('run_groups', "
+                    "'run_group_attempt_current_executions', "
+                    "'job_submissions')))"
+                )
+            )
+            assert set(rows) == set()
+            raise TreeReadReached
+
+        monkeypatch.setattr("ge_api.services.regrade.load_phase_tree", probe)
+        with pytest.raises(TreeReadReached):
+            if path == "operator":
+                regrade = GradingRegrade(
+                    meter=api_app.state.services.meter,
+                    storage=bundle_storage,
+                    estimated_tokens_per_trial=1000,
+                    blended_usd_per_million_tokens=1.0,
+                    may_spend_owner_keys=True,
+                    lane_refusal=lambda _: None,
+                )
+                await retry_run_group_failures(
+                    retry,
+                    group_id,
+                    Principal(user_id=USER, role=Role.CONTRIBUTOR),
+                    meter=api_app.state.services.meter,
+                    idempotency_key="cas-locks-regrade",
+                    reason_codes=None,
+                    max_replacements=1,
+                    now=datetime.now(UTC),
+                    may_spend_owner_keys=True,
+                    regrade=regrade,
+                )
+            else:
+                await schedule_automatic_run_group_retries(
+                    retry,
+                    now=datetime.now(UTC),
+                    limit=1,
+                    source_job_ids=[source_id],
+                    storage=bundle_storage,
+                )
+
+
+@pytest.mark.parametrize("changed", ["ref", "handle"])
+async def test_prefetched_batch_provenance_refuses_a_changed_source(
+    session, bundle_storage, batch_source_case, changed
+) -> None:
+    """A cached outcome cannot outlive a changed source ref or handle."""
+    from ge_api.services.run_group_retries import (
+        _checked_source_provenance,
+        _prefetch_source_provenance,
+    )
+    from ge_api.services.run_groups import RunGroupRefused
+
+    _, source, _, _, _, _ = batch_source_case
+    snapshots = await _prefetch_source_provenance(
+        session, [source.job_id], bundle_storage
+    )
+    assert snapshots[source.job_id].outcome["outcome"] == "succeeded"
+    if changed == "ref":
+        source.retained_output_ref = f"cas:sha256:{'b' * 64}:{source.job_id}"
+    else:
+        handle = await session.get(RunnerHandle, source.job_id)
+        assert handle is not None
+        data = json.loads(handle.handle)
+        data["region"] = "other"
+        handle.handle = json.dumps(data)
+    await session.flush()
+    with pytest.raises(
+        RunGroupRefused, match="retained source agent outcome is unavailable"
+    ):
+        await _checked_source_provenance(session, source, bundle_storage, snapshots)
 
 
 @pytest.mark.parametrize(
@@ -426,7 +601,18 @@ async def test_cas_regrade_rechecks_source_trial_failed_after_provenance(
         else await _keep_trial(session, replacement, task, tmp_path, bundle_storage)
     )
     original = await _keep_trial(session, source, task, tmp_path, bundle_storage)
-    original.trial_id = source_trial_id
+    original.harbor_payload = {
+        **original.harbor_payload,
+        "config": {
+            "source_trial": {
+                "action": "regrade",
+                "type": "local",
+                "trial_id": str(source_trial_id),
+                "path": "agent-source/trial",
+            }
+        },
+    }
+    assert original.trial_id != source_trial_id
     await session.flush()
     await fail_stored_attempt(
         session,
@@ -509,7 +695,34 @@ async def test_regrade_rechecks_an_original_trial_failed_by_backfill(
             "exception_info": None,
         }
     )
+    raw["config"]["verifier"]["disable"] = False
+    raw["verifier"] = {
+        "started_at": "2026-11-20T06:00:30Z",
+        "finished_at": "2026-11-20T06:00:50Z",
+    }
     result_path.write_text(json.dumps(raw))
+    lock_path = result_path.parent / "lock.json"
+    lock = json.loads(lock_path.read_text())
+    lock["verifier"]["disable"] = False
+    lock_path.write_text(json.dumps(lock))
+    config_path = result_path.parent / "config.json"
+    config = json.loads(config_path.read_text())
+    config["verifier"]["disable"] = False
+    config_path.write_text(json.dumps(config))
+    job_lock_path = output / "lock.json"
+    job_lock = json.loads(job_lock_path.read_text())
+    for locked_trial in job_lock["trials"]:
+        locked_trial["verifier"]["disable"] = False
+    job_lock_path.write_text(json.dumps(job_lock))
+    job_result_path = output / "result.json"
+    job_result = json.loads(job_result_path.read_text())
+    for evaluation in job_result["stats"]["evals"].values():
+        evaluation["metrics"] = [{"reward": 0.5}]
+        evaluation["reward_stats"] = {"reward": {"0.5": [original.trial_name]}}
+    job_result_path.write_text(json.dumps(job_result))
+    verifier_dir = result_path.parent / "verifier"
+    verifier_dir.mkdir()
+    (verifier_dir / "reward.json").write_text(json.dumps({"reward": 0.5}))
     handle.phase = BatchPhase.AGENT
     handle.graded_in_place = True
     handle.grader = None

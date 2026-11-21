@@ -292,8 +292,8 @@ and legacy rows without provenance use the same source-evidence path; no rows ar
 backfilled. That path can accept an unattested source trial, tracked in #2472.
 An ordinary source trial reclassified as an agent failure also errors a later
 replacement grade, even if the replacement recorded an earlier successful outcome.
-A source-only CAS replacement also errors when its verified source trial is later
-stored with an agent failure; a source trial that remains absent does not undo proof.
+A source-only CAS replacement also errors when its verified source or a stored grader
+trial linked to it has an agent failure; an absent source trial does not undo proof.
 An agent-phase exception whose reward Harbor may count is recorded as unknown; the
 existing source check and grading evidence determine whether a replacement grade counts.
 On those lanes, a verifier-failed source whose completed agent steps record zero

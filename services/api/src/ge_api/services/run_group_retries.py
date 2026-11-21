@@ -45,6 +45,7 @@ from ge_api.db.tables import (
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
     RunGroupTask,
+    RunnerHandle,
     Task,
     Trial,
     User,
@@ -1539,6 +1540,97 @@ def _is_grader_regrade(source: JobSubmission) -> bool:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _SourceProvenanceSnapshot:
+    """A Batch provenance result and the stored identity that was read for it."""
+
+    state: tuple[Any, ...]
+    outcome: dict[str, Any] | None
+    error: TaskStorageUnreachable | None = None
+
+
+async def _source_provenance_state(
+    session: AsyncSession, source: JobSubmission
+) -> tuple[Any, ...]:
+    """Read the source ref, task and handle without taking a new lock."""
+    digest = await session.scalar(
+        sa.select(Task.digest).where(Task.task_id == source.task_id)
+    )
+    handle = (
+        await session.execute(
+            sa.select(RunnerHandle.provider, RunnerHandle.handle).where(
+                RunnerHandle.job_id == source.job_id
+            )
+        )
+    ).one_or_none()
+    return (
+        source.retained_output_ref,
+        source.task_id,
+        source.environment,
+        source.source_agent_job_id,
+        source.retry_of_trial_id,
+        digest,
+        tuple(handle) if handle is not None else None,
+    )
+
+
+async def _prefetch_source_provenance(
+    session: AsyncSession, job_ids: Sequence[UUID], storage: ObjectStorage | None
+) -> dict[UUID, _SourceProvenanceSnapshot]:
+    """Verify candidate no-Trial Batch sources before retry locks are acquired."""
+    if storage is None or not job_ids:
+        return {}
+    sources = await session.scalars(
+        sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+    )
+    snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
+    for source in sources:
+        if (
+            source.environment != "gcpbatch"
+            or source.source_agent_job_id is not None
+            or source.retry_of_trial_id is not None
+            or not _is_grader_regrade(source)
+            or await session.scalar(
+                sa.select(sa.exists().where(Trial.job_id == source.job_id))
+            )
+        ):
+            continue
+        state = await _source_provenance_state(session, source)
+        try:
+            outcome = await source_agent_provenance(session, source, storage)
+            snapshots[source.job_id] = _SourceProvenanceSnapshot(state, outcome)
+        except TaskStorageUnreachable as exc:
+            snapshots[source.job_id] = _SourceProvenanceSnapshot(state, None, exc)
+    return snapshots
+
+
+async def _checked_source_provenance(
+    session: AsyncSession,
+    source: JobSubmission,
+    storage: ObjectStorage | None,
+    snapshots: Mapping[UUID, _SourceProvenanceSnapshot],
+) -> dict[str, Any] | None:
+    """Use a pre-read Batch outcome only while its source identity is unchanged."""
+    if (
+        storage is not None
+        and source.environment == "gcpbatch"
+        and source.source_agent_job_id is None
+        and source.retry_of_trial_id is None
+        and not await session.scalar(
+            sa.select(sa.exists().where(Trial.job_id == source.job_id))
+        )
+    ):
+        snapshot = snapshots.get(source.job_id)
+        if snapshot is None or snapshot.state != await _source_provenance_state(
+            session, source
+        ):
+            raise RunGroupRefused("retained source agent outcome is unavailable")
+        if snapshot.error is not None:
+            raise snapshot.error
+        return snapshot.outcome
+    return await source_agent_provenance(session, source, None)
+
+
 def _is_grading_replacement(config: dict[str, Any]) -> bool:
     """A config `_build_frozen_grading_replacement` produced: no agents, one
     retained-output regrade source (PR 244 review, consecutive grader failures)."""
@@ -2098,7 +2190,32 @@ async def create_run_group_attempt_replacement(
     provider_retry_after: timedelta | None = None,
     gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     storage: ObjectStorage | None = None,
+    source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot] | None = None,
 ) -> AttemptReplacementResult:
+    """Create a retry, using storage to verify a retained Batch source when needed."""
+    if source_snapshots is None:
+        replay = await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    RunGroupAttemptRetryRequest.submitted_by == principal.user_id,
+                    RunGroupAttemptRetryRequest.idempotency_key == idempotency_key,
+                )
+            )
+        )
+        slot = await session.get(RunGroupAttemptSlot, slot_id) if not replay else None
+        group = await session.get(RunGroup, slot.group_id) if slot is not None else None
+        source_id = (
+            await session.scalar(
+                sa.select(RunGroupAttemptCurrentExecution.job_id).where(
+                    RunGroupAttemptCurrentExecution.slot_id == slot_id
+                )
+            )
+            if group is not None and can_read_run_group(group, principal)
+            else None
+        )
+        source_snapshots = await _prefetch_source_provenance(
+            session, [source_id] if source_id is not None else [], storage
+        )
     return await _create_run_group_attempt_replacement(
         session,
         slot_id,
@@ -2110,6 +2227,7 @@ async def create_run_group_attempt_replacement(
         provider_retry_after=provider_retry_after,
         gateway_route_lifecycle=gateway_route_lifecycle,
         storage=storage,
+        source_snapshots=source_snapshots,
         operator_request_id=None,
     )
 
@@ -2130,6 +2248,7 @@ async def _create_run_group_attempt_replacement(
     regrade: GradingRegrade | None = None,
     replaces_trial_id: UUID | None = None,
     storage: ObjectStorage | None = None,
+    source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot] | None = None,
 ) -> AttemptReplacementResult:
     """Create the replacement job for a failed attempt slot under the retry policy, or
     for *replaces_trial_id*, a void or failed trial of a succeeded job."""
@@ -2395,8 +2514,11 @@ async def _create_run_group_attempt_replacement(
             raise RunGroupCredentialRefused(str(exc)) from exc
         images, hold = await replacement_images(session, source)
         provenance = (
-            await source_agent_provenance(
-                session, source, regrade.storage if regrade is not None else storage
+            await _checked_source_provenance(
+                session,
+                source,
+                regrade.storage if regrade is not None else storage,
+                source_snapshots or {},
             )
             if grader_regrade
             else None
@@ -2601,6 +2723,63 @@ async def _retry_run_group_failures(
         raise RunGroupRefused("retry reason codes must contain retryable failures")
     if type(max_replacements) is not int or not 1 <= max_replacements <= 256:
         raise RunGroupRefused("max replacements must be between 1 and 256")
+    source_snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
+    if regrade is not None and not await session.scalar(
+        sa.select(
+            sa.exists().where(
+                RunGroupOperatorRetryRequest.submitted_by == principal.user_id,
+                RunGroupOperatorRetryRequest.idempotency_key == idempotency_key,
+            )
+        )
+    ):
+        visible_group = await session.get(RunGroup, group_id)
+        if (
+            visible_group is not None
+            and can_read_run_group(visible_group, principal)
+            and (
+                may_spend_owner_keys
+                or (
+                    visible_group.submitted_by == principal.user_id
+                    and not await group_spends_owner_keys(session, group_id)
+                )
+            )
+        ):
+            source_ids = list(
+                await session.scalars(
+                    sa.select(JobSubmission.job_id)
+                    .join(
+                        RunGroupAttemptCurrentExecution,
+                        RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
+                    )
+                    .join(
+                        RunGroupAttemptSlot,
+                        RunGroupAttemptSlot.slot_id
+                        == RunGroupAttemptCurrentExecution.slot_id,
+                    )
+                    .join(
+                        RunGroupAttemptExecution,
+                        sa.and_(
+                            RunGroupAttemptExecution.slot_id
+                            == RunGroupAttemptCurrentExecution.slot_id,
+                            RunGroupAttemptExecution.attempt_number
+                            == RunGroupAttemptCurrentExecution.attempt_number,
+                            RunGroupAttemptExecution.job_id
+                            == RunGroupAttemptCurrentExecution.job_id,
+                        ),
+                    )
+                    .where(
+                        RunGroupAttemptSlot.group_id == group_id,
+                        _operator_regrade_candidates(visible_group),
+                        JobSubmission.job_id.in_(job_ids)
+                        if job_ids is not None
+                        else sa.true(),
+                    )
+                    .distinct()
+                )
+            )
+            source_snapshots = await _prefetch_source_provenance(
+                session, source_ids, regrade.storage
+            )
     scope = json.dumps(
         ["run-group-operator-retry", principal.user_id, idempotency_key],
         separators=(",", ":"),
@@ -2835,6 +3014,7 @@ async def _retry_run_group_failures(
                         acquire_idempotency_lock=False,
                         regrade=regrade,
                         replaces_trial_id=void_pairs.get(candidate.slot.slot_id),
+                        source_snapshots=source_snapshots,
                     )
                     source_replacements.append(result.execution.job_id)
         except RunGroupCredentialRefused as exc:
@@ -3062,6 +3242,9 @@ async def schedule_automatic_run_group_retries(
     )
     if not source_job_ids:
         return AutomaticRetryBatchResult(0, 0, 0, 0)
+    source_snapshots = await _prefetch_source_provenance(
+        session, source_job_ids, storage
+    )
     previous_lock_timeout: str | None = None
     if named:
         # Every lock below is taken in one order (groups, slots, then sources, each
@@ -3313,6 +3496,7 @@ async def schedule_automatic_run_group_retries(
                         ),
                         gateway_route_lifecycle=gateway_route_lifecycle,
                         storage=storage,
+                        source_snapshots=source_snapshots,
                     )
         except RunGroupRetryExhausted as exc:
             decision = exc.reason.value

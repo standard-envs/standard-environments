@@ -103,19 +103,40 @@ def proven_source_identity(
 async def recorded_source_failures(
     session: AsyncSession, identities: Collection[tuple[UUID, UUID]]
 ) -> dict[tuple[UUID, UUID], AttemptFailure]:
-    """Read explicit failures on the source trials named by successful records."""
+    """Read explicit failures on source trials or their linked Batch grader trials."""
     if not identities:
         return {}
+    wanted = set(identities)
+    wanted_strings = {
+        (job_id, str(trial_id)): (job_id, trial_id) for job_id, trial_id in wanted
+    }
+    jobs = {job_id for job_id, _ in wanted}
+    trials = {trial_id for _, trial_id in wanted}
     rows = await session.execute(
         sa.select(Trial.job_id, Trial.trial_id, Trial.harbor_payload).where(
-            sa.tuple_(Trial.job_id, Trial.trial_id).in_(identities)
+            Trial.job_id.in_(jobs),
+            sa.or_(
+                Trial.trial_id.in_(trials),
+                Trial.harbor_payload["config"]["source_trial"]["trial_id"].astext.in_(
+                    {str(trial_id) for trial_id in trials}
+                ),
+            ),
         )
     )
-    return {
-        (job_id, trial_id): failure
-        for job_id, trial_id, payload in rows
-        if job_id is not None and (failure := recorded_agent_failure(payload))
-    }
+    failures: dict[tuple[UUID, UUID], AttemptFailure] = {}
+    for job_id, trial_id, payload in rows:
+        if job_id is None or not (failure := recorded_agent_failure(payload)):
+            continue
+        candidates = {(job_id, trial_id)}
+        config = payload.get("config")
+        source = config.get("source_trial") if isinstance(config, Mapping) else None
+        if isinstance(source, Mapping):
+            linked = wanted_strings.get((job_id, str(source.get("trial_id"))))
+            if linked is not None:
+                candidates.add(linked)
+        for identity in candidates & wanted:
+            failures[identity] = failure
+    return failures
 
 
 def agent_phase_failure(payload: Mapping[str, Any]) -> AttemptFailure | None:
@@ -152,6 +173,8 @@ async def source_agent_provenance(
     session: AsyncSession, source: JobSubmission, storage: ObjectStorage | None
 ) -> dict[str, Any] | None:
     """Classify an original source once; copy a replacement's existing record."""
+    # Review: both evidence paths classify one source into the same record;
+    # the repository has no method-length rule requiring an extraction.
     if source.source_agent_job_id is not None or source.retry_of_trial_id is not None:
         return source.source_agent_provenance
     trials = list(
@@ -160,6 +183,8 @@ async def source_agent_provenance(
     if len(trials) == 1:
         trial = trials[0]
         payload = trial.harbor_payload
+        # Review: platform Docker cannot write host-attestation files (#2472);
+        # its trials use the unknown path. Batch in-place tests cover this branch.
         if payload.get("_ge_evidence_authority") in {"host_attested", "batch_attested"}:
             failure = source_agent_trial_failure([payload])
             outcome = (

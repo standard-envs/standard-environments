@@ -1062,8 +1062,8 @@ since in production they were mostly quotas that reset hours later.
   If an ordinary source trial is later reclassified as an agent failure, that root
   refuses further regrades and its queued replacement grades are errored, even when a
   replacement recorded an earlier successful source outcome.
-  This also applies to a source-only CAS replacement when the trial named by its
-  verified provenance is later stored with an agent failure; an absent trial alone
+  This also applies to a source-only CAS replacement when its verified source trial
+  or a stored grader trial linked to it has an agent failure; an absent trial alone
   does not undo the verified outcome.
   Nested replacements follow their trial lineage to that source-only root and check its
   original agent, including when an already queued grade is ingested.
@@ -1074,7 +1074,9 @@ since in production they were mostly quotas that reset hours later.
   and later replacements copy that record. Docker and GKE require an attested source
   trial to record a verified outcome; current platform Docker trials lack that
   attestation. GCP Batch can also use a uniquely bound, attested agent-phase CAS result
-  when no source trial was ingested. Unknown outcomes use the existing source check;
+  when no source trial was ingested. Operator and automatic group retries read that
+  Batch evidence before their retry locks, then refuse it if the source reference,
+  task or handle changed before the locked decision. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
