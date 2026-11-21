@@ -1926,10 +1926,13 @@ async def _await_pid_written(
     return int(pid_file.read_text().splitlines()[0])
 
 
-async def _close_pid_readiness(server: asyncio.Server) -> None:
+async def _close_pid_readiness(
+    server: asyncio.Server, clients: set[asyncio.StreamWriter]
+) -> None:
     """Close the readiness server and its clients before process cleanup."""
     server.close()
-    server.close_clients()
+    for client in tuple(clients):
+        client.close()
     await server.wait_closed()
 
 
@@ -1954,16 +1957,22 @@ async def test_pid_readiness_uses_the_file_not_the_socket_pid(tmp_path: Path) ->
     assert await _await_pid_written(signalled, pid_file, timeout=1) == 123
 
 
-async def test_pid_readiness_shutdown_closes_a_stalled_client() -> None:
+async def test_pid_readiness_shutdown_closes_a_stalled_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Server cleanup finishes even when a connected client sends nothing."""
+    monkeypatch.delattr(asyncio.Server, "close_clients", raising=False)
     connected = asyncio.Event()
+    clients: set[asyncio.StreamWriter] = set()
 
     async def stall(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         """Hold a real connection until the server or client closes it."""
+        clients.add(writer)
         connected.set()
         try:
             await reader.read()
         finally:
+            clients.discard(writer)
             writer.close()
             await writer.wait_closed()
 
@@ -1973,7 +1982,7 @@ async def test_pid_readiness_shutdown_closes_a_stalled_client() -> None:
     )
     try:
         await connected.wait()
-        await asyncio.wait_for(_close_pid_readiness(server), timeout=1)
+        await asyncio.wait_for(_close_pid_readiness(server, clients), timeout=1)
     finally:
         client.close()
         await client.wait_closed()
@@ -1989,6 +1998,7 @@ async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
     pid_file_opened: asyncio.Future[None] = loop.create_future()
     pid_written: asyncio.Future[int] = loop.create_future()
     allow_write = asyncio.Event()
+    clients: set[asyncio.StreamWriter] = set()
 
     async def record_pid(
         reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -2005,10 +2015,16 @@ async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
             if not pid_written.done():
                 pid_written.set_result(pid)
         finally:
+            clients.discard(writer)
             writer.close()
             await writer.wait_closed()
 
-    readiness_server = await asyncio.start_server(record_pid, "127.0.0.1", 0)
+    def accept_pid(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        """Track an accepted client before its reader task can be scheduled."""
+        clients.add(writer)
+        asyncio.create_task(record_pid(reader, writer))
+
+    readiness_server = await asyncio.start_server(accept_pid, "127.0.0.1", 0)
     readiness_port = readiness_server.sockets[0].getsockname()[1]
     child_pids = tmp_path / "harbor-runtime-pids"
     stubborn = tmp_path / "stubborn-harbor"
@@ -2101,7 +2117,7 @@ while True:
                 harbor_pid = await _await_pid_written(
                     pid_written, child_pids, timeout=5
                 )
-        await _close_pid_readiness(readiness_server)
+        await _close_pid_readiness(readiness_server, clients)
         if supervisor_pid is not None and _pid_alive_for_test(supervisor_pid):
             with contextlib.suppress(ProcessLookupError, ChildProcessError):
                 os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
