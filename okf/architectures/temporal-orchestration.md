@@ -684,8 +684,9 @@ reaches, in the write's own transaction (`access_looks.mark_access_looks`, which
 dispatcher pass at commit): a tombstone page marks the plugin runs and Task QA chats its
 deleted accounts submitted, own or pay for; a credential revoke marks the chats on that
 credential; a plugin settings save marks the chats on that plugin; a role change marks the
-chats that user owns. The preflight probe's rejection of a credential marks its chats the
-same way, in a savepoint of its own connection, so a chat row another transaction holds
+chats that user owns. The preflight probe's rejection of a credential marks its chats in a
+savepoint of its own connection and asks for the dispatcher pass after that connection
+commits (the refusal rolls its session back), so a chat row another transaction holds
 locked stays unmarked and the revocation still commits. A running plugin run stops only
 on access of its people (`parties_active`); it reads a credential's health once, at launch,
 and has no expiry deadline. The sweep's access lap stays as the backstop for an edit made

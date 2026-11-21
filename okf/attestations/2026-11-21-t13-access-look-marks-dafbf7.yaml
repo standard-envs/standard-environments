@@ -68,3 +68,10 @@
   status: unknown
   method: "Dependency-only: Named only because security-threat-model.md changed; searched for look_at, sweep, mark_revoked, tombstone, TM-32, revoked, poll_interval and identity_lifecycle and read the one sweep sentence (line 1060, about GcpBatchRunner handles); the rest was not read"
   details: "That sentence concerns the Batch status listing, which this change leaves alone."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/access-look-marks"
+  at: "2026-11-21T14:53:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the access-marks paragraph against credentials.py _persist_revocation and _mark_chats_on (savepoint, wake_dispatcher after connection.commit, mark_access_looks fallback for a non-engine bind) and db/session.py wake_dispatcher and _wake_after_commit; the rest of the note was not re-read"
+  details: "The probe-rejection sentence now says it asks for the dispatcher pass after its own connection commits, because the refused session's rollback clears the session-level wake."

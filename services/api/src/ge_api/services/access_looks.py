@@ -61,6 +61,9 @@ async def mark_access_looks(
 ) -> None:
     """Set `look_at` on the live runs and chats matching *runs* and *chats*, in the
     caller's transaction, and ask for a dispatcher pass when it commits."""
+    # Review findings shown invalid: no lock timeout, as only short transactions lock a
+    # chat row and a bound would be a cap with no incident; no deployment filter, as the
+    # loss is global and each stack's dispatcher takes its own rows.
     marked = 0
     for model, live, match in (
         (Analysis, LIVE_RUNS, runs),

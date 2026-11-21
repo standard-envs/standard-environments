@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_cli_model_listing import _codex_auth, _jwt
 from test_plugin_run_activities import (
     ADMIN,
@@ -290,17 +291,22 @@ async def test_a_tombstone_whose_marks_fail_is_not_written(
         assert await db.scalar(sa.select(sa.func.count(IdentityDeletion.subject))) == 0
 
 
-async def _probe_rejects_chat_credential(
-    sessions, store, monkeypatch, session_id: UUID
-) -> tuple[datetime | None, datetime | None]:
-    """Run the preflight probe on the chat's credential while the provider rejects it,
-    and read back the credential's `revoked_at` and the chat's `look_at`."""
+def _provider_rejects(monkeypatch) -> None:  # noqa: ANN001
+    """Make the live probe report every credential's secret as rejected."""
 
     async def reject(provider, kind, secret, *, http):  # noqa: ANN001
         """The provider turns the credential's secret down."""
         return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
 
     monkeypatch.setattr(credentials_module, "probe_credential", reject)
+
+
+async def _probe_rejects_chat_credential(
+    sessions, store, monkeypatch, session_id: UUID
+) -> tuple[datetime | None, datetime | None]:
+    """Run the preflight probe on the chat's credential while the provider rejects it,
+    and read back the credential's `revoked_at` and the chat's `look_at`."""
+    _provider_rejects(monkeypatch)
     async with sessions() as db:
         row = await db.get(TaskQaSession, session_id)
         credential = await db.get(UserCredential, row.credential_id)
@@ -351,6 +357,64 @@ async def test_a_locked_chat_row_does_not_cost_the_revocation_its_commit(
 
     assert revoked_at is not None
     assert look_at is None
+
+
+async def test_a_caller_owned_probe_rejection_marks_the_chats_in_its_transaction(
+    sessions, store, monkeypatch
+) -> None:
+    """With no engine to commit on, the revocation stays in the caller's transaction
+    and the marks go with it."""
+    _, session_id, _service = await _running_pair(sessions, store)
+    _provider_rejects(monkeypatch)
+
+    async with (
+        sessions.kw["bind"].connect() as connection,
+        AsyncSession(bind=connection, expire_on_commit=False) as db,
+    ):
+        row = await db.get(TaskQaSession, session_id)
+        credential = await db.get(UserCredential, row.credential_id)
+        with pytest.raises(CredentialUnusable, match="was rejected by"):
+            await preflight_probe(
+                db,
+                store,
+                user_id=credential.user_id,
+                credential_ids=[credential.credential_id],
+            )
+        await db.refresh(row)
+        assert row.look_at is not None
+
+
+@pytest.mark.parametrize(
+    "write", ["tombstone-admin", "switch-off", "demote-admin", "probe-rejection"]
+)
+async def test_a_write_that_marks_a_chat_asks_for_a_dispatcher_pass(
+    sessions, store, monkeypatch, write
+) -> None:
+    """A mark is acted on at once only when its commit asks for a dispatcher pass, and
+    nothing else in these writes does."""
+    from ge_api.db.background import drain_beside
+    from ge_api.db.session import set_dispatcher_waker
+
+    _, session_id, _service = await _running_pair(sessions, store)
+    asked: list[int] = []
+
+    async def waker() -> None:
+        """Record one dispatcher pass."""
+        asked.append(1)
+
+    set_dispatcher_waker(waker)
+    try:
+        if write == "probe-rejection":
+            await _probe_rejects_chat_credential(
+                sessions, store, monkeypatch, session_id
+            )
+        else:
+            await _lose_access(sessions, store, write)
+        await drain_beside()
+    finally:
+        set_dispatcher_waker(None)
+
+    assert asked == [1]
 
 
 async def test_the_cloud_run_listing_holds_no_database_transaction(

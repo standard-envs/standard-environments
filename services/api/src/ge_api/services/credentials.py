@@ -49,6 +49,7 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.session import wake_dispatcher
 from ge_api.db.tables import (
     Analysis,
     AnalysisRolePick,
@@ -988,31 +989,36 @@ async def preflight_probe(
     return probed
 
 
-async def _mark_chats_on(connection: AsyncConnection, credential_id: UUID) -> None:
-    """Set `look_at` on the live Task QA chats spending *credential_id*, in a savepoint,
-    so a locked chat row cannot stop the revocation from committing."""
+async def _mark_chats_on(connection: AsyncConnection, credential_id: UUID) -> bool:
+    """Set `look_at` on the live Task QA chats spending *credential_id*, in a savepoint
+    so a locked chat row cannot stop the revocation; True when a chat was marked."""
     try:
         async with connection.begin_nested():
-            await connection.execute(
+            result = await connection.execute(
                 sa.update(TaskQaSession)
                 .where(*LIVE_CHATS, TaskQaSession.credential_id == credential_id)
                 .values(look_at=sa.func.now())
             )
+        return result.rowcount > 0
     except sa.exc.DBAPIError as exc:
         logger.warning(
             "chats on revoked credential %s not marked: %s",
             credential_id,
             type(exc).__name__,
         )
+        return False
 
 
 async def _persist_revocation(
     session: AsyncSession, credential_id: UUID, moment: datetime
 ) -> None:
     """Commit the revocation on its own connection so the refusal's rollback keeps
-    it, then ask its cleanup; a caller-owned transaction (tests) keeps the row."""
+    it, then ask its cleanup; a caller-owned transaction (tests) keeps row and marks."""
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
+        await mark_access_looks(
+            session, chats=TaskQaSession.credential_id == credential_id
+        )
         return
     async with bind.connect() as connection:
         try:
@@ -1025,9 +1031,11 @@ async def _persist_revocation(
                 )
                 .values(revoked_at=moment)
             )
-            await _mark_chats_on(connection, credential_id)
+            marked = await _mark_chats_on(connection, credential_id)
             await connection.commit()
             start_gateway_cleanup()
+            if marked:
+                wake_dispatcher()
         except sa.exc.DBAPIError as exc:
             await connection.rollback()
             logger.warning(

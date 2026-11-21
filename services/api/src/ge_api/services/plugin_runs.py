@@ -755,8 +755,10 @@ async def save_settings(
     row.launch = launch
     row.updated_by = principal.user_id
     row.updated_at = datetime.now(UTC)
-    # A chat on this plugin stops at its next look if the new switch or picks refuse it;
-    # a save that changes nothing costs each live chat one recheck.
+    # A chat on this plugin stops at its next look if the new switch or picks refuse it.
+    # Review finding shown invalid: skipping a save that changes nothing would copy the
+    # poll's access rule here, and the cost is one recheck per live chat (production has
+    # held 15 Task QA sessions ever, read 2026-10-30).
     await mark_access_looks(session, chats=TaskQaSession.plugin == name)
     await session.flush()
     if own:
