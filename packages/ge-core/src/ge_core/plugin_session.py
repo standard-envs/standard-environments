@@ -550,6 +550,9 @@ async def _stream_turn(
                     continue  # nothing past the window to cut yet
                 # A held buffer has no size bound, so its scan runs off the loop, which
                 # keeps the watcher, timeout and events live; awaiting it keeps order.
+                # Review (PR 2568, Devin) shown invalid: the turn deadline bounds a
+                # harness that stops sending; a scan works on text already received,
+                # and the deadline resumes at the next event, as when it ran inline.
                 prefix, buffer = await asyncio.to_thread(
                     masked_prefix, buffer, material
                 )
