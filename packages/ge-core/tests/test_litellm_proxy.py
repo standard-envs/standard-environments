@@ -917,6 +917,23 @@ async def test_key_usage_groups_rows_by_model_and_serving_provider() -> None:
     ]
 
 
+async def test_key_usage_counts_litellm_upstream_provider_without_a_stamp() -> None:
+    """The spend metadata's observed provider can supply a missing GE stamp."""
+    first = _spend_fixture("spend_row_fixture_acompletion.json")
+    first["metadata"].pop("spend_logs_metadata")
+    first["metadata"]["upstream_provider"] = "Crusoe"
+    second = _spend_fixture("spend_row_fixture_acompletion.json")
+    second["metadata"]["upstream_provider"] = "Unused fallback"
+
+    usage = await _key_usage([first, second])
+
+    assert usage is not None
+    assert [(item.provider, item.calls) for item in usage.providers] == [
+        ("Crusoe", 1),
+        ("Wafer", 1),
+    ]
+
+
 async def test_key_usage_counts_unstamped_rows_in_totals_but_not_in_providers() -> None:
     """A row with no serving provider still counts, and gets no provider group."""
     stamped = _spend_fixture("spend_row_fixture_acompletion.json")

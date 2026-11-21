@@ -211,7 +211,13 @@ async def _consume_stream(
 
     def build_response() -> Any | None:
         response: Any = litellm.stream_chunk_builder(chunks, messages=messages)
-        if response is not None and refusal_parts:
+        if response is None:
+            return None
+        # LiteLLM 1.109 keeps the provider from usage-only chunks on the stream.
+        provider = getattr(stream, "_upstream_provider", None)
+        if isinstance(provider, str) and provider:
+            response._hidden_params.setdefault("upstream_provider", provider)
+        if refusal_parts:
             response_message: Any = response.choices[0].message
             response_message.refusal = "".join(refusal_parts)
         return response

@@ -75,3 +75,17 @@
   status: pass
   method: "Read Failures and limits and Retained evidence and API against the Singleshot and direct-port test diffs. Did not rerun the retained September qualification trials."
   details: "The added tests cover retained serving-provider counts and provider precedence. The September trial IDs, results and final-answer behavior stand."
+- note: "okf/architectures/network-topology.md"
+  by: "codex/lane3"
+  at: "2026-11-21T02:02:15Z"
+  kind: reread
+  status: pass
+  method: "Compared the network topology gateway rows and benchmark onboarding gateway prerequisites with the Batch README image row, its surrounding endpoint table and the Terraform pin. Did not re-read unrelated sections."
+  details: "The README now lists the matching 1.109.0 digest. The management and runtime endpoints and the Batch VM client path still match these notes."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "codex/lane3"
+  at: "2026-11-21T02:02:15Z"
+  kind: reread
+  status: pass
+  method: "Compared the network topology gateway rows and benchmark onboarding gateway prerequisites with the Batch README image row, its surrounding endpoint table and the Terraform pin. Did not re-read unrelated sections."
+  details: "The README now lists the matching 1.109.0 digest. The management and runtime endpoints and the Batch VM client path still match these notes."

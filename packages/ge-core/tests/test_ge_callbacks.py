@@ -235,6 +235,29 @@ async def test_stamped_row_built_by_get_logging_payload_carries_served_by_on_bot
     assert metadata["spend_logs_metadata"]["route"] == call_type
 
 
+@pytest.mark.parametrize("observed", [None, "Wafer"])
+def test_litellm_spend_row_takes_upstream_provider_from_the_reply(observed) -> None:
+    """LiteLLM uses the observed provider in spend metadata."""
+    kwargs = _logging_kwargs("acompletion")
+    kwargs["litellm_params"]["litellm_metadata"]["upstream_provider"] = "Forged"
+    if observed is not None:
+        kwargs["standard_logging_object"]["hidden_params"]["upstream_provider"] = (
+            observed
+        )
+    now = datetime.now(UTC)
+    row = _logging_payload()(
+        kwargs=kwargs,
+        response_obj=_Result(None),
+        start_time=now,
+        end_time=now,
+    )
+    metadata = row["metadata"]
+    if isinstance(metadata, str):
+        metadata = json.loads(metadata)
+
+    assert metadata.get("upstream_provider") == observed
+
+
 async def test_guard_refuses_a_named_credential_holding_no_key(monkeypatch) -> None:
     """A missing credential must never fall back to the gateway's own provider key."""
     monkeypatch.setattr(litellm, "credential_list", [])

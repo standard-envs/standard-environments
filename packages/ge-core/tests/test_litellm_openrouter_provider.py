@@ -34,8 +34,8 @@ REPLY = {
 }
 
 
-def _stream_reply() -> bytes:
-    """Return text first, then the serving provider, then the usage totals."""
+def _stream_reply(provider_on_usage: bool) -> bytes:
+    """Put the provider on either the stop chunk or the usage-only chunk."""
     base = {
         "id": REPLY["id"],
         "model": REPLY["model"],
@@ -45,18 +45,21 @@ def _stream_reply() -> bytes:
     chunks = [
         {"choices": [{"index": 0, "delta": {"content": "ok"}, "finish_reason": None}]},
         {
-            "provider": "Wafer",
             "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
         },
         {"choices": [], "usage": REPLY["usage"]},
     ]
+    chunks[2 if provider_on_usage else 1]["provider"] = "Wafer"
     events = [f"data: {json.dumps({**base, **chunk})}\n\n" for chunk in chunks]
     return ("".join(events) + "data: [DONE]\n\n").encode()
 
 
 @pytest.fixture
-def _openrouter_upstream() -> Iterator[tuple[str, list[dict]]]:
+def _openrouter_upstream(
+    request: pytest.FixtureRequest,
+) -> Iterator[tuple[str, list[dict]]]:
     """A local OpenRouter-shaped server with JSON and SSE replies."""
+    provider_on_usage = getattr(request, "param", False)
     requests: list[dict] = []
 
     class Handler(BaseHTTPRequestHandler):
@@ -69,7 +72,11 @@ def _openrouter_upstream() -> Iterator[tuple[str, list[dict]]]:
             )
             requests.append(request)
             stream = request.get("stream", False)
-            data = _stream_reply() if stream else json.dumps(REPLY).encode()
+            data = (
+                _stream_reply(provider_on_usage)
+                if stream
+                else json.dumps(REPLY).encode()
+            )
             self.send_response(200)
             self.send_header(
                 "Content-Type", "text/event-stream" if stream else "application/json"
@@ -111,6 +118,12 @@ async def test_a_non_streamed_openrouter_reply_counts_its_serving_provider(
     assert usage.as_dict()["served_by_calls"] == {"Wafer": 1}
 
 
+@pytest.mark.parametrize(
+    "_openrouter_upstream",
+    [False, True],
+    ids=["stop chunk", "usage-only chunk"],
+    indirect=True,
+)
 async def test_singleshot_counts_the_provider_from_a_later_openrouter_chunk(
     tmp_path: Path, _openrouter_upstream: tuple[str, list[dict]]
 ) -> None:

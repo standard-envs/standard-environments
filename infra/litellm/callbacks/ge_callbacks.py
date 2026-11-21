@@ -238,7 +238,14 @@ def fill_end_marker(kwargs: dict, call_type: object) -> dict:
         or not isinstance(messages, list)
     ):
         return kwargs
-    held = _markers_in([messages, kwargs.get("system"), kwargs.get("tools")])
+    count_external = (
+        AnthropicCacheControlHook.count_external_cache_breakpoints_on_messages_route
+        if call_type == "anthropic_messages"
+        else AnthropicCacheControlHook.count_external_cache_breakpoints
+    )
+    held = _markers_in([messages, kwargs.get("system")]) + count_external(
+        kwargs.get("tools"), kwargs.get("cache_control"), kwargs
+    )
     if not held:
         return kwargs
     # LiteLLM 1.109 applies configured points even on client-marked requests.

@@ -573,6 +573,29 @@ async def test_a_marker_inside_a_tool_result_counts_toward_the_four() -> None:
     }
 
 
+@pytest.mark.parametrize("call_type", ["acompletion", "anthropic_messages"])
+@pytest.mark.parametrize(
+    "fields",
+    [{"cache_control": MARK}, {"extra_body": {"cache_control": MARK}}],
+    ids=["request field", "extra body"],
+)
+async def test_request_level_cache_control_uses_the_fourth_slot(
+    call_type: str, fields: dict
+) -> None:
+    """Three block markers plus automatic caching leave no room for an end fill."""
+    kwargs = _chat(
+        _msg("system", marked=True),
+        _msg("user", marked=True),
+        _msg("assistant", marked=True),
+        _msg("user"),
+        **fields,
+    )
+    expected = copy.deepcopy(kwargs)
+    del expected["cache_control_injection_points"]
+
+    assert await _filled(kwargs, call_type) == expected
+
+
 async def test_a_call_with_no_client_marker_is_left_to_litellms_own_markers() -> None:
     """LiteLLM adds its system and end markers itself when the client sent none."""
     kwargs = _chat(_msg("system"), _msg("user"), _msg("assistant"), _msg("user"))
