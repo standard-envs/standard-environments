@@ -16,10 +16,16 @@ from test_campaign_cells import (
     _land,
     _trial,
 )
-from test_campaigns_api import OWN_JUDGE, _bench, _cells, _other_run, _range
+from test_campaigns_api import ADMIN, OWN_JUDGE, _bench, _cells, _other_run, _range
 from test_campaigns_api import _start as _start_library
 from test_campaigns_convert_api import LIBRARY_ROUND, _plan_run
-from test_campaigns_custom_api import _community, _fail_and_return, _push_fix, _start
+from test_campaigns_custom_api import (
+    _community,
+    _fail_and_return,
+    _order,
+    _push_fix,
+    _start,
+)
 from test_dataset_reads_api import CURATOR
 from test_fork_run_returns import _fork
 from test_round_completion_api import (
@@ -96,6 +102,33 @@ async def test_the_sweep_finishes_a_task_scored_outside_the_campaign(
         None,
         None,
     )
+    assert (await _fresh_campaign(session, started)).finished_count == 1
+
+
+async def test_a_member_added_back_finishes_on_its_outside_score(
+    client, session, users, fake_catalogs
+) -> None:
+    """A task scored on the campaign's setup outside it, dropped and appended again,
+    comes back as a tile finished on that score, with no sweep in between."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=4)
+    started = await _start(client, benchmark_id, run)
+    [job] = await _outside(
+        client, session, {"custom_benchmark_id": benchmark_id}, run, [tasks[3]]
+    )
+    scored = (await _land(session, job, reward=0.5)).trial_id
+    await _order(client, benchmark_id, tasks[:3], tasks)
+    added = await session.get(Task, tasks[3])
+    assert added is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+
+    assert appended.status_code == 200, appended.text
+    tile = (await _cells(session, started["campaign_id"]))[3]
+    assert (tile.task_id, tile.state, tile.trial_id) == (tasks[3], "finished", scored)
     assert (await _fresh_campaign(session, started)).finished_count == 1
 
 

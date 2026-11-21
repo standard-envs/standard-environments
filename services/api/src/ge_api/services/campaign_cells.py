@@ -275,6 +275,169 @@ async def follow_new_versions(
         )
 
 
+async def follow_members(
+    session: AsyncSession,
+    benchmark_ids: Collection[UUID],
+    projected: Collection[UUID] = (),
+) -> None:
+    """Bring each pinned campaign on these benchmarks to its member list, after the
+    deferred *projected* jobs' campaign step; their comparisons run last."""
+    # Local: the campaign service imports this module.
+    from ge_api.services.campaigns import adopt_scored
+    from ge_api.services.comparison_verdicts import follow_comparisons
+
+    pinned = sa.select(Campaign.campaign_id).where(
+        Campaign.custom_benchmark_id == sa.any_(uuid_array(benchmark_ids)),
+        Campaign.status.in_(PINNED_STATUSES),
+    )
+    await follow_queued_jobs(session, projected, list(await session.scalars(pinned)))
+    # FOR UPDATE waits out a join's key share, so no claim reads a tile this rewrites.
+    campaigns = list(
+        await session.scalars(pinned.order_by(Campaign.campaign_id).with_for_update())
+    )
+    if campaigns:
+        gained = await _match_members(session, campaigns)
+        if gained:
+            await adopt_scored(session, gained)
+        await recount_campaigns(session, campaigns)
+    await follow_comparisons(session, projected)
+
+
+async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set[UUID]:
+    """Drop each tile whose family left its benchmark, open one per family it gained,
+    renumber from 0 in member order and set totals; returns the campaigns that grew."""
+    ids = uuid_array(campaign_ids)
+    # A start between its reserve and its pin has no tiles, and its pin copies the list.
+    tiled_ids = list(
+        await session.scalars(
+            sa.select(CampaignTask.campaign_id)
+            .where(CampaignTask.campaign_id == sa.any_(ids))
+            .distinct()
+        )
+    )
+    if not tiled_ids:
+        return set()
+    tiled = uuid_array(tiled_ids)
+    held, listed = aliased(Task, name="tile_task"), aliased(Task, name="member_task")
+    members = (
+        sa.select(
+            Campaign.campaign_id,
+            CustomBenchmarkTask.task_id,
+            CustomBenchmarkTask.ordinal,
+            listed.org,
+            listed.name,
+        )
+        .join(
+            CustomBenchmarkTask,
+            CustomBenchmarkTask.benchmark_id == Campaign.custom_benchmark_id,
+        )
+        .join(
+            listed,
+            sa.and_(
+                listed.task_id == CustomBenchmarkTask.task_id,
+                listed.digest == CustomBenchmarkTask.task_digest,
+            ),
+        )
+        .where(Campaign.campaign_id == sa.any_(tiled))
+        .subquery("members")
+    )
+    # A finished, claimed or running tile may hold an older version of its member.
+    same_family = sa.and_(
+        members.c.campaign_id == CampaignTask.campaign_id,
+        held.task_id == CampaignTask.task_id,
+        held.org == members.c.org,
+        held.name == members.c.name,
+    )
+    sync = {"synchronize_session": False}
+    await session.execute(
+        sa.delete(CampaignTask)
+        .where(
+            CampaignTask.campaign_id == sa.any_(tiled), ~sa.exists().where(same_family)
+        )
+        .execution_options(**sync)
+    )
+    # The (campaign, ordinal) key checks each row at once, so every ordinal moves above
+    # all final ones (0..members-1) and above every old one before the renumber.
+    top, listed_count = (
+        await session.execute(
+            sa.select(
+                sa.select(sa.func.coalesce(sa.func.max(CampaignTask.ordinal), 0) + 1)
+                .where(CampaignTask.campaign_id == sa.any_(tiled))
+                .scalar_subquery(),
+                sa.select(sa.func.count()).select_from(members).scalar_subquery(),
+            )
+        )
+    ).one()
+    shift = top + listed_count
+    await session.execute(
+        sa.update(CampaignTask)
+        .where(CampaignTask.campaign_id == sa.any_(tiled))
+        .values(ordinal=CampaignTask.ordinal + shift)
+        .execution_options(**sync)
+    )
+    gained = await session.scalars(
+        sa.insert(CampaignTask)
+        .from_select(
+            ["campaign_id", "task_id", "ordinal", "task_name", "state"],
+            sa.select(
+                members.c.campaign_id,
+                members.c.task_id,
+                2 * shift + members.c.ordinal,
+                members.c.name,
+                sa.literal("open"),
+            ).where(~sa.exists().where(same_family)),
+        )
+        .returning(CampaignTask.campaign_id)
+    )
+    gained_ids = set(gained)
+    place = (
+        sa.select(
+            CampaignTask.campaign_id,
+            CampaignTask.task_id,
+            (
+                sa.func.row_number().over(
+                    partition_by=CampaignTask.campaign_id,
+                    order_by=sa.func.min(members.c.ordinal),
+                )
+                - 1
+            ).label("ordinal"),
+        )
+        .join(held, held.task_id == CampaignTask.task_id)
+        .join(
+            members,
+            sa.and_(
+                members.c.campaign_id == CampaignTask.campaign_id,
+                members.c.org == held.org,
+                members.c.name == held.name,
+            ),
+        )
+        .where(CampaignTask.campaign_id == sa.any_(tiled))
+        .group_by(CampaignTask.campaign_id, CampaignTask.task_id)
+        .subquery("place")
+    )
+    await session.execute(
+        sa.update(CampaignTask)
+        .where(
+            CampaignTask.campaign_id == place.c.campaign_id,
+            CampaignTask.task_id == place.c.task_id,
+        )
+        .values(ordinal=place.c.ordinal, updated_at=sa.func.now())
+        .execution_options(**sync)
+    )
+    total = (
+        sa.select(sa.func.count())
+        .where(CampaignTask.campaign_id == Campaign.campaign_id)
+        .scalar_subquery()
+    )
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == sa.any_(tiled), Campaign.task_total != total)
+        .values(task_total=total, updated_at=sa.func.now())
+        .execution_options(**sync)
+    )
+    return gained_ids
+
+
 def _returned(attempts: _Attempts, now: datetime) -> dict[str, Any]:
     """An open cell with why the task came back."""
     return {
