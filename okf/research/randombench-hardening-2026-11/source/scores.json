@@ -232,11 +232,11 @@
  },
  "strongreject": {
   "kind": "none",
-  "detail": "Per-prompt results are published in an OSF file but were not read.",
+  "detail": "Per-response labels are published, but they cover only four 2023-24 models (GPT-4 0613, GPT-3.5 Turbo 0613, Llama-2 70B Chat, Dolphin 2.6) and could not be matched to our task ids.",
   "urls": [
    [
     "https://osf.io/download/92s8k/",
-    "per-prompt results"
+    "per-response labels"
    ]
   ]
  },

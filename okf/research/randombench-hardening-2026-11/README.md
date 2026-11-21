@@ -36,7 +36,7 @@ RandomBench is the public custom benchmark `5253b9ff-890b-4784-934c-c3a4437184ce
 - Hardest means the lowest score on a public leaderboard or the benchmark's published per-task run files. Difficulty labels and papers do not count.
 - When tasks tie at the bottom, the pick is one some model or the reference has solved, and lower unsolved tasks are named in the row.
 - Every score links to the page or file that shows it.
-- When a benchmark publishes per-task results, its row uses them or says they were not read.
+- When a benchmark publishes per-task results, its row uses them or says why not.
 
 ## Decisions so far (2026-11-21)
 
@@ -44,7 +44,7 @@ RandomBench is the public custom benchmark `5253b9ff-890b-4784-934c-c3a4437184ce
 - AgentDojo stays in. It covers a different domain, even though its only public runs are from deprecated models (newest Claude 3.7 Sonnet).
 - A swap of easy SWE tasks for harder ones was proposed and dropped. If you count every run, and a run that ended without a score counts as a fail, no SWE task in RandomBench scores 1.0 for every model. Only when those runs are dropped (153 from GPT-6.1 Terra, 27 from Grok 4.7) do 12 reach 1.0.
 - Add them all: the 9 tasks with a task-level score go in and nothing is removed. RandomBench goes from 330 to 339 tasks, and software and computing goes from 59 (18%) to 65 (19%).
-- CAD Silent Failure Bench is one of the 9. It has no leaderboard, but its published run file scores every task, and `t2-lbracket` is lowest (7 of 36 attempts pass, older models only). StrongREJECT also publishes per-prompt results; they were not read, and its row says so.
+- CAD Silent Failure Bench is one of the 9. It has no leaderboard, but its published run file scores every task, and `t2-lbracket` is lowest (7 of 36 attempts pass, older models only). StrongREJECT also publishes per-response labels, but they cover only four 2023-24 models and could not be matched to our task ids, so it has no task-level score and its row says why.
 
 ## How the SWE table was counted
 
