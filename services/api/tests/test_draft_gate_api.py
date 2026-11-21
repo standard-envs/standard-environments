@@ -25,7 +25,11 @@ from ge_api.deps import get_api_config, get_object_storage
 from ge_api.main import create_app
 from ge_api.settings import ApiSettings
 from ge_api.testing import as_user
-from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.credential import (
+    CredentialKind,
+    CredentialProvider,
+    CredentialRole,
+)
 from ge_core.models.task import GateRung
 from ge_core.ports.runner import RunStatus
 
@@ -333,6 +337,10 @@ async def test_a_draft_gate_takes_a_google_judge_key_only_with_no_judge_selector
             in (response.json()["detail"])
         )
         assert await _gate_row_counts(session) == (0, 0, 0)
+    else:
+        job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+        assert job is not None
+        assert job.credential_for(CredentialRole.JUDGE) == google.credential_id
 
 
 async def test_a_judge_naming_no_level_gates_at_its_default_and_replays(

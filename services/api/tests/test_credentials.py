@@ -7702,6 +7702,11 @@ async def test_the_gate_route_keeps_its_quality_check_beside_a_google_judge_key(
     run = await session.get(ValidityGateRun, UUID(response.json()["job_id"]))
     assert run is not None
     assert str(run.quality_credential_id) == claude.json()["credential_id"]
+    job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert job is not None
+    assert job.credential_for(CredentialRole.JUDGE) == UUID(
+        google.json()["credential_id"]
+    )
 
 
 async def test_a_judge_capable_key_is_still_usable_as_the_judge_credential(
