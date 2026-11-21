@@ -1644,7 +1644,8 @@ runs one `refresh_stale_metrics` pass (`trace_metrics_refresh.py`) per start, re
 stale or from an older `EXTRACTOR_VERSION` (`stored_only`; a trace that never saved is
 left to cold reads and the backfill CLI) through the same saver `trace-metrics-backfill`
 uses (8 at a time). An empty local read of a finished trial with a stale projection
-marks it `files_not_on_host` when its output path is absent and it names no stored tree.
+marks it `files_not_on_host` when its output path is absent and it names no stored tree
+(`trace_metrics_missing_output.py` holds the marker, its checks and the filter that skips it).
 The mark makes later starts and the backfill skip that row until the revision or
 extractor version changes or a shipped phase tree is recorded. A cold read can still
 fill it if the files become readable. The marker

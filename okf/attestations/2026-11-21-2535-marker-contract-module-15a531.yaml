@@ -1,0 +1,26 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2535-marker-contract-module"
+  at: "2026-11-21T14:19:36Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass marker sentences (empty local read, stale projection, absent output path, no stored tree, the skip until revision, extractor version or a shipped phase tree) against trace_metrics_missing_output.py (_stale_projection, _local_output_absent, _output_dir_missing, _mark_missing_local_output, _marker_still_current) and their calls in trace_metrics._project_metrics and trials_missing_metrics; the score-queue refresh sentence and the rest of the note were not re-read."
+  details: "The marker sentence names trace_metrics_missing_output.py as the module that holds the marker, its checks and the selector's skip."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/2535-marker-contract-module"
+  at: "2026-11-21T14:19:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the files_not_on_host marker sentences (ge-analyze-implementation.md 'A stale projection marked files_not_on_host...', run-submission.md 'When an empty local read confirms...' through 'A marker write updates only a still-matching stale row') against the moved code in trace_metrics_missing_output.py and the unchanged calls in trace_metrics._project_metrics (load(not missing_local_output)) and trials_missing_metrics; the text still holds and was not changed; the rest of each note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2535-marker-contract-module"
+  at: "2026-11-21T14:19:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the files_not_on_host marker sentences (ge-analyze-implementation.md 'A stale projection marked files_not_on_host...', run-submission.md 'When an empty local read confirms...' through 'A marker write updates only a still-matching stale row') against the moved code in trace_metrics_missing_output.py and the unchanged calls in trace_metrics._project_metrics (load(not missing_local_output)) and trials_missing_metrics; the text still holds and was not changed; the rest of each note was not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2535-marker-contract-module"
+  at: "2026-11-21T14:20:10Z"
+  kind: reread
+  status: pass
+  method: "After the ce-noslop pass, re-read the reworded parenthetical against _marker_still_current, the current= filter trials_missing_metrics passes to stale_trial_ids; nothing else in the note was re-read."
+  details: "The parenthetical now says the module holds the marker, its checks and the filter that skips it (was 'the selector's skip')."
