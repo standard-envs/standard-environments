@@ -7237,7 +7237,7 @@ async def test_fresh_contract_probe_rechecks_configured_tag_availability(
 
 
 def _fresh_probe_harness(tmp_path, monkeypatch):
-    """Warm both registry caches and expose mutable manifest availability."""
+    """Serve a registry whose manifest availability each test can change."""
     import httpx
 
     from ge_core.gcp_batch.registry import RegistryImageResolver
@@ -7437,7 +7437,7 @@ async def test_fresh_probe_checks_replacement_after_contract_mismatch(
 async def test_fresh_configured_tag_probe_hands_its_digest_to_the_phase_launch(
     tmp_path, monkeypatch
 ):
-    """A fresh gate and subsequent ordinary phase lookup select the same digest."""
+    """A fresh gate and a later ordinary lookup each read the tag from the registry."""
     h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
@@ -7446,10 +7446,10 @@ async def test_fresh_configured_tag_probe_hands_its_digest_to_the_phase_launch(
     resolver._head.return_value = new
     assert await h.runner.contract_reason(refresh=True) is None
     assert await h.runner._runner_image() == repository + "@" + new
-    assert resolver._head.await_count == 2
+    assert resolver._head.await_count == 3
 
 
-@pytest.mark.parametrize("handoff", ["cold", "expired", "concurrent"])
+@pytest.mark.parametrize("handoff", ["moved", "concurrent"])
 async def test_phase_launch_keeps_its_fresh_digest_during_placement(
     tmp_path, monkeypatch, handoff
 ):
@@ -7459,13 +7459,8 @@ async def test_phase_launch_keeps_its_fresh_digest_during_placement(
     h, resolver, _, _, repository, old, new, _ = _fresh_probe_harness(
         tmp_path, monkeypatch
     )
-    now = [0.0]
-    resolver._clock = lambda: now[0]
     resolver._head = AsyncMock(return_value=old)
     handle = await h.runner.submit(h.spec())
-    tag = h.settings.runner_image
-    assert tag is not None
-    resolver.forget(tag)
     positions = h.runner._positions
 
     async def prepare():
@@ -7476,9 +7471,7 @@ async def test_phase_launch_keeps_its_fresh_digest_during_placement(
         """Repoint the tag while placement is awaiting capacity information."""
         result = await positions(*args, **kwargs)
         resolver._head.return_value = new
-        if handoff == "expired":
-            now[0] = 301.0
-        elif handoff == "concurrent":
+        if handoff == "concurrent":
             assert (
                 await asyncio.create_task(h.runner.contract_reason(refresh=True))
                 is None
@@ -7492,7 +7485,6 @@ async def test_phase_launch_keeps_its_fresh_digest_during_placement(
     assert h.batch.requests[0].image == repository + "@" + old
     assert h.runner._prepared_runner_image is None
     monkeypatch.setattr(h.runner, "_positions", positions)
-    resolver.forget(tag)
     next_handle = await h.runner.submit(h.spec())
     with runner_launch_preparation(prepare):
         await h.runner.status(next_handle)

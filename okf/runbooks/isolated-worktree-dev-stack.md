@@ -424,7 +424,7 @@ pin nobody re-pinned.
 
 Now (principal ruling, 2026-09-03): `GE_GCPBATCH__RUNNER_IMAGE` names a
 **tag**, `…/ge/batch-runner:main`; the worker asks the registry for the
-tag's digest at every launch (`RegistryImageResolver`, cached five minutes)
+tag's digest at every launch (`RegistryImageResolver`, uncached since 2026-11-21)
 and the Batch job spec carries that digest, so each VM is reproducible
 without anyone editing `.env`. The runner no longer re-reviews selector
 values either; the API reviews them once at submit and the runner injects

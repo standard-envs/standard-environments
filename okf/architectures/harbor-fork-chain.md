@@ -193,7 +193,7 @@ Harbor wheels needs one line that copies the staged manifest to
 
 The batch toolchain contract now includes the executable runner recipe hash (`ge.recipe`). Hosted control-plane builds stage `runner-contract.json` beside the per-job wheels, preserving the expected Harbor/dependency/bootstrap/recipe contract without a git checkout. A launch prepares missing Batch toolchains through Temporal instead of requiring a manual Batch image rebuild.
 
-Fresh registry probes return an immutable digest for the caller to retain. The shared tag cache records completed lookups and can change when a concurrent probe finishes; it does not bind a later tag lookup to an earlier probe.
+Fresh registry probes return an immutable digest for the caller to retain. The resolver keeps no tag cache (2026-11-21), so a later lookup of the same tag reads the registry again and can return a different digest.
 
 ## Skill2Env integration (2026-10-01)
 
