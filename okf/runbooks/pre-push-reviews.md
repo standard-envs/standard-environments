@@ -94,6 +94,17 @@ the hook trusts the `mise.toml` of its own checkout, so a worktree needs no
 installed. mise forwards SIGTERM and SIGHUP to the hook, and a terminal's Ctrl-C reaches
 it directly; a SIGINT sent to mise's process alone depends on mise's own Ctrl-C handler.
 
+An SSH push needs a keepalive (#2496). git connects to the remote and reads its refs
+before it runs the hook, then leaves that connection idle while the gate runs. GitHub
+closed it during the gate, so the hook passed, git was killed by SIGPIPE writing the pack
+(exit 141, with no `failed to push some refs` line), and nothing was pushed. The hook's
+first stage refuses a push to an SSH URL (`ssh://`, `git+ssh://` or `user@host:path`),
+before mise or any lane starts, unless `GIT_SSH_COMMAND`, `core.sshCommand` or
+`ssh -G <host>` sets a nonzero `ServerAliveInterval`; the refusal names
+`make install-hooks`. That target sets `core.sshCommand` to `ssh -o ServerAliveInterval=60`
+when the clone has none and keeps one already set. An HTTPS push is not checked, because
+it sends the pack on a new request.
+
 The gate runs every project `uv` command on the selected tree's own environment. For each
 pushed revision it binds `UV_PROJECT_ENVIRONMENT` to that tree's absolute `.venv` (the
 pushing checkout when it is clean at that SHA, else the detached worktree), whatever the

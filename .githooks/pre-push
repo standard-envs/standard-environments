@@ -31,6 +31,28 @@ if [ -z "${GE_PRE_PUSH_PYTHON-}" ]; then
   # checkout's, not the pushed branch's, because the interpreter runs this checkout's
   # scripts; the branch's own suites pick theirs through `uv run`.
   checkout=$(dirname "$tooling")
+  # git holds its SSH connection idle while the gate runs and GitHub closes it, so a push
+  # with no keepalive exits 141 after a green gate (#2496); HTTPS reconnects for the pack.
+  ssh_host=
+  case ${2-} in
+    ssh://* | git+ssh://* | ssh+git://*)
+      ssh_host=${2#*://}
+      ssh_host=${ssh_host%%/*}
+      ssh_host=${ssh_host%:*}
+      ;;
+    *://*) ;;
+    *:*) case ${2%%:*} in */*) ;; *) ssh_host=${2%%:*} ;; esac ;;
+  esac
+  if [ -n "$ssh_host" ]; then
+    ssh_command=${GIT_SSH_COMMAND-$(git config --get core.sshCommand || true)}
+    keepalive='serveraliveinterval[[:space:]=]+[1-9]'
+    if ! printf '%s\n' "$ssh_command" | grep -Eiq "$keepalive" &&
+      ! ssh -G "$ssh_host" 2>/dev/null | grep -Eiq "^$keepalive"; then
+      echo "pre-push: $2 is an SSH remote with no keepalive; GitHub closes it while the gate runs, and git then exits 141 without pushing" >&2
+      echo "pre-push: add -o ServerAliveInterval=60 to core.sshCommand (\`make install-hooks\` in $checkout sets it when unset), or push over HTTPS" >&2
+      exit 1
+    fi
+  fi
   # mise refuses an untrusted mise.toml, as a new worktree's is; this one sits beside the
   # hook git already runs, so it is trusted for this push.
   export MISE_TRUSTED_CONFIG_PATHS="$checkout${MISE_TRUSTED_CONFIG_PATHS:+:$MISE_TRUSTED_CONFIG_PATHS}"

@@ -141,6 +141,132 @@ def test_a_push_without_mise_is_refused_and_says_why(tmp_path, monkeypatch) -> N
     assert "pre-push: mise is not on PATH" in done.stderr
 
 
+def _ssh_push(
+    tmp_path: Path,
+    url: str,
+    *,
+    keepalive_host: str | None = None,
+    env: dict[str, str] | None = None,
+    install_hooks: bool = False,
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the hook's first stage for a push to *url*; `ssh -G` reports a keepalive only
+    for *keepalive_host*, and the returned path exists once `mise` was called."""
+    repo = _hook_repo(tmp_path)
+    called = tmp_path / "mise-called"
+    _command(
+        tmp_path / "bin",
+        "ssh",
+        "import sys\n"
+        f"on = sys.argv[1:] == ['-G', {keepalive_host!r}]\n"
+        "print('serveraliveinterval', 60 if on else 0)\n",
+    )
+    _command(
+        tmp_path / "bin",
+        "mise",
+        f"open({str(called)!r}, 'w').close()\nraise SystemExit(5)\n",
+    )
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH_COMMAND"}
+    }
+    base |= {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    if install_hooks:
+        subprocess.run(
+            ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],
+            cwd=repo,
+            env=base,
+            check=True,
+            capture_output=True,
+        )
+    done = subprocess.run(
+        [str(repo / ".githooks" / "pre-push"), "origin", url],
+        cwd=repo,
+        env=base | (env or {}),
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+    )
+    return done, called
+
+
+@pytest.mark.parametrize(
+    "url", ["git@github.com:acme/repo.git", "ssh://git@github.com:22/acme/repo.git"]
+)
+def test_an_ssh_push_with_no_keepalive_stops_before_the_gate(tmp_path, url) -> None:
+    """#2496: GitHub closed git's idle SSH connection during the gate, so a green gate
+    ended in exit 141 and no push; that push now stops before the gate starts."""
+    done, called = _ssh_push(tmp_path, url)
+
+    assert done.returncode == 1
+    assert "ServerAliveInterval" in done.stderr
+    assert "make install-hooks" in done.stderr
+    assert not called.exists()
+
+
+@pytest.mark.parametrize(
+    ("url", "keepalive"),
+    [
+        ("https://github.com/acme/repo.git", {}),
+        (
+            "git@github.com:acme/repo.git",
+            {"env": {"GIT_SSH_COMMAND": "ssh -o ServerAliveInterval=60"}},
+        ),
+        ("git@github.com:acme/repo.git", {"keepalive_host": "git@github.com"}),
+        ("ssh://git@github.com:22/acme/repo.git", {"keepalive_host": "git@github.com"}),
+    ],
+    ids=["https", "git-ssh-command", "ssh-config-scp", "ssh-config-url"],
+)
+def test_a_push_that_stays_connected_reaches_the_gate(tmp_path, url, keepalive) -> None:
+    """HTTPS reconnects to send the pack, and a keepalive from git or ssh_config holds
+    an SSH connection open, so each of these pushes goes on to the gate."""
+    done, called = _ssh_push(tmp_path, url, **keepalive)
+
+    assert done.returncode == 5, done.stderr
+    assert called.exists()
+
+
+def test_install_hooks_gives_an_ssh_push_its_keepalive(tmp_path) -> None:
+    """#2496: `make install-hooks` sets a keepalive the hook accepts, so a clone that
+    runs it pushes over SSH without the gate's idle connection being closed."""
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+
+    done, called = _ssh_push(
+        tmp_path, "git@github.com:acme/repo.git", install_hooks=True
+    )
+
+    assert done.returncode == 5, done.stderr
+    assert called.exists()
+
+
+def test_install_hooks_keeps_an_ssh_command_already_set(tmp_path) -> None:
+    """A clone's own `core.sshCommand` (a key, a proxy) is left as it was."""
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    env = os.environ | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    git = ["git", "config", "core.sshCommand"]
+    subprocess.run([*git, "ssh -i ~/.ssh/deploy"], cwd=repo, env=env, check=True)
+
+    subprocess.run(
+        ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],
+        cwd=repo,
+        env=env,
+        check=True,
+        capture_output=True,
+    )
+
+    kept = subprocess.run(git, cwd=repo, env=env, capture_output=True, text=True)
+    assert kept.stdout.strip() == "ssh -i ~/.ssh/deploy"
+
+
 def _run_task_script(
     tmp_path: Path, uv_body: str, *command: str
 ) -> subprocess.CompletedProcess[str]:
