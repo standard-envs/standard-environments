@@ -1,13 +1,7 @@
-"""Throwaway folders a gate or merge check owns: created, marked and removed.
+"""Throwaway folders a gate owns, named for their process and removed on any exit.
 
-`TemporaryDirectory` removes its folder only when Python unwinds, so a gate killed
-with SIGTERM (a lane ends a push that way) or SIGKILL leaves it behind, and a folder
-that goes before `git worktree remove` ran leaves its registration. This module names
-each folder's owner, turns SIGTERM, SIGINT and SIGHUP into the same cleanup, and
-prunes the gate's own leftovers once at gate start.
-
-The owner file is a marker, never a mutex: nothing waits on it and no gate lock is
-taken here.
+`TemporaryDirectory` cleans only when Python unwinds, so a killed gate left its
+folder and its worktree registration. The owner file is a marker, never a mutex.
 """
 
 from __future__ import annotations
@@ -47,21 +41,21 @@ GATE_TEMP_PREFIXES = ("ge-prepush-", "ge-bounded-suite-")
 GATE_ROOT_ENV = "GATE_TEMP_ROOT"
 #: The marker naming the process that owns a folder; a dead pid means a dead run.
 OWNER_FILE = "owner.pid"
-#: Each lane a bounded suite starts records its pid here until it ends: a killed
-#: owner's folder is no leftover while one of its workers still runs.
+#: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
 LANES_DIR = "lanes"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
-#: Scopes open in this process, innermost last: the one signal reaps them all.
+#: Scopes open in this process, innermost last: one signal reaps them all.
 _ACTIVE: list[_Owned] = []
+#: Whether the process already registered its one exit hook for those scopes.
+_exit_hook_installed = [False]
 #: What `signal.signal` returns and accepts: an earlier handler.
 _Handler = Callable[[int, FrameType | None], object] | int | None
 _ENV = ("TMPDIR", "PYTEST_DEBUG_TEMPROOT")
 
 
 def gate_root(worktree: str | None = None, root: Path | None = None) -> Path:
-    """The gate's temp root: the caller's, else the one this run recorded, else the
-    worktree's own folder. A gate that stepped into its pushed tree keeps the root it
-    started from, so a nested scope lands under the folder the next gate prunes."""
+    """The gate's temp root: the caller's, the one this run recorded, else this
+    checkout's folder; a gate inside its pushed tree keeps the root it started from."""
     if root is not None:
         return Path(root)
     recorded = os.environ.get(GATE_ROOT_ENV)
@@ -76,11 +70,8 @@ def _tree_of(path: Path) -> Path:
 
 
 def _owning_git_dir(tree: Path) -> Path | None:
-    """The `.git` of the clone that registered *tree*, from its own gitdir pointer.
-
-    Two checkouts sharing a folder name share the temp root, so a folder's tree can
-    belong to the other clone; that clone is the only one that can drop it.
-    """
+    """The `.git` of the clone that registered *tree*: two checkouts can share a root,
+    and only the owning clone can drop that registration."""
     try:
         pointer = (tree / ".git").read_text(encoding="utf-8").strip()
     except OSError:
@@ -112,9 +103,10 @@ def _forget_worktree(path: Path) -> None:
 
 
 def _clean_all() -> None:
-    """Remove every scope this process still holds, innermost first."""
+    """Remove every scope this process holds and no lane still writes into."""
     for owned in reversed(list(_ACTIVE)):
-        owned.clean()
+        if not _lanes_alive(owned.path):
+            owned.clean()
 
 
 def _remove(path: Path) -> None:
@@ -124,7 +116,7 @@ def _remove(path: Path) -> None:
 
 
 class _Owned:
-    """One gate folder, its owner marker and the handlers that remove it on a signal."""
+    """One gate folder and the handlers that remove it on a signal."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
@@ -146,10 +138,12 @@ class _Owned:
         }
         self.installed = True
         _ACTIVE.append(self)
-        atexit.register(_clean_all)
+        if not _exit_hook_installed[0]:
+            _exit_hook_installed[0] = True
+            atexit.register(_clean_all)
 
     def restore(self) -> None:
-        """Put the previous handlers back and drop the exit hook."""
+        """Put the previous handlers back and leave the scope's registry."""
         if self in _ACTIVE:
             _ACTIVE.remove(self)
         if self.installed is False:
@@ -158,21 +152,16 @@ class _Owned:
             signal.signal(number, handler)
 
     def _on_signal(self, number: int, frame: FrameType | None) -> None:
-        """Hand the signal to an earlier handler first, so it stops the children that
-        write into the folder; clean every scope only when the process will end."""
+        """Let an earlier handler stop the writers first; clean only when none will."""
         earlier = self.previous.get(number)
         if earlier is signal.SIG_IGN:
             # The caller ignores this signal, so its scopes stay open and in use.
             return
         if callable(earlier):
-            # Its own stop path unwinds this context manager, whose `finally` cleans:
-            # removing the folder from here would race the children it is stopping.
-            # The handler stays installed, so a scope that delegates to another of ours
-            # still reaches the inward-most cleanup through `_ACTIVE`.
+            # Its stop path unwinds this scope, whose `finally` cleans after writers.
             earlier(number, frame)
             return
-        # Nothing unwinds from here, so every open scope is reaped before the process
-        # dies; the innermost is cleaned first.
+        # Nothing unwinds from here, so every scope no lane still uses is reaped first.
         _clean_all()
         self.restore()
         os.kill(os.getpid(), number)
@@ -186,24 +175,23 @@ def gate_temp_dir(
     root: Path | None = None,
     signals: bool = True,
 ) -> Iterator[Path]:
-    """A fresh *prefix* folder under the gate's temp root, removed however this run
-    ends, with `TMPDIR` and pytest's numbered basetemps kept inside it.
-
-    A caller that already turns SIGTERM, SIGINT and SIGHUP into an unwinding stop
-    passes `signals=False`, so this leaves its handlers alone.
-    """
+    """A fresh *prefix* folder under the gate's root, removed however this run ends,
+    with `TMPDIR` and basetemps inside it; `signals=False` leaves handlers alone."""
     root = gate_root(worktree, root)
     # A folder is built under a name the prune ignores, given its marker, then renamed:
     # a concurrent gate can never see a gate-named folder that has no owner yet.
-    staging = Path(tempfile.mkdtemp(prefix=f".{prefix}", dir=root))
+    staging = Path(tempfile.mkdtemp(prefix=f".{prefix}{os.getpid()}-", dir=root))
     (staging / OWNER_FILE).write_text(f"{os.getpid()}\n", encoding="utf-8")
     path = staging.with_name(staging.name[1:])
     staging.rename(path)
     saved = {name: os.environ.get(name) for name in _ENV}
     os.environ["TMPDIR"] = str(path)
-    pytest_root = path / "pytest"
-    pytest_root.mkdir(mode=0o700, exist_ok=True)
-    os.environ["PYTEST_DEBUG_TEMPROOT"] = str(pytest_root)
+    # A caller's own pytest root outside the gate is honoured: it is not ours to move.
+    caller_pytest_root = saved["PYTEST_DEBUG_TEMPROOT"]
+    if caller_pytest_root is None or caller_pytest_root.startswith(str(root)):
+        pytest_root = path / "pytest"
+        pytest_root.mkdir(mode=0o700, exist_ok=True)
+        os.environ["PYTEST_DEBUG_TEMPROOT"] = str(pytest_root)
     owned = _Owned(path)
     if signals:
         owned.install()
@@ -272,6 +260,22 @@ def _is_staging(path: Path) -> bool:
     return path.name.startswith(tuple(f".{prefix}" for prefix in GATE_TEMP_PREFIXES))
 
 
+def _staging_owner(path: Path) -> int | None:
+    """The pid a staging folder's name carries, for one killed before its marker."""
+    try:
+        return int(path.name.rstrip("/").rsplit("-", 2)[-2])
+    except (ValueError, IndexError):
+        return None
+
+
+def _abandoned_staging(path: Path) -> bool:
+    """A staging folder whose builder is gone: its marker, else the pid in its name."""
+    if (path / OWNER_FILE).exists():
+        return not _owner_alive(path)
+    pid = _staging_owner(path)
+    return pid is not None and not _pid_alive(pid)
+
+
 def _pid_alive(pid: int) -> bool:
     """Whether *pid* still runs, from a marker or a lane file."""
     try:
@@ -300,11 +304,8 @@ def _lanes_alive(folder: Path) -> bool:
 def prune_gate_temp_dirs(
     worktree: str | None = None, *, root: Path | None = None
 ) -> list[Path]:
-    """Remove the gate's own leftovers whose owner is gone, in one bounded pass.
-
-    Only folders this module names under the gate's temp root are considered, and only
-    their own worktree registrations, so a lane's checkout is never touched.
-    """
+    """Remove the gate's own leftovers whose owner is gone, in one bounded pass, and
+    only their own registrations, so a lane's checkout is never touched."""
     root = gate_root(worktree, root)
     removed: list[Path] = []
     for tree in _registrations():
@@ -321,10 +322,10 @@ def prune_gate_temp_dirs(
         )
         removed.append(tree)
     for folder in sorted(root.iterdir()):
-        # A folder still being built (a leading dot) has no prefix match; one that
-        # died mid-build carries a marker, and only then is it a leftover.
-        finished = _is_gate_folder(folder)
-        abandoned = _is_staging(folder) and (folder / OWNER_FILE).exists()
+        # A finished folder from a gate older than this fix carries no marker, and
+        # could still be in use: only a staging folder is judged without one.
+        finished = _is_gate_folder(folder) and (folder / OWNER_FILE).exists()
+        abandoned = _is_staging(folder) and _abandoned_staging(folder)
         if not folder.is_dir() or not (finished or abandoned):
             continue
         if _in_use(folder):

@@ -26,7 +26,10 @@ from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.gate_temp import forget_lane, gate_root, gate_temp_dir, record_lane
+try:
+    from gate_temp import forget_lane, gate_root, gate_temp_dir, record_lane
+except ModuleNotFoundError:  # the package path, when the gate is imported as one
+    from scripts.gate_temp import forget_lane, gate_root, gate_temp_dir, record_lane
 from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_FILE
 from scripts.suite_lock import (
     CloneLease,
@@ -68,7 +71,6 @@ INSIDE = "GE_BOUNDED_SUITE"
 SKIPPED = frozenset(
     {"node_modules", "build", "dist", "venv", "CVS", "_darcs", "{arch}"}
 )
-#: Where chunk logs go when the caller named no TMPDIR: never the OS temp folder.
 #: How long the scope probe may wait on a user bus before the run goes uncapped.
 PROBE_SECONDS = 30
 #: The limits the probe scope asks for, and its cgroup's files once they hold.
@@ -607,6 +609,16 @@ def skip_recap(skipped: list[tuple[str, str, int]]) -> list[str]:
 
 # Workers, slot_fds and holders stay three arguments. Both callers pass one
 # HeldSlots; a missing map skips the pid rewrite and the slot database.
+def _suite_root() -> Path:
+    """Where this suite keeps its folder: the gate's recorded root, else the caller's
+    own `TMPDIR`, else the checkout's gate folder."""
+    recorded = os.environ.get("GATE_TEMP_ROOT")
+    if recorded:
+        return Path(recorded)
+    caller = os.environ.get("TMPDIR")
+    return Path(caller) if caller else gate_root()
+
+
 def run(
     planned: list[list[str]],
     budget: Budget,
@@ -658,7 +670,7 @@ def run(
             end_lanes(pids)
 
     with (
-        gate_temp_dir("ge-bounded-suite-", root=gate_root(), signals=False) as logs,
+        gate_temp_dir("ge-bounded-suite-", root=_suite_root(), signals=False) as logs,
         contextlib.closing(_Exits()) as exits,
     ):
         # This folder owns TMPDIR now, so each chunk writes inside it and a killed run
@@ -797,7 +809,7 @@ def main() -> int:
         flush=True,
     )
     if locked:
-        os.environ["TMPDIR"] = str(gate_root())
+        os.environ["TMPDIR"] = str(_suite_root())
     clone = CloneLease.inherited(clone_path) if clone_path else None
     released = False
     if clone is not None:

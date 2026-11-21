@@ -130,19 +130,23 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
         "        'folder_present': folder is not None and folder.is_dir()}))\n"
         "    raise SystemExit(0)\n"
         "signal.signal(signal.SIGTERM, stop)\n"
-        f"with gate_temp_dir('ge-prepush-tree-', root=Path({str(root)!r})) as held:\n"
-        "    folder = held\n"
-        "    tree = folder / 'tree'\n"
-        "    subprocess.run(['git', 'worktree', 'add', '--detach', '--quiet',\n"
-        "                    str(tree), 'HEAD'], check=True)\n"
-        "    print(folder, flush=True)\n"
-        "    def write():\n"
-        "        target = folder / 'writer.log'\n"
-        "        while True:\n"
-        "            target.write_text('x' * 4096)\n"
-        "            time.sleep(0.01)\n"
-        "    threading.Thread(target=write, daemon=True).start()\n"
-        "    time.sleep(120)\n"
+        "try:\n"
+        "    with gate_temp_dir('ge-prepush-tree-',\n"
+        f"                        root=Path({str(root)!r})) as held:\n"
+        "        folder = held\n"
+        "        tree = folder / 'tree'\n"
+        "        subprocess.run(['git', 'worktree', 'add', '--detach', '--quiet',\n"
+        "                        str(tree), 'HEAD'], check=True)\n"
+        "        print(folder, flush=True)\n"
+        "        def write():\n"
+        "            target = folder / 'writer.log'\n"
+        "            while True:\n"
+        "                target.write_text('x' * 4096)\n"
+        "                time.sleep(0.01)\n"
+        "        threading.Thread(target=write, daemon=True).start()\n"
+        "        time.sleep(120)\n"
+        "finally:\n"
+        "    print('cleaned' if not folder.exists() else 'leaked', flush=True)\n"
     )
     started = subprocess.Popen(
         [sys.executable, "-c", script],
@@ -157,6 +161,9 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
         folder = Path(started.stdout.readline().strip())
         assert (folder / "tree" / ".git").exists()
         os.killpg(os.getpgid(started.pid), signal.SIGTERM)
+        assert started.stdout.readline().strip() == "cleaned", (
+            "the child left its own folder behind"
+        )
         started.wait(timeout=60)
     finally:
         if started.poll() is None:
@@ -300,6 +307,46 @@ def test_the_gate_root_honours_the_recorded_one(tmp_path, monkeypatch) -> None:
 
     assert gate_root() == recorded
     assert gate_root(root=tmp_path) == tmp_path
+
+
+def test_a_cleaned_scope_is_left_alone_while_its_lanes_run(tmp_path) -> None:
+    """A lane in its own session keeps writing after the owner is signalled, so the
+    in-process reaping must skip the folder its pid is recorded under."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-bounded-suite-busy"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text(f"{os.getpid()}\n")
+    record_lane(folder, os.getpid())
+
+    assert prune_gate_temp_dirs(root=root) == []
+    assert folder.is_dir()
+
+
+def test_a_staging_folder_killed_before_its_marker_is_pruned(tmp_path) -> None:
+    """A SIGKILL between mkdtemp and the marker leaves a hidden folder whose name
+    carries the dead pid, and nothing else would ever remove it."""
+    root = _gate_root(tmp_path)
+    dead = root / ".ge-prepush-tree-999999999-abc123"
+    dead.mkdir()
+    live = root / f".ge-prepush-tree-{os.getpid()}-xyz789"
+    live.mkdir()
+
+    removed = prune_gate_temp_dirs(root=root)
+
+    assert not dead.exists()
+    assert live.is_dir()
+    assert removed == [dead]
+
+
+def test_the_prune_leaves_a_marker_less_finished_folder_alone(tmp_path) -> None:
+    """A gate on the older code has no marker and may still be running: the prune
+    cannot tell, so it leaves that folder for an operator."""
+    root = _gate_root(tmp_path)
+    older = root / "ge-prepush-tree-oldcode"
+    older.mkdir()
+
+    assert prune_gate_temp_dirs(root=root) == []
+    assert older.is_dir()
 
 
 def test_the_prune_leaves_a_folder_building_before_its_marker(tmp_path) -> None:
