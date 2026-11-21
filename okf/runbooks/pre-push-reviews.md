@@ -565,7 +565,8 @@ the gate's temp folder, which `scripts/gate_temp.py` owns: each `ge-prepush-*` a
 `ge-bounded-suite-*` folder carries an `owner.pid` marker and is removed on the way
 out however the gate ends, SIGTERM, SIGINT and SIGHUP included, with `TMPDIR` and
 pytest's numbered basetemps inside it; one bounded pass at gate start removes a
-gate folder whose owner is gone, and a registration this clone holds for a tree whose
+gate folder whose `owner.pid` names a dead process (one from a gate older than that
+marker is left for an operator), and a registration this clone holds for a tree whose
 folder is gone goes with it; a folder a live owner still holds is kept, a dead folder in
 this root goes whichever clone registered its tree, and only a folder outside this root
 is left to the clone that owns it; on a signal an earlier Python handler stops the children that write into

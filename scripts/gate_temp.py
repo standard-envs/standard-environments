@@ -66,9 +66,10 @@ GATE_TEMP_PREFIXES = ("ge-prepush-", "ge-bounded-suite-")
 GATE_ROOT_ENV = "GATE_TEMP_ROOT"
 #: The marker naming the process that owns a folder; a dead pid means a dead run.
 OWNER_FILE = "owner.pid"
-#: Children a scope started, per folder, so its folder waits for them: every gate
-#: command runs in one scope, and a signal to the gate alone must not take it away.
-_CHILDREN: dict[str, set[int]] = {}
+#: Children a scope started, per folder with their start identity, so its folder waits
+#: for them: every gate command runs in one scope, and a signal to the gate alone must
+#: not take it away.
+_CHILDREN: dict[str, dict[int, str | None]] = {}
 #: The marker a running child leaves in its folder, so a later gate's prune waits too.
 CHILDREN_DIR = "children"
 #: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
@@ -144,13 +145,17 @@ def _clean_all() -> None:
 
 
 def _signal_children(number: int) -> None:
-    """Forward *number* to every child group this process recorded, so a wrapper such
-    as make passes it to the recipes that write into its folder."""
+    """Forward *number* once to each child group this process recorded, so a wrapper
+    such as make passes it to the recipes that write into its folder."""
+    signalled: set[int] = set()
     for folder_text, pids in list(_CHILDREN.items()):
         for pid in list(pids):
+            if pid in signalled:
+                continue
             marker = Path(folder_text) / CHILDREN_DIR / str(pid)
             if not _marker_alive(marker):
                 continue
+            signalled.add(pid)
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(pid, number)
 
@@ -183,11 +188,11 @@ class _Owned:
 
     def install(self) -> None:
         """Take SIGTERM, SIGINT and SIGHUP for the folder's lifetime."""
-        # Set first: a signal taken before a later one fails is still restored.
+        # Each save follows its own registration, so a later failure still restores
+        # the handlers taken before it.
         self.installed = True
-        self.previous = {
-            number: signal.signal(number, self._on_signal) for number in _SIGNALS
-        }
+        for number in _SIGNALS:
+            self.previous[number] = signal.signal(number, self._on_signal)
         _ACTIVE.append(self)
         if not _exit_hook_installed[0]:
             _exit_hook_installed[0] = True
@@ -503,18 +508,30 @@ def child_start() -> Iterator[None]:
         yield
     finally:
         _STARTING[0] -= 1
-        if _STARTING[0] == 0 and _HELD:
-            # Deliver every held stop, not only the first: the rest would otherwise
-            # wait for another child to start.
-            held, _HELD[:] = _HELD[:], []
-            for number in held:
-                os.kill(os.getpid(), number)
+    if _STARTING[0] == 0:
+        deliver_held_stops()
+
+
+def deliver_held_stops() -> None:
+    """Send every stop held while a child started, then raise the first handler's
+    exception: a later stop must not wait for another child to start."""
+    if _STARTING[0]:
+        return
+    held, _HELD[:] = _HELD[:], []
+    first: BaseException | None = None
+    for number in held:
+        try:
+            os.kill(os.getpid(), number)
+        except BaseException as raised:
+            first = first or raised
+    if first is not None:
+        raise first
 
 
 def record_child(folder: Path, pid: int, group: int | None = None) -> None:
     """Record child *pid*, and the group it leads, under *folder*, in memory and on
     disk, so any prune leaves the folder while it or its recipes run."""
-    _CHILDREN.setdefault(str(folder), set()).add(pid)
+    _CHILDREN.setdefault(str(folder), {})[pid] = _identity(pid)
     text = _marker_text(pid)
     if group is not None:
         text = f"{text} {group}"
@@ -531,7 +548,7 @@ def record_child_in_scopes(pid: int, group: int | None = None) -> None:
 
 def forget_child(folder: Path, pid: int) -> None:
     """Drop child *pid*'s record once it has ended."""
-    _CHILDREN.get(str(folder), set()).discard(pid)
+    _CHILDREN.get(str(folder), {}).pop(pid, None)
     (folder / CHILDREN_DIR / str(pid)).unlink(missing_ok=True)
 
 
@@ -545,7 +562,10 @@ def forget_child_in_scopes(pid: int) -> None:
 def _children_alive(folder: Path) -> bool:
     """Whether a child recorded under *folder* still runs, in this process's memory or
     in a marker a later prune reads."""
-    if any(_alive(str(pid)) for pid in _CHILDREN.get(str(folder), set())):
+    if any(
+        _alive(str(pid), identity)
+        for pid, identity in _CHILDREN.get(str(folder), {}).items()
+    ):
         return True
     try:
         markers = list((folder / CHILDREN_DIR).iterdir())
