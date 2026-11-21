@@ -1037,8 +1037,14 @@ async def _fail(
     )
 
 
-async def _decide(session: AsyncSession, plan: _Plan, laps: dict[str, float]) -> None:
-    """Read what a family's rows ask of runs and boards, writing nothing."""
+async def _decide(
+    session: AsyncSession,
+    plan: _Plan,
+    laps: dict[str, float],
+    planned: Collection[UUID],
+) -> None:
+    """Read what a family's rows ask of runs and boards, writing nothing; a run the
+    re-read just found stays going."""
     from ge_api.services.run_ends import run_families, run_jobs, runs_ended
 
     rows, (org, name) = plan.rows, (plan.rows[0].task_org, plan.rows[0].task_name)
@@ -1050,7 +1056,7 @@ async def _decide(session: AsyncSession, plan: _Plan, laps: dict[str, float]) ->
     # Read even beside a family-wide row: a run's last job in the same batch still ends
     # the run for the other families it touched.
     with _lap(laps, "run_lock"):
-        plan.closed, plan.going = await runs_ended(session, plan.jobs)
+        plan.closed, plan.going = await runs_ended(session, plan.jobs, planned)
     plan.holds = plan.marks_family or await _holds_a_trial(session, rows)
     # A run still going (a paused one is not, `_unsettled`) asks for nothing: its score
     # mark is held, and its end asks once.
@@ -1189,10 +1195,13 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     asked = set(session.info.get(SETTLED_KEY) or ())
     asked_runs = await settled_runs(session, asked)
     own = {job for plan in plans.values() for job in plan.jobs}
-    await lock_runs(session, await settled_runs(session, own) | asked_runs)
+    planned_runs = await settled_runs(session, own) | asked_runs
+    await lock_runs(session, planned_runs)
     errors: dict[tuple[str, str], Exception] = {}
     for family, plan in plans.items():
-        if error := await _isolated(session, partial(_decide, session, plan, laps)):
+        if error := await _isolated(
+            session, partial(_decide, session, plan, laps, planned_runs)
+        ):
             errors[family] = error
     boards = {
         *skipped,

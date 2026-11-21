@@ -884,7 +884,10 @@ several runs, one run with nothing left is enough, and a run still going holds o
 run's last job may hold no trial (79 of 356 production runs on 2026-11-01); its end still marks
 the boards that count the run's other jobs. Two last jobs can commit
 together, and each would read the other as running, so `runs_ended` takes a transaction advisory lock
-per run first: the second waits for the first commit and then reads that job finished. "Still
+per run first: the second waits for the first commit and then reads that job finished. A run
+the unlocked re-read finds outside the runs already locked for that pass is left going;
+`UPDATE job_submissions.status` inserts `score_refresh_queue` through `queue_score_refresh`,
+and that write's drain, or a later drain when the row was deferred, closes it. "Still
 going" is `unsettled` (`run_group_settlement.py`), the check a rerun makes. It reads each slot's current
 execution, so a retry's replacement counts and the job it replaced does not, and reads the public
 `status`, because `terminal_status` lands while results still ingest and the score queue fires when
