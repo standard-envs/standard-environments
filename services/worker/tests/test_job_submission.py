@@ -3746,10 +3746,13 @@ async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
     for expected_backoff in expected_backoffs:
         before = datetime.now(UTC)
         await drive(service)
+        after = datetime.now(UTC)
         await session.refresh(job)
         assert job.status is RunStatus.PENDING
-        elapsed = (job.available_at - before).total_seconds()
-        assert expected_backoff - 2 <= elapsed <= expected_backoff + 2
+        # The retry stamps `available_at` once, between these two readings, however
+        # long the drive takes on a loaded machine.
+        backoff = timedelta(seconds=expected_backoff)
+        assert before + backoff <= job.available_at <= after + backoff
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)
         await session.commit()
 
