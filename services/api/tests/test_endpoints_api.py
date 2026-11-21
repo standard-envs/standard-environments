@@ -4756,7 +4756,7 @@ async def test_a_background_reprobe_ends_before_its_claim_expires(
 
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
-    claim = timedelta(seconds=4)
+    claim = timedelta(seconds=8)
     monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", claim)
     probe_at, ends = endpoints_service._probe_at, []
 
@@ -4804,7 +4804,12 @@ async def test_a_reprobe_with_no_time_left_skips_rather_than_disconnecting(
 
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
-    monkeypatch.setattr(endpoints_service, "_claim_left", lambda claimed_at: 0.0)
+    asked: list[datetime] = []
+    monkeypatch.setattr(
+        endpoints_service,
+        "_claim_left",
+        lambda claimed_at: asked.append(claimed_at) or 0.0,
+    )
     server = GatedServer(LLAMA_CPP_ROUTES)
     server.gate.set()
     api_app.state.endpoint_transport = server
@@ -4819,6 +4824,8 @@ async def test_a_reprobe_with_no_time_left_skips_rather_than_disconnecting(
         session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
     )
     assert held.status == "connected" and held.probe_reason is None
+    # The re-probe claimed the row (it asked how long it had), then released the claim.
+    assert len(asked) == 1 and held.probe_requested_at is None
 
 
 def test_a_reprobe_deadline_counts_from_its_claim(monkeypatch) -> None:
