@@ -506,7 +506,7 @@ gate invocation reuses its completion path.
 
 Terraform's plugins listen on a unix socket made under `TMPDIR`, and macOS refuses a
 socket path over 104 bytes. A gate's contracts folder is 83 bytes (with a `/Users/djb`
-home) plus the worktree's folder name. Since #2526 (2026-11-21) that put
+home) plus the worktree's folder name. Since #2526 that put
 `contracts-terraform` over the limit for any worktree name of four characters or more,
 and it failed with "Unrecognized remote plugin message" though the same tests pass in a
 shell. The Makefile now makes `~/.cache/ge-gate-tmp/contracts` and sets

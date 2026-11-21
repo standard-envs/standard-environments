@@ -1,4 +1,4 @@
-"""Terraform's plugins can open their socket under a gate's long TMPDIR (2026-11-21)."""
+"""Terraform's plugins can open their socket under a gate's long TMPDIR."""
 
 from __future__ import annotations
 

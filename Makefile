@@ -18,7 +18,7 @@ TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS="$(CURDIR)" mise exec -- terraform
 # against Homebrew's 1.16.4 without this change, and merging main gives it the pin.
 
 # Terraform's plugins open a unix socket under TMPDIR, which macOS refuses past 104 bytes and a
-# gate's TMPDIR can pass (2026-11-21, #2526); each target below uses a short folder or the caller's.
+# gate's TMPDIR can pass (#2526); each target below uses a short folder or the caller's.
 TF_SOCKETS := $(HOME)/.cache/ge-gate-tmp/contracts
 contracts-terraform tf-plan tf-apply: export PLUGIN_UNIX_SOCKET_DIR ?= $(TF_SOCKETS)
 contracts-terraform tf-plan tf-apply: | tf-sockets
