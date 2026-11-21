@@ -28,7 +28,6 @@ sources:
 - resource: services/api/src/ge_api/plugins/__init__.py
 - resource: packages/ge-core/src/ge_core/adapters/local_runner.py
 - resource: web/src/app/(app)/tasks/[id]/workbench.tsx
-- resource: web/src/components/skill2env-section.tsx
 verified:
   - by: "codex/harbor-analyze"
     at: "2026-10-12T19:25:00Z"
@@ -225,8 +224,6 @@ covers:
 - services/api/src/ge_api/services/owned_run_deletion.py
 - services/api/src/ge_api/routers/owned_run_deletion.py
 - services/api/migrations/versions/20261001_skill2env.py
-- web/src/components/skill2env-*.tsx
-- web/src/data/skill2env-client.ts
 - packages/ge-core/tests/plugins/skill2env/test_contracts.py
 - packages/ge-core/tests/plugins/skill2env/test_upstream_boundaries.py
 - packages/ge-core/tests/plugins/skill2env/test_generator_image_integrity.py
@@ -405,24 +402,11 @@ covers:
 - web/src/modules/verifier-panel/module.tsx
 - web/src/app/(app)/tasks/[id]/workbench.tsx
 - web/src/app/(app)/tasks/[id]/workbench-portfolio-feedback.test.tsx
-- web/src/components/skill2env-task-actions.tsx
-- web/src/components/skill2env-task-actions-feedback.test.tsx
-- web/src/components/skill2env-history-feedback.test.tsx
-- web/src/components/skill2env-history-second-wave.test.tsx
-- web/src/components/skill2env-task-history.test.tsx
-- web/src/components/skill2env-task-history.tsx
 - web/src/data/client.ts
 - web/src/data/hooks.ts
 - web/src/data/dataset-client.ts
 - web/src/data/dataset-sharing-pagination-feedback.test.ts
-- web/src/data/skill2env-client.test.ts
 - web/src/lib/job-status.ts
-- web/src/components/skill2env-section.tsx
-- web/src/components/skill2env-section.test.tsx
-- web/src/components/skill2env-feedback.test-support.tsx
-- web/src/components/skill2env-intake-feedback.test.tsx
-- web/src/components/skill2env-model-feedback.test.tsx
-- web/src/components/skill2env-generation-pagination.test.tsx
 - infra/gcpbatch/skill2env-runtime.md
 - packages/ge-core/src/ge_core/plugins/skill2env/README.md
 ---
@@ -990,42 +974,25 @@ reward is shown as Scored even without criterion details; grading method and
 validity-gate status remain separate. Reward dimensions, readable output and
 trajectory should be inspected rather than interpreting one aggregate as proof.
 
-## Portfolio controls
+## Web pages removed (2026-11-21)
 
-The task's initially collapsed panel exposes standalone execution, benchmark
-append, revalidation and sharing intent. Versions retain earlier evidence.
-Changing task/owner remounts the panel and prevents late requests from filling the
-new view. Ordinary tasks intentionally return null and hide it; failed owned
-history reads remain visible with retry. Revalidation re-reads only its initiating
-owner/version, on that owner's `skill2env:` and its job's `job:` live events, and stops
-listening on a terminal result; a failed read shows Retry, and nothing reads on a timer.
-
-Run history re-reads on each listed active run's `job:` live event, including
-concurrent and earlier-version runs. Terminal transitions refresh verifier caches.
-Confirmed deletion removes only that owner's selected cached results and displayed
-run; failures preserve them. Selection enforces the server's 200-run deletion and
-1,000-trial sharing limits. Sharing pages load on demand beyond the initial 50 and
-offset 1,000, preserve selection, deduplicate IDs and expose retry. Trial views use
-the task name and a copyable trial ID with a neutral fallback.
-The sharing picker uses one selection helper for its limit and toggle; its checkbox
-test covers replacement at 1,000, and the UI test selects across pages.
-
-## My Tasks creation tool
-
-The tile opens conversion only after a click. Closing preserves input and active
-conversion observation and does not cancel the job. History begins with 50 newest
-owner conversions and can load more; only loaded active conversions are followed, on
-their `job:` and the owner's `skill2env:` live events.
-The selected source ID is cleared when its GitHub URL changes. Switching source
-kinds clears a retained upload. Generation waits for a current preview.
-
-The model picker intersects live credential capabilities with configured converter
-efforts. It keeps a supported explicit choice, then the configured default, then
-the first supported choice; missing/incompatible models stay unavailable. Uncertain
-responses retain the same source, credential, model/effort, cap, project, assignment
-and idempotency key for retry. Best-effort session storage cannot strand submission
-or mask success; mounted state survives collapse, while navigation recovery requires
-working storage. Server configuration supplies defaults and upload size.
+Since 2026-11-21 the web has no Skill2Env page: My Tasks lost its Skill2Env tile and
+the generated task's workbench lost its portfolio, revalidation, sharing and run-history
+panel. `web/src/data/skill2env-client.ts` is gone, the web no longer subscribes to the
+owner's `skill2env:` topic, and the bridge no longer streams `/skill2env/sources/upload`.
+Tasks Skill2Env already generated still list in My Tasks and open as ordinary private
+tasks; their runs are deleted from a run table's row menu (`run-delete.tsx`), which
+calls `/runs/delete/preview` and `/runs/delete` through `runs-client.ts`. The API
+routes, worker kind and tables in the sections above stay until a later removal PR takes them out.
+Until then an owner cancels a running conversion with `POST /skill2env/generations/{id}/cancel`
+and withdraws a sharing request with `POST /skill2env/sharing-requests/{id}/withdraw`.
+Run admission still refuses an edited generated version until it is revalidated
+(`_require_generated_validation` in `services/sandbox.py`), on every lane. Revalidation
+(`revalidate_task` in `routers/skill2env.py`) answers 409 unless a deployment sets
+`skill2env.enabled` and configures Skill2Env. `deployment_switches.py` records that switch
+as off on every deployment, so no owner can clear that refusal there. A deployment that set
+it and configured Skill2Env could still revalidate through the API. This was already true
+before the web pages were removed.
 
 ## Hosted runner operations
 

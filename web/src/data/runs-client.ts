@@ -1,5 +1,6 @@
 import { humanPreferenceFromWire, humanPreferenceWireSchema, type HumanPreference } from "@/lib/human-preference";
 import { retainedMetricsSchema, type RetainedMetrics } from "@/lib/retained-metrics";
+import { detailMessage } from "./request-detail";
 /**
  * The runs seam — list, active, and bounded per-task batch reads.
  *
@@ -503,12 +504,9 @@ export class RunRequestError extends Error {
  */
 const ROUTE_ABSENT: ReadonlySet<number> = new Set([404, 405, 501]);
 
+/** A runs refusal as readable text, validation messages included, else its HTTP status. */
 function errorDetail(payload: unknown, status: number): string {
-  if (payload && typeof payload === "object" && "detail" in payload) {
-    const { detail } = payload;
-    if (typeof detail === "string") return detail;
-  }
-  return `Runs request failed with HTTP ${status}`;
+  return detailMessage(payload) ?? `Runs request failed with HTTP ${status}`;
 }
 
 async function runsJson(
@@ -769,6 +767,34 @@ export async function fetchRunTrialSummaries(
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ trial_ids: trialIds }),
   }));
+}
+
+/** Previews only the selected terminal jobs and binds the server's guarded deletion token. */
+export async function previewOwnerRunDeletion(jobIds: string[]) {
+  return z
+    .object({
+      preview_token: z.string(),
+      job_ids: z.array(z.string()),
+      expires_at: z.string(),
+    })
+    .parse(await runsJson("/runs/delete/preview", undefined, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ job_ids: jobIds }),
+    }));
+}
+
+/** Deletes only the previewed owner jobs; failed outcomes remain visible for retry. */
+export async function deleteOwnerRuns(previewToken: string) {
+  return z
+    .object({
+      purge_id: z.string(),
+      deleted_job_ids: z.array(z.string()),
+      failed_job_ids: z.array(z.string()),
+    })
+    .parse(await runsJson("/runs/delete", undefined, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preview_token: previewToken }),
+    }));
 }
 
 /** A graded page for many tasks, served by one database-backed request. */

@@ -32,7 +32,6 @@ import { ForkOriginChip } from "@/components/fork-origin-chip";
 import { ForkUpdateButton } from "@/components/fork-update";
 import { StateChip } from "@/components/state-chip";
 import { OrgSlot, rawTitle } from "@/components/task-label";
-import { Skill2EnvTaskHistory } from "@/components/skill2env-task-history";
 import { ForkToEditButton } from "@/components/fork-to-edit";
 import { EmptyRun, useRunSetupController } from "@/components/run-setup";
 import { studioLoadNoticeText } from "@/lib/harness-routing";
@@ -106,18 +105,15 @@ export function Workbench({
   const router = useRouter();
   const queryClient = useQueryClient();
   const refreshedJobState = useRef<string | null>(null);
-  const [deletedJobIds, setDeletedJobIds] = useState<ReadonlySet<string>>(new Set());
-  const visibleInitialJobId = initialJobId && !deletedJobIds.has(initialJobId)
-    ? initialJobId : undefined;
   const { capabilities, identity } = useIdentity();
   /* The preview workspace saves instruction and criteria edits only to the in-memory
      store, so this page shows them read-only; editing happens on /tasks/drafts/{id}. */
   const definitionCapabilities = useMemo(() => ({ ...capabilities, canWrite: false }), [capabilities]);
-  const setup = useRunSetupController(taskId, identity.userId, visibleInitialJobId);
+  const setup = useRunSetupController(taskId, identity.userId, initialJobId);
   const executionLanes = useExecutionLanes(identity.userId);
   const lanes = executionLanes.data?.lanes ?? [];
   const {
-    run: observedRun,
+    run,
     picker,
     agentsLoading,
     agentsError,
@@ -152,11 +148,6 @@ export function Workbench({
     setCredentialListings,
     start,
   } = setup;
-  const run = {
-    ...observedRun,
-    job: observedRun.job && deletedJobIds.has(observedRun.job.id)
-      ? undefined : observedRun.job,
-  };
   const activeTrial = run.job?.trialIds[0] ?? run.job?.liveTrialIds[0];
   /* A live reference (`<job uuid>:<trial name>`, jobs.py's stream_ref) is not
      a trial UUID: the artifacts and trial-detail routes both 422 on it. Only
@@ -172,16 +163,7 @@ export function Workbench({
   const sourceJobTerminal = ["failed", "cancelled", "succeeded"].includes(
     run.job?.status ?? "",
   );
-  const trackedJobId = run.job?.id ?? visibleInitialJobId;
-  /** Hides confirmed deletions immediately, including while exact-job route props persist. */
-  const onRunsDeleted = useCallback((jobIds: string[]) => {
-    if (!jobIds.length) return;
-    setDeletedJobIds((previous) => new Set([...previous, ...jobIds]));
-    if ((trackedJobId && jobIds.includes(trackedJobId)) ||
-        (visibleInitialJobId && jobIds.includes(visibleInitialJobId))) {
-      router.replace(sameTaskHref(taskId));
-    }
-  }, [router, taskId, trackedJobId, visibleInitialJobId]);
+  const trackedJobId = run.job?.id ?? initialJobId;
 
   /**
    * Navigation intents. Modules express "open this" and the host decides it
@@ -263,9 +245,6 @@ export function Workbench({
     refreshedJobState.current = observed;
     void queryClient.invalidateQueries({
       queryKey: queryKeys.previewWorkspace(taskId, identity.userId),
-    });
-    void queryClient.invalidateQueries({
-      queryKey: queryKeys.skill2envHistory(identity.userId, taskId),
     });
     void queryClient.invalidateQueries({
       queryKey: queryKeys.taskRuns(taskId, identity.userId),
@@ -542,7 +521,9 @@ export function Workbench({
           </div>
           <div ref={definitionPane} data-testid="task-definition-scroll" data-docs-scroll-root className="min-h-0 flex-1 overflow-y-auto">
             <TaskPageSection id="instruction" label="Instruction" root={definitionPane} focused={openView === "instruction"}>
-              {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} onRunsDeleted={onRunsDeleted} /> : null}
+              {/* Review (PR 2565), shown invalid: the removed Skill2Env panel's revalidate button
+                  called an endpoint that answers 409 unless `skill2env.enabled`, which no deployment
+                  sets, so an edited generated version could not run before this removal either. */}
               {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} /> : null}
               <ModuleHost
                 layout={workbenchLayout}

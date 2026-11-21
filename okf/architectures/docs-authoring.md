@@ -165,6 +165,9 @@ stay in History. Import and both update actions retire no guide whose file was r
 installation that imported such a guide keeps its page, published if it was, and no docs route
 unpublishes or deletes a page. The Registry guide's file was removed on 2026-11-13 with the
 Registry page (#1791), so an installation that imported that guide still has its page.
+The Skill2Env guide's file (`skill2env`) was removed on 2026-11-21 with the Skill2Env tile, and the
+Tasks guide lost its Skill2Env row, section and `tasks-skill2env` target. An installation that
+published the Skill2Env guide keeps that page until an operator edits it.
 When importing onto an installation that still holds a
 legacy starter guide (`tasks-and-harnesses`, `starting-runs`, `results`, `benchmarks`,
 or `task-qa`) whose targets moved to a separate starter guide (`tasks`, `harnesses`,

@@ -10,7 +10,6 @@ import * as datasetApi from "@/data/dataset-client";
 import * as personNamesApi from "@/data/person-names-client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as lanesApi from "@/data/run-groups-client";
-import * as skillsApi from "@/data/skill2env-client";
 import { IdentityProvider } from "@/lib/identity";
 import type { TaskSection } from "@/lib/task-links";
 
@@ -80,8 +79,6 @@ function renderTaskPage(task: Task = TASK, options: { view?: TaskSection; file?:
   vi.spyOn(api, "fetchEndpoints").mockResolvedValue([]);
   vi.spyOn(lanesApi, "fetchRunGroupLaneReadiness").mockResolvedValue({ lanes: [] });
   vi.spyOn(benchmarks, "fetchCustomBenchmarks").mockResolvedValue([]);
-  vi.spyOn(skillsApi, "fetchSkillSharingRequests").mockResolvedValue([]);
-  vi.spyOn(skillsApi, "fetchSkillTaskHistory").mockResolvedValue({ versions: [], runs: [] });
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   /** The page at one address, under the same query client across rerenders. */

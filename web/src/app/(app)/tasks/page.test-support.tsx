@@ -10,7 +10,6 @@ import * as datasetApi from "@/data/dataset-client";
 import type { CorpusTask, CorpusTaskPage } from "@/data/dataset-client";
 import * as orgsApi from "@/data/orgs-client";
 import * as personNamesApi from "@/data/person-names-client";
-import * as skill2envApi from "@/data/skill2env-client";
 import * as identityStore from "@/lib/identity-store";
 
 import TasksPage from "./page";
@@ -71,13 +70,6 @@ export function mockTaskLists(
 export function mockPageDefaults() {
   identityStore.setIdentity(identityStore.PRESETS.contributor);
   vi.spyOn(personNamesApi, "fetchPersonNames").mockResolvedValue(new Map());
-  vi.spyOn(skill2envApi, "fetchSkill2EnvConfig").mockResolvedValue({
-    enabled: false,
-    default_model: "gpt-5.6-sol",
-    default_effort: "xhigh",
-    max_upload_bytes: 32 * 1024 * 1024,
-    reasoning_efforts: ["low", "medium", "high", "xhigh", "max"],
-  });
   // Every render mounts the drafts strip's query; default it to empty so
   // task-list tests stay about the task list.
   vi.spyOn(authoringApi, "fetchDraftList").mockResolvedValue([]);

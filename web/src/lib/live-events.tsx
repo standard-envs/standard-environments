@@ -400,7 +400,6 @@ export const liveSubject = {
   endpoints: (id: string | null | undefined) => (id ? `endpoints:${id}` : null),
   listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
-  skill2env: (id: string | null | undefined) => (id ? `skill2env:${id}` : null),
   /** Fires when a benchmark's or dataset's leaderboard page is stored; a Building page waits on it. */
   leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),
   scores: "scores",

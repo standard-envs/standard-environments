@@ -6,8 +6,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
 import { forgetDeletedRuns, rereadAfterDelete } from "@/data/delete-reread";
-import { ACTIVE_RUN_STATUSES, type Run } from "@/data/runs-client";
-import { deleteOwnerRuns, previewOwnerRunDeletion } from "@/data/skill2env-client";
+import { ACTIVE_RUN_STATUSES, deleteOwnerRuns, previewOwnerRunDeletion, type Run } from "@/data/runs-client";
 import { useIdentity } from "@/lib/identity";
 
 import { errorText } from "./delete-notes";

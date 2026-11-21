@@ -20,29 +20,10 @@ validation evidence live in the [single OKF specification](../../../../../../okf
 
 ## Using the app
 
-1. In **My Tasks**, click the **Skill2Env** tile to open the conversion form.
-   Supply a public GitHub skill URL, upload a ZIP,
-   or search the GitHub-backed SkillHub index.
-2. Preview and select the skill. A skill can be one `SKILL.md` or a directory
-   containing references, scripts, and assets. Preserve the files it references.
-3. To use your own project, expand **Use a project at a commit** and enter its
-   public GitHub repository URL, full 40-character target SHA, and assignment.
-   For a code review, also enter the full comparison SHA. Both commits must
-   exist in that repository. Leaving this section empty lets the planner choose
-   starting material as before.
-4. Choose a saved native Codex credential, an available model, and a task limit.
-   The default conversion model is `gpt-5.6-sol`, with `xhigh` reasoning.
-   The picker intersects the credential's live model choices with the converter's
-   accepted reasoning levels.
-5. Start conversion and inspect its progress. The planner identifies workflows;
-   creators define both task Dockerfiles; a separate packaging phase checks
-   structure and freezes dependencies without launching Oracle/NOP trials.
-6. Inspect the retained private draft in the portfolio. Choose a trial against
-   that version or append it to an owned private benchmark. Explicit revalidation
-   requests Oracle/NOP; saving does not claim their scores.
-
-The tile starts collapsed. Closing it preserves your inputs and continues polling
-active conversions; it does not cancel a job.
+The web app has no Skill2Env page since 2026-11-21: My Tasks has no Skill2Env tile
+and a generated task's workbench has no portfolio, so a conversion cannot start from
+the app. Tasks already generated open as ordinary private tasks. See
+[Web pages removed](../../../../../../okf/architectures/skill2env-authoring.md#web-pages-removed-2026-11-21).
 
 Conversion is disabled by default. Hosted generation uses the configured Batch
 runner image and runner account. The execution host builds the bundled authoring
