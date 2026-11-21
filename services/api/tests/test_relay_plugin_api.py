@@ -59,7 +59,7 @@ def _proxy_op(
 
 
 async def _backdate_heartbeat(session, endpoint_id: str, minutes: int) -> None:
-    from datetime import UTC, datetime, timedelta
+    from datetime import UTC, datetime
     from uuid import UUID
 
     from ge_api.db.tables import ModelEndpoint
@@ -928,11 +928,12 @@ async def test_a_replaced_runs_late_op_spares_the_bind_that_overtook_it(
         "reject"
     ] is False
     real_authenticated = relay_plugin._authenticated
+    bound: list[datetime] = []
 
     async def authenticated(db, *args, **kwargs):
         """The real lookup, then run r2 binding behind it a minute ago."""
         endpoint = await real_authenticated(db, *args, **kwargs)
-        await (await db.connection()).execute(
+        written = await (await db.connection()).execute(
             sa.update(ModelEndpoint)
             .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
             .values(
@@ -940,7 +941,9 @@ async def test_a_replaced_runs_late_op_spares_the_bind_that_overtook_it(
                 status=EndpointStatus.CONNECTED,
                 last_seen_at=sa.func.clock_timestamp() - sa.text("interval '1 minute'"),
             )
+            .returning(ModelEndpoint.last_seen_at)
         )
+        bound.append(written.scalar_one())
         return endpoint
 
     monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
@@ -963,8 +966,7 @@ async def test_a_replaced_runs_late_op_spares_the_bind_that_overtook_it(
             ).where(ModelEndpoint.endpoint_id == UUID(row["endpoint_id"]))
         )
     ).one()
-    assert (run, status) == ("r2", EndpointStatus.CONNECTED)
-    assert seen < datetime.now(UTC) - timedelta(seconds=30)
+    assert (run, status, seen) == ("r2", EndpointStatus.CONNECTED, bound[-1])
 
 
 @pytest.mark.parametrize("op", ["Login", "Ping", "CloseProxy"])
