@@ -57,11 +57,17 @@
 
 | New file lines | Source folder | File | Source lines | Status |
 |---|---|---|---|---|
-| 1-252 | agent-skills-code-simplification | SKILL.md | 10,12,30-185,187-271,309-317 | verbatim, except source lines 14,16,17,18,19,20,21,23,25,26,27,28,273,275,276,277,278,279,280,281,282,283,284,285,286,287,288,289,290,292,293,294,295,297,299,300,301,302,303,304,305,306,307 left out (not needed by this reviewer, or pointing to files not in this folder) |
+| 1-129 | agent-skills-code-simplification | SKILL.md | 10,12,30-156 | verbatim, except source lines 14,16,17,18,19,20,21,23,25,26,27,28 left out (not needed by this reviewer, or pointing to files not in this folder) |
+| 130-144 | agent-skills-code-simplification | SKILL.md | 157-171 | changed: rewritten for a reviewer, who checks each step in the diff and recommends it instead of making, testing, committing or reverting the change itself |
+| 145-157 | agent-skills-code-simplification | SKILL.md | 172-184 | verbatim |
+| 158 | agent-skills-code-simplification | SKILL.md | 185 | changed: replaced `revert.` with `report that and recommend keeping the original.` |
+| 159-252 | agent-skills-code-simplification | SKILL.md | 187-271,309-317 | verbatim, except source lines 273,275,276,277,278,279,280,281,282,283,284,285,286,287,288,289,290,292,293,294,295,297,299,300,301,302,303,304,305,306,307 left out (not needed by this reviewer, or pointing to files not in this folder) |
 | 254 | — | — | — | own text, not from any source |
-| 255-274 | code-simplifier | agents/code-simplifier.md | 9,11,22-30,32-39,41 | verbatim, except source lines 13,15,16,17,18,19,20 left out (not needed by this reviewer, or pointing to files not in this folder) |
+| 255 | code-simplifier | agents/code-simplifier.md | 9 | changed: replaced `You will analyze recently modified code and apply refinements that:` with `Recommend refinements to recently modified code that:` |
+| 256-274 | code-simplifier | agents/code-simplifier.md | 11,22-30,32-39,41 | verbatim, except source lines 13,15,16,17,18,19,20 left out (not needed by this reviewer, or pointing to files not in this folder) |
 | 276 | — | — | — | own text, not from any source |
-| 277-278 | ce-simplify-code | ce-simplify-code/SKILL.md | 50,52 | verbatim |
+| 277 | ce-simplify-code | ce-simplify-code/SKILL.md | 50 | changed: replaced `Remove that compatibility path` with `Recommend removing that compatibility path`, `fits the existing mutation boundary; otherwise preserve it.` with `fits in the same pull request; otherwise recommend keeping it.` |
+| 278 | ce-simplify-code | ce-simplify-code/SKILL.md | 52 | verbatim |
 
 ### references/false-positives-and-confidence.md
 

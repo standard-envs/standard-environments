@@ -120,6 +120,17 @@ def test_no_reviewer_skill_asks_for_a_field_the_findings_contract_lacks() -> Non
         assert not [name for name in absent if name in text], skill.parent.name
 
 
+def test_no_reviewer_reference_tells_the_reviewer_to_edit_test_or_commit() -> None:
+    """A reviewer writes only its findings file, so a reference it reads has it recommend a change,
+    never make, test, commit or revert one (Review, macmanage PR 3)."""
+    edits = re.compile(r"make the change|run the test suite|apply refinements|→ (commit|revert)\b",
+                       re.IGNORECASE)  # fmt: skip
+    for ref in sorted((PACKAGE / "src/plugin/skills").glob("review-*/references/*.md")):
+        lines = ref.read_text(encoding="utf-8").splitlines()
+        found = [line for line in lines if edits.search(line)]
+        assert not found, (str(ref.relative_to(PACKAGE)), found)
+
+
 def test_a_reviewer_skill_names_the_severities_the_validator_checks() -> None:
     """A skill sentence on the validator's findings states `validator_input`'s rule: only these
     severities go on. The two skills that state it must keep it, so the check never empties."""
