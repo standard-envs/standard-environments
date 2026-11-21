@@ -1,0 +1,28 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-sec-1808-judge-override"
+  at: "2026-11-21T03:22:36Z"
+  kind: reread
+  status: pass
+  method: "SEC-1808 (2026-11-21): read the Harbor checks access paragraph's Admins only press sentences against harbor_checks.press_pick and enqueue_harbor_checks (the new OWNER_ONLY_OVERRIDES refusal) and web/src/data/harbor-checks.ts's press body; the rest of the note was not re-read."
+  details: "Adds that a non-owner's press naming a judge credential or env selector is refused with 409."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-sec-1808-judge-override"
+  at: "2026-11-21T03:22:36Z"
+  kind: reread
+  status: pass
+  method: "SEC-1808 (2026-11-21): read the guide-content paragraph's new Workbench sentence against docs_seed/workbench.json's workbench-harbor-checks-judge-p block; test_docs_seed.py and test_docs_seed_content.py pass. The rest of the note was not re-read."
+  details: "Names the Workbench guide's new owner-only judge override sentence."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-sec-1808-judge-override"
+  at: "2026-11-21T03:33:49Z"
+  kind: reread
+  status: pass
+  method: "Pre-push review fixes (2026-11-21): re-read the Harbor checks Admins only press sentence against enqueue_harbor_checks, whose owner-only guard now runs before the active-run return and whose pressed_by is required; the rest of the note was not re-read."
+  details: "Says the 409 holds whether or not a run is going."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-sec-1808-judge-override"
+  at: "2026-11-21T03:38:19Z"
+  kind: reread
+  status: pass
+  method: "PR 2490 round 1 (Devin): re-read the Admins only press sentence against press_pick (reads the saved credential) and the guard (runs before read_credential of the named judge); the rest of the note was not re-read."
+  details: "Says the 409 comes before the named judge credential is read, not before any credential."
