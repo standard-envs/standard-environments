@@ -704,19 +704,26 @@ async def test_an_unload_keeps_a_catalog_a_reconnect_voided_meanwhile(
     client: httpx.AsyncClient,
     users: dict[str, str],
     api_app,
-    session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A relay reconnect takes no lock, so it can void the catalog mid-probe; the unload
     still answers that Studio unloaded, and the voided date stands."""
-    from datetime import UTC, datetime
+    from test_relay_plugin_api import _proxy_op, _registered
 
     from ge_api.services import studio_control
 
     headers = as_user(users["contributor"])
+    user, token, port = await _registered(client, users["contributor"])
+    plugin = "/relay/plugin/plugin-secret-studio"
+    name = f"{user}.models"
+    bind = _proxy_op(
+        "NewProxy", user, token, proxy_name=name, proxy_type="tcp", remote_port=port
+    )
+    closed = _proxy_op("CloseProxy", user, token, proxy_name=name)
+    assert (await client.post(plugin, json=bind)).json()["reject"] is False
     api_app.state.endpoint_transport = FakeServer(_STUDIO_ROUTES)
-    endpoint_id = await _create_studio_endpoint(client, headers)
-    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    (model,) = (await _refresh(client, headers, row["endpoint_id"]))["models"]
     accepted = {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"}
     api_app.state.endpoint_transport = FakeServer(
         {**_STUDIO_ROUTES, ("POST", "/v1/unload"): (200, accepted)}
@@ -724,18 +731,16 @@ async def test_an_unload_keeps_a_catalog_a_reconnect_voided_meanwhile(
     real_probe_now = studio_control.probe_now
 
     async def probe_then_reconnect(*args, **kwargs):
-        """Probe Studio, then write what relay_plugin.decide writes on a reconnect."""
+        """Probe Studio, then the connector drops and binds again through frps."""
         probed = await real_probe_now(*args, **kwargs)
-        await session.execute(
-            sa.update(ModelEndpoint)
-            .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
-            .values(last_probe_at=None, probed_at=datetime.now(UTC))
-        )
+        assert (await client.post(plugin, json=closed)).json()["reject"] is False
+        assert (await client.post(plugin, json=bind)).json()["reject"] is False
         return probed
 
     monkeypatch.setattr(studio_control, "probe_now", probe_then_reconnect)
     unloaded = await client.post(
-        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/unload",
+        f"/settings/endpoints/{row['endpoint_id']}/models/"
+        f"{model['gateway_alias']}/unload",
         headers=headers,
     )
     assert unloaded.status_code == 200, unloaded.text

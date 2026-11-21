@@ -5,11 +5,15 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
+import sqlalchemy as sa
 
+from ge_api.db.tables import ModelEndpoint
 from ge_api.testing import as_user
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.config import RelaySettings
@@ -426,8 +430,6 @@ async def test_a_probe_older_than_a_reconnect_does_not_redate_the_catalog(
 ) -> None:
     """A probe taken before a new frp session binds read the old connector, so a refresh
     carrying it yields instead of dating that catalog fresh again."""
-    from uuid import UUID
-
     from ge_api.services.endpoints import (
         ProbeSuperseded,
         probe_now,
@@ -481,7 +483,7 @@ async def test_a_probe_older_than_a_reconnect_does_not_redate_the_catalog(
 
 
 async def test_a_rebind_while_a_refresh_probes_leaves_the_catalog_undated(
-    client: httpx.AsyncClient, users: dict[str, str], api_app
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:
     """A drop and rebind under the same run id while a refresh probes is newer than what
     the probe read, so the refresh keeps the rebind's stamp and dates nothing."""
@@ -504,16 +506,22 @@ async def test_a_rebind_while_a_refresh_probes_leaves_the_catalog_undated(
         (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
         refresh = f"/settings/endpoints/{row['endpoint_id']}/refresh"
         assert (await client.post(refresh, headers=headers)).status_code == 200
+        probed_at = sa.select(ModelEndpoint.probed_at).where(
+            ModelEndpoint.endpoint_id == UUID(row["endpoint_id"])
+        )
+        stamps: list[datetime | None] = []
 
         async def rebind() -> None:
             """The connector drops and binds again, same run id, mid-probe."""
             assert (await client.post(plugin, json=closed)).json()["reject"] is False
             assert (await client.post(plugin, json=bind)).json()["reject"] is False
+            stamps.append(await session.scalar(probed_at))
 
         server.on_list = rebind
         refreshed = await client.post(refresh, headers=headers)
         assert refreshed.status_code == 200, refreshed.text
         assert refreshed.json()["last_probe_at"] is None
+        assert await session.scalar(probed_at) == stamps[0]
     finally:
         api_app.state.endpoint_transport = None
 
