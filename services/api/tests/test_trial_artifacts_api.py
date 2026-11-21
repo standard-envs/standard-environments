@@ -4164,12 +4164,21 @@ async def test_a_downloaded_trajectory_masks_the_runs_opaque_credential(
 async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     client, api_app, session, users, tmp_path
 ) -> None:
-    """A large production-shaped ATIF download keeps its metadata and steps."""
+    """A large ATIF download keeps metadata and masks over-bound composites."""
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
     from ge_core.benchmark_agents.artifacts import messages_to_atif
 
-    saved_login = {"refresh_token": "saved-composite-token", "account": "acct-1"}
+    saved_login = {
+        "refresh_token": "saved-composite-token",
+        "account": "acct-1",
+        "email": "someone@example.com",
+    }
     credential = json.dumps(saved_login)
+    span = len(json.dumps(saved_login, separators=(",", ":")))
+    oversized_login = {
+        **saved_login,
+        "extra_metadata": "x" * (span + 500),
+    }
     task = await _task(
         session, name="long-clean-atif", visibility=TaskVisibility.PRIVATE
     )
@@ -4216,6 +4225,9 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
                 "function": {
                     "name": "read_file",
                     "description": "read " + "x" * (len(credential) + 500),
+                    "saved_login": saved_login,
+                    "oversized_saved_login": oversized_login,
+                    "duplicate_saved_login": None,
                     "parameters": {
                         "type": "object",
                         "properties": {"path": {"type": "string"}},
@@ -4238,6 +4250,8 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
                 "item_type": "custom_tool_call",
                 "status": "completed",
                 "saved_login": saved_login,
+                "oversized_saved_login": oversized_login,
+                "duplicate_saved_login": None,
             }
         },
     }
@@ -4249,11 +4263,38 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
         "final_metrics": document["final_metrics"],
         "schema_version": document["schema_version"],
     }
-    expected_document = json.loads(json.dumps(document))
+    duplicate_login = (
+        '{"refresh_token":'
+        + json.dumps("x" * (span + 1))
+        + ',"refresh_token":'
+        + json.dumps(saved_login["refresh_token"])
+        + ',"account":'
+        + json.dumps(saved_login["account"])
+        + ',"email":'
+        + json.dumps(saved_login["email"])
+        + "}"
+    )
+    assert json.loads(duplicate_login) == saved_login
+    serialized = json.dumps(document)
+    placeholder = '"duplicate_saved_login": null'
+    assert serialized.count(placeholder) == 2
+    trajectory.write_text(
+        serialized.replace(placeholder, '"duplicate_saved_login":' + duplicate_login)
+    )
+    expected_document = json.loads(trajectory.read_text())
+    expected_function = expected_document["agent"]["tool_definitions"][0]["function"]
+    expected_function["saved_login"] = "[redacted:credential]"
+    expected_function["oversized_saved_login"] = "[redacted:credential]"
+    expected_function["duplicate_saved_login"] = "[redacted:credential]"
     expected_document["steps"][0]["extra"]["tool_call_details"]["call-1"][
         "saved_login"
     ] = "[redacted:credential]"
-    trajectory.write_text(json.dumps(document))
+    expected_document["steps"][0]["extra"]["tool_call_details"]["call-1"][
+        "oversized_saved_login"
+    ] = "[redacted:credential]"
+    expected_document["steps"][0]["extra"]["tool_call_details"]["call-1"][
+        "duplicate_saved_login"
+    ] = "[redacted:credential]"
 
     response = await client.get(
         f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",

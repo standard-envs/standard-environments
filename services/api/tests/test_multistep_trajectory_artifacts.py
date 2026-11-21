@@ -1095,15 +1095,23 @@ def test_a_long_atif_stream_still_masks_a_nested_saved_login():
             }
         ],
     }
+    late_schema = {
+        key: value for key, value in document.items() if key != "schema_version"
+    }
+    late_schema["schema_version"] = document["schema_version"]
     tokens = trial_artifacts._JsonTokens([json.dumps(document)])
 
-    streamed = "".join(
-        trial_artifacts._scrubbed_json_tokens(tokens, run, preserve_atif_structure=True)
-    )
-    parsed = "".join(trial_artifacts._scrubbed_json_chunks(document, run))
+    for trajectory in (document, late_schema):
+        tokens = trial_artifacts._JsonTokens([json.dumps(trajectory)])
+        streamed = "".join(
+            trial_artifacts._scrubbed_json_tokens(
+                tokens, run, preserve_atif_structure=True
+            )
+        )
+        parsed = "".join(trial_artifacts._scrubbed_json_chunks(trajectory, run))
 
-    assert json.loads(streamed) == json.loads(parsed)
-    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+        assert json.loads(streamed) == json.loads(parsed)
+        assert "someone@example.com" not in streamed and "41fa0659" not in streamed
 
 
 def test_a_unicode_escaped_saved_login_stays_matchable_in_atif():
@@ -1210,14 +1218,13 @@ def test_a_streamed_trajectory_nested_past_the_stack_fails_closed(monkeypatch):
     frame_type = trial_artifacts._CompositeFrame
     path_lengths: list[int | None] = []
 
-    def record_frame(path, is_object, seen_keys=None, preserve_subtree=False):
+    def record_frame(path, is_object, seen_keys=None):
         """Record each path size without retaining the path tuple."""
         path_lengths.append(None if path is None else len(path))
         return frame_type(
             path,
             is_object,
             seen_keys=seen_keys,
-            preserve_subtree=preserve_subtree,
         )
 
     monkeypatch.setattr(trial_artifacts, "_CompositeFrame", record_frame)
@@ -1502,13 +1509,12 @@ def test_atif_duplicate_key_tracking_stops_when_keys_cannot_match_a_credential(
     frames = []
     frame_type = trial_artifacts._CompositeFrame
 
-    def capture_frame(path, is_object, seen_keys=None, preserve_subtree=False):
+    def capture_frame(path, is_object, seen_keys=None):
         """Retain the structural frame to inspect its bounded key index."""
         frame = frame_type(
             path,
             is_object,
             seen_keys=seen_keys,
-            preserve_subtree=preserve_subtree,
         )
         frames.append(frame)
         return frame
@@ -1540,6 +1546,48 @@ def test_atif_duplicate_key_tracking_stops_when_keys_cannot_match_a_credential(
         "schema_version": "ATIF-v1.7",
         "extra": expected_extra,
     }
+
+
+def test_atif_duplicate_key_tracking_counts_canonical_key_spelling(monkeypatch):
+    """Escaped key spelling counts toward the bounded duplicate index."""
+    from ge_api.services import trial_artifacts
+
+    class StubScrubber:
+        """Keep the matcher span small enough to expose escaped key lengths."""
+
+        def composite_lengths(self):
+            """Use a nine-character registered composite span."""
+            return [9]
+
+        def scrub_composite(self, value):
+            """This fixture has no registered composite value."""
+            return None
+
+        def __call__(self, value):
+            """Leave ordinary scalar values unchanged."""
+            return value
+
+    frames = []
+    frame_type = trial_artifacts._CompositeFrame
+
+    def capture_frame(path, is_object, seen_keys=None):
+        """Retain structural frames to inspect their bounded key indexes."""
+        frame = frame_type(path, is_object, seen_keys=seen_keys)
+        frames.append(frame)
+        return frame
+
+    monkeypatch.setattr(trial_artifacts, "_CompositeFrame", capture_frame)
+    document = '{"extra":{"pad":"' + "x" * 20 + '","a\\n":0,"a\\n":1}}'
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            StubScrubber(),
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed)["extra"]["a\n"] == 1
+    assert any(frame.path == ("extra",) and frame.seen_keys is None for frame in frames)
 
 
 def test_a_streamed_atif_skips_lengths_without_open_candidates(monkeypatch):

@@ -3115,7 +3115,6 @@ class _CompositeFrame:
     key: str | None = None
     seen_keys: dict[str, int] | None = None
     seen_key_length: int = 0
-    preserve_subtree: bool = False
 
 
 _ATIF_OBJECT_PATHS = frozenset(
@@ -3123,10 +3122,14 @@ _ATIF_OBJECT_PATHS = frozenset(
         (),
         ("agent",),
         ("agent", "extra"),
+        ("agent", "tool_definitions", "[]"),
+        ("agent", "tool_definitions", "[]", "function"),
         ("extra",),
         ("final_metrics",),
         ("steps", "[]"),
         ("steps", "[]", "extra"),
+        ("steps", "[]", "extra", "tool_call_details"),
+        ("steps", "[]", "extra", "tool_call_details", "*"),
         ("steps", "[]", "metrics"),
         ("steps", "[]", "metrics", "extra"),
         ("steps", "[]", "observation"),
@@ -3144,22 +3147,14 @@ _ATIF_ARRAY_PATHS = frozenset(
         ("steps", "[]", "tool_calls"),
     }
 )
-# These ATIF payload roots contain dynamic, nested metadata objects.
-_ATIF_PRESERVED_SUBTREES = frozenset(
-    {
-        ("agent", "tool_definitions", "[]"),
-        ("steps", "[]", "extra", "tool_call_details"),
-    }
-)
 # 2026-11-21 measured: an 8,000-level 16,001-byte stream
 # used about 257 MB with full paths.
-_MAX_ATIF_PATH_DEPTH = max(
-    map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS | _ATIF_PRESERVED_SUBTREES)
-)
+# Review (PR 2449): Code rule 12 requires the measured date beside this bound.
+_MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
 
 
 # This single-use matcher shares `_JsonTokens` and `_json_events` with artifact readers.
-# Keeping it here avoids a new module boundary for one caller.
+# Its ATIF path policy has one caller, so it stays with this event loop.
 def _composite_events(
     events: Iterator[tuple[str, str, Any]],
     scrubber: Callable[[str], str],
@@ -3193,8 +3188,6 @@ def _composite_events(
         if not frames:
             return ()
         parent = frames[-1]
-        if parent.preserve_subtree:
-            return None
         if parent.path is None or len(parent.path) >= _MAX_ATIF_PATH_DEPTH:
             return None
         if parent.is_object:
@@ -3203,18 +3196,21 @@ def _composite_events(
 
     def is_atif_structure(token: str, path: tuple[str, ...] | None) -> bool:
         """Whether this direct trajectory container is structural ATIF data."""
-        return path is not None and (
-            token == "{"
-            and (path in _ATIF_OBJECT_PATHS or path in _ATIF_PRESERVED_SUBTREES)
-            or token == "["
-            and path in _ATIF_ARRAY_PATHS
-        )
-
-    def preserve_subtree_for_open(path: tuple[str, ...] | None) -> bool:
-        """Keep descendants of native ATIF metadata containers structural."""
-        return preserve_atif_structure and (
-            (bool(frames) and frames[-1].preserve_subtree)
-            or path in _ATIF_PRESERVED_SUBTREES
+        if path is None:
+            return False
+        if token == "[":
+            return path in _ATIF_ARRAY_PATHS
+        return token == "{" and (
+            path in _ATIF_OBJECT_PATHS
+            or any(
+                len(pattern) == len(path)
+                and "*" in pattern
+                and all(
+                    expected == "*" or expected == actual
+                    for expected, actual in zip(pattern, path, strict=True)
+                )
+                for pattern in _ATIF_OBJECT_PATHS
+            )
         )
 
     def flush_before(stop: int) -> Iterator[tuple[str, str, Any]]:
@@ -3242,6 +3238,8 @@ def _composite_events(
 
     def install_mask(start: int, end: int, marker: str) -> None:
         """Replace nested masks, then install a covering range in document order."""
+        # Review (PR 2449): the deferred duplicate-range scan is gone.
+        # Duplicate masks install at close.
         while masked_starts and masked_starts[-1] > start:
             del masked[masked_starts.pop()]
         masked[start] = (end, marker)
@@ -3267,7 +3265,7 @@ def _composite_events(
         keys = candidate.members
         if frame.key is not None:
             keys.setdefault(frame.key, 0)
-        key_length = sum(len(key) + 2 for key in keys)
+        key_length = sum(canonical_json_length(key) for key in keys)
         candidate.members = None
         if key_length <= span:
             frame.seen_keys = keys
@@ -3322,15 +3320,11 @@ def _composite_events(
             else:
                 candidate.duplicate = True
         open_path = path_for_open() if role == "open" else None
-        preserve_subtree = (
-            preserve_subtree_for_open(open_path) if role == "open" else False
-        )
-        structural = role == "open" and (
-            is_atif_structure(token, open_path) or preserve_subtree
-        )
+        structural = role == "open" and is_atif_structure(token, open_path)
         if role == "key":
             size = canonical_json_length(value) if candidates else 0
         elif role == "value":
+            # Review (PR 2449): values without open candidates skip canonical sizing.
             if candidates:
                 try:
                     size = canonical_json_length(value)
@@ -3364,7 +3358,7 @@ def _composite_events(
             frame = frames[-1]
             frame.key = value
             if frame.seen_keys is not None and value not in frame.seen_keys:
-                key_weight = len(value) + 2
+                key_weight = canonical_json_length(value)
                 if frame.seen_key_length + key_weight > span:
                     # Distinct key names alone now exceed any registered match.
                     # Nested values still open their own credential candidates.
@@ -3437,7 +3431,6 @@ def _composite_events(
                 _CompositeFrame(
                     open_path,
                     token == "{",
-                    preserve_subtree=preserve_subtree,
                 )
             )
         elif role == "close" and frames:
