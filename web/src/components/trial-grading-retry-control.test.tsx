@@ -627,6 +627,48 @@ it("keeps a second trial pending when the first finishes", async () => {
   releaseB?.(Response.json(rerunGroupWire("73e9790c-66c5-489b-90de-09fe18ed07fa"), { status: 202 }));
 });
 
+it("replays the same key after a 5xx rerun response", async () => {
+  /** A 5xx may follow a committed rerun; keep the offer and key for a replay. */
+  const posts: Record<string, unknown>[] = [];
+  let attempt = 0;
+  let launched = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        attempt += 1;
+        posts.push(JSON.parse(String(init.body)));
+        if (attempt === 1) {
+          launched = true;
+          return Response.json({ detail: "upstream failed" }, { status: 500 });
+        }
+        return Response.json(rerunGroupWire(), { status: 202 });
+      }
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: launched
+          ? null
+          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
+      });
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("upstream failed");
+  await userEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  await vi.waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[0].idempotency_key).toBe(posts[1].idempotency_key);
+  expect(
+    await screen.findByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
+});
+
 it("does not carry a finished rerun to another trial", async () => {
   /** A cached control reused for trial B must not claim A's new run. */
   const OTHER = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
