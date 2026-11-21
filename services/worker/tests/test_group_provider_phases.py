@@ -176,8 +176,8 @@ async def test_a_checkpoint_records_provider_metadata(
     await session.commit()
     job.status = RunStatus.RUNNING
     job.workflow_run_id = "run"
-    # The commit below fails on a plain-string ref: the score projection casts it to
-    # JSONB on a gcpbatch row. So the test needs no assert on the ref.
+    # The commit below fails on a plain-string ref: the settlement query's
+    # `parked_batch_trial` casts it to JSONB on a gcpbatch row, so no assert is needed.
     job.external_ref = _batch_ref(job.job_id, "before")
     await session.commit()
     runner = PlacementFakeRunner()
