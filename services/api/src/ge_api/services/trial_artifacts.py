@@ -122,6 +122,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import (
+    canonical_json_length,
     credential_key_name,
     is_sensitive_key,
     scrub,
@@ -2037,7 +2038,10 @@ def open_artifact_download(
             media_type="application/json",
             filename=download_filename(resolved.trial_id, entry.name),
             chunks=_FileChunks(
-                opened, _scrubbed_json_file_chunks(opened, resolved.scrubber)
+                opened,
+                _scrubbed_json_file_chunks(
+                    opened, resolved.scrubber, preserve_atif_structure=True
+                ),
             ),
         )
     if entry.kind == "output-file":
@@ -2924,7 +2928,10 @@ def _decoded_chunks(opened: _Opened, *, document: bool = True) -> Iterator[str]:
 
 
 def _scrubbed_json_file_chunks(
-    opened: _Opened, scrubber: Callable[[str], str]
+    opened: _Opened,
+    scrubber: Callable[[str], str],
+    *,
+    preserve_atif_structure: bool = False,
 ) -> Generator[str, None, None]:
     """Stream one JSON file through the structured scrub, holding one value at a time.
 
@@ -2933,7 +2940,9 @@ def _scrubbed_json_file_chunks(
         pending: list[str] = []
         size = 0
         tokens = _JsonTokens(_decoded_chunks(opened))
-        for piece in _scrubbed_json_tokens(tokens, scrubber):
+        for piece in _scrubbed_json_tokens(
+            tokens, scrubber, preserve_atif_structure=preserve_atif_structure
+        ):
             pending.append(piece)
             size += len(piece)
             if size >= _FLUSH_CHARS:
@@ -3082,40 +3091,350 @@ class _ScrubFrame:
     next_rank: int = 1  # the first collision name not yet tried in this object
 
 
+@dataclass(slots=True)
+class _CompositeCandidate:
+    """An open container a streamed scrub holds while it may equal a JSON credential."""
+
+    start: int  # its opener's index among the events read
+    weight: int  # the hold weight read before its opener
+    length: int  # the canonical characters read before its opener
+    members: dict[str, int] | None  # an object's canonical member lengths by key
+    depth: int  # its depth in the JSON document
+    structural: bool  # an ATIF container that cannot be a saved credential
+    duplicate: bool = False
+    member_start: int = 0  # the canonical characters read before its current member
+    key: str | None = None  # an object's current member key
+
+
+@dataclass(slots=True)
+class _CompositeFrame:
+    """The path and current key for one JSON container."""
+
+    path: tuple[str, ...] | None
+    is_object: bool
+    key: str | None = None
+    seen_keys: dict[str, int] | None = None
+    seen_key_length: int = 0
+
+
+_ATIF_OBJECT_PATHS = frozenset(
+    {
+        (),
+        ("agent",),
+        ("agent", "extra"),
+        ("agent", "tool_definitions", "[]"),
+        ("agent", "tool_definitions", "[]", "function"),
+        ("extra",),
+        ("final_metrics",),
+        ("steps", "[]"),
+        ("steps", "[]", "extra"),
+        ("steps", "[]", "extra", "tool_call_details"),
+        ("steps", "[]", "extra", "tool_call_details", "*"),
+        ("steps", "[]", "metrics"),
+        ("steps", "[]", "metrics", "extra"),
+        ("steps", "[]", "observation"),
+        ("steps", "[]", "observation", "results", "[]"),
+        ("steps", "[]", "observation", "results", "[]", "extra"),
+        ("steps", "[]", "tool_calls", "[]"),
+        ("steps", "[]", "tool_calls", "[]", "extra"),
+    }
+)
+_ATIF_ARRAY_PATHS = frozenset(
+    {
+        ("agent", "tool_definitions"),
+        ("steps",),
+        ("steps", "[]", "observation", "results"),
+        ("steps", "[]", "tool_calls"),
+    }
+)
+# 2026-11-21 measured: an 8,000-level 16,001-byte stream
+# used about 257 MB with full paths.
+# Review (PR 2449): Code rule 12 requires the measured date beside this bound.
+_MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
+
+
+# This single-use matcher shares `_JsonTokens` and `_json_events` with artifact readers.
+# Its ATIF path policy has one caller, so it stays with this event loop.
 def _composite_events(
-    events: Iterator[tuple[str, str, Any]], scrubber: Callable[[str], str]
+    events: Iterator[tuple[str, str, Any]],
+    scrubber: Callable[[str], str],
+    *,
+    preserve_atif_structure: bool = False,
 ) -> Iterator[tuple[str, str, Any]]:
-    """*events*, with each container equal to a registered JSON credential as one
-    ``masked`` event; at most that credential's size is held while one may match."""
-    span_of = getattr(scrubber, "composite_span", None)
+    """Match credentials and fail closed on ambiguity or over-bound candidates.
+    Preserve structural ATIF containers while matching nested credentials.
+    """
+    lengths_of = getattr(scrubber, "composite_lengths", None)
     match = getattr(scrubber, "scrub_composite", None)
-    if not callable(span_of) or not callable(match) or not (span := span_of()):
+    if not callable(lengths_of) or not callable(match) or not (lengths := lengths_of()):
         yield from events
         return
-    replay: deque[tuple[str, str, Any]] = deque()
-    while (event := replay.popleft() if replay else next(events, None)) is not None:
-        if event[0] != "open":
-            yield event
+    # This data-derived span is the longest registered composite credential.
+    span = max(lengths)
+    held: list[tuple[str, str, Any]] = []  # buffered events, indexed from held_start
+    held_start = first = weight = length = 0  # absolute index of `held[0]`
+    candidates: deque[_CompositeCandidate] = deque()  # open, outermost first
+    masked: dict[int, tuple[int, str]] = {}  # a held match: start -> (end, marker)
+    masked_starts: deque[int] = deque()  # match starts in document order
+    fail_closed_marker = "[redacted:credential]"
+    skip_depth = 0
+    pending_duplicate_value = False
+    frames: list[_CompositeFrame] = []
+
+    def path_for_open() -> tuple[str, ...] | None:
+        """The field path of the next container."""
+        if not preserve_atif_structure:
+            return None
+        if not frames:
+            return ()
+        parent = frames[-1]
+        if parent.path is None or len(parent.path) >= _MAX_ATIF_PATH_DEPTH:
+            return None
+        if parent.is_object:
+            return (*parent.path, parent.key if parent.key is not None else "")
+        return (*parent.path, "[]")
+
+    def is_atif_structure(token: str, path: tuple[str, ...] | None) -> bool:
+        """Whether this direct trajectory container is structural ATIF data."""
+        if path is None:
+            return False
+        if token == "[":
+            return path in _ATIF_ARRAY_PATHS
+        return token == "{" and (
+            path in _ATIF_OBJECT_PATHS
+            or any(
+                len(pattern) == len(path)
+                and "*" in pattern
+                and all(
+                    expected == "*" or expected == actual
+                    for expected, actual in zip(pattern, path, strict=True)
+                )
+                for pattern in _ATIF_OBJECT_PATHS
+            )
+        )
+
+    def flush_before(stop: int) -> Iterator[tuple[str, str, Any]]:
+        """Emit buffered events before the container being failed closed."""
+        nonlocal first
+        while first < stop:
+            if first in masked:
+                end, marker = masked.pop(first)
+                masked_starts.popleft()
+                yield "masked", "", marker
+                first = end
+            else:
+                yield held[first - held_start]
+                first += 1
+
+    def clear_skipped(next_index: int) -> None:
+        """Discard the skipped container's buffer and reset candidate counts."""
+        nonlocal held_start, first, weight, length
+        held.clear()
+        candidates.clear()
+        masked.clear()
+        masked_starts.clear()
+        held_start = first = next_index
+        weight = length = 0
+
+    def install_mask(start: int, end: int, marker: str) -> None:
+        """Replace nested masks, then install a covering range in document order."""
+        # Review (PR 2449): the deferred duplicate-range scan is gone.
+        # Duplicate masks install at close.
+        while masked_starts and masked_starts[-1] > start:
+            del masked[masked_starts.pop()]
+        masked[start] = (end, marker)
+        masked_starts.append(start)
+
+    def end_member(top: _CompositeCandidate) -> None:
+        """Count *top*'s finished member once: a repeated key keeps only its last."""
+        nonlocal length
+        if top.members is None or top.key is None:
+            return
+        size = length - top.member_start
+        if (earlier := top.members.get(top.key)) is not None:
+            length -= earlier + 1  # the dropped member and its comma
+        top.members[top.key] = size
+
+    def retain_duplicate_keys(candidate: _CompositeCandidate) -> None:
+        """Transfer bounded member keys when a structural candidate leaves the hold."""
+        if candidate.members is None or candidate.depth > len(frames):
+            return
+        frame = frames[candidate.depth - 1]
+        if not frame.is_object:
+            return
+        keys = candidate.members
+        if frame.key is not None:
+            keys.setdefault(frame.key, 0)
+        key_length = sum(canonical_json_length(key) for key in keys)
+        candidate.members = None
+        if key_length <= span:
+            frame.seen_keys = keys
+            frame.seen_key_length = key_length
+
+    for index, (role, token, value) in enumerate(events):
+        if skip_depth:
+            skip_depth += int(role == "open") - int(role == "close")
+            if role == "key" and frames:
+                frames[-1].key = value
+            elif role == "open":
+                frames.append(_CompositeFrame(path_for_open(), token == "{"))
+            elif role == "close" and frames:
+                frames.pop()
+            if skip_depth == 0:
+                clear_skipped(index + 1)
             continue
-        held, depth, weight = [event], 1, 1
-        while depth and weight <= span:
-            following = replay.popleft() if replay else next(events, None)
-            if following is None:
-                break
-            role, token, value = following
-            # Kept without its raw text, which can be any length for the same value.
-            held.append((role, token if role in ("open", "close") else "", value))
-            depth += (role == "open") - (role == "close")
-            # No canonical text is shorter than this: a string's is its length quoted.
-            weight += len(value) + 2 if isinstance(value, str) else 1
-        closed = not depth and weight <= span
-        marker = match(_held_value(held)) if closed else None
-        if marker is None:
-            # Not this container: its contents are read again, each one a candidate.
-            yield held[0]
-            replay.extendleft(reversed(held[1:]))
+        duplicate_scalar = pending_duplicate_value and role == "value"
+        if pending_duplicate_value and role in ("open", "value"):
+            pending_duplicate_value = False
+            if role == "open":
+                yield "masked", "", fail_closed_marker
+                skip_depth = 1
+                frames.append(
+                    _CompositeFrame(
+                        path_for_open(),
+                        token == "{",
+                    )
+                )
+                continue
+        top = candidates[-1] if candidates else None
+        frame = frames[-1] if frames and frames[-1].is_object else None
+        duplicate_key = role == "key" and (
+            (top is not None and top.members is not None and value in top.members)
+            or (
+                frame is not None
+                and frame.seen_keys is not None
+                and value in frame.seen_keys
+            )
+        )
+        if duplicate_key:
+            candidate = next(
+                (
+                    candidate
+                    for candidate in reversed(candidates)
+                    if candidate.members is not None and candidate.depth == len(frames)
+                ),
+                None,
+            )
+            if candidate is None:
+                pending_duplicate_value = True
+            else:
+                candidate.duplicate = True
+        open_path = path_for_open() if role == "open" else None
+        structural = role == "open" and is_atif_structure(token, open_path)
+        if role == "key":
+            size = canonical_json_length(value) if candidates else 0
+        elif role == "value":
+            # Review (PR 2449): values without open candidates skip canonical sizing.
+            if candidates:
+                try:
+                    size = canonical_json_length(value)
+                except (TypeError, ValueError):
+                    size = span + 1  # no canonical text: no container around it matches
+            else:
+                size = 0
         else:
-            yield "masked", "", marker
+            size = 1
+        if top is not None and role in (",", "close"):
+            end_member(top)
+        if role == "open":
+            candidates.append(
+                _CompositeCandidate(
+                    index,
+                    weight,
+                    length,
+                    {} if token == "{" else None,
+                    len(frames) + 1,
+                    structural,
+                )
+            )
+        # Count dropped duplicate members, but use the form retained for matching.
+        weight += size
+        length += size
+        # Kept without its raw text, which can be any length for the same value.
+        held.append((role, token if role in ("open", "close") else "", value))
+        if role == "key" and top is not None:
+            top.key = value
+        if role == "key" and frames:
+            frame = frames[-1]
+            frame.key = value
+            if frame.seen_keys is not None and value not in frame.seen_keys:
+                key_weight = canonical_json_length(value)
+                if frame.seen_key_length + key_weight > span:
+                    # Distinct key names alone now exceed any registered match.
+                    # Nested values still open their own credential candidates.
+                    frame.seen_keys = None
+                    frame.seen_key_length = 0
+                else:
+                    frame.seen_keys[value] = 0
+                    frame.seen_key_length += key_weight
+        elif role in ("open", ",") and candidates:
+            candidates[-1].member_start = length
+        if duplicate_scalar:
+            install_mask(index, index + 1, fail_closed_marker)
+        if candidates and weight - candidates[0].weight > span:
+            failed_closed = False
+            while candidates and weight - candidates[0].weight > span:
+                if candidates[0].structural and not candidates[0].duplicate:
+                    retain_duplicate_keys(candidates.popleft())
+                    continue
+                start = candidates[0].start
+                skip_depth = (
+                    len(frames)
+                    - candidates[0].depth
+                    + 1
+                    + int(role == "open")
+                    - int(role == "close")
+                )
+                yield from flush_before(start)
+                yield "masked", "", fail_closed_marker
+                clear_skipped(index + 1)
+                failed_closed = True
+                break
+            if failed_closed:
+                if role == "open":
+                    frames.append(_CompositeFrame(path_for_open(), token == "{"))
+                elif role == "close" and frames:
+                    frames.pop()
+                continue
+        if role == "close" and candidates:
+            closed = candidates.pop()
+            # A nest's containers differ in length: one per length is canonicalised.
+            marker = None
+            if length - closed.length in lengths:
+                start = closed.start - held_start
+                end = index + 1 - held_start
+                marker = match(_held_value(held[start:end]))
+            if closed.duplicate:
+                install_mask(
+                    closed.start,
+                    index + 1,
+                    marker or fail_closed_marker,
+                )
+            elif marker is not None:
+                install_mask(closed.start, index + 1, marker)
+        limit = candidates[0].start if candidates else index + 1
+        while first < limit:
+            if first in masked:
+                end, marker = masked.pop(first)
+                masked_starts.popleft()
+                yield "masked", "", marker
+                first = end
+            else:
+                yield held[first - held_start]
+                first += 1
+        consumed = first - held_start
+        if consumed and consumed * 2 >= len(held):
+            del held[:consumed]
+            held_start = first
+        if role == "open":
+            frames.append(
+                _CompositeFrame(
+                    open_path,
+                    token == "{",
+                )
+            )
+        elif role == "close" and frames:
+            frames.pop()
 
 
 def _held_value(held: list[tuple[str, str, Any]]) -> Any:
@@ -3142,7 +3461,10 @@ def _held_value(held: list[tuple[str, str, Any]]) -> Any:
 
 
 def _scrubbed_json_tokens(
-    tokens: Iterable[str], scrubber: Callable[[str], str]
+    tokens: Iterable[str],
+    scrubber: Callable[[str], str],
+    *,
+    preserve_atif_structure: bool = False,
 ) -> Iterator[str]:
     """Re-emit JSON tokens under `scrub_structure`'s key context, a scalar at a time.
 
@@ -3160,7 +3482,9 @@ def _scrubbed_json_tokens(
             return frame.containing
         return frame.key
 
-    for role, token, value in _composite_events(_json_events(tokens), scrubber):
+    for role, token, value in _composite_events(
+        _json_events(tokens), scrubber, preserve_atif_structure=preserve_atif_structure
+    ):
         if role == "masked":
             # A registered JSON credential matches whole first, as in the parsed path.
             yield json.dumps(value, ensure_ascii=False)

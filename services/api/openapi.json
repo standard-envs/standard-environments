@@ -54146,7 +54146,7 @@
     },
     "/settings/credentials/catalogs/refresh": {
       "post": {
-        "description": "Clear the platform cache (191) and store each public list and gateway listing\nnow; admin only, since each call spends shared provider quota.",
+        "description": "Clear the platform cache (191) and store each public list and gateway listing\nnow; admin only: it clears a shared cache and a public list spends shared quota.",
         "operationId": "refreshCredentialCatalog",
         "parameters": [
           {

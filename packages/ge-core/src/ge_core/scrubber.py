@@ -693,6 +693,22 @@ def _canonical_json(value: Any) -> str:
     raise TypeError(f"unsupported JSON value: {type(value).__name__}")
 
 
+def canonical_json_length(value: Any) -> int:
+    """The length of *value*'s canonical JSON, the text `Scrubber.scrub_composite`
+    compares; ``ValueError`` or ``TypeError`` where it has none."""
+    if isinstance(value, str):
+        length = 2
+        for character in value:
+            if character in '"\\\b\f\n\r\t':
+                length += 2
+            elif ord(character) < 0x20:
+                length += 6
+            else:
+                length += 1
+        return length
+    return len(_canonical_json(value))
+
+
 def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     """Mask credentials in *text*: registered values first, then shapes.
 
@@ -917,10 +933,10 @@ class Scrubber:
                 return marker
         return None
 
-    def composite_span(self) -> int:
-        """The longest registered JSON credential's canonical text in characters, the
-        most a streamed reader holds to match one whole; 0 when none is registered."""
-        return max((len(canonical) for canonical, _ in self._composites), default=0)
+    def composite_lengths(self) -> frozenset[int]:
+        """Each registered JSON credential's canonical length in characters: a streamed
+        reader holds at most the longest and tests only a container of one of them."""
+        return frozenset(len(canonical) for canonical, _ in self._composites)
 
     def __len__(self) -> int:
         return len(self._secrets)

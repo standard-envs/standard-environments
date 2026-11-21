@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T00:43:48Z"
+  kind: reread
+  status: pass
+  method: "Read the composite JSON-scrubbing paragraph against _composite_events, _scrubbed_json_tokens and the focused regressions; other sections of run-submission.md were not re-read."
+  details: "Updated the matcher contract to state that repeated-key and over-bound candidates emit [redacted:credential] and discard remaining contents on every lane."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T00:43:49Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md and its Read a trial guide description against read-a-trial.json, _composite_events and the focused regressions; no other OKF notes were re-read."
+  details: "Added the Read a trial Traces row's repeated-key and over-bound download masking behavior to the guide inventory."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T01:29:56Z"
+  kind: reread
+  status: pass
+  method: "Directly reread the composite matching and Read a trial sections against _composite_events, _scrubbed_json_tokens, the ATIF exception, and the focused overflow and download regressions; no other notes were re-read."
+  details: "Narrowed the guide contract to direct ATIF trajectory downloads and retained whole-object masking for repeated keys."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T01:29:56Z"
+  kind: reread
+  status: pass
+  method: "Directly reread the composite matching and Read a trial sections against _composite_events, _scrubbed_json_tokens, the ATIF exception, and the focused overflow and download regressions; no other notes were re-read."
+  details: "Narrowed the guide contract to direct ATIF trajectory downloads and retained whole-object masking for repeated keys."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T02:19:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read composite matching and stored trajectory guidance against _composite_events, the streamed download route, read-a-trial.json and the focused regressions; unrelated OKF sections were not re-read."
+  details: "Narrowed stored ATIF download behavior and repeated-key masking to the stream it covers."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T02:19:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read composite matching and stored trajectory guidance against _composite_events, the streamed download route, read-a-trial.json and the focused regressions; unrelated OKF sections were not re-read."
+  details: "Narrowed stored ATIF download behavior and repeated-key masking to the stream it covers."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T02:25:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the revised storage-stream contract and Read a trial Traces row against _composite_events, open_artifact_download and the focused regressions; unrelated OKF sections were not re-read."
+  details: "Documented non-ATIF over-bound and repeated-key candidate masking while limiting ATIF structure preservation to the stored trajectory stream."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T02:25:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the revised storage-stream contract and Read a trial Traces row against _composite_events, open_artifact_download and the focused regressions; unrelated OKF sections were not re-read."
+  details: "Documented non-ATIF over-bound and repeated-key candidate masking while limiting ATIF structure preservation to the stored trajectory stream."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T02:48:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the expanded ATIF structural paths and Read a trial Traces row against _ATIF_OBJECT_PATHS, _ATIF_ARRAY_PATHS, open_artifact_download and the tool-result/metrics regression; unrelated OKF sections were not re-read."
+  details: "Documented preserved tool results and per-step metrics while retaining candidate-level over-bound and duplicate-key redaction on both lanes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent6/fix-composite-single-pass"
+  at: "2026-11-21T02:48:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the expanded ATIF structural paths and Read a trial Traces row against _ATIF_OBJECT_PATHS, _ATIF_ARRAY_PATHS, open_artifact_download and the tool-result/metrics regression; unrelated OKF sections were not re-read."
+  details: "Documented preserved tool results and per-step metrics while retaining candidate-level over-bound and duplicate-key redaction on both lanes."

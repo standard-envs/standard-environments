@@ -11,6 +11,23 @@ from ge_core import scrubber
 from ge_core.scrubber import Scrubber, scrub, scrub_structure
 
 
+def test_canonical_json_length_counts_strings_without_serializing(monkeypatch):
+    """Escaped control characters and Unicode keep their canonical JSON lengths."""
+    value = 'quote" slash\\ backspace\b formfeed\f newline\n return\r tab\t nul\x00 é'
+    expected = len(json.dumps(value, ensure_ascii=False))
+    dumps = json.dumps
+
+    def reject_string(value, *args, **kwargs):
+        """Ensure counting a string never creates the serialized copy."""
+        if isinstance(value, str):
+            raise AssertionError("canonical length serialized a string")
+        return dumps(value, *args, **kwargs)
+
+    monkeypatch.setattr(scrubber.json, "dumps", reject_string)
+
+    assert scrubber.canonical_json_length(value) == expected
+
+
 def _materials():
     """Overlap provider shapes with opaque leaves inside one composite auth.json."""
     shaped = "sk-proj-" + "A7b8C9d0E1f2G3h4" * 4

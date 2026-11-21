@@ -1050,7 +1050,10 @@ def test_a_streamed_trajectory_masks_a_saved_json_login_whole():
     from ge_api.services import trial_artifacts
     from ge_api.services.job_logs import scrubber_for_materials
 
-    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN, indent=2)])
+    wider = {"wrapped": SAVED_LOGIN, "padding": "p" * 10_000}
+    run, _ = scrubber_for_materials(
+        [json.dumps(SAVED_LOGIN, indent=2), json.dumps(wider)]
+    )
     ((scope, entry),) = SAVED_LOGIN.items()
     reordered = {scope: dict(reversed(entry.items()))}
     documents = [
@@ -1074,9 +1077,137 @@ def test_a_streamed_trajectory_masks_a_saved_json_login_whole():
             assert "41fa0659" not in streamed and "[redacted:" in streamed
 
 
-def test_a_streamed_trajectory_nested_past_the_stack_still_streams():
-    """With a JSON login saved, a trajectory nested deeper than Python recurses streams
-    as it does with none saved, and a login at the bottom of it is still one marker."""
+def test_a_long_atif_stream_still_masks_a_nested_saved_login():
+    """Large ATIF structure leaves nested credential matching active."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    document = {
+        "schema_version": "ATIF-v1.7",
+        "agent": {"name": "codex"},
+        "steps": [
+            {
+                "step_id": 1,
+                "source": "agent",
+                "message": "ordinary content " * 200,
+                "observation": SAVED_LOGIN,
+            }
+        ],
+    }
+    late_schema = {
+        key: value for key, value in document.items() if key != "schema_version"
+    }
+    late_schema["schema_version"] = document["schema_version"]
+    tokens = trial_artifacts._JsonTokens([json.dumps(document)])
+
+    for trajectory in (document, late_schema):
+        tokens = trial_artifacts._JsonTokens([json.dumps(trajectory)])
+        streamed = "".join(
+            trial_artifacts._scrubbed_json_tokens(
+                tokens, run, preserve_atif_structure=True
+            )
+        )
+        parsed = "".join(trial_artifacts._scrubbed_json_chunks(trajectory, run))
+
+        assert json.loads(streamed) == json.loads(parsed)
+        assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+
+
+def test_a_unicode_escaped_saved_login_stays_matchable_in_atif():
+    """Equivalent escaped JSON spelling still matches the registered login."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    login = json.dumps(SAVED_LOGIN).replace("a", r"\u0061")
+    text = '{"schema_version":"ATIF-v1.7","steps":[{"observation":' + login + "}] }"
+    document = json.loads(text)
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([text]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+    parsed = "".join(trial_artifacts._scrubbed_json_chunks(document, run))
+
+    assert len(login) > max(run.composite_lengths())
+    assert json.loads(streamed) == json.loads(parsed)
+    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+
+
+def test_a_long_duplicate_candidate_inside_atif_fails_closed():
+    """An over-bound nested credential candidate cannot lose duplicate detection."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    padding = "x" * (max(run.composite_lengths()) + 1)
+    fields = [f"{json.dumps('first_name')}: {json.dumps(padding)}"]
+    fields.extend(
+        f"{json.dumps(key)}: {json.dumps(value)}"
+        for key, value in entry.items()
+        if key != "first_name"
+    )
+    fields.append(f"{json.dumps('first_name')}: {json.dumps(entry['first_name'])}")
+    login = "{" + json.dumps(scope) + ": {" + ", ".join(fields) + "}}"
+    text = (
+        '{"schema_version":"ATIF-v1.7","steps":[{"step_id":1,'
+        '"source":"agent","observation":' + login + "}]}"
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([text]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert (
+        json.loads(streamed)["steps"][0]["observation"][scope]
+        == "[redacted:credential]"
+    )
+    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+
+
+def test_an_over_bound_atif_candidate_crossing_on_nested_open_fails_closed():
+    """An opening token over the hold span cannot expose the candidate's tail."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    padding = max(run.composite_lengths()) - 19
+    assert padding > 0
+    text = (
+        '{"schema_version":"ATIF-v1.7","steps":[{"step_id":1,'
+        '"source":"agent","observation":{"results":[{"large_payload":{"pad":"'
+        + "x"
+        * padding
+        + '","nested":{},"email":"someone@example.com",'
+        '"user_id":"41fa0659"}}]}}]}'
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([text]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert (
+        json.loads(streamed)["steps"][0]["observation"]["results"][0]["large_payload"]
+        == "[redacted:credential]"
+    )
+    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+
+
+def test_a_streamed_trajectory_nested_past_the_stack_fails_closed(monkeypatch):
+    """A deep trajectory streams within the hold span and fails closed beyond it."""
     from ge_api.services import trial_artifacts
     from ge_api.services.job_logs import scrubber_for_materials
 
@@ -1084,20 +1215,561 @@ def test_a_streamed_trajectory_nested_past_the_stack_still_streams():
     # A signed session token as issued runs past a kilobyte, so 600 levels fit its size.
     login = {scope: {**entry, "key": entry["key"] + "c2lnbmF0dXJl" * 60}}
     run, _ = scrubber_for_materials([json.dumps(login, indent=2)])
+    frame_type = trial_artifacts._CompositeFrame
+    path_lengths: list[int | None] = []
 
-    def streamed(text: str, scrubber) -> str:
+    def record_frame(path, is_object, seen_keys=None):
+        """Record each path size without retaining the path tuple."""
+        path_lengths.append(None if path is None else len(path))
+        return frame_type(
+            path,
+            is_object,
+            seen_keys=seen_keys,
+        )
+
+    monkeypatch.setattr(trial_artifacts, "_CompositeFrame", record_frame)
+
+    def streamed(text: str, scrubber, *, preserve_atif_structure: bool = False) -> str:
         """*text* through the streamed scrub, in 64-character chunks."""
         chunks = [text[start : start + 64] for start in range(0, len(text), 64)]
         tokens = trial_artifacts._JsonTokens(chunks)
-        return "".join(trial_artifacts._scrubbed_json_tokens(tokens, scrubber))
+        return "".join(
+            trial_artifacts._scrubbed_json_tokens(
+                tokens, scrubber, preserve_atif_structure=preserve_atif_structure
+            )
+        )
 
     for depth in (600, 3000):
         opened, closed = '{"steps":[{"observation":' + "[" * depth, "]" * depth + "}]}"
-        assert streamed(f"{opened}0{closed}", run) == streamed(
-            f"{opened}0{closed}", lambda text: text
-        )
+        output = streamed(f"{opened}0{closed}", run)
+        if depth == 600:
+            assert output == streamed(f"{opened}0{closed}", lambda text: text)
+        else:
+            assert json.loads(output) == "[redacted:credential]"
         masked = streamed(opened + json.dumps(login) + closed, run)
         assert "someone@example.com" not in masked and "[redacted:" in masked
+    assert all(path is None for path in path_lengths)
+
+    path_lengths.clear()
+    opened, closed = '{"steps":[{"observation":' + "[" * 3000, "]" * 3000 + "}]}"
+    streamed(opened + "0" + closed, run, preserve_atif_structure=True)
+    assert all(path is None or path <= 8 for path in path_lengths)
+
+
+def test_a_streamed_trajectory_masks_a_login_spelled_with_repeated_keys():
+    """An object that repeats a key reads as its last value, as `json.loads` reads it,
+    so a login spelled that way is one marker, and a saved outer login masks whole."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    outer = {"wrapped": [SAVED_LOGIN], "note": "n"}
+    wider = {"wrapped": outer, "padding": "p" * 1000}
+    run, _ = scrubber_for_materials(
+        [json.dumps(SAVED_LOGIN), json.dumps(outer), json.dumps(wider)]
+    )
+    fields = ", ".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in entry.items())
+    # The repeated member and trajectory stay within the registered outer
+    # credential span.
+    repeated = f'{{"key": 0, "key": 1, {fields}}}'
+    text = f'{{"steps": [{{{json.dumps(scope)}: {repeated}}}]}}'
+    tokens = trial_artifacts._JsonTokens([text])
+    streamed = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+    parsed = "".join(trial_artifacts._scrubbed_json_chunks(json.loads(text), run))
+    assert (
+        json.loads(streamed)
+        == json.loads(parsed)
+        == {"steps": ["[redacted:credential]"]}
+    )
+    assert "41fa0659" not in streamed and "[redacted:" in streamed
+    # The outer login masks whole: its marker stands where the array's only item was.
+    tokens = trial_artifacts._JsonTokens([json.dumps([outer])])
+    streamed = json.loads("".join(trial_artifacts._scrubbed_json_tokens(tokens, run)))
+    assert len(streamed) == 1 and isinstance(streamed[0], str)
+
+
+def test_a_repeated_key_in_an_atif_step_masks_the_step_only():
+    """A duplicate in one ATIF step leaves the rest of the document readable."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    ((scope, entry),) = SAVED_LOGIN.items()
+    credential_entry = json.dumps(entry, separators=(",", ":"))
+    document = (
+        '{"schema_version":"ATIF-v1.7","agent":{"name":"codex"},'
+        '"steps":[{"step_id":1,"source":"agent","opaque":0,"opaque":'
+        + credential_entry
+        + "}]}"
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed) == {
+        "schema_version": "ATIF-v1.7",
+        "agent": {"name": "codex"},
+        "steps": ["[redacted:credential]"],
+    }
+    assert "someone@example.com" not in streamed
+
+
+def test_duplicate_keys_stay_protected_after_an_atif_container_overflows():
+    """A duplicate after structural overflow cannot expose its saved composite."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    ((scope, entry),) = SAVED_LOGIN.items()
+    number = "9" * (max(run.composite_lengths()) + 1)
+    credential_entry = json.dumps(entry, separators=(",", ":"))
+    document = (
+        '{"schema_version":"ATIF-v1.7","extra":{"scope":'
+        + number
+        + ',"scope":'
+        + credential_entry
+        + "}}"
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    result = json.loads(streamed)
+    assert result["schema_version"] == "ATIF-v1.7"
+    assert result["extra"]["scope"] == "[redacted:credential]"
+    assert "someone@example.com" not in streamed
+
+
+def test_duplicate_scalar_after_atif_overflow_keeps_download_valid():
+    """A duplicate scalar after structural overflow leaves later fields readable."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    padding = "x" * (max(run.composite_lengths()) + 1)
+    document = (
+        '{"schema_version":"ATIF-v1.7","extra":{"padding":'
+        + json.dumps(padding)
+        + ',"label":0,"label":1},"final_metrics":{"done":true}}'
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed) == {
+        "schema_version": "ATIF-v1.7",
+        "extra": {"padding": padding, "label": "[redacted:credential]"},
+        "final_metrics": {"done": True},
+    }
+
+
+def test_duplicate_object_is_masked_before_a_later_sibling_flushes():
+    """A buffered later step cannot flush an earlier duplicate object raw."""
+    from ge_api.services import trial_artifacts
+
+    class StubScrubber:
+        """Hold forty canonical characters without matching a composite value."""
+
+        def composite_lengths(self):
+            """The match span used to reproduce structural overflow."""
+            return [40]
+
+        def scrub_composite(self, value):
+            """No input fixture is itself a registered credential."""
+            return None
+
+        def __call__(self, value):
+            """Leave scalar values unchanged for this event-level fixture."""
+            return value
+
+    document = (
+        '{"schema_version":"ATIF-v1.7","steps":['
+        '{"label":1,"label":2},{"message":"xxxxxxxxxx"}]}'
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            StubScrubber(),
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed) == {
+        "schema_version": "ATIF-v1.7",
+        "steps": ["[redacted:credential]", {"message": "xxxxxxxxxx"}],
+    }
+
+
+def test_duplicate_object_is_masked_before_a_later_sibling_fails_closed():
+    """A later over-bound step cannot flush an earlier duplicate object raw."""
+    from ge_api.services import trial_artifacts
+
+    class StubScrubber:
+        """Hold forty canonical characters without matching a composite value."""
+
+        def composite_lengths(self):
+            """The match span used to reproduce structural overflow."""
+            return [40]
+
+        def scrub_composite(self, value):
+            """No input fixture is itself a registered credential."""
+            return None
+
+        def __call__(self, value):
+            """Leave scalar values unchanged for this event-level fixture."""
+            return value
+
+    document = (
+        '{"schema_version":"ATIF-v1.7","steps":['
+        '{"label":1,"label":2},{"later":{"padding":"' + "x" * 80 + '"}}]}'
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            StubScrubber(),
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed) == {
+        "schema_version": "ATIF-v1.7",
+        "steps": [
+            "[redacted:credential]",
+            {"later": "[redacted:credential]"},
+        ],
+    }
+
+
+def test_duplicate_siblings_do_not_reorder_all_prior_masks(monkeypatch):
+    """Many duplicate siblings install masks without repeatedly sorting ranges."""
+    from ge_api.services import trial_artifacts
+
+    class StubScrubber:
+        """Hold the full sibling list without matching any composite value."""
+
+        def composite_lengths(self):
+            """The registered span keeps every sibling buffered until the end."""
+            return [5000]
+
+        def scrub_composite(self, value):
+            """No input fixture is itself a registered credential."""
+            return None
+
+        def __call__(self, value):
+            """Leave scalar values unchanged for this event-level fixture."""
+            return value
+
+    sizes = []
+    original_sorted = sorted
+
+    def count_sorted(values, *args, **kwargs):
+        """Count how many range entries a sorting pass revisits."""
+        values = list(values)
+        sizes.append(len(values))
+        return original_sorted(values, *args, **kwargs)
+
+    monkeypatch.setattr(trial_artifacts, "sorted", count_sorted, raising=False)
+    document = "[" + ",".join('{"label":1,"label":2}' for _ in range(40)) + "]"
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]), StubScrubber()
+        )
+    )
+
+    assert json.loads(streamed) == ["[redacted:credential]"] * 40
+    assert sum(sizes) <= 40
+
+
+def test_atif_duplicate_key_tracking_stops_when_keys_cannot_match_a_credential(
+    monkeypatch,
+):
+    """A wide object drops its key index but still masks a nested saved login."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+
+    frames = []
+    frame_type = trial_artifacts._CompositeFrame
+
+    def capture_frame(path, is_object, seen_keys=None):
+        """Retain the structural frame to inspect its bounded key index."""
+        frame = frame_type(
+            path,
+            is_object,
+            seen_keys=seen_keys,
+        )
+        frames.append(frame)
+        return frame
+
+    monkeypatch.setattr(trial_artifacts, "_CompositeFrame", capture_frame)
+    extra = {f"key-{index}": index for index in range(100)}
+    members = [f"{json.dumps(key)}:{json.dumps(value)}" for key, value in extra.items()]
+    members.extend(
+        [
+            '"late":0',
+            '"late":1',
+            f'"saved":{json.dumps(SAVED_LOGIN, separators=(",", ":"))}',
+        ]
+    )
+    document = '{"schema_version":"ATIF-v1.7","extra":{' + ",".join(members) + "}}"
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    extra_frame = next(frame for frame in frames if frame.path == ("extra",))
+    assert extra_frame.seen_keys is None
+    expected_extra = {**extra, "late": 1, "saved": "[redacted:credential]"}
+    assert json.loads(streamed) == {
+        "schema_version": "ATIF-v1.7",
+        "extra": expected_extra,
+    }
+
+
+def test_atif_duplicate_key_tracking_counts_canonical_key_spelling(monkeypatch):
+    """Escaped key spelling counts toward the bounded duplicate index."""
+    from ge_api.services import trial_artifacts
+
+    class StubScrubber:
+        """Keep the matcher span small enough to expose escaped key lengths."""
+
+        def composite_lengths(self):
+            """Use a nine-character registered composite span."""
+            return [9]
+
+        def scrub_composite(self, value):
+            """This fixture has no registered composite value."""
+            return None
+
+        def __call__(self, value):
+            """Leave ordinary scalar values unchanged."""
+            return value
+
+    frames = []
+    frame_type = trial_artifacts._CompositeFrame
+
+    def capture_frame(path, is_object, seen_keys=None):
+        """Retain structural frames to inspect their bounded key indexes."""
+        frame = frame_type(path, is_object, seen_keys=seen_keys)
+        frames.append(frame)
+        return frame
+
+    monkeypatch.setattr(trial_artifacts, "_CompositeFrame", capture_frame)
+    document = '{"extra":{"pad":"' + "x" * 20 + '","a\\n":0,"a\\n":1}}'
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]),
+            StubScrubber(),
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed)["extra"]["a\n"] == 1
+    assert any(frame.path == ("extra",) and frame.seen_keys is None for frame in frames)
+
+
+def test_a_streamed_atif_skips_lengths_without_open_candidates(monkeypatch):
+    """A value after structural overflow streams without a second scan."""
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import Scrubber
+
+    credential = json.dumps({"scope": {"refresh_token": "saved", "account": "acct"}})
+    scrubber = Scrubber([credential])
+    before = "x" * (max(scrubber.composite_lengths()) + 1)
+    after = "z" * (max(scrubber.composite_lengths()) + 1)
+    document = json.dumps(
+        {
+            "schema_version": "ATIF-v1.7",
+            "before": before,
+            "after": after,
+            "steps": [{"step_id": 1, "source": "agent", "message": "done"}],
+        },
+        separators=(",", ":"),
+    )
+    original = trial_artifacts.canonical_json_length
+    scanned_after: list[int] = []
+
+    def count_after(value):
+        """Record any redundant scan of the later value."""
+        if value == after:
+            scanned_after.append(len(value))
+        return original(value)
+
+    monkeypatch.setattr(trial_artifacts, "canonical_json_length", count_after)
+    output = json.loads(
+        "".join(
+            trial_artifacts._scrubbed_json_tokens(
+                trial_artifacts._JsonTokens([document]),
+                scrubber,
+                preserve_atif_structure=True,
+            )
+        )
+    )
+
+    assert output["before"] == before
+    assert output["after"] == after
+    assert output["steps"][0]["message"] == "done"
+    assert scanned_after == []
+
+
+def test_streamed_composite_matches_nan_overwritten_by_a_duplicate_key():
+    """A discarded non-finite value must not change the last-key-wins composite."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    credential = {scope: {**entry, "expires": None}}
+    run, _ = scrubber_for_materials([json.dumps(credential)])
+    fields = ", ".join(
+        f"{json.dumps(key)}: {json.dumps(value)}"
+        for key, value in credential[scope].items()
+        if key != "expires"
+    )
+    document = (
+        "{" + json.dumps(scope) + ': {"expires": NaN, "expires": null, ' + fields + "}}"
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]), run
+        )
+    )
+    parsed = "".join(trial_artifacts._scrubbed_json_chunks(json.loads(document), run))
+
+    assert json.loads(streamed) == json.loads(parsed)
+    assert "someone@example.com" not in streamed and "[redacted:" in streamed
+
+
+def test_streamed_composite_outgrowing_hold_span_masks_the_whole_object():
+    """An over-bound candidate fails closed instead of exposing saved-login fields."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    credential = {scope: entry}
+    run, _ = scrubber_for_materials([json.dumps(credential)])
+    padding = "x" * (max(run.composite_lengths()) + 1)
+    document = json.dumps({scope: {**entry, "padding": padding}})
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([document]), run
+        )
+    )
+    parsed = "".join(trial_artifacts._scrubbed_json_chunks(json.loads(document), run))
+
+    assert "someone@example.com" in parsed
+    assert json.loads(streamed) == "[redacted:credential]"
+
+
+def test_a_long_numeric_value_cannot_escape_the_composite_hold_span():
+    """A long number in a changed login still makes its candidate fail closed."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    changed = {scope: {**entry, "first_name": int("9" * 2_000)}}
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([json.dumps(changed)]), run
+        )
+    )
+
+    assert json.loads(streamed) == "[redacted:credential]"
+    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+
+
+def test_a_streamed_trajectory_checks_only_a_matching_container_length(monkeypatch):
+    """A nested login is materialized once; unrelated container lengths are skipped."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    login = {scope: {**entry, "key": entry["key"] + "c2lnbmF0dXJl" * 500}}
+    wider = {"wrapped": login, "padding": "p" * 20_000}
+    run, _ = scrubber_for_materials([json.dumps(login, indent=2), json.dumps(wider)])
+    materialize = trial_artifacts._held_value
+    materialized = 0
+
+    def count_materialized(events):
+        """Count candidate containers that the matcher reconstructs."""
+        nonlocal materialized
+        materialized += 1
+        return materialize(events)
+
+    monkeypatch.setattr(trial_artifacts, "_held_value", count_materialized)
+    depth = 6000
+    text = "[" * depth + json.dumps(login) + "]" * depth
+    tokens = trial_artifacts._JsonTokens([text])
+    masked = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+
+    assert "someone@example.com" not in masked and "[redacted:" in masked
+    assert materialized == 1
+
+
+def test_a_streamed_trajectory_matches_wide_siblings_once(monkeypatch):
+    """A wide sibling list checks each saved JSON candidate exactly once."""
+    from ge_api.services import trial_artifacts
+    from ge_core.scrubber import Scrubber
+
+    small = {"abc": "xy"}
+    small_secret = json.dumps(small) + (" " * 40)
+    large = {"large": "abc123XYZ-" * 60_000}
+    large_secret = json.dumps(large, separators=(",", ":"))
+    wider_secret = json.dumps(
+        {"large": large["large"], "padding": "p" * 200_000}, separators=(",", ":")
+    )
+    run = Scrubber([small_secret, large_secret, wider_secret])
+
+    siblings = 8_000
+    small_json = json.dumps(small)
+    document = "[" + ",".join([small_json] * siblings + [large_secret]) + "]"
+    materialized_events = 0
+    held_value = trial_artifacts._held_value
+
+    def count_materialized(held):
+        """Count candidate events reconstructed by the composite matcher."""
+        nonlocal materialized_events
+        materialized_events += len(held)
+        return held_value(held)
+
+    monkeypatch.setattr(trial_artifacts, "_held_value", count_materialized)
+    tokens = trial_artifacts._JsonTokens([document])
+    output = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+
+    parsed = json.loads(output)
+    assert parsed == ["[redacted:credential]"] * (siblings + 1)
+    small_events = len(
+        list(trial_artifacts._json_events(trial_artifacts._JsonTokens([small_json])))
+    )
+    large_events = len(
+        list(trial_artifacts._json_events(trial_artifacts._JsonTokens([large_secret])))
+    )
+    assert materialized_events == siblings * small_events + large_events
 
 
 def test_a_streamed_scrub_holds_no_more_than_a_saved_json_login():

@@ -1,0 +1,63 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix/composite-single-pass"
+  at: "2026-11-20T17:08:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they list trial_artifacts.py as a resource. Searched each for trial_artifacts, composite and scrub; none describes the streamed matcher. Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py, plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "The composite matcher indexes candidate ranges and preserves the masked JSON output."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/composite-single-pass"
+  at: "2026-11-20T17:08:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they list trial_artifacts.py as a resource. Searched each for trial_artifacts, composite and scrub; none describes the streamed matcher. Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py, plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "The composite matcher indexes candidate ranges and preserves the masked JSON output."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix/composite-single-pass"
+  at: "2026-11-20T17:08:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because they list trial_artifacts.py as a resource. Searched each for trial_artifacts, composite and scrub; none describes the streamed matcher. Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py, plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "The composite matcher indexes candidate ranges and preserves the masked JSON output."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix/composite-single-pass"
+  at: "2026-11-20T17:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix/composite-single-pass"
+  at: "2026-11-20T17:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix/composite-single-pass"
+  at: "2026-11-20T17:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix/composite-single-pass"
+  at: "2026-11-20T17:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix/composite-single-pass"
+  at: "2026-11-20T17:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for composite, composite_span, _composite_events and streamed trajectory; none describes the streamed JSON-login matcher (worker-loop composite hits are runner identity and attestation history). Implementation symbols include _CompositeCandidate and _composite_events in trial_artifacts.py plus Scrubber.composite_lengths and canonical_json_length in ge_core.scrubber. The notes' other sections were not read."
+  details: "run-submission.md says the streamed matcher indexes buffered ranges, removes nested matches by suffix, and counts string lengths without serialization."
+- note: "okf/architectures/run-submission.md"
+  by: "agent6/pr2449"
+  at: "2026-11-21T04:03:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the streamed trajectory paragraph against _composite_events, bounded duplicate-key transfer, route and event regressions, and the documented post-span duplicate policy; checked Local Docker and GCP Batch scope."
+  details: "Documented how distinct key names bound duplicate tracking and why later values use nested credential scrubbing once the containing object cannot match a saved login."

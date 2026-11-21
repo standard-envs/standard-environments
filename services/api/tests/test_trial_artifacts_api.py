@@ -4161,6 +4161,150 @@ async def test_a_downloaded_trajectory_masks_the_runs_opaque_credential(
     assert served == {**step, "message": "X-Api-Key: [redacted:credential] sent"}
 
 
+async def test_a_long_clean_trajectory_download_keeps_its_envelope(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A large ATIF download keeps metadata and masks over-bound composites."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.benchmark_agents.artifacts import messages_to_atif
+
+    saved_login = {
+        "refresh_token": "saved-composite-token",
+        "account": "acct-1",
+        "email": "someone@example.com",
+    }
+    credential = json.dumps(saved_login)
+    span = len(json.dumps(saved_login, separators=(",", ":")))
+    oversized_login = {
+        **saved_login,
+        "extra_metadata": "x" * (span + 500),
+    }
+    task = await _task(
+        session, name="long-clean-atif", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [credential]
+    )
+    await session.commit()
+    trajectory = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
+    )
+    document = messages_to_atif(
+        [
+            {
+                "role": "assistant",
+                "content": "checking the file",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "read_file", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call-1",
+                "content": "tool result " + "x" * (len(credential) + 500),
+            },
+            {
+                "role": "assistant",
+                "content": "ordinary content " + "x" * (len(credential) + 500),
+            },
+        ],
+        name="codex",
+        model="test-model",
+        revision="1.0",
+        session="session-2449",
+        status="completed",
+        usage={},
+        tool_definitions=[
+            {
+                "type": "function",
+                "function": {
+                    "name": "read_file",
+                    "description": "read " + "x" * (len(credential) + 500),
+                    "saved_login": saved_login,
+                    "oversized_saved_login": oversized_login,
+                    "duplicate_saved_login": None,
+                    "parameters": {
+                        "type": "object",
+                        "properties": {"path": {"type": "string"}},
+                    },
+                },
+            }
+        ],
+    )
+    document["agent"]["extra"] = {"cwd": "x" * (len(credential) + 500)}
+    document["steps"][0]["metrics"] = {
+        "prompt_tokens": 123,
+        "completion_tokens": 45,
+        "extra": {"source": "x" * (len(credential) + 500)},
+    }
+    document["steps"][0]["extra"] = {
+        "note": "x" * (len(credential) + 500),
+        "tool_call_details": {
+            "call-1": {
+                "raw_arguments": "a" * (len(credential) + 500),
+                "item_type": "custom_tool_call",
+                "status": "completed",
+                "saved_login": saved_login,
+                "oversized_saved_login": oversized_login,
+                "duplicate_saved_login": None,
+            }
+        },
+    }
+    document = {
+        "steps": document["steps"],
+        "agent": document["agent"],
+        "session_id": document["session_id"],
+        "extra": document["extra"],
+        "final_metrics": document["final_metrics"],
+        "schema_version": document["schema_version"],
+    }
+    duplicate_login = (
+        '{"refresh_token":'
+        + json.dumps("x" * (span + 1))
+        + ',"refresh_token":'
+        + json.dumps(saved_login["refresh_token"])
+        + ',"account":'
+        + json.dumps(saved_login["account"])
+        + ',"email":'
+        + json.dumps(saved_login["email"])
+        + "}"
+    )
+    assert json.loads(duplicate_login) == saved_login
+    serialized = json.dumps(document)
+    placeholder = '"duplicate_saved_login": null'
+    assert serialized.count(placeholder) == 2
+    trajectory.write_text(
+        serialized.replace(placeholder, '"duplicate_saved_login":' + duplicate_login)
+    )
+    expected_document = json.loads(trajectory.read_text())
+    expected_function = expected_document["agent"]["tool_definitions"][0]["function"]
+    expected_function["saved_login"] = "[redacted:credential]"
+    expected_function["oversized_saved_login"] = "[redacted:credential]"
+    expected_function["duplicate_saved_login"] = "[redacted:credential]"
+    expected_document["steps"][0]["extra"]["tool_call_details"]["call-1"][
+        "saved_login"
+    ] = "[redacted:credential]"
+    expected_document["steps"][0]["extra"]["tool_call_details"]["call-1"][
+        "oversized_saved_login"
+    ] = "[redacted:credential]"
+    expected_document["steps"][0]["extra"]["tool_call_details"]["call-1"][
+        "duplicate_saved_login"
+    ] = "[redacted:credential]"
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json() == expected_document
+
+
 def test_a_tail_cut_inside_a_character_of_a_saved_key_shows_none_of_the_key() -> None:
     """TM-03: a preview window cut between the bytes of a key's character still
     drops the end of that key."""
