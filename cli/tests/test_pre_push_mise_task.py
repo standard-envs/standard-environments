@@ -146,9 +146,9 @@ def test_a_push_without_mise_is_refused_and_says_why(tmp_path, monkeypatch) -> N
 
 #: What plain `ssh -G` is asked for an SSH push to github.com.
 GITHUB = ["-G", "--", "git@github.com"]
-#: What the ssh `make install-hooks` sets is asked for that push.
+#: That `ssh -G` call made through the command `make install-hooks` writes.
 KEPT = ["-o", "ServerAliveInterval=60", *GITHUB]
-#: The plain git settings every SSH test runs under.
+#: Keeps the caller's global and system git config out of each SSH test.
 NO_GIT_CONFIG = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
 
@@ -295,8 +295,8 @@ def test_a_refusal_names_the_ssh_setting_git_uses(tmp_path, settings, fix) -> No
     ],
 )
 def test_a_push_that_stays_connected_reaches_the_gate(tmp_path, url, keepalive) -> None:
-    """HTTPS reconnects for the pack; a keepalive the ssh git runs reports for git's
-    port, or a wrapper names, holds SSH open; a GIT_SSH program keeps its own."""
+    """An HTTPS push, an ssh reporting a keepalive for git's port, a wrapper naming one
+    and a GIT_SSH program, which keeps its own, all reach the gate."""
     done, called = _ssh_push(tmp_path, url, **keepalive)
 
     assert done.returncode == 5, done.stderr

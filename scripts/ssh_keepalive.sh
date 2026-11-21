@@ -28,8 +28,8 @@ configured=$(git config --get core.sshCommand || true)
 command=${GIT_SSH_COMMAND-$configured}
 # git runs $GIT_SSH only when neither command is set, and that program keeps its own.
 [ -n "$command" ] || [ -z "${GIT_SSH-}" ] || exit 0
-# OpenSSH keeps the first ServerAliveInterval it is given, so only its own `-G` answer,
-# for the port git connects to, decides; a wrapper's text is read, then plain ssh asked.
+# OpenSSH keeps the first ServerAliveInterval it is given, so an ssh command is judged by
+# its `-G` answer for git's port alone; a wrapper by its text, then by plain `ssh -G`.
 case ${command:-ssh} in
   ssh | ssh\ * | */ssh | */ssh\ *) ask=${command:-ssh} text= ;;
   *) ask=ssh text=$command ;;
