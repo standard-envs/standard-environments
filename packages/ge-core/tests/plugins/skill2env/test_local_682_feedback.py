@@ -5,7 +5,7 @@ import json
 import shutil
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from contextlib import suppress
-from threading import Event
+from threading import Event, Thread
 from types import SimpleNamespace
 
 import pytest
@@ -87,8 +87,13 @@ async def test_reaper_failure_preserves_adoptable_launch(
         """Represent failure to allocate only the optional local reaper thread."""
         raise RuntimeError("can't start new thread")
 
+    class Reaper(Thread):
+        """The runner's own reaper thread; asyncio's executor threads still start."""
+
+        start = fail
+
     monkeypatch.setattr(local_runner.subprocess, "Popen", launch)
-    monkeypatch.setattr(local_runner.threading.Thread, "start", fail)
+    monkeypatch.setattr(local_runner, "threading", SimpleNamespace(Thread=Reaper))
 
     async def cleanup(root, job_id):
         """Allow owned cleanup without Docker after the controlled child crashes."""
