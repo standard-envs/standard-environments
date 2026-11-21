@@ -1366,11 +1366,14 @@ async def _end(
 ) -> list[Campaign]:
     """Cancel these campaigns' groups, then lock their rows last, FOR UPDATE, and mark
     the ones still live ended; with a *principal*, who may end is rechecked under it."""
-    groups = await session.scalars(
-        sa.select(RunGroup)
-        .where(RunGroup.campaign_id.in_([c.campaign_id for c in campaigns]))
-        .order_by(RunGroup.group_id)
-        .with_for_update()
+    ids = [c.campaign_id for c in campaigns]
+    groups = list(
+        await session.scalars(
+            sa.select(RunGroup)
+            .where(RunGroup.campaign_id.in_(ids))
+            .order_by(RunGroup.group_id)
+            .with_for_update()
+        )
     )
     for group in groups:
         await request_group_cancel(session, group)
@@ -1379,7 +1382,18 @@ async def _end(
 
     # Every earlier lock stage is taken before the first campaign row.
     await project_before_locks(session)
-    await lock_campaigns(session, [c.campaign_id for c in campaigns], ending=True)
+    await lock_campaigns(session, ids, ending=True)
+    # A join that committed while this waited for its key share left a group the read
+    # above missed; its cancel would project after the campaign lock, so end again.
+    if await session.scalar(
+        sa.select(
+            sa.exists().where(
+                RunGroup.campaign_id.in_(ids),
+                RunGroup.group_id.not_in([g.group_id for g in groups]),
+            )
+        )
+    ):
+        raise CampaignRefused("a join landed while this ended; end it again")
     now = datetime.now(UTC)
     ended = []
     for campaign in campaigns:
