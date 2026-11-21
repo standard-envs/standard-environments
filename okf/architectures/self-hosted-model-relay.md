@@ -325,9 +325,8 @@ rows are never rewritten.
    deadline starts after its wait for running trials and also covers the post-load
    `refresh_endpoint` and `/v1/status`, so the task ends inside its lease and the load
    fails with "Studio did not finish answering within 600 seconds"; unload's covers the
-   endpoint read and `/v1/unload`, and the progress route's its Studio reads, each
-   answering 502 when it passes. Unload's own refresh afterwards keeps only the per-read
-   bound, like an owner's refresh. `EndpointModelRead.load_options` prefills the
+   endpoint read, `/v1/unload` and the refresh after it (run under the endpoint's lock),
+   and the progress route's its Studio reads, each answering 502 when it passes. `EndpointModelRead.load_options` prefills the
    launcher from the model's own probed columns (`training_context_length`,
    `context_length`, `parallel_slots`, quantization, `speculative_decoding`,
    `server_build`); it is null for every other server kind. `load_options.requested`

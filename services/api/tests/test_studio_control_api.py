@@ -2655,7 +2655,7 @@ class _DrippingServer(FakeServer):
         self.path = path
         self.asked = asyncio.Event()
 
-    async def request(self, method, url, **kwargs):  # type: ignore[override]
+    async def request(self, method, url, **kwargs):
         """Hold `path` open; answer every other request as the base server does."""
         if url.endswith(self.path):
             self.asked.set()
@@ -2775,6 +2775,37 @@ async def test_a_dripping_studio_unload_ends_within_the_studio_load_timeout(
     assert unload.status_code == 502, unload.text
 
 
+async def test_a_dripping_refresh_after_unload_ends_within_the_studio_load_timeout(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A Studio that accepts the unload and then never finishes `/v1/models` cannot
+    hold the unload request, or its endpoint's lock, past the same deadline."""
+    from ge_api.services import studio_control
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(_STUDIO_ROUTES)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    monkeypatch.setattr(studio_control, "STUDIO_LOAD_TIMEOUT_SECONDS", 0.5)
+    accepted = {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"}
+    server = _DrippingServer(
+        {**_STUDIO_ROUTES, ("POST", "/v1/unload"): (200, accepted)}, "/v1/models"
+    )
+    api_app.state.endpoint_transport = server
+    unload = await asyncio.wait_for(
+        client.post(
+            f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/unload",
+            headers=headers,
+        ),
+        timeout=5,
+    )
+    assert any(call[2] == "/v1/unload" for call in server.calls)
+    assert unload.status_code == 502, unload.text
+
+
 async def test_a_dripping_post_load_status_ends_within_the_studio_load_timeout(
     client: httpx.AsyncClient,
     users: dict[str, str],
@@ -2853,3 +2884,66 @@ async def test_a_dripping_studio_progress_read_ends_within_the_studio_load_timeo
         timeout=5,
     )
     assert progress.status_code == 502, progress.text
+
+
+async def test_a_dripping_status_after_a_good_post_load_refresh_ends_the_load(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The settings check after a passing post-load refresh shares the load deadline."""
+    # Failing means a Studio dripping `/v1/status` holds the load past its lease.
+    from ge_api.services import studio_control
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(_STUDIO_ROUTES)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    monkeypatch.setattr(studio_control, "STUDIO_LOAD_TIMEOUT_SECONDS", 0.5)
+    server = _DrippingServer(
+        {
+            **_STUDIO_ROUTES,
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        },
+        "/never-asked",
+    )
+    real_refresh = studio_control.refresh_endpoint
+    probes = []
+
+    async def refresh_then_drip(*args, **kwargs):
+        """Run the real refresh, then make Studio drip `/v1/status` from here on."""
+        refreshed, probe = await real_refresh(*args, **kwargs)
+        probes.append(probe)
+        server.path = "/v1/status"
+        return refreshed, probe
+
+    monkeypatch.setattr(studio_control, "refresh_endpoint", refresh_then_drip)
+    api_app.state.endpoint_transport = server
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    try:
+        await asyncio.wait_for(asyncio.shield(job.task), timeout=5)
+    finally:
+        if not job.task.done():
+            job.task.cancel()
+            await asyncio.gather(job.task, return_exceptions=True)
+    assert [probe.ok for probe in probes] == [True]
+    assert server.asked.is_set()
+    assert job.state == "failed", job
+    assert "did not finish answering" in (job.error or "")
+    lease = await session.scalar(
+        sa.select(ModelEndpoint.studio_load_expires_at).where(
+            ModelEndpoint.endpoint_id == UUID(endpoint_id)
+        )
+    )
+    assert lease is None

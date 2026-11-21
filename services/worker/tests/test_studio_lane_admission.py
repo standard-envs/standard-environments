@@ -624,7 +624,7 @@ class _DrippingStatus(_FakeStudioTransport):
     """A Studio whose `/v1/status` starts answering and never finishes, as one
     sending a byte inside each per-read timeout does."""
 
-    async def request(self, method, url, **kwargs):  # type: ignore[override]
+    async def request(self, method, url, **kwargs):
         """Count the call, then hold it open for good."""
         self.calls += 1
         await asyncio.Event().wait()

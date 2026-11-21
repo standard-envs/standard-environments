@@ -737,7 +737,8 @@ async def unload(
     await _lock(session, endpoint)
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
-    async with _studio_deadline(_load_deadline()):
+    deadline = _load_deadline()
+    async with _studio_deadline(deadline):
         target = await _target(session, store, settings, resolver, endpoint)
         await unload_model(_load_transport(transport), target, model.model_id)
     # Studio accepted the unload; forget this alias's job, cancelling a load still
@@ -745,15 +746,18 @@ async def unload(
     tracked = jobs.get(endpoint.endpoint_id)
     if tracked is None or tracked.gateway_alias == gateway_alias:
         evict_job(jobs, endpoint.endpoint_id)
-    refreshed, _ = await refresh_endpoint(
-        session,
-        store,
-        settings,
-        proxy,
-        endpoint,
-        transport=transport,
-        resolver=resolver,
-    )
+    # The refresh runs under the endpoint's lock, so it shares the unload's deadline,
+    # as the refresh after a load does.
+    async with _studio_deadline(deadline):
+        refreshed, _ = await refresh_endpoint(
+            session,
+            store,
+            settings,
+            proxy,
+            endpoint,
+            transport=transport,
+            resolver=resolver,
+        )
     return refreshed
 
 

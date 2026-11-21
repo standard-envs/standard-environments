@@ -12,3 +12,10 @@
   status: pass
   method: "Read the Load / unload paragraph against begin_load.run, unload, progress, _read_live and _studio_deadline in services/studio_control.py, and the PR 410 admission refresh sentence against _refresh_lane_facts and _refresh_one in worker studio_admission.py; the deadline tests failed on main and pass. The rest of the note was not re-read."
   details: "Says each Studio load, unload and progress call has one total deadline of STUDIO_LOAD_TIMEOUT_SECONDS, DNS and key read included, and the admission refresh pass ends within STUDIO_LANE_REFRESH_SECONDS."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T09:19:29Z"
+  kind: reread
+  status: pass
+  method: "Driver fix after the run's verify escalation (2026-11-21): re-read the Studio deadline sentences against studio_control.unload (one _load_deadline for /v1/unload and the refresh after it); the rest of the note was not re-read."
+  details: "Says unload's deadline also covers the refresh after it."
