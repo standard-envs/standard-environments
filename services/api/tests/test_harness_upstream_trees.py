@@ -77,13 +77,25 @@ async def test_commits_a_caller_names_are_listed_but_never_stored(
     assert await session.scalar(table_rows()) == 0
 
 
-@pytest.mark.parametrize("params", [{}, {"revision": REVISION}, {"refresh": "true"}])
+HEAD = "d" * 40
+
+
+@pytest.mark.parametrize(
+    ("params", "stored"),
+    [({}, REVISION), ({"revision": REVISION}, REVISION), ({"refresh": "true"}, HEAD)],
+)
 async def test_a_commit_the_server_chose_is_stored(
-    client, session, monkeypatch, params
+    client, session, monkeypatch, params, stored
 ):
     """The catalog pin, named in the request or not, and the HEAD a Refresh resolves
-    are commits the server chose, so each gets its row."""
+    are commits the server chose, so each gets its row under that commit."""
     stub_upstream(monkeypatch, [], {"main.py": 9})
+
+    async def head(client, repo):
+        """Resolve HEAD to a commit other than the catalog pin."""
+        return HEAD
+
+    monkeypatch.setattr(upstream, "head_commit", head)
     pinned = harness_sources.SourceLocation(
         kind="github",
         repository="https://github.com/example/pinned",
@@ -95,7 +107,8 @@ async def test_a_commit_the_server_chose_is_stored(
         "/harnesses/codex/tree", params=params, headers=as_user("dev-contributor")
     )
     assert response.status_code == 200, response.text
-    assert await session.scalar(table_rows()) == 1
+    rows = await session.scalars(sa.select(HarnessUpstreamTree.revision))
+    assert rows.all() == [stored]
 
 
 def table_rows() -> sa.Select:
