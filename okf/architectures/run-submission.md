@@ -2776,7 +2776,8 @@ runtime receipt for an owned private generated version, plus its stored image
 approvals. A creation receipt permits the first trial and does not claim its
 result. Docker
 and GCP Batch apply this exception to standalone and grouped submissions; a
-missing or invalidated receipt requires revalidation. Execution keeps the task
+missing or invalidated receipt refuses the run on every lane, and since revalidation was
+removed on 2026-11-21 that refusal is permanent. Execution keeps the task
 private and does not grant security approval for sharing.
 A contributed private, shared or collaborative version that passed the server's schema
 check is admitted the same way, with no receipt (`owner_trust.author_scoped_tasks`), for its

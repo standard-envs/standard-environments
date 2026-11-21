@@ -397,7 +397,8 @@ async def _require_generated_validation(
     receipts = await runnable_generated_tasks(session, storage, versions)
     if not all(receipts.values()):
         raise JobSubmissionRefused(
-            "generated task version requires revalidation before it can run"
+            "generated task version has no valid Skill2Env receipt and cannot run; "
+            "revalidation was removed"
         )
     generated = {task_id for task_id, _ in receipts}
     others = [version for version in versions if version[0] not in generated]

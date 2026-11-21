@@ -212,7 +212,7 @@ async def test_invalid_generated_receipt_refuses_before_external_work(
         else:
             origin.evidence_digest = None
         await session.flush()
-        with pytest.raises(JobSubmissionRefused, match="requires revalidation"):
+        with pytest.raises(JobSubmissionRefused, match="no valid Skill2Env receipt"):
             await resolve(case, session, task, group, provider, publisher, liveness)
     publisher.assert_not_awaited()
     liveness.assert_not_awaited()
