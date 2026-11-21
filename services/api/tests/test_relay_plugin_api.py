@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import httpx
@@ -397,6 +398,29 @@ async def test_a_fast_reconnect_with_a_new_session_drops_the_old_catalog(
         api_app.state.endpoint_transport = None
 
 
+class _OneModelServer:
+    """A relay-reached server listing one model; `on_list` runs before one listing."""
+
+    def __init__(self) -> None:
+        """No hook until a test sets one."""
+        self.on_list: Callable[[], Awaitable[None]] | None = None
+
+    async def request(
+        self, method, url, *, headers, resolved_ip, server_hostname, json_body=None
+    ):
+        """Answer the model listing, after `on_list` once if set; other paths 404."""
+        from ge_core.adapters.self_hosted_probe import HttpResponse
+
+        path = "/" + url.split("://", 1)[1].partition("/")[2]
+        if (method, path) == ("GET", "/api/v1/models"):
+            hook, self.on_list = self.on_list, None
+            if hook is not None:
+                await hook()
+            body = {"models": [{"type": "llm", "key": "m", "loaded_instances": []}]}
+            return HttpResponse(200, json.dumps(body).encode())
+        return HttpResponse(404, b"{}")
+
+
 async def test_a_probe_older_than_a_reconnect_does_not_redate_the_catalog(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session
 ) -> None:
@@ -410,22 +434,11 @@ async def test_a_probe_older_than_a_reconnect_does_not_redate_the_catalog(
         read_endpoint,
         refresh_endpoint,
     )
-    from ge_core.adapters.self_hosted_probe import HttpResponse
 
-    class Server:
-        async def request(
-            self, method, url, *, headers, resolved_ip, server_hostname, json_body=None
-        ):
-            path = "/" + url.split("://", 1)[1].partition("/")[2]
-            if (method, path) == ("GET", "/api/v1/models"):
-                body = {"models": [{"type": "llm", "key": "m", "loaded_instances": []}]}
-                return HttpResponse(200, json.dumps(body).encode())
-            return HttpResponse(404, b"{}")
-
-    api_app.state.endpoint_transport = Server()
+    server = _OneModelServer()
+    api_app.state.endpoint_transport = server
     try:
         user, token, port = await _registered(client, users["contributor"])
-        headers = as_user(users["contributor"])
         plugin = f"/relay/plugin/{PLUGIN}"
 
         def bind(run_id: str) -> dict[str, Any]:
@@ -441,13 +454,14 @@ async def test_a_probe_older_than_a_reconnect_does_not_redate_the_catalog(
             )
 
         assert (await client.post(plugin, json=bind("first"))).json()["reject"] is False
+        headers = as_user(users["contributor"])
         (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
         services = api_app.state.services
         endpoint = await read_endpoint(
             session, endpoint_id=UUID(row["endpoint_id"]), user_id=users["contributor"]
         )
         probed = await probe_now(
-            endpoint, services.settings, services.secrets, None, Server()
+            endpoint, services.settings, services.secrets, None, server
         )
         assert (await client.post(plugin, json=bind("second"))).json()[
             "reject"
@@ -459,9 +473,47 @@ async def test_a_probe_older_than_a_reconnect_does_not_redate_the_catalog(
                 services.settings,
                 services.litellm_proxy,
                 endpoint,
-                transport=Server(),
+                transport=server,
                 prior_probe=probed,
             )
+    finally:
+        api_app.state.endpoint_transport = None
+
+
+async def test_a_rebind_while_a_refresh_probes_leaves_the_catalog_undated(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """A drop and rebind under the same run id while a refresh probes is newer than what
+    the probe read, so the refresh keeps the rebind's stamp and dates nothing."""
+    server = _OneModelServer()
+    api_app.state.endpoint_transport = server
+    try:
+        user, token, port = await _registered(client, users["contributor"])
+        headers = as_user(users["contributor"])
+        plugin = f"/relay/plugin/{PLUGIN}"
+        bind = _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+        closed = _proxy_op("CloseProxy", user, token, proxy_name=f"{user}.models")
+        assert (await client.post(plugin, json=bind)).json()["reject"] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        refresh = f"/settings/endpoints/{row['endpoint_id']}/refresh"
+        assert (await client.post(refresh, headers=headers)).status_code == 200
+
+        async def rebind() -> None:
+            """The connector drops and binds again, same run id, mid-probe."""
+            assert (await client.post(plugin, json=closed)).json()["reject"] is False
+            assert (await client.post(plugin, json=bind)).json()["reject"] is False
+
+        server.on_list = rebind
+        refreshed = await client.post(refresh, headers=headers)
+        assert refreshed.status_code == 200, refreshed.text
+        assert refreshed.json()["last_probe_at"] is None
     finally:
         api_app.state.endpoint_transport = None
 

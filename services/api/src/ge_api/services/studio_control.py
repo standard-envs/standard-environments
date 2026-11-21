@@ -28,6 +28,7 @@ from ge_api.services.endpoints import (
     EditSuperseded,
     EndpointNotFound,
     EndpointRefused,
+    ProbeSuperseded,
     Resolver,
     _lock,
     _probe_target,
@@ -685,11 +686,23 @@ async def begin_load(
                     # under refresh_endpoint's own lock; same outcome as above.
                     job.state = "failed"
                     job.error = "endpoint routing changed during load"
-                except EndpointRefused:
+                except EndpointRefused as exc:
                     # A partial gateway refusal flushes its registered rows first, and
-                    # ProbeSuperseded leaves a newer catalog: commit, then check status.
+                    # ProbeSuperseded leaves a newer outcome: commit, then check status.
+                    voided = (
+                        isinstance(exc, ProbeSuperseded)
+                        and fresh_endpoint is not None
+                        and fresh_endpoint.last_probe_at is None
+                    )
                     try:
                         await fresh_session.commit()
+                        if voided:
+                            # A newer failed refresh or reconnect left no catalog.
+                            raise StudioControlError(
+                                409,
+                                "model loaded, but a newer refresh left the endpoint "
+                                "without models; refresh models",
+                            )
                         async with _studio_deadline(deadline):
                             live = await fetch_status(resolved_transport, target)
                         verify_loaded_settings(model_id, options, live)
@@ -779,16 +792,20 @@ async def unload(
             "after it; the model list updates at the next refresh",
         ) from exc
     # The gateway writes run past the deadline: cut, they would orphan a deployment.
-    refreshed, _ = await refresh_endpoint(
-        session,
-        store,
-        settings,
-        proxy,
-        endpoint,
-        transport=transport,
-        resolver=resolver,
-        prior_probe=probed,
-    )
+    try:
+        refreshed, _ = await refresh_endpoint(
+            session,
+            store,
+            settings,
+            proxy,
+            endpoint,
+            transport=transport,
+            resolver=resolver,
+            prior_probe=probed,
+        )
+    except ProbeSuperseded:
+        # A relay reconnect (it takes no lock) voided the catalog mid-probe.
+        return endpoint
     return refreshed
 
 

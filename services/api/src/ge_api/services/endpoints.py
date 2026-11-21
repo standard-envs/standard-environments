@@ -1185,10 +1185,13 @@ async def refresh_endpoint(
     # that committed while the probe ran is newer than the probe and wins.
     settled = False
     if endpoint.access is EndpointAccess.RELAY:
-        await session.refresh(endpoint, ["status", "last_seen_at", "relay_run_id"])
+        await session.refresh(
+            endpoint, ["status", "last_seen_at", "relay_run_id", "probed_at"]
+        )
         settled = endpoint.last_seen_at is not None and endpoint.last_seen_at > now
-        if endpoint.relay_run_id != run_before:
-            # Another connector took over mid-probe; what we read was its
+        reconnected = endpoint.probed_at is not None and endpoint.probed_at > now
+        if endpoint.relay_run_id != run_before or reconnected:
+            # Another connector took over or rebound mid-probe; what we read was its
             # predecessor's catalog.
             result = ProbeResult(
                 None, (), False, CatalogUnavailableReason.CONNECTOR_REPLACED
@@ -1196,7 +1199,9 @@ async def refresh_endpoint(
     # `last_probe_at` dates the catalog: a failed probe observed nothing, so
     # the previous catalog leaves the run surface until a probe succeeds.
     endpoint.last_probe_at = now if result.ok else None
-    endpoint.probed_at = now
+    # Never back past a reconnect that committed while this probe ran.
+    if endpoint.probed_at is None or endpoint.probed_at < now:
+        endpoint.probed_at = now
     endpoint.probe_reason = result.reason.value if result.reason else None
     if not result.ok:
         if not settled and (

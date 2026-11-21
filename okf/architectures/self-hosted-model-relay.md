@@ -335,8 +335,12 @@ rows are never rewritten.
    another refresh committed meanwhile, successful or failed, is dropped (`ProbeSuperseded`) and the
    newer outcome stands; `probed_at` dates every committed probe, failed ones included, because a
    failure clears `last_probe_at`, and a relay reconnect dates it too, so a probe read through the
-   old connector yields (an unload holds the lock from before its probe, so no other refresh
-   commits a catalog in between, and a route edit is refused by the load's routing check). The progress route's reads are each bounded by the probe's
+   old connector yields; a refresh never moves `probed_at` back, and one whose probe a reconnect
+   overtook records `connector_replaced`. A load superseded into an endpoint with no catalog
+   fails with "model loaded, but a newer refresh left the endpoint without models"; an unload
+   superseded by a reconnect answers with the voided endpoint (it holds the lock from before its
+   probe, so only a reconnect, which takes no lock, can land in between; a route edit is refused
+   by the load's routing check). The progress route's reads are each bounded by the probe's
    `PROBE_TIMEOUT_SECONDS` (10 s) since the page asks every 2 s: an untracked read answers
    502 when it passes, and a tracked load's read answers still loading with no numbers.
    Unload's wait for the endpoint lock has no deadline: only the owner's own refresh, create or

@@ -648,6 +648,7 @@ async def test_a_load_does_not_reconnect_an_endpoint_a_newer_refresh_found_down(
     await session.refresh(endpoint)
     assert endpoint.status is EndpointStatus.DISCONNECTED
     assert endpoint.last_probe_at is None
+    assert job.state == "failed", job.error
 
 
 async def test_a_slow_gateway_write_after_a_load_is_not_cut_by_the_lease_deadline(
@@ -697,3 +698,45 @@ async def test_a_slow_gateway_write_after_a_load_is_not_cut_by_the_lease_deadlin
     assert finished, "the gateway write ran to its end"
     await session.refresh(endpoint)
     assert endpoint.probed_at is not None and endpoint.probed_at > probed_before
+
+
+async def test_an_unload_keeps_a_catalog_a_reconnect_voided_meanwhile(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A relay reconnect takes no lock, so it can void the catalog mid-probe; the unload
+    still answers that Studio unloaded, and the voided date stands."""
+    from datetime import UTC, datetime
+
+    from ge_api.services import studio_control
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(_STUDIO_ROUTES)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    accepted = {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"}
+    api_app.state.endpoint_transport = FakeServer(
+        {**_STUDIO_ROUTES, ("POST", "/v1/unload"): (200, accepted)}
+    )
+    real_probe_now = studio_control.probe_now
+
+    async def probe_then_reconnect(*args, **kwargs):
+        """Probe Studio, then write what relay_plugin.decide writes on a reconnect."""
+        probed = await real_probe_now(*args, **kwargs)
+        await session.execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
+            .values(last_probe_at=None, probed_at=datetime.now(UTC))
+        )
+        return probed
+
+    monkeypatch.setattr(studio_control, "probe_now", probe_then_reconnect)
+    unloaded = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/unload",
+        headers=headers,
+    )
+    assert unloaded.status_code == 200, unloaded.text
+    assert unloaded.json()["last_probe_at"] is None
