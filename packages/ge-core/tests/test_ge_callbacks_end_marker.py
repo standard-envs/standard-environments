@@ -27,6 +27,7 @@ from litellm.llms.vertex_ai.vertex_ai_partner_models.anthropic.transformation im
 )
 from litellm.types.router import GenericLiteLLMParams
 from litellm.types.utils import CallTypes
+from litellm.utils import get_optional_params
 from test_ge_callbacks import _callbacks
 
 MARK = {"type": "ephemeral"}
@@ -161,10 +162,19 @@ def _on_the_wire(config, kwargs: dict) -> list[str]:
     _, messages, params = AnthropicCacheControlHook().get_chat_completion_prompt(
         model, messages, params, None, None, {}
     )
-    optional = {key: value for key, value in params.items() if key not in deployment}
-    body = config().transform_request(
-        model, messages, {"max_tokens": 16, **optional}, deployment, {}
-    )
+    optional = {
+        "max_tokens": 16,
+        **{key: value for key, value in params.items() if key not in deployment},
+    }
+    if deployment.get("custom_llm_provider") == "openrouter":
+        optional = get_optional_params(
+            model=model,
+            messages=messages,
+            custom_llm_provider="openrouter",
+            drop_params=True,
+            **optional,
+        )
+    body = config().transform_request(model, messages, optional, deployment, {})
     return _marker_paths(body)
 
 
