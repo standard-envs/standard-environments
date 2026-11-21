@@ -4758,15 +4758,14 @@ async def test_a_background_reprobe_ends_before_its_claim_expires(
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     claim = timedelta(seconds=4)
     monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", claim)
-    probe_at, spans = endpoints_service._probe_at, []
+    probe_at, ends = endpoints_service._probe_at, []
 
     async def timed(*args):
-        """Record how long the probe itself runs, apart from the merge after it."""
-        started = time.monotonic()
+        """Record when the probe ends, apart from the merge after it."""
         try:
             return await probe_at(*args)
         finally:
-            spans.append(time.monotonic() - started)
+            ends.append(time.monotonic())
 
     monkeypatch.setattr(endpoints_service, "_probe_at", timed)
     server = GatedServer(LLAMA_CPP_ROUTES)
@@ -4774,12 +4773,14 @@ async def test_a_background_reprobe_ends_before_its_claim_expires(
     try:
         read = await client.get("/agents", headers=as_user(users["contributor"]))
         # The gate never opens: only a whole-probe deadline ends the re-probe.
+        claimed = time.monotonic()  # the deferred re-probe claims its row first
         await asyncio.wait_for(beside(), timeout=10)
     finally:
         server.gate.set()
 
-    # Well before the claim, so a deadline as long as the claim fails here.
-    assert len(spans) == 1 and spans[0] < claim.total_seconds() * 0.75, spans
+    # From before the claim to the probe's end, well inside the claim, so a deadline
+    # as long as the claim fails here.
+    assert len(ends) == 1 and ends[0] - claimed < claim.total_seconds() * 0.75, ends
 
     assert read.status_code == 200, read.text
     session.expire_all()
