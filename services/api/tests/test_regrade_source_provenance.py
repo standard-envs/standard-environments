@@ -354,6 +354,35 @@ async def test_prefetched_batch_provenance_refuses_a_changed_source(
         await _checked_source_provenance(session, source, bundle_storage, snapshots)
 
 
+async def test_run_group_source_task_digest_cannot_change(
+    session, batch_source_case
+) -> None:
+    """A run-group task pin prevents changing the source task's digest."""
+    from sqlalchemy.exc import IntegrityError
+
+    from ge_api.db.tables import Task
+
+    _, _, task, *_ = batch_source_case
+    group_pins = await session.scalars(
+        sa.text(
+            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+            "WHERE conrelid = 'run_group_tasks'::regclass AND contype = 'f'"
+        )
+    )
+    assert any(
+        "FOREIGN KEY (task_id, task_digest) REFERENCES tasks(task_id, digest)" in pin
+        for pin in group_pins
+    )
+    with pytest.raises(IntegrityError) as error:
+        async with session.begin_nested():
+            await session.execute(
+                sa.update(Task)
+                .where(Task.task_id == task.task_id)
+                .values(digest="sha256:" + "b" * 64)
+            )
+    assert "ForeignKeyViolationError" in str(error.value)
+
+
 @pytest.mark.parametrize(
     "damage",
     [

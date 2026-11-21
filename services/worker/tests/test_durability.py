@@ -3637,6 +3637,7 @@ async def test_a_recovered_run_is_ingested_by_the_terminalization_lane(
 async def test_tick_evaluates_a_bounded_automatic_retry_lane(
     session, users, runner, worker_settings, monkeypatch
 ) -> None:
+    """A worker tick sends its storage and configured retry limit to the scheduler."""
     from ge_api.services.run_group_retries import AutomaticRetryBatchResult
 
     calls = []
@@ -3647,11 +3648,15 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
         now,
         limit,
         gateway_route_lifecycle,
+        storage,
         source_job_ids=None,
         exclude_source_job_ids=(),
         deployment=None,
     ):
-        calls.append((session_arg, now, limit, gateway_route_lifecycle, deployment))
+        """Record the worker's scheduler arguments."""
+        calls.append(
+            (session_arg, now, limit, gateway_route_lifecycle, deployment, storage)
+        )
         return AutomaticRetryBatchResult(evaluated=2, created=1, exhausted=1, refused=0)
 
     monkeypatch.setattr(
@@ -3671,6 +3676,7 @@ async def test_tick_evaluates_a_bounded_automatic_retry_lane(
     assert calls[0][2] == 7
     assert calls[0][3] is service._services.gateway_route_lifecycle
     assert calls[0][4] == service.deployment
+    assert calls[0][5] is service._services.storage
 
 
 async def test_finish_evaluates_only_its_own_failed_source(

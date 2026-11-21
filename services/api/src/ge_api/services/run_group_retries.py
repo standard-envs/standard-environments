@@ -595,6 +595,18 @@ def _operator_regrade_candidates(group: RunGroup) -> sa.ColumnElement[bool]:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _RegradeCandidate:
+    """A current job's retained trial and its source lineage."""
+
+    trial: Trial | None
+    task: Task | None
+    graded_in_place: bool
+    root_id: UUID | None
+    source_id: UUID | None
+    provenance: dict[str, Any] | None
+
+
 async def _refused_regrades(
     session: AsyncSession,
     group: RunGroup,
@@ -631,22 +643,33 @@ async def _refused_regrades(
         )
         .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
-    found = list(rows.tuples())
+    found = [_RegradeCandidate(*row) for row in rows.tuples()]
     source_only_ids: set[UUID] = set()
-    for trial, _, _, root, source_id, _ in found:
-        if root is None and source_id is not None and trial is None:
-            source_only_ids.add(source_id)
+    for candidate in found:
+        if (
+            candidate.root_id is None
+            and candidate.source_id is not None
+            and candidate.trial is None
+        ):
+            source_only_ids.add(candidate.source_id)
     source_only_trials = await source_agent_trial_payloads(session, source_only_ids)
     proven_source_ids = {
         identity
-        for trial, _, _, root, source_id, provenance in found
-        if trial is None
-        and root is None
-        and (identity := proven_source_identity(source_id, provenance)) is not None
+        for candidate in found
+        if candidate.trial is None
+        and candidate.root_id is None
+        and (
+            identity := proven_source_identity(
+                candidate.source_id, candidate.provenance
+            )
+        )
+        is not None
     }
     proven_source_failures = await recorded_source_failures(session, proven_source_ids)
     # The press regrades the record of the lineage root, the trial a regrade job graded.
-    root_ids = {root for _, _, _, root, _, _ in found if root is not None}
+    root_ids = {
+        candidate.root_id for candidate in found if candidate.root_id is not None
+    }
     root_trials = (
         {
             trial.trial_id: trial
@@ -660,21 +683,23 @@ async def _refused_regrades(
     candidates = dict(root_trials)
     candidates.update(
         {
-            trial.trial_id: trial
-            for trial, _, _, root, source_id, _ in found
-            if root is None and source_id is not None and trial is not None
+            candidate.trial.trial_id: candidate.trial
+            for candidate in found
+            if candidate.root_id is None
+            and candidate.source_id is not None
+            and candidate.trial is not None
         }
     )
     resolved_roots = await resolve_regrade_roots(session, list(candidates.values()))
     root_trials = {trial_id: resolved_roots[trial_id].trial for trial_id in root_trials}
     source_ids = {
-        source_id or root_trials[root].job_id
-        for _, _, _, root, source_id, _ in found
-        if root is not None and root in root_trials
+        candidate.source_id or root_trials[candidate.root_id].job_id
+        for candidate in found
+        if candidate.root_id is not None and candidate.root_id in root_trials
     } | {
-        source_id or trial.job_id
-        for trial, _, _, root, source_id, _ in found
-        if root is None and trial is not None
+        candidate.source_id or candidate.trial.job_id
+        for candidate in found
+        if candidate.root_id is None and candidate.trial is not None
     }
     source_ids.discard(None)
     sources = (
@@ -690,14 +715,22 @@ async def _refused_regrades(
         else {}
     )
     roots = {
-        root_trials[root].trial_id if root in root_trials else trial.trial_id
-        for trial, _, _, root, _, _ in found
-        if trial is not None
+        root_trials[candidate.root_id].trial_id
+        if candidate.root_id in root_trials
+        else candidate.trial.trial_id
+        for candidate in found
+        if candidate.trial is not None
     }
     refusals = await regrade_refusals(session, roots)
     refused = 0
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
-    for trial, task, graded_in_place, root, source_id, provenance in found:
+    for candidate in found:
+        trial, task = candidate.trial, candidate.task
+        root, source_id, provenance = (
+            candidate.root_id,
+            candidate.source_id,
+            candidate.provenance,
+        )
         identity = proven_source_identity(source_id, provenance)
         proven = (
             has_provenance_decision(provenance)
@@ -748,7 +781,7 @@ async def _refused_regrades(
         # version's steps, so only Harbor's recorded verdict can refuse it (no read).
         if recorded_version_refusal(trial.task_id, trial, regrades) is not None:
             refused += 1
-        elif graded_in_place:
+        elif candidate.graded_in_place:
             in_place.append((trial, task, regrades))
     # One concurrent read per distinct bundle, never one serial read per slot.
     tasks = {task.archive_digest: task for _, task, _ in in_place}
@@ -1540,6 +1573,8 @@ def _is_grader_regrade(source: JobSubmission) -> bool:
     )
 
 
+# Review: the snapshot's readers are the retry coordinator's pre-lock and locked phases;
+# keeping them together exposes the shared candidate and identity checks.
 @dataclass(frozen=True, slots=True)
 class _SourceProvenanceSnapshot:
     """A Batch provenance result and the stored identity that was read for it."""
@@ -1553,6 +1588,8 @@ async def _source_provenance_state(
     session: AsyncSession, source: JobSubmission
 ) -> tuple[Any, ...]:
     """Read the source ref, task and handle without taking a new lock."""
+    # Review: the group task's (task_id, task_digest) FK pins a slot's task, so its
+    # digest cannot change in place while the slot exists.
     digest = await session.scalar(
         sa.select(Task.digest).where(Task.task_id == source.task_id)
     )

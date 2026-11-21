@@ -110,6 +110,8 @@ async def recorded_source_failures(
     wanted_strings = {
         (job_id, str(trial_id)): (job_id, trial_id) for job_id, trial_id in wanted
     }
+    # Review: a CAS replacement runs no agent, so its grader's marker cannot disprove
+    # verified source evidence; recheck the source's trial and linked grader instead.
     jobs = {job_id for job_id, _ in wanted}
     trials = {trial_id for _, trial_id in wanted}
     rows = await session.execute(
