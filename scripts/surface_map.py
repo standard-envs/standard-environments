@@ -397,6 +397,7 @@ class SurfaceMap:
     urls: dict[str, frozenset[str]]
     fixtures: dict[str, frozenset[str]]
     imports: dict[str, frozenset[str]]
+    direct: dict[str, frozenset[str]]
 
     def uses(self) -> Counter[str]:
         """How many tests link to each source file."""
@@ -517,6 +518,7 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
                 fixtures.setdefault(source, set()).add(folder)
     tests = tuple(sorted(path for path in files if is_test(path)))
     links: dict[str, dict[str, str]] = {}
+    direct: dict[str, frozenset[str]] = {}
     for test in tests:
         facts = files[test]
         link: dict[str, str] = {}
@@ -526,9 +528,10 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         for helper in _helpers_used(test, facts["imports"], helpers):
             for source in helper_sources[helper]:
                 link[source] = "import"
-        for name in facts["imports"]:
-            if target := names.get(name):
-                link[target] = "import"
+        # The files its own imports resolve to, apart from those its helpers reach.
+        direct[test] = frozenset(names[i] for i in facts["imports"] if i in names)
+        for target in direct[test]:
+            link[target] = "import"
         for source in _named_sources(test, stems):
             link[source] = "named"
         links[test] = link
@@ -542,6 +545,7 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
         urls={test: frozenset(files[test]["paths"]) for test in tests},
         fixtures={key: frozenset(value) for key, value in fixtures.items()},
         imports={test: frozenset(files[test]["imports"]) for test in tests},
+        direct=direct,
     )
 
 
@@ -986,6 +990,8 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
                 or linked(current, change.path)
                 or _nearest(current, aimed, change.path)
             )
+            # Importers add to the tests the rules above chose, dropping none.
+            found = {**_importers(current, change.path, change.names, uses), **found}
             if change.gone:
                 found = {**found, **linked(current, change.path)}
         chosen[change.path] = found
@@ -1008,6 +1014,21 @@ def _aimed_at(
             continue
         found[test] = kind
     return found
+
+
+def _importers(
+    current: SurfaceMap, path: str, names: frozenset[str], uses: Counter[str]
+) -> dict[str, str]:
+    """Tests importing *path* themselves and mentioning a changed name, whatever their
+    three rarest links (#2537); none for scaffolding or a change that names nothing."""
+    if not names or uses[path] >= SCAFFOLD:
+        return {}
+    return {
+        test: current.links[test][path]
+        for test in current.tests
+        # Only the file its own import resolved to, never one a helper reached.
+        if path in current.direct[test] and names & current.words[test]
+    }
 
 
 def _through_package(current: SurfaceMap, path: str) -> dict[str, str]:
@@ -1077,7 +1098,7 @@ def linked(current: SurfaceMap, path: str) -> dict[str, str]:
 
 
 #: The map of a tree with nothing a test can be aimed at.
-NO_MAP = SurfaceMap(frozenset(), (), {}, {}, {}, {}, {}, {}, {})
+NO_MAP = SurfaceMap(frozenset(), (), {}, {}, {}, {}, {}, {}, {}, {})
 
 
 @dataclass(frozen=True)
