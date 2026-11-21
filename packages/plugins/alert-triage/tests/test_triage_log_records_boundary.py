@@ -9,6 +9,7 @@ from alert_triage import triage_run
 from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.logs import LoggingClient, LoggingError
 from alert_triage.triage import proof
+from alert_triage.triage.gate import policy_digest
 from alert_triage.triage.tools import _inside, incident_window
 from at_support import world_module
 from langchain_core.messages import AIMessage, HumanMessage
@@ -286,7 +287,11 @@ def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(t
         json.dumps(
             {
                 "alerts/inside": {"state": "CLOSED", "policy": "p1", "opened": end, "closed": end},
-                "after-window:p1": {"state": "FIRED_AGAIN_AFTER_WINDOW", "policy": "p1", "opened": end},
+                "after-window:x": {
+                    "state": "FIRED_AGAIN_AFTER_WINDOW",
+                    "policy_digest": policy_digest("p1"),
+                    "opened": end,
+                },
             }
         )
     )
@@ -296,10 +301,53 @@ def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(t
 def test_a_staged_alert_with_no_receipt_time_stops_the_run(tmp_path, repo, monkeypatch):
     """A staged alert missing `received_at` stops the whole run with a clear error, before any agent or read,
     rather than reading with a default window."""
-    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    run, built = Run(tmp_path, repo, monkeypatch, None, None, ""), []
     event = {key: value for key, value in ALERT.items() if key != "received_at"}
     (run.inputs / "event.json").write_text(json.dumps(event))
-    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Injected(kw["tools"], seen))
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: built.append(kw) or Injected(kw["tools"], {}))
     with pytest.raises(ValueError, match="no received_at"):
         run.invoke()
-    assert seen == {}
+    assert built == []
+
+
+def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tmp_path, repo, monkeypatch):
+    """A turn's calls run on threads, so the one seeing the later alert may write first; the proof still counts it."""
+    mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
+    pages = [
+        [{"name": "alerts/again", "openTime": "2026-11-12T10:00:00Z", "policy": mine}],
+        [{"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine}],
+    ]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer the first call to finish with only the recurrence, and the second with the closed alert."""
+        return httpx.Response(200, json={"alerts": pages.pop(0)})
+
+    class Racing:
+        """A triage agent whose recurrence call lands before its call for the closed alert."""
+
+        def __init__(self, tools: list) -> None:
+            """Keep the tools by name."""
+            self.tools = {t.name: t for t in tools}
+
+        async def ainvoke(self, input_value, config=None):
+            """Call `gcp_alerts` from after the alert, then from before it."""
+            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T10:00:00Z"})
+            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"})
+            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Racing(kw["tools"]))
+    run.invoke()
+    assert proof._alert_has_closed(run.out, "inside") is False
+    assert "alertPolicies/1" not in json.dumps(
+        [
+            row
+            for row in json.loads((run.out / "evidence" / "gcp-alerts.json").read_text()).values()
+            if "policy_digest" in row
+        ]
+    )

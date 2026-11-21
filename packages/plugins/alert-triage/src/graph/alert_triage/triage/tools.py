@@ -28,6 +28,7 @@ from .gate import (
     GCP_ALERTS_FILE,
     LOCKED_COPIES_FILE,
     URL_CHECKS_FILE,
+    policy_digest,
 )
 from .locked import locked_copies as find_locked_copies
 
@@ -201,13 +202,12 @@ def read_tools(
                 closed = a.close_time.isoformat() if a.close_time else None
                 times = {"opened": a.open_time.isoformat(), "closed": closed}
                 kept[a.name] = {"state": a.state, "policy": a.policy_name, **times}
-            # The agent can read this file, so a later alert leaves only what the proof needs: that a policy
-            # seen in the window fired again after it, dated at the window's end, and nothing of other policies.
-            seen = {row["policy"] for row in kept.values()}
-            for policy in {a.policy_name for a in opened if a.open_time > window[1]} & seen:
-                kept[f"after-window:{policy}"] = {
+            # The agent can read this file, so a later alert leaves only its policy's digest, written whichever
+            # of a turn's parallel calls saw it, so the proof still finds a recurrence it can match.
+            for digest in {policy_digest(a.policy_name) for a in opened if a.open_time > window[1]}:
+                kept[f"after-window:{digest}"] = {
                     "state": AFTER_WINDOW,
-                    "policy": policy,
+                    "policy_digest": digest,
                     "opened": window[1].isoformat(),
                 }
             evidence.parent.mkdir(parents=True, exist_ok=True)

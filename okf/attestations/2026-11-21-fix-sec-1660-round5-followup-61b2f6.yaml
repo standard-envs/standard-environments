@@ -1,0 +1,7 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/fix-sec-1660-round5-followup"
+  at: "2026-11-21T08:45:06Z"
+  kind: reread
+  status: pass
+  method: "PR 2512 round 5 follow-up: re-read the line-141 window sentence against triage/gate.py policy_digest and AFTER_WINDOW, tools.py gcp_alerts (a digest row per later policy, no seen-set) and proof.py _alert_has_closed (matches by digest); the rest of the note was not re-read."
+  details: "Says past-window markers name the policy by digest, are written by whichever parallel call sees them, and match the alert's policy in the proof."
