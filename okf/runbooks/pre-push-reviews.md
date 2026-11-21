@@ -250,10 +250,10 @@ behaviour changed adds:
    name, then any test linking to it, then the nearest importer with tests, one hop
    at a time, stopping at the first hop that has any. A nested `conftest.py` importing
    the file runs its folder; a test root's own conftest does not run the root.
-5. Since 2026-11-21 (#2537), beside whatever the steps above chose: each test that
-   imports the file itself, not through a helper, and mentions a changed name, whatever
-   its three rarest links are. A file 100 or more tests link to, or a change that names
-   nothing, adds none.
+5. Beside whatever the steps above chose (#2537): each test whose own import resolves
+   to the file, not one a helper reaches, and that mentions a changed name, whatever its
+   three rarest links are. A dotted name two files share resolves to only one of them.
+   A file 100 or more tests link to, or a change that names nothing, adds none.
 
 Since 2026-11-21 the hook also runs the web tests, under `web/src` and `web/scripts`, whose text
 names a changed file outside `web/`. A test names a file by its path (`services/api/openapi.json`)

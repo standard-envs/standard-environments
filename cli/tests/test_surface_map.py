@@ -245,15 +245,39 @@ def test_an_import_of_a_shared_dotted_name_selects_only_the_file_it_links() -> N
     """Two scripts named `run` share a dotted name, and a test importing `run` links to
     only one of them, so a change to the other neither selects it nor crashes."""
     first, second = "scripts/run.py", "cli/scripts/run.py"
-    test = "cli/tests/test_run.py"
+    test = "cli/tests/test_launching.py"
     current = _map(
         {first: "def launch(): ...\n", second: "def launch(): ...\n"},
         {test: "from run import launch\n"},
     )
-    other = first if second in current.links[test] else second
-    assert other not in current.links[test]
+    linked = [path for path in (first, second) if path in current.links[test]]
+    # The import resolves to exactly one of the two, so the other is unlinked.
+    assert len(linked) == 1
+    other = first if linked == [second] else second
     change = sm.Change(other, frozenset({"launch"}), behaves_differently=True)
     assert test not in _chosen(current, change)
+
+
+def test_a_shared_name_import_is_no_import_of_the_file_a_helper_reaches() -> None:
+    """`util` resolves to the second of two files sharing it, so a test importing `util`
+    that reaches the first only through a helper is not one of the first's importers."""
+    rare = {f"services/api/src/ge_api/r{n}.py": "def page(): ...\n" for n in range(3)}
+    rarer = "".join(f"from ge_api.r{n} import page\n" for n in range(3))
+    first, second = "cli/scripts/util.py", "packages/x/src/util.py"
+    test, aimed = "cli/tests/test_launch.py", "cli/tests/test_launcher.py"
+    current = _map(
+        {first: "def launch(): ...\n", second: "def launch(): ...\n", **rare},
+        {
+            test: rarer + "from util import launch\nfrom util_support import launch\n",
+            "cli/tests/util_support.py": "from scripts.util import launch\n",
+            aimed: "from scripts.util import launch\n",
+        },
+    )
+    # The helper links the test to the first file and its own import to the second.
+    assert {first, second} <= current.links[test].keys()
+    assert first not in current.aimed()[test]
+    change = sm.Change(first, frozenset({"launch"}), behaves_differently=True)
+    assert _chosen(current, change) == {aimed}
 
 
 def test_a_changed_name_used_by_a_route_handler_runs_the_tests_calling_it() -> None:
