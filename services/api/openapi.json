@@ -5608,7 +5608,7 @@
         "type": "string"
       },
       "CatalogRefreshRead": {
-        "description": "Acknowledges an operator \"refresh now\" request (191).",
+        "description": "Acknowledges an operator \"refresh now\" request (191); `cleared` names each\nprovider whose list was stored or cleared.",
         "properties": {
           "cleared": {
             "items": {
@@ -54147,11 +54147,11 @@
     },
     "/settings/credentials/catalogs/refresh": {
       "post": {
-        "description": "Clear the platform cache (191) and store each public list and gateway listing\nnow; admin only: it clears a shared cache and a public list spends shared quota.",
+        "description": "Drop each gateway's cached listing (191) and store each public list and gateway\nlisting now; admin only: a public list spends shared quota.",
         "operationId": "refreshCredentialCatalog",
         "parameters": [
           {
-            "description": "A live-enumerated provider id, e.g. `claude-code`, `openai`, `google`; omitted clears every cached catalog.",
+            "description": "A provider id with a stored list or a gateway listing, e.g. `openai`, `google`; omitted refreshes every one.",
             "in": "query",
             "name": "provider",
             "required": false,
@@ -54164,7 +54164,7 @@
                   "type": "null"
                 }
               ],
-              "description": "A live-enumerated provider id, e.g. `claude-code`, `openai`, `google`; omitted clears every cached catalog.",
+              "description": "A provider id with a stored list or a gateway listing, e.g. `openai`, `google`; omitted refreshes every one.",
               "title": "Provider"
             }
           }
@@ -54197,7 +54197,7 @@
             "description": "A stored public list could not be fetched."
           }
         },
-        "summary": "Refresh a live provider model catalog now, ahead of its TTL",
+        "summary": "Refresh a provider's stored model list now",
         "tags": [
           "settings"
         ]
