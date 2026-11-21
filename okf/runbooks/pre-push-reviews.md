@@ -345,6 +345,18 @@ branch from before motion existed, never reads the graph and so never selects mo
 same folder, to two levels (`web/src/`), since tsc skips an import of a missing file.
 Landing's check and tests run for two web files it copies (`NODE_PACKAGE_INPUTS["landing/"]`): the brand mark
 `web/src/components/brand-mark.tsx` and the sector hues `web/src/components/analyze-board/board-theme.ts`.
+Every pnpm root (`web/`, `landing/`, `motion/`, `ramp-up/` and `scripts/polling_guard/parser/`) sets
+`confirmModulesPurge: false` in its `pnpm-workspace.yaml`. These installs run with no TTY, so pnpm
+recreates a `node_modules` whose recorded settings no longer match instead of aborting with
+`ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`, as the Makefile's `web/node_modules` rule did in three gate runs
+(#2498; `cli/tests/test_pnpm_modules_purge.py` runs each root's pinned pnpm against a stale `node_modules`).
+That test reads the roots from git, so no test names a workspace file. Its `SHARED_GUARD_INPUTS` row
+selects it for a change to any `pnpm-workspace.yaml`, a new root's included. Its `git ls-files` drops
+git's repository-location variables (`GIT_INDEX_FILE`, `GIT_DIR` and the rest of ge-core's `_REPOSITORY_ENV`),
+so a hook's exported index cannot hide the roots. It fails when git lists no workspace file, and on a root
+whose workspace file pnpm cannot read. It skips only when git cannot list the checkout's files, or when the
+pinned pnpm cannot run at all.
+A developer's own `pnpm install` in a terminal no longer asks before recreating `node_modules` either.
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no

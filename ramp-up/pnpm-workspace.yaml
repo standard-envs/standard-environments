@@ -1,4 +1,6 @@
 minimumReleaseAge: 20160
+# pnpm recreates a stale node_modules without asking, so an install with no TTY does not abort (#2498).
+confirmModulesPurge: false
 
 # next 16.4.5 fixes GHSA-mfr8-8qww-v76h as in web/ (principal approved 2026-11-16); solid-js 1.9.16 carries the seroval fix
 # (GHSA-p6vx-979v-rg4c); dompurify 3.4.17 fixes GHSA-cg2g-xh64-v4q7 (Critical), principal approved 2026-10-23.

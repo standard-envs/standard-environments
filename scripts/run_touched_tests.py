@@ -139,6 +139,8 @@ SHARED_GUARD_INPUTS = {
         "services/*/src/*",
         "packages/*/src/*",
     ),
+    # Reads every tracked pnpm-workspace.yaml from git; no test names the changed one.
+    "cli/tests/test_pnpm_modules_purge.py": ("pnpm-workspace.yaml",),
 }
 
 
