@@ -12,3 +12,17 @@
   status: pass
   method: "Read Decision and preflight against the credentials.py diff; the gateway-list storage change does not alter refresh, preflight or retry re-resolution. Alternatives and consequences were not reread."
   details: "No subscription refresh contract changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/agent5"
+  at: "2026-11-21T01:11:19Z"
+  kind: reread
+  status: pass
+  method: "Read Editing in place against CredentialRow, the Settings layout, and refresh_credential_models; other sections were not reread."
+  details: "Every live credential has Refresh models; only listable groups queue a listing."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent5"
+  at: "2026-11-21T01:12:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the Credentials guide section for Refresh models, billing-only keys and button eligibility; that section has no such claim, and the rest was not reread."
+  details: "The guide describes which live keys have the button and which can queue a list."

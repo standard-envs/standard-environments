@@ -176,8 +176,8 @@ A stamp whose committed time is recent asks for no row lock of its own, and one 
 edited. A revoked row refuses a new secret; a label-only rename of it is allowed,
 as the rename endpoint always allowed it. The settings Edit button is behind the
 vault module's `allowEdit` flag, which the settings layout turns on. Since 2026-11-17 a
-live row whose provider and kind a CLI lists models with (`lists_models` on the
-`GET /settings/credentials` row) carries **Refresh models**, which calls
+live row carries **Refresh models**, including a billing-only key; only keys with
+a listable CLI or direct API group queue a listing. The button calls
 `POST /settings/credentials/{id}/models/refresh` and shows the CLIs it queued, "No stored
 list to refresh." in warning color when it queued none, or the refusal in error color,
 and nothing when the module's host no-ops the write. An empty queue also re-reads
