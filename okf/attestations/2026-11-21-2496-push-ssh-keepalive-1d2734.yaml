@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh and the Makefile install-hooks target after round 2; other sections not re-read"
   details: "Paragraph now says a non-ssh command hands its first named ServerAliveInterval to plain ssh -G so OpenSSH reads its units (10m is 600 s, refused), and that install-hooks asks about every remote's push URL without the shell's GIT_SSH_COMMAND; a push to a URL that is no remote is named as not covered"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T06:23:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against the Makefile install-hooks target after round 3; other sections not re-read"
+  details: "Paragraph now says install-hooks warns when the shell's own GIT_SSH_COMMAND still has no keepalive, since it outranks core.sshCommand, and names the same fix as the hook's refusal"

@@ -245,6 +245,32 @@ def test_a_refusal_names_the_ssh_setting_git_uses(tmp_path, settings, fix) -> No
 
 
 @pytest.mark.parametrize(
+    ("configured", "exported", "reaches_gate"),
+    [
+        ("ssh -o ServerAliveInterval=60", "ssh -i ~/.ssh/deploy", False),
+        ("ssh -i ~/.ssh/deploy", "ssh -o ServerAliveInterval=60", True),
+    ],
+    ids=["exported-has-none", "exported-has-one"],
+)
+def test_git_ssh_command_outranks_core_ssh_command(
+    tmp_path, configured, exported, reaches_gate
+) -> None:
+    """Review: git runs GIT_SSH_COMMAND ahead of core.sshCommand, so with both set only
+    the exported command's keepalive decides whether the push reaches the gate."""
+    done, called = _ssh_push(
+        tmp_path,
+        "git@github.com:acme/repo.git",
+        ssh_command=configured,
+        env={"GIT_SSH_COMMAND": exported},
+        keepalive_argv=KEPT,
+    )
+
+    assert done.returncode == (5 if reaches_gate else 1), done.stderr
+    assert called.exists() == reaches_gate
+    assert reaches_gate or "in GIT_SSH_COMMAND" in done.stderr
+
+
+@pytest.mark.parametrize(
     ("url", "keepalive"),
     [
         ("https://github.com/acme/repo.git", {}),
@@ -407,7 +433,7 @@ def test_install_hooks_keeps_the_keepalive_ssh_config_gives(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("remotes", "env"),
+    ("remotes", "env", "warns"),
     [
         (
             {
@@ -415,19 +441,26 @@ def test_install_hooks_keeps_the_keepalive_ssh_config_gives(tmp_path) -> None:
                 "fork": "git@github.com:me/repo.git",
             },
             {},
+            False,
         ),
         (
             {"origin": "git@github.com:acme/repo.git"},
             {"GIT_SSH_COMMAND": "ssh -o ServerAliveInterval=60"},
+            False,
+        ),
+        (
+            {"origin": "git@github.com:acme/repo.git"},
+            {"GIT_SSH_COMMAND": "ssh -i ~/.ssh/deploy"},
+            True,
         ),
     ],
-    ids=["ssh-fork", "keepalive-only-in-this-shell"],
+    ids=["ssh-fork", "keepalive-only-in-this-shell", "exported-command-has-none"],
 )
 def test_install_hooks_writes_the_keepalive_a_later_push_needs(
-    tmp_path, remotes, env
+    tmp_path, remotes, env, warns
 ) -> None:
-    """Review: install-hooks asks about every remote's push URL, without the shell's own
-    GIT_SSH_COMMAND, so a fork, or a later shell without that override, keeps one."""
+    """Review: install-hooks asks every remote's push URL without the shell's own
+    GIT_SSH_COMMAND, and warns when that command, which outranks ours, has none."""
     if shutil.which("make") is None:
         pytest.skip("make is not installed")
     repo = tmp_path / "repo"
@@ -450,17 +483,19 @@ def test_install_hooks_writes_the_keepalive_a_later_push_needs(
         f"print('serveraliveinterval', 60 if sys.argv[1:] == {KEPT!r} else 0)\n",
     )
 
-    subprocess.run(
+    done = subprocess.run(
         ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],
         cwd=repo,
         env=base | env,
         check=True,
         capture_output=True,
+        text=True,
     )
 
     git = ["git", "config", "core.sshCommand"]
     kept = subprocess.run(git, cwd=repo, env=base, capture_output=True, text=True)
     assert kept.stdout.strip() == "ssh -o ServerAliveInterval=60"
+    assert ("GIT_SSH_COMMAND outranks" in done.stderr) == warns, done.stderr
 
 
 def test_install_hooks_fails_when_the_keepalive_is_not_written(tmp_path) -> None:
