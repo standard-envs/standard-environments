@@ -414,10 +414,10 @@ own bundle still trusts the emSign G3 root. The web image installs `ca-certifica
 from bookworm-security. The content tag hashes the resolved bundle and its dependencies.
 
 Build reads the preceding successful main Build's immutable GitHub Actions record
-once. The record lasts 14 days. Build adds the release tag to a digest only when
-the content key and registry digest both match that record. A missing, expired
-or mismatched record causes a build. The next Build record comes from the fresh
-push or the verified digest reused for this release.
+once. The record follows the repository's Actions artifact retention setting.
+Build adds the release tag to a digest only when the content key and registry
+digest both match that record. A missing, expired or mismatched record causes a
+build. The next record comes from the fresh push or the verified reused digest.
 
 Web hashes its archived files and build URL. Control-plane hashes its staged files
 including the baked CLIs, runner contract and Python requirements. Pip verifies the

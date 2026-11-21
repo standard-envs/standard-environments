@@ -104,4 +104,3 @@ jobs:
         with:
           name: hosted-image-build-${{ github.run_attempt }}
           path: ${{ runner.temp }}/hosted-image-build.json
-          retention-days: 14
