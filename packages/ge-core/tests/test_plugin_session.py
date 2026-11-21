@@ -169,12 +169,17 @@ async def test_a_held_stream_rescans_a_number_of_times_logarithmic_in_its_size(
 async def test_a_turn_that_times_out_during_a_hold_still_sends_its_text(monkeypatch):
     """2026-11-21 (PR 2519, Devin): a timeout while text is held sends that text masked
     before the error, so chat history keeps the answer."""
-    text = 'He wrote " then ' + "kept typing words here " * 200
+    jwt = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+        ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUTfrRmOdA"
+    )
+    text = 'He wrote " then ' + "kept typing words here " * 200 + jwt + " the end"
     sent, _calls, error = await _held_turn(
         monkeypatch, text, end=TimeoutError("turn limit")
     )
     assert isinstance(error, TimeoutError)
-    assert sent == runtime._masked(text, ())
+    assert "kept typing words here" in sent and sent.endswith(" the end")
+    assert "eyJhbGci" not in sent and "dozjgNry" not in sent
 
 
 async def test_a_session_runs_the_plugin_its_order_names(tmp_path, monkeypatch):

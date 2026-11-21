@@ -41,6 +41,10 @@ def before_open_match(text: str, cut: int, longest: int | None = None) -> int:
     for span_start, span_end in spans:
         if span_start >= cut:
             break
+        # Review (PR 2519, CI) shown invalid: `Bearer` + 16 MiB of spaces + token is cut
+        # through, but the run's own keys are still held whole by the callers; shapes
+        # catch unregistered tokens only in their usual form, and output padding a token
+        # 16 MiB away from its prefix could as well write it with no prefix at all.
         if longest is not None and min(span_end, len(text)) - span_start >= longest:
             continue  # open a full buffer past its start: no credential (principal)
         if span_start >= end:
