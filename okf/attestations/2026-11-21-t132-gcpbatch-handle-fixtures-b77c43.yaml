@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the new paragraph (lines 49-61) against launch_ref, batch_handle_json and move_to_lane in ge_worker/testing.py, both FakeRunner.submit bodies (they call launch_ref), ConversionRunner.submit in test_skill2env_worker.py, and the guard in tests/conftest.py (_decode_gcpbatch_ref: _parse_handle for ordinary kinds, the readers table for creation kinds, pytest.fail naming a kind with no reader), and test_gcpbatch_ref_guard.py. Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
   details: "T132 review fixes: the runbook paragraph now names launch_ref (the shared FakeRunner.submit ref), says a new creation kind needs a reader in the conftest guard, and is rewrapped. The rollback poll-order paragraphs are unchanged."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T15:24:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph (lines 49-63) against the guard in tests/conftest.py (before_insert and before_update listeners on JobSubmission, ValueError-only handler, the note on bulk writes), ge_worker/testing.py (batch_handle_json, launch_ref, move_to_lane) and test_gcpbatch_ref_guard.py (12 cases). Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
+  details: "T132 second review round: the runbook paragraph now says the guard checks ORM inserts and updates only and a bulk sa.update is not checked. The rest of the paragraph and the older rollback paragraphs are unchanged."

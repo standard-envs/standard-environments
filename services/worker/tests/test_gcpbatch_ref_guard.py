@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -50,36 +51,90 @@ async def test_a_gcpbatch_row_with_a_ref_production_cannot_decode_is_refused(
         await session.flush()
 
 
-async def test_the_guard_passes_what_production_decodes_and_checks_every_write(
-    session,
+def _journal(job_id: UUID) -> str:
+    """A conversion journal as its production runner writes it."""
+    return ConversionHandle(
+        job_id=job_id,
+        created_at=datetime.now(UTC),
+        batch_name="projects/test/jobs/conversion",
+        secret_id="rotation",
+    ).model_dump_json()
+
+
+@pytest.mark.parametrize(
+    ("environment", "kind", "make_ref"),
+    [
+        pytest.param("gcpbatch", "harbor_run", batch_handle_json, id="batch-handle"),
+        pytest.param("gcpbatch", GENERATION_KIND, _journal, id="conversion-journal"),
+        pytest.param("docker", "harbor_run", lambda _: "4242", id="pid-off-gcpbatch"),
+    ],
+)
+async def test_the_guard_passes_what_production_decodes(
+    session, environment: str, kind: str, make_ref: Callable[[UUID], str]
 ) -> None:
-    """A handle, a conversion journal and a pid pass; a later bad write is refused."""
+    """A ref production decodes, or a pid off gcpbatch, is stored as written."""
     job_id = uuid4()
-    batch = _row(
+    ref = make_ref(job_id)
+    row = _row(job_id=job_id, environment=environment, kind=kind, external_ref=ref)
+    session.add(row)
+    await session.flush()
+    await session.refresh(row)
+    assert row.external_ref == ref
+
+
+async def test_the_guard_checks_a_later_write_not_only_the_first(session) -> None:
+    """A good ref overwritten with a bad one fails the update that stores it."""
+    job_id = uuid4()
+    row = _row(
         job_id=job_id,
         environment="gcpbatch",
         kind="harbor_run",
         external_ref=batch_handle_json(job_id),
     )
-    conversion_id = uuid4()
-    journal = ConversionHandle(
-        job_id=conversion_id,
-        created_at=datetime.now(UTC),
-        batch_name="projects/test/jobs/conversion",
-        secret_id="rotation",
-    )
-    conversion = _row(
-        job_id=conversion_id,
-        environment="gcpbatch",
-        kind=GENERATION_KIND,
-        external_ref=journal.model_dump_json(),
-    )
-    local = _row(environment="docker", kind="harbor_run", external_ref="4242")
-    session.add_all([batch, conversion, local])
+    session.add(row)
     await session.flush()
 
-    batch.external_ref = "4242"
+    row.external_ref = "4242"
     with pytest.raises(AssertionError, match=REFUSED):
+        await session.flush()
+
+
+async def test_a_conversion_row_holding_a_batch_handle_is_refused(session) -> None:
+    """A creation kind is read by its own runner, so another kind's handle fails."""
+    job_id = uuid4()
+    session.add(
+        _row(
+            job_id=job_id,
+            environment="gcpbatch",
+            kind=GENERATION_KIND,
+            external_ref=batch_handle_json(job_id),
+        )
+    )
+    with pytest.raises(AssertionError, match=REFUSED):
+        await session.flush()
+
+
+async def test_a_decoder_that_cannot_run_is_not_blamed_on_the_ref(
+    session, monkeypatch
+) -> None:
+    """A broken import in the guard surfaces as itself, not as a bad fixture ref."""
+    from ge_core.adapters import gcp_batch_runner
+
+    def broken(raw: str, source: str) -> None:
+        """Stand in for a decoder whose module no longer imports."""
+        raise ImportError("_parse_handle was renamed")
+
+    monkeypatch.setattr(gcp_batch_runner, "_parse_handle", broken)
+    job_id = uuid4()
+    session.add(
+        _row(
+            job_id=job_id,
+            environment="gcpbatch",
+            kind="harbor_run",
+            external_ref=batch_handle_json(job_id),
+        )
+    )
+    with pytest.raises(ImportError, match="was renamed"):
         await session.flush()
 
 

@@ -53,13 +53,14 @@ docker or local one; `FakeRunner.submit` in `test_durability.py` and
 `test_job_submission.py` uses it. A test that moves a launched job onto the gcpbatch
 lane calls `move_to_lane`, which sets the lane and, for gcpbatch, the typed ref. The
 skill2env `ConversionRunner` returns its `ConversionHandle` journal as the ref, as its
-production runner does. `services/worker/tests/conftest.py` refuses, on flush, a
-gcpbatch `JobSubmission` whose ref the production reader for its kind cannot decode
-(`_parse_handle` for ordinary kinds, `ConversionHandle` for `skill2env_generate`; a
-new creation kind needs a reader added there), and `test_gcpbatch_ref_guard.py`
-pins that. A test that writes an undecodable ref on purpose carries
-`@pytest.mark.corrupt_gcpbatch_ref`; only `test_batch_sweep.py`'s unparseable-handle
-test does.
+production runner does. `services/worker/tests/conftest.py` refuses, when the ORM
+inserts or updates one, a gcpbatch `JobSubmission` whose ref the production reader for
+its kind cannot decode (`_parse_handle` for ordinary kinds, `ConversionHandle` for
+`skill2env_generate`; a new creation kind needs a reader added there), and
+`test_gcpbatch_ref_guard.py` pins that. A bulk `sa.update` is not checked, because it
+can set a ref without naming the row's lane. A test that writes an undecodable ref on
+purpose carries `@pytest.mark.corrupt_gcpbatch_ref`; only `test_batch_sweep.py`'s
+unparseable-handle test does.
 
 `test_capacity_lock_is_released_before_runner_submit` in the same file waits on
 the blocking runner's `started` event, never on elapsed time. Admission commits

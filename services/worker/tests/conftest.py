@@ -59,6 +59,9 @@ def _decode_gcpbatch_ref(kind: str, ref: str) -> None:
         pytest.fail(f"creation kind {kind!r} has no gcpbatch ref reader; add one above")
 
 
+# ORM writes only: a bulk `sa.update` may set a ref without naming the row's lane, so
+# only a database trigger could judge it; a one-off trigger audit of the files that
+# reach a gcpbatch row found no such write left (2026-11-21).
 @event.listens_for(JobSubmission, "before_insert")
 @event.listens_for(JobSubmission, "before_update")
 def _refuse_undecodable_gcpbatch_ref(
@@ -72,9 +75,10 @@ def _refuse_undecodable_gcpbatch_ref(
         return
     if job.environment != RunnerEnvironment.GCPBATCH:
         return
+    # Both decoders raise a ValueError; any other error is the guard's own and surfaces.
     try:
         _decode_gcpbatch_ref(job.kind, job.external_ref)
-    except Exception as exc:
+    except ValueError as exc:
         raise AssertionError(
             f"job {job.job_id}: external_ref {job.external_ref[:60]!r} on a gcpbatch "
             f"row is not a handle production can decode ({exc}); build it with "
