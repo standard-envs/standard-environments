@@ -35,7 +35,7 @@ from ge_core.adapters.cloud_run_jobs import (
     ExecutionState as _ExecutionState,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_worker.activities import JOBS, TASK_QA, JobActivities
+from ge_worker.activities import JobActivities
 from ge_worker.plugin_runs import Seen as _Seen
 from ge_worker.service import JobService
 from ge_worker.task_qa import TaskQaActivities
@@ -469,7 +469,7 @@ async def test_the_start_pass_wakes_no_session_on_a_refreshable_sign_in(
         await db.execute(sa.update(TaskQaSession).values(look_at=None))
     woken: list[list[UUID]] = []
 
-    async def wake(ids: list[UUID], table: Any = JOBS) -> int:
+    async def wake(ids: list[UUID]) -> int:
         """Record the woken session IDs."""
         woken.append(ids)
         return len(ids)
@@ -635,9 +635,7 @@ async def test_a_session_running_before_deploy_adopts_the_expiry_deadline_on_sta
                     workflow_runner=UnsandboxedWorkflowRunner(),
                     max_cached_workflows=0,
                 ):
-                    wake_expiring_sessions_beside(
-                        sessions, "qa-test", job_activities.wake
-                    )
+                    wake_expiring_sessions_beside(service, job_activities.wake_task_qa)
                     await asyncio.wait_for(poll_events[1].wait(), timeout=5)
                     assert jobs.cancelled == []
                     await asyncio.wait_for(handle.result(), timeout=5)
@@ -784,20 +782,55 @@ async def test_wake_expiring_sessions_beside_retries_a_failed_start_pass(
         async with sessions() as db:
             yield db
 
-    async def wake(ids: list[UUID], table: Any = JOBS) -> int:
+    async def wake(ids: list[UUID]) -> int:
         """Record the woken session IDs and signal completion."""
-        woken_calls.append((ids, table))
+        woken_calls.append(ids)
         retried.set()
         return len(ids)
 
+    service = SimpleNamespace(sessionmaker=flaky_sessions, deployment="qa-test")
     try:
-        wake_expiring_sessions_beside(flaky_sessions, "qa-test", wake)
+        wake_expiring_sessions_beside(service, wake)
         await asyncio.wait_for(retried.wait(), timeout=5)
     finally:
         await background.stop_beside()
 
     assert attempts >= 2
-    assert woken_calls == [([session_id], TASK_QA)]
+    assert woken_calls == [[session_id]]
     async with sessions() as db:
         row = await db.get_one(TaskQaSession, session_id)
     assert row.look_at is not None
+
+
+async def test_a_start_pass_wake_that_is_not_delivered_reaches_the_next_wake_due(
+    sessions, store
+) -> None:
+    """A failed signal makes the start pass's wake return 0 with `look_at` committed;
+    the dispatcher's next `wake_due` pass delivers that wake and clears the look."""
+    from test_look_at import _Client
+
+    from ge_worker.task_qa import _wake_expiring_sessions_once, task_qa_workflow_id
+
+    session_id, _, _ = await _seed_expiring_conversation(sessions, store, hours=3.0)
+    async with sessions() as db, db.begin():
+        row = await db.get_one(TaskQaSession, session_id)
+        row.status, row.look_at = "running", None
+    workflow_id = task_qa_workflow_id(session_id, row.generation)
+    client = _Client()
+    client.failures[workflow_id] = 1
+    job_activities = JobActivities(
+        SimpleNamespace(sessionmaker=sessions, deployment="qa-test"),  # type: ignore[arg-type]
+        client,  # type: ignore[arg-type]
+        SimpleNamespace(control_task_queue="qa-control"),  # type: ignore[arg-type]
+        host_queue=None,
+    )
+
+    await _wake_expiring_sessions_once(sessions, "qa-test", job_activities.wake_task_qa)
+    async with sessions() as db:
+        assert (await db.get_one(TaskQaSession, session_id)).look_at is not None
+    assert client.signals == [] and client.failures[workflow_id] == 0
+
+    await job_activities.wake_due()
+    assert client.signals == [workflow_id]
+    async with sessions() as db:
+        assert (await db.get_one(TaskQaSession, session_id)).look_at is None

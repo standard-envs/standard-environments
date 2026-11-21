@@ -562,6 +562,10 @@ class JobActivities:
         """Wake job rows this pass just changed."""
         return await self.wake(job_ids)
 
+    async def wake_task_qa(self, session_ids: list[UUID]) -> int:
+        """Wake Task QA sessions a start pass just marked."""
+        return await self.wake(session_ids, TASK_QA)
+
     async def _wake_rows(
         self, rows: Sequence[sa.Row[Any]], table: WakeTable = JOBS
     ) -> int:

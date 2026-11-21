@@ -618,11 +618,8 @@ async def serve(settings: WorkerSettings) -> None:
             ask_waiting_beside(sessionmaker, score_leftovers)
             # Clean up if a dead process lost its ask after a revoke or a key release.
             ask_cleanup_beside()
-            # Wake live sessions on expiring credentials so pre-deploy runs arm it.
             if "control" in queues:
-                wake_expiring_sessions_beside(
-                    sessionmaker, services.settings.deployment, activities.wake
-                )
+                wake_expiring_sessions_beside(service, activities.wake_task_qa)
             start_local_supervisors(service, queues, activities.wake)
             # Drain undecided failed sources once at start, retrying failed batches.
             retry_decisions = (

@@ -171,7 +171,9 @@ async def lifecycle(monkeypatch, tmp_path):
         monkeypatch.setattr(
             main,
             name,
-            lambda *_args, **_kwargs: SimpleNamespace(all=lambda: [], wake=Mock()),
+            lambda *_args, **_kwargs: SimpleNamespace(
+                all=lambda: [], wake=Mock(), wake_task_qa=Mock()
+            ),
         )
     monkeypatch.setattr(main, "github_app_config", lambda *_: None)
     monkeypatch.setattr(main, "run_reads", lambda *_: None)
@@ -998,16 +1000,15 @@ async def test_only_a_control_worker_runs_expiring_sessions_start_pass(
     )
     start_pass = Mock()
     monkeypatch.setattr(main, "wake_expiring_sessions_beside", start_pass)
+    jobs = SimpleNamespace(all=lambda: [], wake=Mock(), wake_task_qa=Mock())
+    monkeypatch.setattr(main, "JobActivities", lambda *_args, **_kwargs: jobs)
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
         await asyncio.wait_for(startup_complete.wait(), 2)
         assert start_pass.called is starts
         if starts:
-            assert start_pass.call_args.args[:2] == (
-                lifecycle.sessionmaker,
-                "test",
-            )
+            assert start_pass.call_args.args == (lifecycle.service, jobs.wake_task_qa)
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:

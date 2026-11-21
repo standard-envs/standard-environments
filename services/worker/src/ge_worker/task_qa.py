@@ -483,11 +483,9 @@ EXPIRING_SESSIONS_PASS = "expiring Task QA sessions start pass"
 
 
 async def _wake_expiring_sessions_once(
-    sessions: Any, deployment: str, wake: Callable[..., Awaitable[int]]
+    sessions: Any, deployment: str, wake: Callable[[list[UUID]], Awaitable[int]]
 ) -> None:
     """Mark and wake live sessions on expiring credentials so pre-deploy runs arm it."""
-    from ge_worker.activities import TASK_QA
-
     async with sessions() as db, db.begin():
         session_ids = list(
             await db.scalars(
@@ -515,14 +513,17 @@ async def _wake_expiring_sessions_once(
                 .values(look_at=sa.func.now())
             )
     if session_ids:
-        await wake(session_ids, TASK_QA)
+        await wake(session_ids)
 
 
 def wake_expiring_sessions_beside(
-    sessions: Any, deployment: str, wake: Callable[..., Awaitable[int]]
+    service: Any, wake: Callable[[list[UUID]], Awaitable[int]]
 ) -> None:
-    """Wake live expiring Task QA sessions once at start, retrying a failed pass."""
-    once = functools.partial(_wake_expiring_sessions_once, sessions, deployment, wake)
+    """Wake live sessions on expiring credentials once at start so pre-deploy runs arm
+    the deadline; *wake* signals Task QA workflows, and a failed pass retries."""
+    once = functools.partial(
+        _wake_expiring_sessions_once, service.sessionmaker, service.deployment, wake
+    )
 
     async def start() -> None:
         """Run the start pass once, arming failure-only backoff if it raises."""

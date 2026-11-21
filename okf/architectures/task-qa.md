@@ -882,7 +882,8 @@ status sweep finding access gone (every `poll_interval_seconds`) sets `look_at`
 (`temporal-orchestration.md`), while a credential that is never refreshed (an API key given an
 expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
 deadline at `Seen.expires_at` (re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside`
-waking live pre-deploy sessions once at control-worker startup). A sign-in that each launch refreshes
+waking live pre-deploy sessions once at control-worker startup; a wake whose signal fails keeps its
+`look_at`, which the dispatcher's next `wake_due` pass delivers). A sign-in that each launch refreshes
 (a `SUBSCRIPTION_REFRESH` row: Codex, Grok) arms no deadline, because past `expires_at` it reads
 `EXPIRING_SOON`, not `EXPIRED`. A Codex launch refreshes a token with under 1 h left
 (`preflight_lead`), but a generation lives up to 6,600 s and idles out after 600 s, so the token can

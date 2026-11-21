@@ -75,3 +75,10 @@
   status: pass
   method: "Read the Initial guides section of docs-authoring.md against services/api/src/ge_api/docs_seed/settings-credentials.json (the new settings-credentials-expiry-stops-conversations paragraph beside settings-credentials-refresh-sign-ins) and ge_worker/task_qa.py _refreshable_sign_in."
   details: "The Credentials guide adds a paragraph saying a conversation on a never-refreshed key or sign-in stops at its expiry and a Codex or Grok sign-in sets no such stop; the note's Initial guides section now records it."
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/eq-35b-expiry-deadline"
+  at: "2026-11-21T01:14:53Z"
+  kind: reread
+  status: pass
+  method: "Read the TaskQaWorkflow expiry-deadline paragraph against _wake_expiring_sessions_once and wake_expiring_sessions_beside in ge_worker/task_qa.py and JobActivities.wake_task_qa, _signal and wake_due in ge_worker/activities.py; the rest of the note was not re-read for this stamp."
+  details: "The paragraph now says a start-pass wake whose signal fails keeps its look_at, which the dispatcher's next wake_due pass delivers."
