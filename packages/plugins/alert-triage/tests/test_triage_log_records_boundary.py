@@ -1,11 +1,14 @@
 """The triage agent's `log_records` reads only around the alert it was given, whatever the alert text asks."""
 
+import json
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 from alert_triage import triage_run
 from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.logs import LoggingClient, LoggingError
+from alert_triage.triage.tools import _inside, incident_window
 from at_support import world_module
 from langchain_core.messages import AIMessage, HumanMessage
 from step_world import ALERT
@@ -62,8 +65,11 @@ def test_a_filter_cannot_comment_out_the_window(tmp_path):
         Log(tmp_path / "calls.jsonl", clock=lambda: 0.0), project="proj", authorized=bool, entries=[HELD]
     )
 
+    sent: list[dict] = []
+
     def answer(request: httpx.Request) -> httpx.Response:
         """Answer one Logging request from the eval's fake, which reads `--` as a comment."""
+        sent.append(json.loads(request.content))
         call = Call(request.method, request.url.host, request.url.path, dict(request.headers), request.content, "")
         found = fake.answer(call)
         return httpx.Response(found.status, json=found.body)
@@ -75,6 +81,21 @@ def test_a_filter_cannot_comment_out_the_window(tmp_path):
     except LoggingError:
         found = []
     assert all(start <= entry.timestamp <= end for entry in found) and UNRELATED not in str(found)
+    # The window leads the query, so a comment at the end of the model's filter cannot remove it.
+    assert sent and sent[0]["filter"].startswith('timestamp>="2026-11-08T09:00:00')
+
+
+def test_a_read_that_ends_before_it_starts_is_refused():
+    """An inverted range inside the window is refused as the out-of-window ones are, before any request."""
+    window = incident_window(datetime(2026, 11, 8, 10, tzinfo=UTC))
+    with pytest.raises(ValueError, match="before it starts"):
+        _inside(window, "2026-11-08T09:30:00Z", "2026-11-08T09:00:00Z")
+
+
+def test_a_receipt_time_with_no_timezone_gives_no_window():
+    """A naive receipt time is refused with a clear error, not a window no aware time can compare with."""
+    with pytest.raises(ValueError, match="no timezone"):
+        incident_window(datetime(2026, 11, 8, 10))
 
 
 class Monitor:
@@ -148,3 +169,5 @@ def test_gcp_alerts_leaves_out_alerts_opened_after_the_window(tmp_path, repo, mo
     run.invoke()
     assert "inside-policy" in seen["alerts"]
     assert "later-policy" not in seen["alerts"]
+    # The proof still sees the later alert, so one that fired again is not taken as handled.
+    assert "alerts/later" in json.loads((run.out / "evidence" / "gcp-alerts.json").read_text())

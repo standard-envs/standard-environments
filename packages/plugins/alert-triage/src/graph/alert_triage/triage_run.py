@@ -72,6 +72,13 @@ def take_run_file(home: Path) -> dict[str, str]:
     return values
 
 
+def _received_at(event: dict[str, Any]) -> datetime:
+    """When Gmail received the alert, which bounds every read; a staged alert without it is refused."""
+    if not (received := event.get("received_at")):
+        raise ValueError("the staged alert has no received_at, so its reads have no window")
+    return datetime.fromisoformat(received)
+
+
 class TriageRun:
     """The graph the runner invokes: triage, then the fixer for L1 and L2, then the executor's prompt."""
 
@@ -98,7 +105,7 @@ class TriageRun:
             repo_dir=repo,
             run_dir=out,
             record_start=re.compile(target.log_record_start),
-            window=incident_window(datetime.fromisoformat(event["received_at"])),
+            window=incident_window(_received_at(event)),
             web=WebClient(sites=event.get("sites", [])),
         )
         grades: list[Any] = []

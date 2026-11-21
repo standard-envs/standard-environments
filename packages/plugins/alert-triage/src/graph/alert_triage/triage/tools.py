@@ -48,8 +48,10 @@ INCIDENT_MARGIN = timedelta(days=1)
 
 
 def incident_window(received_at: datetime) -> tuple[datetime, datetime]:
-    """The span Monitoring, Logging and alert reads may cover: the margin either side of the email's receipt."""
-    return received_at - INCIDENT_MARGIN, received_at + INCIDENT_MARGIN
+    """The span Monitoring, Logging and alert reads may cover: the margin either side of the email's receipt.
+    A receipt time with no timezone is refused, since a naive window cannot be compared."""
+    received = utc(received_at)
+    return received - INCIDENT_MARGIN, received + INCIDENT_MARGIN
 
 
 def _inside(window: tuple[datetime, datetime], start: str, end: str | None = None) -> tuple[datetime, datetime]:
@@ -57,6 +59,8 @@ def _inside(window: tuple[datetime, datetime], start: str, end: str | None = Non
     first, last = utc(_when(start)), utc(_when(end)) if end is not None else window[1]
     if first < window[0] or last > window[1]:
         raise ValueError(f"reads cover only {window[0].isoformat()} to {window[1].isoformat()}, around this alert")
+    if last < first:
+        raise ValueError(f"the read ends at {last.isoformat()}, before it starts at {first.isoformat()}")
     return first, last
 
 
@@ -100,13 +104,14 @@ def read_tools(
     def gcp_alerts(opened_after: str) -> str:
         """List Google Cloud alerts, open and closed, opened from `opened_after` to the window's end, with policy names.
         `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
-        # Monitoring filters only from the start, so an alert opened past the window is dropped here.
         opened = monitoring.alerts(opened_after=_inside(window, opened_after)[0])
+        # Monitoring filters only from the start: the proof's evidence keeps every alert, so one that fired again
+        # later still counts, while the model sees only those opened by the window's end.
         alerts = [a for a in opened if a.open_time <= window[1]]
         with evidence_lock:
             evidence = run_dir / GCP_ALERTS_FILE
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}
-            for a in alerts:
+            for a in opened:
                 closed = a.close_time.isoformat() if a.close_time else None
                 times = {"opened": a.open_time.isoformat(), "closed": closed}
                 kept[a.name] = {"state": a.state, "policy": a.policy_name, **times}

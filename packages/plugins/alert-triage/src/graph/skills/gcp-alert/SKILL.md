@@ -27,6 +27,9 @@ description: Triage a Google Cloud Monitoring alert email (metric threshold, log
    release or an error, and search pull requests for the policy name and the failing component.
    Read any that match. For an alert about access or grants, compare the live policy from
    `iam_policy` with what `/repo/infra/` declares. If you find no cause, say so in `reason`.
+   `gcp_alerts`, `metric_summary` and `log_records` read only within a day either side of when the
+   email arrived; a time outside that, or a range that ends before it starts, comes back refused.
+   Do not retry wider: if the incident began earlier, say in `reason` that its start was out of reach.
 6. Decide. Infrastructure changes (thresholds, tiers, VM or compose config) are under `infra/`;
    the floor in `/policy/complexity.toml` sends those to the executor.
 7. Steps 1 to 5 are your investigation, not the plan. The plan is the change in the repository,
