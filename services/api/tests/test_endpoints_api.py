@@ -4827,15 +4827,21 @@ def test_a_reprobe_deadline_counts_from_its_claim(monkeypatch) -> None:
     from ge_api.services import endpoints as endpoints_service
 
     monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", timedelta(seconds=4))
-    now = datetime.now(UTC)
+    now = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
 
-    fresh = endpoints_service._claim_left(now)
-    late = endpoints_service._claim_left(now - timedelta(seconds=1.5))
-    expired = endpoints_service._claim_left(now - timedelta(seconds=3))
+    class Frozen(datetime):
+        """The service's clock, held at *now* so the arithmetic is exact."""
 
-    assert 1.9 < fresh <= 2.0
-    assert 0.4 < late <= 0.5
-    assert expired == 0.0
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            """Always *now*."""
+            return now
+
+    monkeypatch.setattr(endpoints_service, "datetime", Frozen)
+
+    assert endpoints_service._claim_left(now) == 2.0
+    assert endpoints_service._claim_left(now - timedelta(seconds=1.5)) == 0.5
+    assert endpoints_service._claim_left(now - timedelta(seconds=3)) == 0.0
 
 
 async def test_an_owners_refresh_is_not_held_to_the_background_deadline(
