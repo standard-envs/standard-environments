@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 from sqlalchemy.engine import make_url
@@ -110,28 +111,65 @@ def test_extra_lanes_come_only_from_free_slots(
         taken.close()
 
 
+@pytest.mark.parametrize("mode", ["free", "queued"])
 def test_acquiring_slots_preserves_the_callers_child_signal_handler(
     tmp_path: Path,
+    mode: str,
 ) -> None:
-    """A child signal during admission reaches the caller's handler."""
-    program = (
-        "import contextlib, signal, suite_lock, sys\n"
-        "suite_lock.LOCK_DIRECTORY = sys.argv[1]\n"
-        "claim = suite_lock._claim\n"
-        "delivered = []\n"
-        "signal.signal(signal.SIGCHLD, lambda signum, _: delivered.append(signum))\n"
-        "def claim_during_child_exit(fd):\n"
-        "    signal.raise_signal(signal.SIGCHLD)\n"
-        "    claim(fd)\n"
-        "suite_lock._claim = claim_during_child_exit\n"
-        "with contextlib.closing(suite_lock.acquire_slots(1)):\n"
-        "    assert delivered == [signal.SIGCHLD], delivered\n"
-    )
+    """Child signals reach the caller on both the free-slot and queued paths."""
+    program = dedent('''
+        import contextlib
+        import fcntl
+        import signal
+        import sys
+        from pathlib import Path
+
+        import suite_lock
+
+        locks, mode = sys.argv[1:]
+        suite_lock.LOCK_DIRECTORY = locks
+        suite_lock.SLOT_COUNT = 1
+        delivered = []
+        checked = []
+        signal.signal(signal.SIGCHLD, lambda signum, _: delivered.append(signum))
+
+        def assert_child_signal_delivered():
+            """Deliver one child signal and verify it reaches the caller."""
+            delivered.clear()
+            signal.raise_signal(signal.SIGCHLD)
+            assert delivered == [signal.SIGCHLD], (mode, delivered)
+            checked.append(mode)
+
+        claim = suite_lock._claim
+        block = suite_lock._ReleaseWatch.block
+
+        def claim_during_child_exit(fd):
+            """Check signal delivery while the free slot is claimed."""
+            assert_child_signal_delivered()
+            return claim(fd)
+
+        with (Path(locks) / "ge-lane-0.lock").open("w") as holder:
+            def block_during_child_exit(watch):
+                """Check delivery with the queued watch armed, then release the slot."""
+                assert_child_signal_delivered()
+                fcntl.flock(holder, fcntl.LOCK_UN)
+                return block(watch)
+
+            if mode == "queued":
+                fcntl.flock(holder, fcntl.LOCK_EX)
+                suite_lock._ReleaseWatch.block = block_during_child_exit
+            else:
+                suite_lock._claim = claim_during_child_exit
+            with contextlib.closing(suite_lock.acquire_slots(1)) as slots:
+                assert slots.indexes == [0]
+                assert mode in checked
+    ''')
     run = subprocess.run(
-        [sys.executable, "-c", program, str(tmp_path)],
+        [sys.executable, "-c", program, str(tmp_path), mode],
         cwd=Path(suite_lock.__file__).parent,
         capture_output=True,
         text=True,
+        timeout=10,
     )
     assert run.returncode == 0, run.stderr
 
