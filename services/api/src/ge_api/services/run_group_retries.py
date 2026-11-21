@@ -3199,6 +3199,7 @@ async def _operator_source_snapshots(
     if type(max_replacements) is not int or not 1 <= max_replacements <= 256:
         raise RunGroupRefused("max replacements must be between 1 and 256")
     source_snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
+    budgeted_source_ids: set[UUID] | None = None
     if regrade is not None and not await session.scalar(
         sa.select(
             sa.exists().where(
@@ -3226,6 +3227,7 @@ async def _operator_source_snapshots(
                 reason_codes=reason_codes,
                 max_replacements=max_replacements,
             )
+            budgeted_source_ids = set(source_ids)
             source_snapshots = await _prefetch_source_provenance(
                 session, source_ids, regrade.storage, reason_codes=reason_codes
             )
@@ -3464,7 +3466,11 @@ async def _retry_run_group_failures(
         group.reopened_at = datetime.now(UTC)
         await session.flush()
     for source_job_id, source_rows in rows_by_source.items():
-        if len(source_rows) > remaining:
+        if len(source_rows) > remaining or (
+            budgeted_source_ids is not None and source_job_id not in budgeted_source_ids
+        ):
+            # A source left out of the pre-lock read stays out if an earlier slot
+            # leaves before this lock; it is not refused as missing evidence.
             skipped_reasons["replacement_limit"] += len(source_rows)
             continue
         source_replacements: list[UUID] = []

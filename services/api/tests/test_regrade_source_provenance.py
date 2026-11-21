@@ -276,6 +276,79 @@ async def test_regrade_prefetch_reads_only_sources_the_slot_budget_keeps(
     assert reads == [first.job_id]
 
 
+async def test_a_source_outside_the_read_set_does_not_become_unavailable(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+) -> None:
+    """A source the budget did not read stays unread if an earlier slot leaves first."""
+    from ge_api.db.tables import RunGroupAttemptCurrentExecution
+    from ge_api.services import run_group_retries
+    from ge_core.ports.runner import RunStatus
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    for task in tasks:
+        task.archive_digest = source_bundle
+    request = _request(dataset_id, tasks, key="budget-race-sources")
+    request["run"]["n_attempts"] = 1
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    by_task = {task.task_id: task for task in tasks}
+    sources = []
+    for child in created.json()["children"]:
+        source = await session.get(JobSubmission, UUID(child["job_id"]))
+        await _retain_attested_agent_phase(
+            session,
+            source,
+            by_task[source.task_id],
+            tmp_path / str(source.job_id),
+            bundle_storage,
+        )
+        _fail(source, stage="grader", reason="capacity_unavailable")
+        sources.append(source)
+    await session.flush()
+    first = min(sources, key=lambda source: source.task_id)
+    later = max(sources, key=lambda source: source.task_id)
+    original = run_group_retries._prefetch_source_provenance
+
+    async def drop_the_read_source(db, job_ids, storage, *, reason_codes=None):
+        """Finish the read, then settle the read source so the later slot is next."""
+        snapshots = await original(db, job_ids, storage, reason_codes=reason_codes)
+        read = await db.get(JobSubmission, first.job_id)
+        read.status = RunStatus.SUCCEEDED
+        read.terminal_status = RunStatus.SUCCEEDED
+        await db.flush()
+        return snapshots
+
+    monkeypatch.setattr(
+        run_group_retries, "_prefetch_source_provenance", drop_the_read_source
+    )
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "budget-race",
+            "max_replacements": 1,
+            "action": "regrade",
+        },
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["created_count"] == 0
+    assert "unavailable" not in response.text
+    assert body["skipped_reasons"].get("replacement_limit", 0) >= 1
+    current = await session.scalar(
+        sa.select(RunGroupAttemptCurrentExecution.job_id).where(
+            RunGroupAttemptCurrentExecution.job_id == later.job_id
+        )
+    )
+    assert current == later.job_id
+
+
 @pytest.mark.parametrize("path", ["operator", "automatic"])
 async def test_batch_provenance_reads_storage_before_retry_locks(
     api_app, isolated_engine, bundle_storage, monkeypatch, path
