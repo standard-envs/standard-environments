@@ -25,10 +25,10 @@ try:
     from compile_graph import compile_graph, reached, reads_graph
     from gate_temp import (
         GATE_ROOT_ENV,
-        forget_child,
+        forget_child_in_scopes,
         gate_temp_dir,
         prune_gate_temp_dirs,
-        record_child,
+        record_child_in_scopes,
     )
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
@@ -40,10 +40,10 @@ except ModuleNotFoundError:
     from scripts.compile_graph import compile_graph, reached, reads_graph
     from scripts.gate_temp import (
         GATE_ROOT_ENV,
-        forget_child,
+        forget_child_in_scopes,
         gate_temp_dir,
         prune_gate_temp_dirs,
-        record_child,
+        record_child_in_scopes,
     )
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
@@ -287,21 +287,22 @@ def web_readers(paths: list[str]) -> list[str]:
 
 
 def run(command: list[str], **options: Any) -> None:
-    """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`.
-
-    A scope that owns the gate's folders records the child, so a signal sent to this
-    process alone leaves those folders until the child ends.
-    """
+    """Run *command* through `Popen` with *options*, raising on a non-zero exit; the
+    open scopes record the child, so their folders wait until it ends."""
     child = subprocess.Popen(command, **options)
-    folder = Path(os.environ.get("GATE_TEMP_ROOT") or "")
-    if folder.is_dir():
-        record_child(folder, child.pid)
     try:
-        if child.wait():
-            raise subprocess.CalledProcessError(child.returncode, command)
+        record_child_in_scopes(child.pid)
+        code = child.wait()
+    except BaseException:
+        # As `subprocess.run` did: a stop ends the child before the scope unwinds.
+        if child.returncode is None:
+            child.kill()
+            child.wait()
+        raise
     finally:
-        if folder.is_dir():
-            forget_child(folder, child.pid)
+        forget_child_in_scopes(child.pid)
+    if code:
+        raise subprocess.CalledProcessError(code, command)
 
 
 def python_test_role(path: str) -> str | None:

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2545-gate-temp-followup"
+  at: "2026-11-21T19:34:19Z"
+  kind: reread
+  status: pass
+  method: "Read the merge-check temp paragraph against gate_temp.py's child markers and group liveness, run_touched_tests.run, and prune_gate_temp_dirs; the rest of the note was not re-read."
+  details: "Attested: a child a gate command started keeps its folder through a prune in another process, a dead-owned folder in this root goes whichever clone registered its tree, and only a folder outside this root is left alone."

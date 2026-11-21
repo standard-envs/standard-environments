@@ -453,9 +453,9 @@ def test_the_bare_gate_interpreter_prunes_through_the_entry_point(tmp_path) -> N
     assert gone, "the entry point did not prune the stale folder"
 
 
-def test_a_lane_is_recorded_at_its_process_start(tmp_path) -> None:
-    """A SIGKILL right after `Popen` must still leave the lane recorded, so the record
-    goes in before anything else touches the process."""
+def test_a_lane_is_recorded_at_its_process_start(tmp_path, monkeypatch) -> None:
+    """The lane's own start is the one watched, and its pid reaches disk in the record
+    call: a stop is held until then, so nothing can act on an unrecorded lane."""
     from scripts.lanes import bounded_suite
 
     root = _gate_root(tmp_path)
@@ -465,24 +465,33 @@ def test_a_lane_is_recorded_at_its_process_start(tmp_path) -> None:
     (tree / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
     probe = tree / "test_a.py"
     probe.write_text("def test_ok() -> None:\n    assert True\n")
-    seen: list[tuple[Path, int]] = []
+    starts: list[int] = []
+    records: list[tuple[int, bool]] = []
     real_popen = bounded_suite.subprocess.Popen
+    real_record = bounded_suite.record_lane
 
-    def watched(*args, **kwargs):
-        """Report the markers recorded before the *lane's* process starts."""
-        lanes = folder / "lanes"
-        seen.append(sorted(marker.name for marker in lanes.glob("*")))
-        return real_popen(*args, **kwargs)
+    def watched(command, **kwargs):
+        """Note the lane's start alone: the runner's ps probes are not lane starts."""
+        child = real_popen(command, **kwargs)
+        if kwargs.get("start_new_session"):
+            starts.append(child.pid)
+        return child
 
-    bounded_suite.subprocess.Popen = watched
-    try:
-        bounded_suite.run(
-            [[str(probe)]], bounded_suite.Budget("t", 1, 512, 1), [], cwd=str(tree)
-        )
-    finally:
-        bounded_suite.subprocess.Popen = real_popen
+    def record(where, pid, *group):
+        """Record as the runner does, noting the marker the same call left."""
+        real_record(where, pid, *group)
+        records.append((pid, (where / "lanes" / str(pid)).is_file()))
 
-    assert any(seen), f"the lane had no marker when Popen returned: {seen}"
+    monkeypatch.setattr(bounded_suite.subprocess, "Popen", watched)
+    monkeypatch.setattr(bounded_suite, "record_lane", record)
+    bounded_suite.run(
+        [[str(probe)]], bounded_suite.Budget("t", 1, 512, 1), [], cwd=str(tree)
+    )
+
+    assert len(starts) == 1, f"the lane's own start was not the one watched: {starts}"
+    assert records, "the started lane was never recorded"
+    assert all(pid == starts[0] for pid, _ in records), records
+    assert all(written for _, written in records), records
 
 
 def test_a_lane_whose_leader_exited_is_live_while_its_group_runs(tmp_path) -> None:
@@ -540,17 +549,18 @@ def test_a_lane_that_became_a_zombie_reads_as_dead(tmp_path) -> None:
     (folder / OWNER_FILE).write_text("999999999\n")
     lanes = folder / "lanes"
     lanes.mkdir()
+    # The handler is in place and SIGCHLD is blocked before the fork: a child that ends
+    # at once would otherwise deliver its signal into a default that drops it.
+    exited = threading.Event()
+    previous_handler = signal.signal(signal.SIGCHLD, lambda *_: exited.set())
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCHLD})
     pid = os.fork()
     if pid == 0:  # pragma: no cover - the child ends at once
         os._exit(0)
     try:
-        # The child's exit *is* the event: SIGCHLD sets it, so no poll is needed.
-        exited = threading.Event()
-        previous = signal.signal(signal.SIGCHLD, lambda *_: exited.set())
-        try:
-            assert exited.wait(10), "the child never exited"
-        finally:
-            signal.signal(signal.SIGCHLD, previous)
+        # Delivering the pending signal is the event; no poll is needed.
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+        assert exited.wait(10), "the child never exited"
         state = subprocess.run(
             ["ps", "-o", "stat=", "-p", str(pid)],
             capture_output=True,
@@ -562,6 +572,124 @@ def test_a_lane_that_became_a_zombie_reads_as_dead(tmp_path) -> None:
         removed = prune_gate_temp_dirs(root=root)
         assert folder in removed, "an ended lane kept its folder alive"
     finally:
+        signal.signal(signal.SIGCHLD, previous_handler)
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+        os.waitpid(pid, 0)
+
+
+def test_a_command_the_gate_started_keeps_its_folder_until_it_ends(
+    tmp_path, monkeypatch
+) -> None:
+    """Through the gate's own `run()`, not a hand-written record: the child lands in
+    every open scope, and a prune in another process reads its marker, not memory."""
+    from scripts import run_touched_tests
+
+    root = _gate_root(tmp_path)
+    release_r, release_w = os.pipe()
+    recorded: list[int] = []
+    written = threading.Event()
+    real_record = run_touched_tests.record_child_in_scopes
+
+    def record(pid: int) -> None:
+        """Record the child, then tell the test its marker is in place."""
+        real_record(pid)
+        recorded.append(pid)
+        written.set()
+
+    monkeypatch.setattr(run_touched_tests, "record_child_in_scopes", record)
+    worker = threading.Thread(
+        target=lambda: run_touched_tests.run(
+            [
+                sys.executable,
+                "-c",
+                "import os, sys\nos.read(int(sys.argv[1]), 1)\n",
+                str(release_r),
+            ],
+            pass_fds=(release_r,),
+        )
+    )
+    try:
+        with gate_temp_dir("ge-prepush-contracts-", root=root) as folder:
+            worker.start()
+            assert written.wait(10), "the child was never recorded"
+            assert recorded and (folder / gate_temp.CHILDREN_DIR).is_dir()
+            # Another process sees the marker alone, and it must carry the folder.
+            gate_temp._CHILDREN.clear()
+            assert gate_temp._children_alive(folder), "the marker does not carry it"
+            gate_temp._clean_all()
+            assert folder.is_dir(), "the folder went while its child still ran"
+            os.write(release_w, b"1")
+            worker.join(10)
+            assert not worker.is_alive()
+            assert not list((folder / gate_temp.CHILDREN_DIR).glob("*"))
+            assert folder.is_dir(), "a finished scope kept its folder"
+    finally:
+        for descriptor in (release_r, release_w):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+        worker.join(10)
+        if worker.is_alive():  # pragma: no cover - a stuck child is the test's fault
+            raise AssertionError("the gate's command never ended")
+
+
+def test_a_reused_group_id_does_not_keep_a_folder_alive(tmp_path) -> None:
+    """A marker's group id can be taken by an unrelated group later; only the
+    recorded leader's identity tells the two apart."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-regrouped"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    leader = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
+    try:
+        lanes = folder / "lanes"
+        lanes.mkdir()
+        # The group id is live, but its leader hashes differently from the marker's.
+        (lanes / str(leader.pid)).write_text(f"{leader.pid} {'0' * 16} {leader.pid}")
+
+        removed = prune_gate_temp_dirs(root=root)
+
+        assert folder in removed, "a reused group id kept an abandoned folder"
+    finally:
+        leader.kill()
+        leader.wait()
+
+
+def test_a_group_of_zombies_does_not_keep_a_folder_alive(tmp_path) -> None:
+    """A lane that exited but was never reaped still answers a group probe; the group
+    counts only while a member that is not a zombie lives in it."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-zombie-group"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    exited = threading.Event()
+    previous_handler = signal.signal(signal.SIGCHLD, lambda *_: exited.set())
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCHLD})
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - the child ends at once
+        # Its own session, so its pid is the marker's group; it waits for its one
+        # child first, so the group holds only this unreaped leader afterwards.
+        os.setsid()
+        child = os.fork()
+        if child == 0:
+            os._exit(0)
+        os.waitpid(child, 0)
+        os._exit(0)
+    try:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+        assert exited.wait(10), "the child never exited"
+        lanes = folder / "lanes"
+        lanes.mkdir()
+        (lanes / str(pid)).write_text(f"{pid} - {pid}")
+
+        removed = prune_gate_temp_dirs(root=root)
+
+        assert folder in removed, "a group of zombies kept an abandoned folder"
+    finally:
+        signal.signal(signal.SIGCHLD, previous_handler)
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
         os.waitpid(pid, 0)
 
 
@@ -726,6 +854,55 @@ def test_a_scope_keeps_its_folder_while_a_child_it_started_runs(tmp_path) -> Non
     assert not folder.exists()
 
 
+def test_a_second_stop_ends_every_lane(tmp_path, monkeypatch) -> None:
+    """A stop during cleanup must not leave the other lanes running: the cleanup hands
+    every remaining lane to the one end that kills them before it re-raises."""
+    from scripts.lanes import bounded_suite
+
+    root = _gate_root(tmp_path)
+    monkeypatch.setenv("GATE_TEMP_ROOT", str(root))
+    script = tmp_path / "lane-sleeper"
+    script.write_text("#!/usr/bin/env python3\nimport time\n\ntime.sleep(60)\n")
+    script.chmod(0o755)
+    ended: list[list[int]] = []
+
+    def interrupted(_exits: object, _timeout: float | None = None) -> list[int]:
+        """The stop arrives once both lanes run, so cleanup is what comes next."""
+        raise KeyboardInterrupt
+
+    def kill_every_group(pids: list[int]) -> None:
+        """What `end_lanes` does on an interrupt: KILL each group it was given."""
+        ended.append(list(pids))
+        for pid in pids:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(pid, signal.SIGKILL)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(bounded_suite._Exits, "wait", interrupted)
+    monkeypatch.setattr(bounded_suite, "end_lanes", kill_every_group)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            bounded_suite.run(
+                [["chunk-one"], ["chunk-two"]],
+                bounded_suite.Budget("t", 2, 512, 2),
+                [],
+                cwd=str(tmp_path),
+                python=str(script),
+            )
+
+        assert len(ended) == 1 and len(ended[0]) == 2, ended
+    finally:
+        listed = subprocess.run(
+            ["pgrep", "-P", str(os.getpid())], capture_output=True, text=True
+        ).stdout.split()
+        for text in listed:
+            pid = int(text)
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGKILL)
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, 0)
+
+
 def test_a_dying_gate_keeps_a_folder_its_lane_still_uses(tmp_path) -> None:
     """A lane still writing keeps its folder rather than losing it under a write: the
     dying gate leaves it for the next prune, which skips live owners."""
@@ -845,8 +1022,11 @@ def test_a_staging_folder_killed_before_its_marker_is_pruned(tmp_path) -> None:
     """A SIGKILL between mkdtemp and the marker leaves a hidden folder whose name
     carries the dead pid, and nothing else would ever remove it."""
     root = _gate_root(tmp_path)
-    dead = root / ".ge-prepush-tree-999999999-deadbeefdeadbeef"
-    dead.mkdir()
+    dead = Path(
+        tempfile.mkdtemp(
+            prefix=".ge-prepush-tree-999999999-deadbeefdeadbeef-", dir=root
+        )
+    )
     live = root / f".ge-prepush-tree-{os.getpid()}-{gate_temp._identity(os.getpid())}"
     live.mkdir()
     _claim(live)

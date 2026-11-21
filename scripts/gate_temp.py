@@ -39,18 +39,21 @@ except ModuleNotFoundError:  # pragma: no cover - the hook's script path
     from suite_lock import make_gate_temp_dir  # type: ignore[no-redef]
 
 __all__ = [
+    "CHILDREN_DIR",
     "GATE_ROOT_ENV",
     "GATE_TEMP_PREFIXES",
     "LANES_DIR",
     "OWNER_FILE",
     "enclosing_gate_folder",
     "forget_child",
+    "forget_child_in_scopes",
     "forget_lane",
     "gate_root",
-    "record_child",
-    "record_lane",
     "gate_temp_dir",
     "prune_gate_temp_dirs",
+    "record_child",
+    "record_child_in_scopes",
+    "record_lane",
 ]
 
 #: The folders this module creates, so the prune recognises only what the gate left.
@@ -62,6 +65,8 @@ OWNER_FILE = "owner.pid"
 #: Children a scope started, per folder, so its folder waits for them: every gate
 #: command runs in one scope, and a signal to the gate alone must not take it away.
 _CHILDREN: dict[str, set[int]] = {}
+#: The marker a running child leaves in its folder, so a later gate's prune waits too.
+CHILDREN_DIR = "children"
 #: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
 LANES_DIR = "lanes"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -390,41 +395,92 @@ def _marker_alive(marker: Path) -> bool:
         return False
     pid_text = fields[0]
     identity = fields[1] if len(fields) > 1 else "-"
-    if _alive(pid_text, None if identity in ("", "-") else identity):
+    identity_text = None if identity in ("", "-") else identity
+    if _alive(pid_text, identity_text):
         return True
-    return len(fields) > 2 and _group_alive(fields[2])
+    return len(fields) > 2 and _group_alive(fields[2], identity_text)
 
 
-def _group_alive(group_text: str) -> bool:
-    """Whether process group *group_text* still has a member, its leader included."""
+def _group_members(group: int) -> set[int]:
+    """The live processes of process group *group*, read once from the process table;
+    a table read that fails names the group itself, so nothing live reads as dead."""
+    done = subprocess.run(
+        ["ps", "-A", "-o", "pid=,pgid=,stat="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        return {group}
+    live = set()
+    for line in done.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 3:
+            continue
+        pid, pgid, state = fields
+        if int(pgid) == group and not state.startswith("Z"):
+            live.add(int(pid))
+    return live
+
+
+def _group_alive(group_text: str, identity_text: str | None) -> bool:
+    """Whether process group *group_text* still holds a live member of the lane that
+    named it: a zombie-only group, or a group id another process reused, is dead."""
     try:
         group = int(group_text)
     except ValueError:
         return False
     if group <= 0:
         return False
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
+    members = _group_members(group)
+    if not members:
         return False
-    except PermissionError:
-        return True
+    if group in members and identity_text is not None:
+        # The group id is its leader's pid while the group lives: a live pid there
+        # that hashes differently is a different group reusing the id.
+        current = _identity(group)
+        return current is None or current == identity_text
     return True
 
 
 def record_child(folder: Path, pid: int) -> None:
-    """Record a child *folder* holds, so a prune leaves the folder while it runs."""
+    """Record child *pid* under *folder*, in memory and on disk, so any prune leaves
+    the folder while it runs."""
     _CHILDREN.setdefault(str(folder), set()).add(pid)
+    children = folder / CHILDREN_DIR
+    children.mkdir(mode=0o700, exist_ok=True)
+    _write_marker(children / str(pid), f"{_marker_text(pid)}\n")
+
+
+def record_child_in_scopes(pid: int) -> None:
+    """Record *pid* under every open scope, which its command may read or write."""
+    for owned in _ACTIVE:
+        record_child(owned.path, pid)
 
 
 def forget_child(folder: Path, pid: int) -> None:
-    """Drop a child's record once it has ended."""
+    """Drop child *pid*'s record once it has ended."""
     _CHILDREN.get(str(folder), set()).discard(pid)
+    (folder / CHILDREN_DIR / str(pid)).unlink(missing_ok=True)
+
+
+def forget_child_in_scopes(pid: int) -> None:
+    """Drop *pid* from every scope still open; a closed scope keeps its marker, which
+    reads dead once the child is gone."""
+    for owned in _ACTIVE:
+        forget_child(owned.path, pid)
 
 
 def _children_alive(folder: Path) -> bool:
-    """Whether a child this process started in *folder* still runs."""
-    return any(_alive(str(pid)) for pid in _CHILDREN.get(str(folder), set()))
+    """Whether a child recorded under *folder* still runs, in this process's memory or
+    in a marker a later prune reads."""
+    if any(_alive(str(pid)) for pid in _CHILDREN.get(str(folder), set())):
+        return True
+    try:
+        markers = list((folder / CHILDREN_DIR).iterdir())
+    except OSError:
+        return False
+    return any(_marker_alive(marker) for marker in markers)
 
 
 def _lanes_alive(folder: Path) -> bool:

@@ -690,10 +690,8 @@ def run(
         ) as logs,
         contextlib.closing(_Exits()) as exits,
     ):
-        # This folder owns TMPDIR, so each chunk writes inside it; a caught stop removes
-        # it, and a SIGKILLed one leaves it for the next gate's prune.
-        # The lane inherits no outer pytest root: its basetemps belong to this folder,
-        # which the gate removes with the rest of its scratch.
+        # This folder owns TMPDIR and the lane's pytest root, so a stop removes every
+        # basetemp; a SIGKILLed run leaves the folder for the next gate's prune.
         environment["TMPDIR"] = str(logs)
         environment.pop("PYTEST_DEBUG_TEMPROOT", None)
         try:
@@ -794,11 +792,16 @@ def run(
             stop.set()
             # A stop before the completion loop still reaps every lane and drops the
             # markers that keep its folders: nothing is left behind on a SIGTERM.
-            for pid in list(running):
-                end([pid])  # the unreaped leader pins its process group
-                for vouched_folder in markers.get(pid, []):
-                    forget_lane(vouched_folder, pid)
-            stops.restore()
+            remaining = list(running)
+            try:
+                # Every lane in one end: a second stop in its grace wait KILLs the whole
+                # list it was given, so no lane is left running.
+                end(remaining)
+            finally:
+                for pid in remaining:
+                    for vouched_folder in markers.get(pid, []):
+                        forget_lane(vouched_folder, pid)
+                stops.restore()
     skipped += [row for rows in held.values() for row in rows]
     if skipped:
         print(*skip_recap(skipped), sep="\n", flush=True)
