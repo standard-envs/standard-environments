@@ -917,6 +917,10 @@ def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
             _readable(gone_r)
             assert os.read(gone_r, 1) == b""
     finally:
+        if recipe_file.exists():
+            # A failed marker check must not leave the recipe asleep for its 30s.
+            with contextlib.suppress(ProcessLookupError, ValueError):
+                os.kill(int(recipe_file.read_text()), signal.SIGKILL)
         for descriptor in (gone_r, gone_w):
             with contextlib.suppress(OSError):
                 os.close(descriptor)
