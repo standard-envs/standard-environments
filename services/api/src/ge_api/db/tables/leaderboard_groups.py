@@ -56,3 +56,18 @@ class LeaderboardGroup(Base):
     #: Names a group the platform keeps, so an admin's rename never makes a second one.
     system_key: Mapped[str | None] = mapped_column(sa.Text)
     created_at: Mapped[datetime] = created_at()
+
+
+class WatchedGroup(Base):
+    """Retired `watched_groups`, read by nothing: kept one release so the models match
+    the table the old image reads, and dropped with this model in the follow-up."""
+
+    __tablename__ = "watched_groups"
+    group_row_id: Mapped[UUID] = mapped_column(
+        sa.ForeignKey("leaderboard_groups.id", ondelete="CASCADE"), primary_key=True
+    )
+    watched_by: Mapped[str] = mapped_column(
+        sa.ForeignKey("users.user_id", ondelete="CASCADE")
+    )
+    launched_digest: Mapped[str | None] = mapped_column(sa.Text)
+    created_at: Mapped[datetime] = created_at()
