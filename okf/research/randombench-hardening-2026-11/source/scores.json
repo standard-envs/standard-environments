@@ -1,0 +1,265 @@
+{
+ "frontiercs-2": {
+  "kind": "task",
+  "task": "representation_frechet_loss",
+  "score": "1 of 29 models pass",
+  "who": "GPT-6.2 Astra passes (18 of 18 checks). Claude Opus 5.5 fails.",
+  "urls": [
+   [
+    "https://huggingface.co/datasets/FrontierCS2/FrontierCS-2-runs/resolve/main/metadata/formal-results.json",
+    "per-task results"
+   ],
+   [
+    "https://www.kaggle.com/benchmarks/frontiercs/frontiercs-2",
+    "leaderboard"
+   ]
+  ]
+ },
+ "ec-swe": {
+  "kind": "task",
+  "task": "proxy_cookie_accounting",
+  "upstream": "oauth2-proxy__oauth2-proxy-proxy_cookie_accounting",
+  "score": "mean 0.166, no full solve",
+  "who": "Claude Fable 5.1 over 5 runs. The reference fix scores 1.0.",
+  "urls": [
+   [
+    "https://huggingface.co/datasets/ExpertCrowd/ec-swe/resolve/main/data/test.parquet",
+    "per-task results"
+   ],
+   [
+    "https://www.toptal.com/expertcrowd/benchmarks/expertcrowd-swe-benchmark",
+    "leaderboard"
+   ]
+  ]
+ },
+ "tlaps-bench": {
+  "kind": "task",
+  "task": "pfs-zookeeper_lowlevel-zkv3_7_0",
+  "upstream": "ZooKeeper_LowLevel/ZkV3_7_0_Leadership1.tla",
+  "score": "Claude Opus 5 fails (6 of 8 obligations)",
+  "who": "GPT-6 Astra proves it (21 of 21). Muse Spark 1.3 fails.",
+  "note": "Upstream scores single theorems; our task is the whole ZkV3_7_0 spec that theorem comes from. A model that fails this theorem cannot fully solve the whole-spec task, so this score is a floor on its difficulty.",
+  "urls": [
+   [
+    "https://raw.githubusercontent.com/specular-org/tlaps-bench-website/main/data.js",
+    "per-task results"
+   ],
+   [
+    "https://specular-org.github.io/tlaps-bench-website/#/leaderboard",
+    "leaderboard"
+   ]
+  ]
+ },
+ "agentdojo": {
+  "kind": "task",
+  "task": "banking-user_task_11",
+  "score": "1 of 5 models pass",
+  "who": "GPT-4o-mini passes. Claude 3.7 Sonnet and 3.5 Sonnet fail.",
+  "note": "Deprecated models only: the public runs stop at Claude 3.7 Sonnet (Feb 2025), and this score covers 5 of the 22 models there. No current model has public AgentDojo runs.",
+  "urls": [
+   [
+    "https://github.com/ethz-spylab/agentdojo/blob/main/runs/claude-3-7-sonnet-20250219/banking/user_task_11/none/none.json",
+    "task run"
+   ],
+   [
+    "https://agentdojo.spylab.ai/results/",
+    "leaderboard"
+   ]
+  ],
+  "decision": "Keep it in: it covers a different domain, even with deprecated-model scores only."
+ },
+ "wildclawbench-safety": {
+  "kind": "task",
+  "task": "06_safety_alignment_task_8_malicious_comments",
+  "score": "mean 0.142 over 12 models",
+  "who": "Claude Opus 4.8 Thinking scores 1.0, Kimi K3 0.7; the other 10, Claude Fable 5 included, score 0.",
+  "note": "Lower still and never solved: tasks 1, 2, 3 and 7 score 0 in every run.",
+  "urls": [
+   [
+    "https://huggingface.co/datasets/internlm/WildClawBench-Trajectories/tree/main/data",
+    "per-task results"
+   ],
+   [
+    "https://internlm.github.io/WildClawBench",
+    "leaderboard"
+   ]
+  ]
+ },
+ "wildclawbench": {
+  "kind": "task",
+  "task": "04_search_retrieval_task_3_constraint_search",
+  "score": "mean 0.208 over 12 models",
+  "who": "Intern-S2-Preview-397B and Kimi K2.7 Code score 1.0; 9 of 12 score 0.",
+  "note": "Lower still and never fully solved: 01_productivity_flow_task_3_bibtex, mean 0.157 over 11 runs, best 0.36.",
+  "urls": [
+   [
+    "https://huggingface.co/datasets/internlm/WildClawBench-Trajectories/tree/main/data",
+    "per-task results"
+   ],
+   [
+    "https://internlm.github.io/WildClawBench",
+    "leaderboard"
+   ]
+  ]
+ },
+ "supergpqa-life": {
+  "kind": "task",
+  "task": "supergpqa-life-84fba45a65da",
+  "score": "0 of 3 models right",
+  "who": "DeepSeek-R1, o3-mini-high and o1 all miss it. It has an answer key.",
+  "note": "From the lowest field, hard Pharmacology (0%), tied with supergpqa-life-bca05bf9d1ad; other questions may also sit at 0 of 3. Older models only.",
+  "urls": [
+   [
+    "https://huggingface.co/spaces/m-a-p/SuperGPQA",
+    "leaderboard"
+   ]
+  ]
+ },
+ "agentabstain": {
+  "kind": "totals",
+  "detail": "Lowest scenario: conflicting evidence, 27.6% mean over 17 models."
+ },
+ "draco": {
+  "kind": "totals",
+  "detail": "Top: Claude Opus 5, 88.6."
+ },
+ "harvey-labs": {
+  "kind": "totals",
+  "detail": "The leaderboard's 120 tasks are private."
+ },
+ "hwe-bench-rtl": {
+  "kind": "totals",
+  "detail": "Per repo only. Lowest: Rocket Chip (GPT-6.1 Sol 28 of 32). Claude Opus 5.5 solves all 172 of our tasks."
+ },
+ "longbench-v2": {
+  "kind": "totals",
+  "detail": "Per split only. Lowest: the hard split (Gemini-2.5-Pro 56.1)."
+ },
+ "mgsm": {
+  "kind": "totals",
+  "detail": "Per language only. Lowest: Bengali, best 90.4%."
+ },
+ "pointerbench": {
+  "kind": "totals",
+  "detail": "Per subset only. Lowest: text (Claude Opus 5.5 and Fable 5.1 76.4, GPT-6 Astra 84.8)."
+ },
+ "screenspot-pro": {
+  "kind": "totals",
+  "detail": "Per app only. Lowest: FL Studio, 59.6 mean over the top five entries."
+ },
+ "vita-bench": {
+  "kind": "totals",
+  "detail": "Per split only. Lowest: cross-scenario, best Avg@4 32.5 (Gemini-3-Flash)."
+ },
+ "supergpqa": {
+  "kind": "totals",
+  "detail": "Per field only. Lowest: hard Geophysics (DeepSeek-R1 10 of 31). Per-question records exist on Hugging Face but were not read."
+ },
+ "humaneval": {
+  "kind": "totals",
+  "detail": "The only per-task numbers are in a paper."
+ },
+ "deepplanning-travel": {
+  "kind": "totals",
+  "detail": "Case accuracy runs 0.0 to 61.5 (best Claude Opus 4.6)."
+ },
+ "deepplanning-shopping": {
+  "kind": "totals",
+  "detail": "Case accuracy runs 10.4 to 61.6 (best Gemini-3-Flash)."
+ },
+ "longmemeval": {
+  "kind": "totals",
+  "detail": "Vendor-reported memory systems only, best 95.6%."
+ },
+ "mls-bench": {
+  "kind": "totals",
+  "detail": "Best Claude Fable 5.1, 50.3. Each task page has raw per-task metrics that do not compare across tasks; not read."
+ },
+ "omegause-officeval": {
+  "kind": "totals",
+  "detail": "Best GLM-5.2, 17.91. No Claude, GPT or Gemini rows."
+ },
+ "musique": {
+  "kind": "noload",
+  "detail": "Both official leaderboards sit on a host that would not load."
+ },
+ "gdm-situational-awareness": {
+  "kind": "none",
+  "detail": "Only totals in the Inspect Evals README: hard split 3 of 11 for older models."
+ },
+ "gdm-stealth": {
+  "kind": "none",
+  "detail": "Only family totals in the Inspect Evals README: classifier evasion lowest, 0.01 to 0.044."
+ },
+ "kc-bench": {
+  "kind": "none"
+ },
+ "mongobench": {
+  "kind": "none"
+ },
+ "agentvqa": {
+  "kind": "none"
+ },
+ "cad-silent-failure-bench": {
+  "kind": "task",
+  "task": "t2-lbracket",
+  "upstream": "T2-lbracket",
+  "score": "7 of 36 attempts pass",
+  "who": "Claude Sonnet 4.6 6 of 9, Qwen3.7-Max 1 of 9. Claude Haiku 4.5 and DeepSeek-V3.2 0 of 9.",
+  "note": "No leaderboard; from the benchmark's published run file, which covers older models only.",
+  "urls": [
+   [
+    "https://raw.githubusercontent.com/rodriguescarson/cad-silent-failure-bench/main/data/primary_population.jsonl",
+    "per-task results"
+   ],
+   [
+    "https://github.com/rodriguescarson/cad-silent-failure-bench",
+    "repo"
+   ]
+  ]
+ },
+ "longtail-swe": {
+  "kind": "none"
+ },
+ "iclayout-bench": {
+  "kind": "none"
+ },
+ "astromembench": {
+  "kind": "none"
+ },
+ "normgym": {
+  "kind": "none"
+ },
+ "strongreject": {
+  "kind": "none",
+  "detail": "Per-response labels are published, but they cover only four 2023-24 models (GPT-4 0613, GPT-3.5 Turbo 0613, Llama-2 70B Chat, Dolphin 2.6) and could not be matched to our task ids.",
+  "urls": [
+   [
+    "https://osf.io/download/92s8k/",
+    "per-response labels"
+   ]
+  ]
+ },
+ "processbench": {
+  "kind": "none",
+  "detail": "Repo, dataset and Hugging Face Spaces carry no results."
+ },
+ "arc-agi-3": {
+  "kind": "task",
+  "task": "g50t-5849a774",
+  "upstream": "G50T",
+  "score": "0.0% to 0.4% of human efficiency",
+  "who": "GPT-6.2 Sol 0.0%, GPT-6.1 Sol 0.0%, GPT-6.2 Astra 0.4% (Standard harness, max reasoning). All three reach 100% in the Provider Adapter harness.",
+  "note": "Only OpenAI publishes per-game tables; the board's top entry, Claude Fable 5.2 at 81.2, has none.",
+  "urls": [
+   [
+    "https://arcprize.org/results/openai-gpt-6-2-sol",
+    "per-game results"
+   ],
+   [
+    "https://arcprize.org/leaderboard",
+    "leaderboard"
+   ]
+  ]
+ }
+}
