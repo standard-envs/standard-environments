@@ -90,17 +90,52 @@ async def test_two_first_listings_of_one_commit_store_one_row(
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
 
     async def list_once() -> dict[str, int]:
-        """List the commit in its own committed transaction, as a request does."""
-        async with (
-            httpx.AsyncClient() as http,
-            sessions() as session,
-            session.begin(),
-        ):
-            return await upstream.tree_sizes(session, http, "example/race", REVISION)
+        """List the commit in its own session, committed as `get_session` does."""
+        async with httpx.AsyncClient() as http, sessions() as session:
+            sizes = await upstream.tree_sizes(session, http, "example/race", REVISION)
+            await session.commit()
+        return sizes
 
     assert await asyncio.gather(list_once(), list_once()) == [{"main.py": 9}] * 2
+    assert await stored_rows(sessions) == 1
+
+
+async def stored_rows(sessions: async_sessionmaker) -> int:
+    """Count the committed tree rows, read through a fresh session."""
     async with sessions() as session:
         rows = await session.scalar(
             sa.select(sa.func.count()).select_from(HarnessUpstreamTree)
         )
-    assert rows == 1
+    return rows or 0
+
+
+async def test_a_first_listing_holds_no_transaction_while_it_downloads(
+    isolated_engine, monkeypatch
+):
+    """The listing's connection goes back to the pool before its GitHub download."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    held: list[bool] = []
+    async with httpx.AsyncClient() as http, sessions() as session:
+
+        async def read(client, url, limit):
+            """Record whether the listing still holds a transaction mid-download."""
+            held.append(session.in_transaction())
+            return b"archive"
+
+        monkeypatch.setattr(upstream, "read_bounded", read)
+        monkeypatch.setattr(upstream, "archive_tree", lambda data: {"main.py": 9})
+        await upstream.tree_sizes(session, http, "example/held", REVISION)
+    assert held == [False]
+
+
+async def test_a_stored_tree_outlives_a_request_that_fails_after_listing(
+    isolated_engine, monkeypatch
+):
+    """A request that fails after the listing still leaves its row for the next one."""
+    stub_upstream(monkeypatch, [], {"main.py": 9})
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with httpx.AsyncClient() as http, sessions() as session:
+        await upstream.tree_sizes(session, http, "example/kept", REVISION)
+        # `get_session` rolls back when the handler raises after this call.
+        await session.rollback()
+    assert await stored_rows(sessions) == 1

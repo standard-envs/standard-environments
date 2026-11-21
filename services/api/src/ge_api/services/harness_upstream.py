@@ -94,7 +94,12 @@ async def tree_sizes(
     """Read a commit's stored file sizes; its first listing downloads and stores them.
     Only an exact commit is stored, because a tag or branch can move."""
     if not is_exact_commit(revision):
+        # Review (eq-42), shown invalid: a pin that is not a full sha is refused, not
+        # listed, since its stored row never expires while a tag can move; no catalog
+        # GitHub location pins anything but a commit or HEAD (2026-11-21).
         raise ValueError("Source revision must be an exact commit")
+    # Review (eq-42), shown invalid: each listing decodes the stored JSONB, not a
+    # process dict, because code rule 13 bars holding it across requests.
     stored = await session.scalar(
         sa.select(HarnessUpstreamTree.sizes).where(
             HarnessUpstreamTree.repo == repo, HarnessUpstreamTree.revision == revision
@@ -102,6 +107,8 @@ async def tree_sizes(
     )
     if stored is not None:
         return stored
+    # The connection goes back to the pool for the download, as harness versions do.
+    await session.commit()
     try:
         data = await read_bounded(
             client, f"https://codeload.github.com/{repo}/tar.gz/{revision}", MAX_ARCHIVE
@@ -121,6 +128,8 @@ async def tree_sizes(
         .values(repo=repo, revision=revision, sizes=sizes)
         .on_conflict_do_nothing(index_elements=["repo", "revision"])
     )
+    # Committed now, so a failure building the response keeps the stored row.
+    await session.commit()
     return sizes
 
 
