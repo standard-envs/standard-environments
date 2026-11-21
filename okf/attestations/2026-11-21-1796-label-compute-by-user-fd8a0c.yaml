@@ -40,3 +40,10 @@
   status: pass
   method: "Read 'The VM and its account' against review_runners.py RunnerShape.request (labels, no user_id) and ReviewJob's fields (job id, repository, installation, labels, ran_on). The rest of the note was not re-read."
   details: "Review runner jobs and VMs carry ge-purpose=review-runner and no ge-user (#1796), since a review job names no platform user."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/1796-label-compute-by-user"
+  at: "2026-11-21T03:04:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rollout and verification paragraphs against skill2env/gcp_runner.py _launch (owner_id from control/request.json written at submit) and gcp_batch_runner.py (typed.submitted_by from the handle). The gcloud describe steps were not run (no labelled job exists before deploy; this lane makes no GCP calls). The rest of the note was not re-read."
+  details: "Review round (Devin): the rollout cutoff differs by lane (in-flight skill2env conversions label later phases; trials submitted before deploy do not), and the note says how to confirm the first labelled job's VM, disk and export rows after deploy."

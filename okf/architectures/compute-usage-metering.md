@@ -327,8 +327,15 @@ never an email: label values cannot hold `@` or `.`, and the export would carry 
 An id that breaks Google's label rule (`[a-z0-9_-]{1,63}`; only a CLI-made id can) is left
 off with a warning, because Batch refuses a job with an invalid label. The label names who the
 VM ran for and does not apply "Who pays": a preempted attempt these books give the platform
-still carries its user. Only jobs submitted after this shipped carry it: a trial handle saved
-before has no `submitted_by`, so its later phases start unlabelled.
+still carries its user. The rollout cutoff differs by lane. A trial carries it only when it was
+submitted after this shipped, because a trial handle saved before has no `submitted_by` and its
+later phases start unlabelled. A skill2env conversion in flight at deploy labels each phase it
+launches afterwards, because the owner comes from the request it stored at submit.
+
+No test reaches Google, so the first labelled job after deploy is the proof:
+`gcloud batch jobs describe` shows `ge-user` on the job, `gcloud compute instances describe` and
+`gcloud compute disks describe` show it on its VM and boot disk while they run, and the export's
+rows for that VM carry it within about a day.
 
 To read it, open Cloud Billing → Reports, filter Labels to the key `ge-user` and group by that
 label. For a month's totals per user, query the resource-level export the `ge-billing` job
