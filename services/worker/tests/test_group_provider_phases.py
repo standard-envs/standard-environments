@@ -30,6 +30,20 @@ from ge_core.ports.runner import PlacementObserver, RunHandle, RunStatus
 from ge_worker import store
 
 
+def _batch_ref(job_id: UUID, job_name: str) -> str:
+    """The external_ref a gcpbatch row holds in production: its typed handle's JSON."""
+    # `GcpBatchHandle` defines the handle's shape. Other tests set their own fields on
+    # it; this helper only covers the two plain-string refs in this file.
+    typed = GcpBatchHandle(
+        job_id=job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        agent=PhaseRecord(job_name=job_name),
+    )
+    return typed.model_dump_json()
+
+
 class SecuringRunner(PlacementFakeRunner):
     """A gcpbatch fake whose provider report names one secured agent VM."""
 
@@ -46,7 +60,8 @@ class SecuringRunner(PlacementFakeRunner):
         """Return a moved handle whose phase has secured a VM."""
         self.secured = True
         current = await super().status(handle, observer=observer)
-        return current.model_copy(update={"external_ref": "secured"})
+        ref = _batch_ref(handle.job_id, "secured")
+        return current.model_copy(update={"external_ref": ref})
 
     async def provider_metadata(self, job_id: UUID) -> dict[str, Any]:
         """The runner's phase report; empty while the VM is unsecured."""
@@ -94,7 +109,7 @@ async def test_a_poll_move_records_a_secured_vm_and_stops_counting_the_sibling(
     assert await store.run_group_vm_count(session, group_id) == 2
     await service.poll(session, jobs[0])
     await session.refresh(jobs[0], ["provider_phases", "external_ref"])
-    assert jobs[0].external_ref == "secured"
+    assert jobs[0].external_ref == _batch_ref(jobs[0].job_id, "secured")
     assert {row.phase for row in jobs[0].provider_phases} == {"agent"}
     assert await store.run_group_vm_count(session, group_id) == 1
 
@@ -153,18 +168,6 @@ async def test_quota_sizing_reads_the_park_before_the_resume_poll_returns(
     assert unkept + sum(count for _, _, count in kept) == 2
 
 
-def _batch_ref(job: JobSubmission, job_name: str) -> str:
-    """The external_ref a gcpbatch row holds in production: its typed handle's JSON."""
-    typed = GcpBatchHandle(
-        job_id=job.job_id,
-        project="p",
-        region="us-east1",
-        bucket="b",
-        agent=PhaseRecord(job_name=job_name),
-    )
-    return typed.model_dump_json()
-
-
 async def test_a_checkpoint_records_provider_metadata(
     session, users, monkeypatch
 ) -> None:
@@ -173,7 +176,10 @@ async def test_a_checkpoint_records_provider_metadata(
     await session.commit()
     job.status = RunStatus.RUNNING
     job.workflow_run_id = "run"
-    job.external_ref = _batch_ref(job, "before")
+    # `session.commit()` below checks the ref's shape. A plain string fails the
+    # projection's JSONB cast on a gcpbatch row (red on 6d51c313b), so the stub's call
+    # needs no assertion on the ref.
+    job.external_ref = _batch_ref(job.job_id, "before")
     await session.commit()
     runner = PlacementFakeRunner()
     service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
@@ -186,7 +192,7 @@ async def test_a_checkpoint_records_provider_metadata(
 
     monkeypatch.setattr(service, "_record_provider_metadata", record)
     await service._checkpoint_runner_preparation(
-        session, job, _batch_ref(job, "secured"), preparing=True
+        session, job, _batch_ref(job.job_id, "secured"), preparing=True
     )
     assert recorded == [job.job_id]
 
