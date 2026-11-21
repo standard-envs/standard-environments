@@ -2,10 +2,8 @@
 
 from __future__ import annotations
 
-import io
 import json
 import os
-from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -13,7 +11,6 @@ from test_trial_artifacts_api import RUNNER, _private, _run, _task
 
 import ge_api.services.trial_artifacts as trial_artifacts
 from ge_api.services.trial_artifacts import (
-    _DOWNLOAD_READ_BYTES,
     _LocalFile,
     _scrubbed_json_file_chunks,
 )
@@ -120,10 +117,8 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     assert response.json() == document
 
 
-def test_trajectory_json_stream_reads_a_large_tool_free_document_once(
-    tmp_path, monkeypatch
-) -> None:
-    """A tool-free transcript streams after one source pass, without a pre-scan."""
+def test_trajectory_json_stream_preserves_a_large_tool_free_document(tmp_path) -> None:
+    """A large tool-free trajectory stays intact through the structured scrub."""
     from ge_core.scrubber import Scrubber
 
     target_size = 8_469_464
@@ -141,17 +136,6 @@ def test_trajectory_json_stream_reads_a_large_tool_free_document_once(
     _private(path)
     descriptor = os.open(path, os.O_RDONLY)
     opened = _LocalFile(descriptor, os.fstat(descriptor))
-    bytes_read = 0
-    original_chunks = opened.chunks
-
-    def counted_chunks():
-        """Count bytes read from this artifact descriptor."""
-        nonlocal bytes_read
-        for chunk in original_chunks():
-            bytes_read += len(chunk)
-            yield chunk
-
-    monkeypatch.setattr(opened, "chunks", counted_chunks)
     credential = json.dumps(
         {
             "refresh_token": "saved-composite-token",
@@ -162,44 +146,32 @@ def test_trajectory_json_stream_reads_a_large_tool_free_document_once(
     stream = _scrubbed_json_file_chunks(
         opened, Scrubber([credential]), preserve_atif_structure=True
     )
-    first = next(stream)
-    assert bytes_read <= 2 * _DOWNLOAD_READ_BYTES
-    result = first + "".join(stream)
-
-    assert bytes_read == target_size
+    result = "".join(stream)
     assert json.loads(result) == document
 
 
-def test_parameter_schema_staging_stays_within_the_source_size(monkeypatch) -> None:
-    """Staging many short schema tokens uses no more bytes than their source."""
-    document = {
-        "agent": {
-            "tool_definitions": [
-                {"type": "function", "function": {"parameters": {"enum": [0] * 1_000}}}
-            ]
-        }
-    }
-    encoded = json.dumps(document, separators=(",", ":")).encode()
-    spool = io.BytesIO()
-    monkeypatch.setattr(
-        trial_artifacts.tempfile,
-        "TemporaryFile",
-        lambda **_kwargs: nullcontext(spool),
+def test_parameter_schema_pre_scan_accepts_fragmentless_uri_and_rejects_duplicates(
+    tmp_path,
+) -> None:
+    """The pre-scan accepts either Draft 3 URI but rejects duplicate declarations."""
+    document = (
+        '{"agent":{"tool_definitions":['
+        '{"type":"function","function":{"parameters":'
+        '{"$schema":"http://json-schema.org/draft-03/schema"}}},'
+        '{"type":"function","function":{"parameters":'
+        '{"$schema":"http://json-schema.org/draft-03/schema#",'
+        '"$schema":"http://json-schema.org/draft-07/schema#"}}}'
+        ']},"steps":[]}'
     )
-    schema_drafts: list[bool] = []
-    replayed = []
-    spool_size = 0
-    for event in trial_artifacts._draft3_schema_events(
-        trial_artifacts._json_events(trial_artifacts._JsonTokens([encoded.decode()])),
-        schema_drafts,
-    ):
-        if spool_size == 0 and spool.getbuffer():
-            spool_size = len(spool.getbuffer())
-        replayed.append(event)
+    path = tmp_path / "trajectory.json"
+    path.write_text(document)
+    descriptor = os.open(path, os.O_RDONLY)
+    opened = _LocalFile(descriptor, os.fstat(descriptor))
 
-    assert spool_size <= len(encoded)
-    assert schema_drafts == [False]
-    assert json.loads("".join(token for _, token, _ in replayed)) == document
+    try:
+        assert trial_artifacts._draft3_schema_flags(opened) == [True, False]
+    finally:
+        opened.close()
 
 
 async def test_download_keeps_over_span_function_parameter_schemas_and_masks_defaults(

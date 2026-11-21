@@ -1218,13 +1218,14 @@ def test_a_streamed_trajectory_nested_past_the_stack_fails_closed(monkeypatch):
     frame_type = trial_artifacts._CompositeFrame
     path_lengths: list[int | None] = []
 
-    def record_frame(path, is_object, seen_keys=None):
+    def record_frame(path, is_object, seen_keys=None, schema_draft3=False):
         """Record each path size without retaining the path tuple."""
         path_lengths.append(None if path is None else len(path))
         return frame_type(
             path,
             is_object,
             seen_keys=seen_keys,
+            schema_draft3=schema_draft3,
         )
 
     monkeypatch.setattr(trial_artifacts, "_CompositeFrame", record_frame)
@@ -1509,12 +1510,13 @@ def test_atif_duplicate_key_tracking_stops_when_keys_cannot_match_a_credential(
     frames = []
     frame_type = trial_artifacts._CompositeFrame
 
-    def capture_frame(path, is_object, seen_keys=None):
+    def capture_frame(path, is_object, seen_keys=None, schema_draft3=False):
         """Retain the structural frame to inspect its bounded key index."""
         frame = frame_type(
             path,
             is_object,
             seen_keys=seen_keys,
+            schema_draft3=schema_draft3,
         )
         frames.append(frame)
         return frame
@@ -1570,9 +1572,11 @@ def test_atif_duplicate_key_tracking_counts_canonical_key_spelling(monkeypatch):
     frames = []
     frame_type = trial_artifacts._CompositeFrame
 
-    def capture_frame(path, is_object, seen_keys=None):
+    def capture_frame(path, is_object, seen_keys=None, schema_draft3=False):
         """Retain structural frames to inspect their bounded key indexes."""
-        frame = frame_type(path, is_object, seen_keys=seen_keys)
+        frame = frame_type(
+            path, is_object, seen_keys=seen_keys, schema_draft3=schema_draft3
+        )
         frames.append(frame)
         return frame
 
