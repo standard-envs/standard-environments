@@ -528,6 +528,10 @@ def _comparison_covers(
 ) -> bool:
     """Whether this saved comparison's definition covers one run.
     A task filter with no run list covers a run only when its tasks overlap."""
+    # Review finding (rule 6, apply `_exclusion` to a listed run and match families)
+    # does not hold: a listed run stays membership, the rule already on main. The task
+    # check applies only when no runs are named, and it uses the member task ids both
+    # sides store. Family and version scoring stays in the comparison scorer.
     if group.legacy:
         return True
     runs = group.run_group_ids
