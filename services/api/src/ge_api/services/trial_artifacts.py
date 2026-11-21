@@ -3101,6 +3101,7 @@ class _CompositeCandidate:
     members: dict[str, int] | None  # an object's canonical member lengths by key
     depth: int  # its depth in the JSON document
     structural: bool  # an ATIF container that cannot be a saved credential
+    duplicate: bool = False
     member_start: int = 0  # the canonical characters read before its current member
     key: str | None = None  # an object's current member key
 
@@ -3112,6 +3113,7 @@ class _CompositeFrame:
     path: tuple[str, ...] | None
     is_object: bool
     key: str | None = None
+    seen_keys: set[str] | None = None
 
 
 _ATIF_OBJECT_PATHS = frozenset(
@@ -3168,8 +3170,10 @@ def _composite_events(
     candidates: deque[_CompositeCandidate] = deque()  # open, outermost first
     masked: dict[int, tuple[int, str]] = {}  # a held match: start -> (end, marker)
     masked_starts: deque[int] = deque()  # match starts in document order
+    deferred_duplicates: list[tuple[int, int]] = []
     fail_closed_marker = "[redacted:credential]"
     skip_depth = 0
+    pending_duplicate_value = False
     frames: list[_CompositeFrame] = []
 
     def path_for_open() -> tuple[str, ...] | None:
@@ -3214,6 +3218,7 @@ def _composite_events(
         candidates.clear()
         masked.clear()
         masked_starts.clear()
+        deferred_duplicates.clear()
         held_start = first = next_index
         weight = length = 0
 
@@ -3239,19 +3244,46 @@ def _composite_events(
             if skip_depth == 0:
                 clear_skipped(index + 1)
             continue
-        top = candidates[-1] if candidates else None
-        if (
-            role == "key"
-            and top is not None
-            and top.members is not None
-            and value in top.members
-        ):
-            start = candidates[0].start
-            skip_depth = len(frames) - candidates[0].depth + 1
-            yield from flush_before(start)
+        if pending_duplicate_value and role in ("open", "value"):
+            pending_duplicate_value = False
+            if role == "value":
+                yield "masked", "", fail_closed_marker
+                continue
             yield "masked", "", fail_closed_marker
-            clear_skipped(index + 1)
+            skip_depth = 1
+            frames.append(
+                _CompositeFrame(
+                    path_for_open(),
+                    token == "{",
+                    seen_keys=set()
+                    if token == "{" and preserve_atif_structure
+                    else None,
+                )
+            )
             continue
+        top = candidates[-1] if candidates else None
+        frame = frames[-1] if frames and frames[-1].is_object else None
+        duplicate_key = role == "key" and (
+            (top is not None and top.members is not None and value in top.members)
+            or (
+                frame is not None
+                and frame.seen_keys is not None
+                and value in frame.seen_keys
+            )
+        )
+        if duplicate_key:
+            candidate = next(
+                (
+                    candidate
+                    for candidate in reversed(candidates)
+                    if candidate.members is not None and candidate.depth == len(frames)
+                ),
+                None,
+            )
+            if candidate is None:
+                pending_duplicate_value = True
+            else:
+                candidate.duplicate = True
         if role == "key":
             size = canonical_json_length(value)
         elif role == "value":
@@ -3284,12 +3316,14 @@ def _composite_events(
             top.key = value
         if role == "key" and frames:
             frames[-1].key = value
+            if frames[-1].seen_keys is not None:
+                frames[-1].seen_keys.add(value)
         elif role in ("open", ",") and candidates:
             candidates[-1].member_start = length
         if candidates and weight - candidates[0].weight > span:
             failed_closed = False
             while candidates and weight - candidates[0].weight > span:
-                if candidates[0].structural:
+                if candidates[0].structural and not candidates[0].duplicate:
                     candidates.popleft()
                     continue
                 start = candidates[0].start
@@ -3313,6 +3347,8 @@ def _composite_events(
                 continue
         if role == "close" and candidates:
             closed = candidates.pop()
+            if closed.duplicate:
+                deferred_duplicates.append((closed.start, index + 1))
             # A nest's containers differ in length: one per length is canonicalised.
             if length - closed.length in lengths:
                 start = closed.start - held_start
@@ -3322,6 +3358,21 @@ def _composite_events(
                         del masked[masked_starts.pop()]
                     masked[closed.start] = (index + 1, marker)
                     masked_starts.append(closed.start)
+        if not candidates and deferred_duplicates:
+            for duplicate_start, duplicate_end in sorted(deferred_duplicates):
+                if any(
+                    start <= duplicate_start and end >= duplicate_end
+                    for start, (end, _) in masked.items()
+                ):
+                    continue
+                for start in tuple(masked):
+                    end, _ = masked[start]
+                    if duplicate_start <= start and end <= duplicate_end:
+                        del masked[start]
+                        masked_starts.remove(start)
+                masked[duplicate_start] = (duplicate_end, fail_closed_marker)
+                masked_starts = deque(sorted((*masked_starts, duplicate_start)))
+            deferred_duplicates.clear()
         limit = candidates[0].start if candidates else index + 1
         while first < limit:
             if first in masked:
@@ -3337,7 +3388,15 @@ def _composite_events(
             del held[:consumed]
             held_start = first
         if role == "open":
-            frames.append(_CompositeFrame(path_for_open(), token == "{"))
+            frames.append(
+                _CompositeFrame(
+                    path_for_open(),
+                    token == "{",
+                    seen_keys=set()
+                    if token == "{" and preserve_atif_structure
+                    else None,
+                )
+            )
         elif role == "close" and frames:
             frames.pop()
 
