@@ -124,34 +124,37 @@ async def test_a_commit_the_server_chose_is_stored(
 async def test_a_new_head_row_replaces_the_last_one_and_keeps_the_catalog_pin(
     client, session, monkeypatch, head_listing
 ):
-    """HEAD moves, so each stored HEAD row replaces its repository's last one and a
-    publisher cannot grow the table; a catalog pin and other repositories' rows stay."""
+    """HEAD moves, so each stored HEAD row replaces its repository's last one; every
+    catalog entry's pin in that repository and other repositories' rows stay."""
     stub_upstream(monkeypatch, [], {"main.py": 9})
     session.add(HarnessUpstreamTree(repo="example/other", revision=HEAD, sizes={}))
     await session.commit()
     heads = iter(digit * 40 for digit in "123")
+    second_pin = "5" * 40
 
     async def head(client, repo):
         """Resolve HEAD to a new commit each time a listing asks for it."""
         return next(heads)
 
     monkeypatch.setattr(upstream, "head_commit", head)
-    pinned, follows_head = (
+    pinned, also_pinned, follows_head = (
         harness_sources.SourceLocation(
             kind="github",
             repository="https://github.com/example/moving",
             revision=revision,
             paths=[],
         )
-        for revision in (REVISION, None)
+        for revision in (REVISION, second_pin, None)
     )
+    locations = {"codex": pinned, "mcp-atlas-reference": also_pinned}
     monkeypatch.setattr(
         harness_sources,
         "source_location",
-        lambda name, view: pinned if name == "codex" else follows_head,
+        lambda name, view: locations.get(name, follows_head),
     )
     headers = as_user("dev-contributor")
-    for name, params in [("codex", {})] + [head_listing] * 3:
+    pins = [("codex", {}), ("mcp-atlas-reference", {})]
+    for name, params in pins + [head_listing] * 3:
         response = await client.get(
             f"/harnesses/{name}/tree", params=params, headers=headers
         )
@@ -161,11 +164,14 @@ async def test_a_new_head_row_replaces_the_last_one_and_keeps_the_catalog_pin(
             HarnessUpstreamTree.repo, HarnessUpstreamTree.revision
         )
     )
-    assert [tuple(row) for row in rows] == [
-        ("example/moving", "3" * 40),
-        ("example/moving", REVISION),
-        ("example/other", HEAD),
-    ]
+    assert [tuple(row) for row in rows] == sorted(
+        [
+            ("example/moving", "3" * 40),
+            ("example/moving", REVISION),
+            ("example/moving", second_pin),
+            ("example/other", HEAD),
+        ]
+    )
 
 
 def test_catalog_pins_skip_a_harbor_agent_that_cannot_import(monkeypatch):
@@ -182,7 +188,11 @@ def test_catalog_pins_skip_a_harbor_agent_that_cannot_import(monkeypatch):
         return real(name, view)
 
     monkeypatch.setattr(harness_sources, "source_location", location)
-    assert harness_sources.catalog_pins("scaleapi/mcp-atlas")
+    # okf/agents/catalog.json pins mcp-atlas-reference and mcp-atlas-lhaw-python here.
+    assert harness_sources.catalog_pins("scaleapi/mcp-atlas") == {
+        "f24ba3fb0bfa484c86acb28431fad6d7282455f9",
+        "5e39dbe398fefccd1590e4f8b2c71a47bca11ec1",
+    }
     assert failed == ["computer-1"]
 
 
