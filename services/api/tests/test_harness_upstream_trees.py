@@ -116,6 +116,50 @@ async def test_a_commit_the_server_chose_is_stored(
     assert rows.all() == [stored]
 
 
+@pytest.mark.parametrize(
+    "head_listing",
+    [("codex", {"refresh": "true"}), ("follows-head", {})],
+    ids=["refresh-of-a-pinned-location", "listing-of-an-unpinned-location"],
+)
+async def test_a_new_head_row_replaces_the_last_one_and_keeps_the_catalog_pin(
+    client, session, monkeypatch, head_listing
+):
+    """HEAD moves, so each stored HEAD row replaces its repository's last one and a
+    publisher cannot grow the table; a pin any catalog location names stays."""
+    stub_upstream(monkeypatch, [], {"main.py": 9})
+    heads = iter(digit * 40 for digit in "123")
+
+    async def head(client, repo):
+        """Resolve HEAD to a new commit each time a listing asks for it."""
+        return next(heads)
+
+    monkeypatch.setattr(upstream, "head_commit", head)
+    pinned, follows_head = (
+        harness_sources.SourceLocation(
+            kind="github",
+            repository="https://github.com/example/moving",
+            revision=revision,
+            paths=[],
+        )
+        for revision in (REVISION, None)
+    )
+    monkeypatch.setattr(
+        harness_sources,
+        "source_location",
+        lambda name, view: pinned if name == "codex" else follows_head,
+    )
+    headers = as_user("dev-contributor")
+    for name, params in [("codex", {})] + [head_listing] * 3:
+        response = await client.get(
+            f"/harnesses/{name}/tree", params=params, headers=headers
+        )
+        assert response.status_code == 200, response.text
+    rows = await session.scalars(
+        sa.select(HarnessUpstreamTree.revision).order_by(HarnessUpstreamTree.revision)
+    )
+    assert rows.all() == ["3" * 40, REVISION]
+
+
 def table_rows() -> sa.Select:
     """Count every stored tree row."""
     return sa.select(sa.func.count()).select_from(HarnessUpstreamTree)

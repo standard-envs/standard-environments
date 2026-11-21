@@ -12,8 +12,8 @@ from ge_api.db.base import Base, Timestamp
 
 
 class HarnessUpstreamTree(Base):
-    """One `(repo, revision)`'s path-to-size map; a commit's files never change, so
-    the row is never updated or deleted."""
+    """One `(repo, revision)`'s path-to-size map, never updated because a commit's files
+    never change; storing a HEAD row deletes the repository's other unpinned rows."""
 
     __tablename__ = "harness_upstream_trees"
 

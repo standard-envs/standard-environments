@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from functools import partial
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -140,6 +141,24 @@ def source_location(name: str, view: Literal["original", "adapter"]) -> SourceLo
     )
 
 
+def catalog_pins(repo: str) -> set[str]:
+    """Every commit a catalog GitHub location pins in one repository, across all the
+    catalog entries that share it."""
+    pins = set()
+    for item in list_agent_catalog().items:
+        try:
+            location = source_location(item.id, "original")
+        except LookupError:
+            continue
+        if (
+            location.kind == "github"
+            and location.revision
+            and repository_name(location.repository) == repo
+        ):
+            pins.add(location.revision)
+    return pins
+
+
 def package_source_files(paths: list[str]) -> dict[str, bytes]:
     """Read declared GE package files inside a worker for async source callers."""
     from importlib.resources import files
@@ -199,10 +218,12 @@ async def source_tree(
     # The catalog pin and a HEAD resolved here are server-chosen; any other is not.
     chosen = not requested_revision or requested_revision == revision
     revision = requested_revision or (None if refresh else revision)
+    keep = None
     if not revision:
         revision = await harness_upstream.head_commit(client, repo)
+        keep = partial(catalog_pins, repo)
     sizes = await harness_upstream.tree_sizes(
-        session, client, repo, revision, store=chosen
+        session, client, repo, revision, store=chosen, keep=keep
     )
     paths = sorted(sizes)
     entrypoints = [

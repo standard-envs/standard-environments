@@ -1,0 +1,7 @@
+- note: "okf/architectures/harness-library.md"
+  by: "claude/eq-42c-harness-head-row"
+  at: "2026-11-21T16:05:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note's stored-tree sentences (harness_upstream_trees rows, which commits get a row, HEAD resolution, the race and transaction sentences) against tree_sizes in harness_upstream.py, source_tree and catalog_pins in harness_sources.py, and test_harness_upstream_trees.py; the note's browser, upload, permission and version sections were not re-read."
+  details: "Adds that storing a HEAD row deletes its repository's other rows except every catalog GitHub pin in that repository, and that two concurrent HEAD stores can leave two rows until the next one."

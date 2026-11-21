@@ -31,5 +31,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    """Drop the table; the older code downloads each commit again on every listing."""
+    """Drop the table; the older code holds up to 64 commits' trees in each API process
+    and downloads a commit again after a restart or once that process evicts it."""
     op.drop_table("harness_upstream_trees")
