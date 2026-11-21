@@ -870,6 +870,87 @@ def test_a_command_outside_a_scope_stays_in_the_gates_group(
     assert starts == [True], "the recorded command's start was not held"
 
 
+def test_an_interrupt_kills_a_command_that_ignores_the_stop(
+    tmp_path, monkeypatch
+) -> None:
+    """A command that ignores SIGTERM must not hang the gate: the grace expires and its
+    group is KILLed, while the interrupt still propagates."""
+    from scripts import run_touched_tests
+
+    root = _gate_root(tmp_path)
+    ready_r, ready_w = os.pipe()
+    script = (
+        "import os, signal, sys, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "os.write(int(sys.argv[1]), b'g')\n"
+        "time.sleep(60)\n"
+    )
+    real_popen = run_touched_tests.subprocess.Popen
+    interrupted: list[bool] = []
+    started: list[int] = []
+    finished = threading.Event()
+    errors: list[BaseException] = []
+
+    class Interrupting:
+        """The real command, whose first wait is the interrupt this test sends."""
+
+        def __init__(self, real: subprocess.Popen) -> None:
+            """Wrap the command process *real* started."""
+            self.real = real
+
+        def __getattr__(self, name: str) -> object:
+            """Every other attribute is the Popen's own."""
+            return getattr(self.real, name)
+
+        def wait(self, *args: object, **kwargs: object) -> int:
+            """Interrupt the first wait once the command ignores SIGTERM."""
+            if not interrupted:
+                interrupted.append(True)
+                _readable(ready_r)
+                assert os.read(ready_r, 1) == b"g", "the command never ignored the stop"
+                raise KeyboardInterrupt
+            return self.real.wait(*args, **kwargs)
+
+    def started_command(command, **options):
+        """Wrap the runner's own isolated command, not its ps probes."""
+        child = real_popen(command, **options)
+        if options.get("process_group") == 0:
+            started.append(child.pid)
+            return Interrupting(child)
+        return child
+
+    def interrupt_run() -> None:
+        """Run the command and let the interrupt reach its cleanup."""
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                run_touched_tests.run(
+                    [sys.executable, "-c", script, str(ready_w)],
+                    pass_fds=(ready_w,),
+                )
+        except BaseException as raised:  # pragma: no cover - the test's own failure
+            errors.append(raised)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(run_touched_tests.subprocess, "Popen", started_command)
+    try:
+        with gate_temp_dir("ge-prepush-contracts-", root=root):
+            worker = threading.Thread(target=interrupt_run, daemon=True)
+            worker.start()
+            assert finished.wait(10), "the interrupt never returned"
+            worker.join(10)
+    finally:
+        for descriptor in (ready_r, ready_w):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+
+    assert not errors, errors
+    assert started
+    for pid in started:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)
+
+
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
     """A missing executable raises the launch error itself, never one about a child that
     was never made."""
@@ -890,6 +971,7 @@ def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
     root = _gate_root(tmp_path)
     recipe_file = tmp_path / "recipe"
     gone_r, gone_w = os.pipe()
+    ended = False
     try:
         with gate_temp_dir("ge-prepush-contracts-", root=root) as folder:
             run_touched_tests.run(
@@ -916,8 +998,9 @@ def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
             # The recipe holds the pipe: EOF is its exit, so the clean sees no group.
             _readable(gone_r)
             assert os.read(gone_r, 1) == b""
+            ended = True
     finally:
-        if recipe_file.exists():
+        if recipe_file.exists() and not ended:
             # A failed marker check must not leave the recipe asleep for its 30s.
             with contextlib.suppress(ProcessLookupError, ValueError):
                 os.kill(int(recipe_file.read_text()), signal.SIGKILL)
