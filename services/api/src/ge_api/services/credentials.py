@@ -84,10 +84,7 @@ from ge_core.credentials.usage import (
     SPEND_SINCE_READERS,
     StatedBalance,
 )
-from ge_core.harbor.provider_support import (
-    credentialless_harnesses,
-    harness_launch_blocker,
-)
+from ge_core.harbor.provider_support import credentialless_harnesses
 from ge_core.models.compute_providers import compute_credential_kinds
 from ge_core.models.credential import (
     ADMIN_KEY_REASON,
@@ -1141,9 +1138,6 @@ async def select_credentials_for_job(
     answer and the backwards-compatible one: no credentials means the run
     remains unattributed unless a real platform provider supplies credentials.
     """
-    for agent in agents:
-        if (blocker := harness_launch_blocker(agent)) is not None:
-            raise CredentialUnusable(blocker)
     selected: dict[CredentialRole, UserCredential] = {}
 
     if judge_credential_id is not None:

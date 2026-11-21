@@ -901,21 +901,11 @@ with no catalog to list; the launch options are `reasoning_effort` and
 `MUSE_CODE_BASE_URL`, and shape-admitted rows are kept off the OpenRouter gateway
 catalog path.
 
-**No run launches muse-code yet.** Pinned Harbor installs it by piping
-`https://dev.meta.ai/install.sh` into `bash`, Meta's installer takes no version, and
-Harbor refuses a version pin for the harness, so no `HarnessRelease` row can pin or
-verify it. The support row in `provider_support.py` carries a `launch_blocker` saying
-so. `select_credentials_for_job` raises it for any launch that names muse-code (a
-409 with that text), and the agent roster shows muse-code unavailable with the same
-reason, whether or not a Meta key is saved. This applies to every lane (docker, gke and
-gcpbatch), batch group and retry, because they all select credentials through that
-function. A plugin run does not call it: `launch_plugin_run` checks the CLI in
-`_check_route`, which refuses muse-code with "cannot run plugins yet" because no pinned
-CLI row lists it (`plugin_harnesses_for`). There is no `REVIEWED_HOSTS` row, so `api.meta.ai` is not
-opened for model calls; the setup host `dev.meta.ai` is still derived from the
-pinned Harbor source as before, which is why the refusal, not the host list, is what
-stops the fetch. Removing the `launch_blocker` is the one change that lets it run once
-the installer can be pinned and verified.
+Muse Code's installer is not pinned: Harbor pipes `https://dev.meta.ai/install.sh`
+into `bash`, Meta's installer takes no version, and Harbor refuses a version pin for the
+harness, so no `HarnessRelease` row pins or verifies it and no page calls the install
+pinned. A launch still runs the installer's latest, and `REVIEWED_HOSTS` records the
+setup host `dev.meta.ai` and the native model host `api.meta.ai` for it.
 
 ## The effort control reads the own-key route's listing (2026-11-11)
 

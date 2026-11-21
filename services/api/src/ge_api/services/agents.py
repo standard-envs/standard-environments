@@ -59,7 +59,6 @@ from ge_core.harbor.provider_support import (
     harness_accepts_provider,
     harness_is_credentialless,
     harness_key_path_is_reachable,
-    harness_launch_blocker,
 )
 from ge_core.models.agent_roster import (
     AgentAvailability,
@@ -947,8 +946,6 @@ async def list_agent_roster(
                 state = AgentAvailability.AVAILABLE
                 reason = None
 
-        if (blocker := harness_launch_blocker(definition.name)) is not None:
-            state, reason = AgentAvailability.UNAVAILABLE, blocker
         if not include_models:
             # The verdict above is final; the lists behind it load on pick.
             model_catalog = _deferred_catalog(definition)

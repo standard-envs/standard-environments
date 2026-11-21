@@ -109,9 +109,7 @@ a refresh token; `env_for` hands grok-build a copy with `refresh_token` removed,
 only the platform rotates it, and the runner writes it as `GROK_AUTH_JSON_PATH`.
 A Meta API key (provider `meta`, kind `api_key` only, since 2026-11-20) drives
 muse-code: `env_for` hands it as `META_API_KEY` and unsets `MUSE_CODE_BASE_URL`, so
-the CLI runs against its native endpoint and no base-URL override is offered. The
-key is saved but no run uses it yet: muse-code is refused at launch (see the Muse Code
-section of `harbor-harness-matrix.md`). Since
+the CLI runs against its native endpoint and no base-URL override is offered. Since
 2026-10-27 an in-app plugin run and a Task QA session hand their CLI the same value a trial
 gets (`credential.agent_secret`), so a grok plugin run holds that copy too.
 Provider support is specific; no universal OAuth path is implied. The runner

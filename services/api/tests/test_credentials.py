@@ -3976,22 +3976,12 @@ async def test_a_meta_key_materializes_for_a_run(
     }
 
 
-async def test_a_muse_code_launch_is_refused_with_its_reason(
+async def test_a_muse_code_launch_admits_a_shape_admitted_model(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    """Muse Code's installer is unpinned, so no launch of it is admitted, with or
-    without a saved Meta key (2390)."""
+    """muse-code's free-text model is admitted by shape, not a catalog (2390)."""
     task = await _stored_task(session, users)
     headers = as_user(users["contributor"])
-    body = {
-        "task_id": str(task.task_id),
-        "agents": ["muse-code"],
-        "models": ["meta/muse-3"],
-        "agent_options": {"reasoning_effort": "high"},
-    }
-    keyless = await client.post("/jobs", json=body, headers=headers)
-    assert keyless.status_code == 409, keyless.text
-    assert "installer" in keyless.json()["detail"]
     registered = await client.post(
         "/settings/credentials",
         json={
@@ -4003,9 +3993,31 @@ async def test_a_muse_code_launch_is_refused_with_its_reason(
         headers=headers,
     )
     assert registered.status_code == 201, registered.text
-    keyed = await client.post("/jobs", json=body, headers=headers)
-    assert keyed.status_code == 409, keyed.text
-    assert keyed.json()["detail"] == keyless.json()["detail"]
+    launch = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-3"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=headers,
+    )
+    assert launch.status_code == 202, launch.text
+
+    for refused in ("muse-3", "openrouter/muse-3"):
+        bad = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["muse-code"],
+                "models": [refused],
+                "agent_options": {"reasoning_effort": "high"},
+            },
+            headers=headers,
+        )
+        assert bad.status_code == 409, bad.text
+        assert "models not allowed for credential" in bad.json()["detail"]
 
 
 async def test_a_meta_key_admits_a_prefixed_muse_model_by_shape(
