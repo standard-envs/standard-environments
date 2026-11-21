@@ -273,6 +273,31 @@ def test_plugin_run_build_uses_the_web_pnpm_integrity_pin() -> None:
     ) < dockerfile.index("pnpm --version")
 
 
+@pytest.mark.parametrize(
+    ("locator", "status"),
+    [
+        ("pnpm@10.32.1", 1),
+        ("pnpm@10.32.1+sha512.ab", 1),
+        (f"pnpm@10.32.1+sha512.{'z' * 128}", 1),
+        (f"pnpm@10.32.1+sha512.{'a' * 128}", 0),
+    ],
+)
+def test_plugin_run_validates_pnpm_integrity(locator: str, status: int) -> None:
+    """Run the image's shell guard against valid, missing and malformed digests."""
+    dockerfile = (ROOT / "images/plugin-run/Dockerfile").read_text()
+    command = next(
+        line.strip().removesuffix("; \\")
+        for line in dockerfile.splitlines()
+        if '"$pnpm_release" | grep' in line
+    )
+    result = subprocess.run(
+        ["/bin/sh", "-ec", f"pnpm_release=$1\n{command}", "pnpm-pin", locator],
+        capture_output=True,
+        check=False,
+    )
+    assert result.returncode == status, result.stderr
+
+
 def test_the_zero_client_and_zero_cache_are_one_version() -> None:
     """Web's and landing's Zero clients, zero-cache and its base image move together:
     zero-cache refuses a client whose sync protocol is newer than its own (2026-10-26,
