@@ -964,12 +964,15 @@ async def _reprobe(
         # The pool is shared with every request: a slow server must not hold a
         # connection (PR 1906). The gate covers every gateway write of the merge.
         probed_at = datetime.now(UTC)
+        if (left := _claim_left(now)) <= 0:
+            # Claiming used the probe's whole budget, so the server was never asked.
+            raise ProbeSuperseded("the claim had no time left to probe")
         try:
             # 2026-11-21, PR 1906 review (reproduced): a server dripping bytes under the
             # 10 s per-read bound held this probe past its claim, so it ends first.
             # Review (PR 2499, drop that date) shown invalid: Code rule 12 keeps a cap's
             # dated incident beside it.
-            async with asyncio.timeout(_claim_left(now)):
+            async with asyncio.timeout(left):
                 found = await _probe_at(*route, store, resolver, transport)
         except TimeoutError:
             reason = CatalogUnavailableReason.PROVIDER_TIMEOUT

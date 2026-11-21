@@ -4790,6 +4790,37 @@ async def test_a_background_reprobe_ends_before_its_claim_expires(
     assert held.probe_reason == "provider_timeout"
 
 
+async def test_a_reprobe_with_no_time_left_skips_rather_than_disconnecting(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    beside,
+    monkeypatch,
+) -> None:
+    """A re-probe whose claim spent its whole budget never asks the server, so it
+    leaves the endpoint connected for the next read to retry (PR 2499 review)."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    monkeypatch.setattr(endpoints_service, "_claim_left", lambda claimed_at: 0.0)
+    server = GatedServer(LLAMA_CPP_ROUTES)
+    server.gate.set()
+    api_app.state.endpoint_transport = server
+
+    read = await client.get("/agents", headers=as_user(users["contributor"]))
+    await asyncio.wait_for(beside(), timeout=10)
+
+    assert read.status_code == 200, read.text
+    assert not server.asked.is_set()
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.status == "connected" and held.probe_reason is None
+
+
 def test_a_reprobe_deadline_counts_from_its_claim(monkeypatch) -> None:
     """Time spent between dating the claim and starting the probe comes out of the
     probe's deadline, so a late start cannot run past the claim (PR 2499 review)."""
