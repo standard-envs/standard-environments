@@ -58,6 +58,11 @@ def _gate_root(tmp_path: Path) -> Path:
     return root
 
 
+def _readable(descriptor: int, seconds: float = 30) -> None:
+    """Wait for bytes on *descriptor*, failing rather than hanging on a dead child."""
+    assert select.select([descriptor], [], [], seconds)[0], "the child never wrote"
+
+
 def _claim(folder: Path) -> None:
     """Write *folder*'s owner marker as a running gate does: this pid and identity."""
     (folder / OWNER_FILE).write_text(gate_temp._marker_text(os.getpid()))
@@ -621,7 +626,8 @@ def test_a_command_the_gate_started_keeps_its_folder_until_it_ends(
                 str(release_r),
             ],
             pass_fds=(release_r,),
-        )
+        ),
+        daemon=True,
     )
     try:
         with gate_temp_dir("ge-prepush-contracts-", root=root) as folder:
@@ -639,6 +645,64 @@ def test_a_command_the_gate_started_keeps_its_folder_until_it_ends(
             assert not list((folder / gate_temp.CHILDREN_DIR).glob("*"))
             assert folder.is_dir(), "a finished scope kept its folder"
     finally:
+        for descriptor in (release_r, release_w):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+        worker.join(10)
+        if worker.is_alive():  # pragma: no cover - a stuck child is the test's fault
+            raise AssertionError("the gate's command never ended")
+
+
+def test_a_command_is_recorded_in_every_open_scope(tmp_path, monkeypatch) -> None:
+    """Nested scopes: the child lands in the outer tree's folder and the inner scratch,
+    so neither can go while it runs."""
+    from scripts import run_touched_tests
+
+    root = _gate_root(tmp_path)
+    release_r, release_w = os.pipe()
+    recorded = threading.Event()
+    real_record = run_touched_tests.record_child_in_scopes
+
+    def record(pid: int, group: int | None = None) -> None:
+        """Record the child, then tell the test its markers are in place."""
+        real_record(pid, group)
+        recorded.set()
+
+    def markers(folder: Path) -> list[str]:
+        """The child markers a folder holds."""
+        return sorted(path.name for path in (folder / gate_temp.CHILDREN_DIR).glob("*"))
+
+    monkeypatch.setattr(run_touched_tests, "record_child_in_scopes", record)
+    worker = threading.Thread(
+        target=lambda: run_touched_tests.run(
+            [
+                sys.executable,
+                "-c",
+                "import os, sys\nos.read(int(sys.argv[1]), 1)\n",
+                str(release_r),
+            ],
+            pass_fds=(release_r,),
+        ),
+        daemon=True,
+    )
+    try:
+        with (
+            gate_temp_dir("ge-prepush-tree-", root=root) as tree_scope,
+            gate_temp_dir("ge-prepush-contracts-", root=root) as scratch,
+        ):
+            worker.start()
+            assert recorded.wait(10), "the child was never recorded"
+            assert markers(tree_scope) == markers(scratch) != []
+            # Another process sees only the markers: both folders must survive.
+            gate_temp._CHILDREN.clear()
+            gate_temp._clean_all()
+            assert tree_scope.is_dir() and scratch.is_dir()
+            os.write(release_w, b"1")
+            worker.join(10)
+            assert not worker.is_alive()
+    finally:
+        with contextlib.suppress(OSError):
+            os.write(release_w, b"1")
         for descriptor in (release_r, release_w):
             with contextlib.suppress(OSError):
                 os.close(descriptor)
@@ -671,6 +735,7 @@ def test_an_interrupt_ends_the_commands_own_tree(tmp_path, monkeypatch) -> None:
         def wait(self, *args: object, **kwargs: object) -> int:
             if not interrupted:
                 interrupted.append(True)
+                _readable(ready_r)
                 assert os.read(ready_r, 1) == b"g", "the command never started"
                 raise KeyboardInterrupt
             return self.real.wait(*args, **kwargs)
@@ -738,6 +803,7 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
         pass_fds=(ready_w, gone_w),
     )
     try:
+        _readable(ready_r)
         assert os.read(ready_r, 1) == b"g", "the gate's command never started"
         os.close(ready_w)
         os.close(gone_w)
@@ -800,6 +866,42 @@ def test_a_zombie_still_reads_dead_when_the_probe_fails(tmp_path, monkeypatch) -
         signal.signal(signal.SIGCHLD, previous_handler)
         signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
         os.waitpid(pid, 0)
+
+
+def test_a_group_whose_probe_cannot_read_keeps_its_folder(
+    tmp_path, monkeypatch
+) -> None:
+    """A process table the probe cannot read is no proof the lane ended: its folder
+    waits, because a surviving member may still be writing there."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-unreadable-groups"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    member = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
+    try:
+        lanes = folder / "lanes"
+        lanes.mkdir()
+        # The leader is gone; only a member of the group it led still runs.
+        (lanes / str(member.pid)).write_text(f"999999999 - {member.pid}")
+        real_run = gate_temp.subprocess.run
+
+        def unreadable(command, *args, **kwargs):
+            """Fail the process table read alone, as a restricted machine does."""
+            if command[:2] == ["ps", "-A"]:
+                return subprocess.CompletedProcess(command, 1, "", "ps: cannot read")
+            return real_run(command, *args, **kwargs)
+
+        monkeypatch.setattr(gate_temp.subprocess, "run", unreadable)
+
+        removed = prune_gate_temp_dirs(root=root)
+
+        assert removed == [] and folder.is_dir()
+    finally:
+        member.kill()
+        member.wait()
 
 
 def test_a_reused_group_id_does_not_keep_a_folder_alive(tmp_path) -> None:
