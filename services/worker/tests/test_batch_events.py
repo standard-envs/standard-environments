@@ -1231,17 +1231,95 @@ async def test_a_notice_that_names_no_record_is_acked_without_a_row(
 def test_an_unparseable_number_in_metadata_is_left_empty() -> None:
     """A field that does not parse stays empty instead of failing the whole pull."""
     notice = call_record_notice(
-        _call_record_notice(prompt_tokens="many", cost_usd="cheap", started_at="soon")
+        _call_record_notice(
+            prompt_tokens="many",
+            cache_read_tokens="--5",
+            cache_write_tokens="nope",
+            cost_usd="cheap",
+            started_at="soon",
+            first_token_at="later",
+            ended_at="never",
+        )
     )
 
     assert notice is not None
     row = _call_record_row(notice)
-    assert (row["prompt_tokens"], row["cost_usd"], row["started_at"]) == (
-        None,
-        None,
-        None,
-    )
+    assert (
+        row["prompt_tokens"],
+        row["cache_read_tokens"],
+        row["cache_write_tokens"],
+        row["cost_usd"],
+        row["started_at"],
+        row["first_token_at"],
+        row["ended_at"],
+    ) == (None, None, None, None, None, None, None)
     assert row["completion_tokens"] == 4
+
+
+async def test_a_call_record_notice_persists_trace_fields_and_accepts_legacy_notices(
+    sessions,
+) -> None:
+    """New SE-key, trace, timing, cache and error metadata persist once; a pre-rollout
+    notice lacking those keys still commits cleanly with nulls."""
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        sessions, DEPLOYMENT, Waker(), [(GATEWAY_CALL_EVENTS, subscription)]
+    )
+    traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    enriched = _call_record_notice(
+        ack_id="ack-enriched",
+        se_key_prefix="fdf8c44318fa",
+        trace_id="a2c274e2-72ef-4abf-9477-b05367d5337c",
+        traceparent=traceparent,
+        first_token_at="2026-11-11T02:22:20.001000Z",
+        ended_at="2026-11-11T02:22:20.459187Z",
+        cache_read_tokens="128",
+        cache_write_tokens="64",
+        error_code="499",
+    )
+    legacy = dataclasses.replace(
+        _call_record_notice(ack_id="ack-legacy"),
+        attributes={
+            **_call_record_notice().attributes,
+            "objectId": "users/live-check/sessions/legacy/20261111T022219Z-old.json.gz",
+        },
+    )
+
+    await consumer.handle(
+        GATEWAY_CALL_EVENTS,
+        subscription,
+        [enriched, dataclasses.replace(enriched, ack_id="ack-dup"), legacy],
+    )
+
+    async with sessions() as session:
+        rows = {
+            r.object_name: r
+            for r in (await session.scalars(sa.select(GatewayCallRecord))).all()
+        }
+    assert len(rows) == 2
+    got = rows[enriched.attributes["objectId"]]
+    assert (got.se_key_prefix, got.trace_id, got.traceparent, got.error_code) == (
+        "fdf8c44318fa",
+        "a2c274e2-72ef-4abf-9477-b05367d5337c",
+        traceparent,
+        "499",
+    )
+    assert (got.cache_read_tokens, got.cache_write_tokens) == (128, 64)
+    assert got.first_token_at == datetime(2026, 11, 11, 2, 22, 20, 1000, tzinfo=UTC)
+    assert got.ended_at == datetime(2026, 11, 11, 2, 22, 20, 459187, tzinfo=UTC)
+    old = rows[legacy.attributes["objectId"]]
+    assert (
+        old.se_key_prefix,
+        old.trace_id,
+        old.traceparent,
+        old.error_code,
+        old.first_token_at,
+        old.ended_at,
+        old.cache_read_tokens,
+        old.cache_write_tokens,
+    ) == (None, None, None, None, None, None, None, None)
+    assert subscription.acked == ["ack-enriched", "ack-dup", "ack-legacy"]
+    assert subscription.nacked == []
 
 
 PLUGIN_BATCH_JOB = (

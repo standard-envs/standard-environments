@@ -574,3 +574,119 @@ def test_object_metadata_is_text_and_small() -> None:
 def test_saved_key_entry_prefix_matches_the_registry() -> None:
     """The callback has no ge-core; this pins its copy of the prefix."""
     assert _module().SAVED_KEY_ENTRY_PREFIX == SAVED_KEY_ENTRY_PREFIX
+
+
+def test_object_metadata_emits_se_key_trace_timing_cache_and_error_fields() -> None:
+    """SE key prefix, trace ids, timings, cache counts and error code reach GCS
+    metadata across Anthropic, OpenAI, failure, disconnect and job-key calls."""
+    module = _module()
+    traceparent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+
+    anthro = _kwargs("anthropic-messages", headers={"traceparent": traceparent})
+    anthro_usage = anthro["standard_logging_object"]["metadata"]["usage_object"]
+    anthro_usage["cache_read_input_tokens"] = 128
+    anthro_usage["cache_creation_input_tokens"] = 64
+    anthro_meta = module.object_metadata(module.build_record(anthro))
+    assert anthro_meta["se_key_prefix"] == "fdf8c44318fa"
+    assert anthro_meta["trace_id"] == "a2c274e2-72ef-4abf-9477-b05367d5337c"
+    assert anthro_meta["traceparent"] == traceparent
+    assert anthro_meta["ended_at"] == "2026-11-11T02:22:20.459187Z"
+    assert anthro_meta["cache_read_tokens"] == "128"
+    assert anthro_meta["cache_write_tokens"] == "64"
+    assert "first_token_at" not in anthro_meta and "error_code" not in anthro_meta
+
+    oai = _kwargs("openai-responses-stream")
+    oai_details = oai["standard_logging_object"]["metadata"]["usage_object"][
+        "prompt_tokens_details"
+    ]
+    oai_details["cached_tokens"] = 42
+    oai_details["cache_write_tokens"] = 7
+    oai_meta = module.object_metadata(module.build_record(oai))
+    assert oai_meta["se_key_prefix"] == "fdf8c44318fa"
+    assert oai_meta["first_token_at"] == "2026-11-11T02:22:29.396284Z"
+    assert oai_meta["ended_at"] == "2026-11-11T02:22:30.541509Z"
+    assert oai_meta["cache_read_tokens"] == "42"
+    assert oai_meta["cache_write_tokens"] == "7"
+
+    dropped = module.object_metadata(
+        module.build_record(_kwargs("anthropic-stream-client-disconnected"))
+    )
+    assert dropped["error_code"] == "499"
+    assert dropped["cache_read_tokens"] == "0"
+    assert dropped["cache_write_tokens"] == "0"
+
+    failed = module.object_metadata(module.build_record(_kwargs("anthropic-bad-model")))
+    assert failed["error_code"] == "404"
+    assert "cache_read_tokens" not in failed and "cache_write_tokens" not in failed
+
+    job_meta = module.object_metadata(
+        module.build_record(
+            _kwargs("openai-chat", auth={"user_id": "u-1", "job_id": "j-1"})
+        )
+    )
+    assert "se_key_prefix" not in job_meta
+    assert job_meta["cache_read_tokens"] == "0"
+    assert job_meta["cache_write_tokens"] == "0"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not-a-traceparent",
+        "00-" + "a" * 9000,
+        "ff-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+        "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+    ],
+    ids=["malformed", "oversized", "version-ff", "zero-trace-id", "zero-parent-id"],
+)
+def test_object_metadata_omits_malformed_or_oversized_traceparent(bad: str) -> None:
+    """Only valid W3C traceparent headers enter GCS metadata, preventing oversized
+    client headers from exceeding GCS's 8 KiB metadata limit."""
+    module = _module()
+    record = module.build_record(
+        _kwargs("anthropic-messages", headers={"traceparent": bad})
+    )
+    meta = module.object_metadata(record)
+    assert "traceparent" not in meta
+    assert len(json.dumps(meta)) < 8192
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "not-a-trace-id",
+        "x" * 9000,
+        "0" * 32,
+        "a2c274e2-72ef-4abf-9477-b05367d5337c-extra",
+    ],
+    ids=["malformed", "oversized", "zero-w3c-trace-id", "trailing-suffix"],
+)
+def test_object_metadata_omits_malformed_or_oversized_trace_id(bad: str) -> None:
+    """Only LiteLLM's UUID or 32-hex W3C trace_id enters GCS metadata; the record body
+    still keeps the raw value."""
+    module = _module()
+    kwargs = _kwargs("anthropic-messages")
+    kwargs["standard_logging_object"]["trace_id"] = bad
+    record = module.build_record(kwargs)
+    meta = module.object_metadata(record)
+    assert record["ids"]["trace_id"] == bad
+    assert "trace_id" not in meta
+    assert len(json.dumps(meta)) < 8192
+
+
+@pytest.mark.parametrize(
+    "good",
+    [
+        "a2c274e2-72ef-4abf-9477-b05367d5337c",
+        "4bf92f3577b34da6a3ce929d0e0e4736",
+    ],
+    ids=["uuid", "w3c-32-hex"],
+)
+def test_object_metadata_keeps_valid_trace_id_shapes(good: str) -> None:
+    """Canonical UUIDs and non-zero 32-hex W3C trace ids pass into GCS metadata."""
+    module = _module()
+    kwargs = _kwargs("anthropic-messages")
+    kwargs["standard_logging_object"]["trace_id"] = good
+    meta = module.object_metadata(module.build_record(kwargs))
+    assert meta["trace_id"] == good

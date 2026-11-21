@@ -221,22 +221,33 @@ def call_record_notice(message: Received) -> CallRecordNotice | None:
     )
 
 
-#: Index columns read as text or as whole numbers; cost and start time are parsed apart.
+#: Index columns read as text, whole numbers or timestamps; cost is parsed apart.
 _TEXT_FIELDS = (
     "call_id",
     "user_id",
     "key_kind",
+    "se_key_prefix",
     "job_id",
     "trial_id",
     "saved_key",
     "session",
     "agent",
     "parent_agent",
+    "trace_id",
+    "traceparent",
     "model",
     "provider",
     "status",
+    "error_code",
 )
-_COUNT_FIELDS = ("duration_ms", "prompt_tokens", "completion_tokens")
+_COUNT_FIELDS = (
+    "duration_ms",
+    "prompt_tokens",
+    "completion_tokens",
+    "cache_read_tokens",
+    "cache_write_tokens",
+)
+_TIME_FIELDS = ("started_at", "first_token_at", "ended_at")
 
 
 def _call_record_row(notice: CallRecordNotice) -> dict[str, Any]:
@@ -247,16 +258,17 @@ def _call_record_row(notice: CallRecordNotice) -> dict[str, Any]:
     row: dict[str, Any] = {k: fields.get(k) for k in _TEXT_FIELDS}
     for key in _COUNT_FIELDS:
         value = fields.get(key, "")
-        row[key] = int(value) if value.lstrip("-").isdigit() else None
+        row[key] = int(value) if value.removeprefix("-").isdigit() else None
     try:
         row["cost_usd"] = Decimal(fields["cost_usd"]) if "cost_usd" in fields else None
     except InvalidOperation:
         row["cost_usd"] = None
-    try:
-        started = fields.get("started_at", "").replace("Z", "+00:00")
-        row["started_at"] = datetime.fromisoformat(started) if started else None
-    except ValueError:
-        row["started_at"] = None
+    for key in _TIME_FIELDS:
+        raw = fields.get(key, "").replace("Z", "+00:00")
+        try:
+            row[key] = datetime.fromisoformat(raw) if raw else None
+        except ValueError:
+            row[key] = None
     row.update(object_name=notice.object_name, size_bytes=notice.size_bytes)
     return row
 

@@ -220,28 +220,89 @@ def object_name(record: dict) -> str:
     return f"users/{owner_id}/sessions/{group}/{stamp}-{call}.json.gz"
 
 
+_TRACE_ID = re.compile(
+    r"(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+    r"|(?!0{32})[0-9a-f]{32})",
+    re.IGNORECASE,
+)
+_TRACEPARENT = re.compile(
+    r"(?!ff)[0-9a-f]{2}-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-[0-9a-f]{2}"
+)
+
+
+def _trace_id(value: object) -> str | None:
+    """*value* when it matches a UUID or non-zero 32-hex W3C trace id, else None."""
+    if isinstance(value, str) and _TRACE_ID.fullmatch(value):
+        return value
+    return None
+
+
+def _traceparent(value: object) -> str | None:
+    """*value* when it matches W3C Trace Context `traceparent`, else None."""
+    if isinstance(value, str) and _TRACEPARENT.fullmatch(value):
+        return value
+    return None
+
+
+def _nonnegative_int(value: object) -> int | None:
+    """*value* when it is a non-negative integer (not a bool), else None."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _usage_count(
+    usage: dict, top_key: str, detail_keys: tuple[str, ...] = ()
+) -> int | None:
+    """First reported count in *usage[top_key]* or `usage['prompt_tokens_details']`."""
+    if (found := _nonnegative_int(usage.get(top_key))) is not None:
+        return found
+    details = usage.get("prompt_tokens_details")
+    if not isinstance(details, dict):
+        return None
+    for key in detail_keys:
+        if (found := _nonnegative_int(details.get(key))) is not None:
+            return found
+    return None
+
+
 def object_metadata(record: dict) -> dict[str, str]:
     """The fields the record table is built from, as GCS object metadata."""
     # Not capped (review 2026-11-10): session and agent ids are UUIDs and a saved key's
     # name is at most 120 characters, far under GCS's 8 KiB of custom metadata.
     usage = record["usage"]
+    error = record.get("error")
     fields = {
         "call_id": record["call_id"],
         "user_id": record["owner"]["user_id"],
         "key_kind": record["owner"]["key_kind"],
+        "se_key_prefix": record["owner"].get("se_key"),
         "job_id": record["owner"].get("job_id"),
         "trial_id": record["owner"].get("trial_id"),
         "saved_key": record["owner"].get("saved_key"),
         "session": record["ids"]["session"],
         "agent": record["ids"]["agent"],
         "parent_agent": record["ids"]["parent_agent"],
+        "trace_id": _trace_id(record["ids"].get("trace_id")),
+        "traceparent": _traceparent(record["ids"].get("traceparent")),
         "model": record["model"],
         "provider": record["provider"],
         "status": record["status"],
+        "error_code": error.get("code") if isinstance(error, dict) else None,
         "started_at": record["started_at"],
+        "first_token_at": record.get("first_token_at"),
+        "ended_at": record.get("ended_at"),
         "duration_ms": record["duration_ms"],
         "prompt_tokens": usage.get("prompt_tokens"),
         "completion_tokens": usage.get("completion_tokens"),
+        "cache_read_tokens": _usage_count(
+            usage, "cache_read_input_tokens", ("cached_tokens",)
+        ),
+        "cache_write_tokens": _usage_count(
+            usage,
+            "cache_creation_input_tokens",
+            ("cache_write_tokens", "cache_creation_tokens"),
+        ),
         "cost_usd": record["cost_usd"],
     }
     return {k: str(v) for k, v in fields.items() if v not in (None, "")}
