@@ -159,17 +159,17 @@ async def test_a_turn_masks_its_text_off_the_event_loop(monkeypatch, end):
     """PR 2519 (CI review): a held buffer's scan and its final mask run in a worker
     thread, so a long hold never stalls the loop's watcher, timeout or events."""
     loop_thread = threading.get_ident()
-    threads = []
+    scans, masks = [], []
     real_prefix, real_mask = runtime.masked_prefix, runtime._masked
 
     def prefix(buffer, material):
         """The real scan, noting the thread it runs on."""
-        threads.append(threading.get_ident())
+        scans.append(threading.get_ident())
         return real_prefix(buffer, material)
 
     def mask(text, material):
         """The real mask, noting the thread it runs on."""
-        threads.append(threading.get_ident())
+        masks.append(threading.get_ident())
         return real_mask(text, material)
 
     monkeypatch.setattr(runtime, "masked_prefix", prefix)
@@ -181,7 +181,8 @@ async def test_a_turn_masks_its_text_off_the_event_loop(monkeypatch, end):
         else TimeoutError("turn limit")
     )
     sent, _calls, _error = await _held_turn(monkeypatch, text, end=finish)
-    assert sent == text and threads and loop_thread not in threads
+    assert sent == text and scans and masks
+    assert loop_thread not in scans and loop_thread not in masks
 
 
 async def test_a_turn_shorter_than_its_window_is_never_scanned(monkeypatch):
