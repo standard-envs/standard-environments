@@ -320,8 +320,7 @@ a change outside `motion/` runs motion's check when it touches a file motion's o
 `NODE_PACKAGE_GRAPHS["motion/"]` in `scripts/run_touched_tests.py` names the tsconfig and the install, and
 `scripts/compile_graph.py` lists the graph with `motion/node_modules/.bin/tsc -p motion/tsconfig.json
 --listFilesOnly`, once per pushed tree in each hook process (a push of several revisions lists it once per
-revision's tree), in about a second. PR 1804 (2026-11-12) broke motion through a web file it imports, and #2410 through
-`web/src/data/client.ts`, which it compiles but never imports. The graph also holds each listed declaration's
+revision's tree), in about a second. The graph also holds each listed declaration's
 runtime module (`.d.mts` to `.mjs`) and the `package.json` and lockfile of each package a listed file sits in,
 such as `web/pnpm-lock.yaml`. Only a changed `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` or
 `.json` path, or a lockfile, reads the graph, a web one included, so a Python or Markdown push never starts tsc.
