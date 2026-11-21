@@ -234,6 +234,7 @@ async def _refresh_lane_facts(
     ).all()
     # 2026-11-21, PR 2499 parity (reproduced): a server dripping bytes under the 10 s
     # per-read bound held this pass, and the admission lock, without end.
+    # Review (PR 2529): the date stays, as Code rule 12 asks of a bound beside it.
     deadline = asyncio.timeout(STUDIO_LANE_REFRESH_SECONDS)
     try:
         async with deadline:
@@ -245,7 +246,6 @@ async def _refresh_lane_facts(
             for endpoint in ordered:
                 await _refresh_one(
                     endpoint,
-                    now,
                     store=store,
                     settings=settings,
                     resolver=resolver,
@@ -265,7 +265,6 @@ async def _refresh_lane_facts(
 
 async def _refresh_one(
     endpoint: ModelEndpoint,
-    now: float,
     *,
     store: SecretStore,
     settings: Settings,
@@ -275,52 +274,56 @@ async def _refresh_one(
 ) -> None:
     """Apply one endpoint's live `/v1/status` to its stored model facts; an
     unreachable server keeps them and logs once."""
-    refresh_cache[endpoint.endpoint_id] = now
-    target = await _probe_target(endpoint, store, settings, resolver or Resolver())
-    if isinstance(target, CatalogUnavailableReason):
-        logger.warning(
-            "Studio lane refresh unreachable for endpoint %s: %s",
-            endpoint.endpoint_id,
-            target.value,
-        )
-        return
     try:
-        live = await fetch_status(transport or HttpxEndpointTransport(), target)
-    except Exception as exc:  # noqa: BLE001 -- best-effort, stored facts stand
-        logger.warning(
-            "Studio lane refresh failed for endpoint %s: %s",
-            endpoint.endpoint_id,
-            exc,
-        )
-        return
-    for model in endpoint.models:
-        model.loaded = model.model_id == live.active_model
-        if model.loaded:
-            served_before = _served_facts(model)
-            model.parallel_slots = live.parallel_slots
-            if live.context_length is not None:
-                model.context_length = live.context_length
-            if live.native_context_length is not None:
-                model.training_context_length = live.native_context_length
-            # Review (admitting on settings an unusable report left stale): a
-            # report is unusable only with a control character in an argument or
-            # over 32,768 characters of them, which takes a hand-built command line.
-            # The stored values stand, as when the server cannot be reached at all.
-            if live.load_settings is not None:
-                model.load_settings = live.load_settings
-            # The active build too, so a reload from Studio's own UI to
-            # another variant is visible to the frozen-route check (PR 479).
-            if live.gguf_variant and live.gguf_variant != model.quantization:
-                model.quantization = live.gguf_variant
-            # As the full refresh does: a changed context or build voids the cert.
-            if (
-                model.judge_certified_at is not None
-                and _served_facts(model) != served_before
-            ):
-                model.judge_certified_at = None
-                model.judge_certification_reason = (
-                    "the served model changed; certify again"
-                )
+        target = await _probe_target(endpoint, store, settings, resolver or Resolver())
+        if isinstance(target, CatalogUnavailableReason):
+            logger.warning(
+                "Studio lane refresh unreachable for endpoint %s: %s",
+                endpoint.endpoint_id,
+                target.value,
+            )
+            return
+        try:
+            live = await fetch_status(transport or HttpxEndpointTransport(), target)
+        except Exception as exc:  # noqa: BLE001 -- best-effort, stored facts stand
+            logger.warning(
+                "Studio lane refresh failed for endpoint %s: %s",
+                endpoint.endpoint_id,
+                exc,
+            )
+            return
+        for model in endpoint.models:
+            model.loaded = model.model_id == live.active_model
+            if model.loaded:
+                served_before = _served_facts(model)
+                model.parallel_slots = live.parallel_slots
+                if live.context_length is not None:
+                    model.context_length = live.context_length
+                if live.native_context_length is not None:
+                    model.training_context_length = live.native_context_length
+                # Review (admitting on settings an unusable report left stale): a
+                # report is unusable only with a control character in an argument or
+                # over 32,768 characters of them, which takes a hand-built command line.
+                # The stored values stand, as when the server cannot be reached at all.
+                if live.load_settings is not None:
+                    model.load_settings = live.load_settings
+                # The active build too, so a reload from Studio's own UI to
+                # another variant is visible to the frozen-route check (PR 479).
+                if live.gguf_variant and live.gguf_variant != model.quantization:
+                    model.quantization = live.gguf_variant
+                # As the full refresh does: a changed context or build voids the cert.
+                if (
+                    model.judge_certified_at is not None
+                    and _served_facts(model) != served_before
+                ):
+                    model.judge_certified_at = None
+                    model.judge_certification_reason = (
+                        "the served model changed; certify again"
+                    )
+    finally:
+        # Stamped when the check ended, cut or not, so a second pass in the same tick
+        # does not retry it; an endpoint the pass never reached keeps its older stamp.
+        refresh_cache[endpoint.endpoint_id] = datetime.now(UTC).timestamp()
 
 
 def _served_facts(model: EndpointModel) -> tuple[object, ...]:

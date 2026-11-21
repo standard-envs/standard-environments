@@ -696,7 +696,8 @@ async def test_dripping_studio_statuses_share_one_refresh_deadline(
         timeout=10,
     )
 
-    assert loop.time() - started < 2 * window
+    # A quarter window of slack for the DB work: one window each would take two.
+    assert loop.time() - started < window * 1.25
     assert all(job.job_id in admission.reservations for job in jobs)
 
 
@@ -774,3 +775,36 @@ async def test_an_endpoint_that_holds_the_pass_does_not_keep_the_others_behind_i
 
     # Only the endpoint reached first is stamped before the window runs out.
     assert second.endpoint_id in cache and cache[first.endpoint_id] == old
+
+
+async def test_a_check_cut_by_the_window_is_not_retried_in_the_same_tick(
+    session, users, monkeypatch
+) -> None:
+    """Admission runs more than one pass under its lock; a check the first pass's
+    window cut is stamped when it ended, so the next pass does not spend another."""
+    from ge_worker import studio_admission
+
+    alias = "sh-00000330-drip"
+    await _endpoint(
+        session, users, label="studio-drip-twice", alias=alias, parallel_slots=4
+    )
+    session.add(_job(status=RunStatus.PENDING, alias=alias))
+    await session.flush()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
+    transport = _DrippingStatus(active_model=None, parallel_slots=None)
+    cache: dict = {}
+
+    for _ in range(2):
+        await asyncio.wait_for(
+            studio_admission_for_tick(
+                session,
+                store=_UnusedStore(),
+                settings=Settings(),
+                resolver=_FakeResolver(),
+                transport=transport,
+                refresh_cache=cache,
+            ),
+            timeout=5,
+        )
+
+    assert transport.calls == 1

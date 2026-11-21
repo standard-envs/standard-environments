@@ -33,6 +33,7 @@ from ge_api.services.endpoints import (
     _probe_target,
     base_url_for,
     edit_still_current,
+    probe_now,
     probe_target_for_url,
     refresh_endpoint,
     routing_snapshot,
@@ -265,6 +266,7 @@ async def _studio_deadline(when: float) -> AsyncIterator[None]:
     raising a `StudioControlError` the routes and the load task already report."""
     # 2026-11-21, PR 2499 parity (reproduced): httpx's timeout bounds each read, so a
     # server dripping bytes held a load task past its settings lease without end.
+    # Review (PR 2529): the date stays, as Code rule 12 asks of a bound beside it.
     allowed = max(when - asyncio.get_running_loop().time(), 0.0)
     deadline = asyncio.timeout_at(when)
     try:
@@ -640,17 +642,23 @@ async def begin_load(
                         job.state = "failed"
                         job.error = "endpoint routing changed during load"
                         return
+                    # Only Studio's answers are bounded: a cancelled gateway write
+                    # would leave a deployment the rolled-back catalog cannot remove.
                     async with _studio_deadline(deadline):
-                        _refreshed, probe = await refresh_endpoint(
-                            fresh_session,
-                            store,
-                            settings,
-                            proxy,
-                            fresh_endpoint,
-                            transport=transport,
-                            resolver=resolver,
-                            expected_routing=routing,
+                        probed = await probe_now(
+                            fresh_endpoint, settings, store, resolver, transport
                         )
+                    _refreshed, probe = await refresh_endpoint(
+                        fresh_session,
+                        store,
+                        settings,
+                        proxy,
+                        fresh_endpoint,
+                        transport=transport,
+                        resolver=resolver,
+                        expected_routing=routing,
+                        prior_probe=probed,
+                    )
                     await fresh_session.commit()
                     if probe.ok:
                         async with _studio_deadline(deadline):
@@ -745,6 +753,9 @@ async def unload(
     *,
     jobs: dict[UUID, StudioLoadJob],
 ) -> ModelEndpoint:
+    # Review (Devin, PR 2529): the lock wait stays unbounded. Only the owner's own
+    # refresh, create or edit holds it unbounded, keeping the per-read bound PR 2499
+    # chose for requests the owner waits on; a dripping server stalls only that owner.
     await _lock(session, endpoint)
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
@@ -761,21 +772,24 @@ async def unload(
     # past it, the error says the unload itself worked.
     try:
         async with _studio_deadline(deadline):
-            refreshed, _ = await refresh_endpoint(
-                session,
-                store,
-                settings,
-                proxy,
-                endpoint,
-                transport=transport,
-                resolver=resolver,
-            )
+            probed = await probe_now(endpoint, settings, store, resolver, transport)
     except StudioControlError as exc:
         raise StudioControlError(
             exc.status_code,
             "Studio unloaded the model but did not finish answering the refresh "
             "after it; the model list updates at the next refresh",
         ) from exc
+    # The gateway writes run past the deadline: cut, they would orphan a deployment.
+    refreshed, _ = await refresh_endpoint(
+        session,
+        store,
+        settings,
+        proxy,
+        endpoint,
+        transport=transport,
+        resolver=resolver,
+        prior_probe=probed,
+    )
     return refreshed
 
 
