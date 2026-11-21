@@ -518,6 +518,12 @@ async def assert_usable_for_run(
     if role is CredentialRole.JUDGE and not serves_judge(
         credential.provider, credential.kind, task_default=task_default_judge
     ):
+        if serves_judge(credential.provider, credential.kind, task_default=True):
+            raise CredentialUnusable(
+                f"{credential.provider.value} credentials can judge only when the "
+                "job names no judge selector; drop REWARDKIT_JUDGE or pick a "
+                "judge-capable credential"
+            )
         raise CredentialUnusable(
             f"{credential.provider.value} credentials cannot judge this run; "
             "pick a judge-capable credential"

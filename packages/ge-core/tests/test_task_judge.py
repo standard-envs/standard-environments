@@ -8,7 +8,12 @@ import tomllib
 import pytest
 
 from ge_core.models.credential import CredentialKind
-from ge_core.task_judge import harness_judges, pick_judge_env, task_forwards_judge
+from ge_core.task_judge import (
+    harness_judges,
+    names_no_judge_selector,
+    pick_judge_env,
+    task_forwards_judge,
+)
 
 # Shaped like ge-d02 v10 (code-review-team): seven reviewer steps graded by tests,
 # then a validator whose separate verifier forwards the launch's judge.
@@ -142,3 +147,23 @@ def test_a_pick_with_no_judge_names_none() -> None:
     assert all(
         harness_judges(cli) for cli in ("claude-code", "codex", "antigravity-cli")
     )
+
+
+@pytest.mark.parametrize(
+    ("env", "expected"),
+    [
+        (None, True),
+        ({}, True),
+        ({"REWARDKIT_MODEL": "gemini-3-pro"}, True),
+        ({"REWARDKIT_JUDGE": ""}, True),
+        ({"REWARDKIT_JUDGE": "claude-code"}, False),
+        ({"REWARDKIT_JUDGE": "openai/gpt-6", "REWARDKIT_MODEL": "gpt-6"}, False),
+    ],
+    ids=["none", "empty", "model_only", "empty_selector", "cli", "routed"],
+)
+def test_a_job_leaves_the_judge_to_the_task_only_without_a_non_empty_selector(
+    env: dict[str, str] | None, expected: bool
+) -> None:
+    """Only a non-empty `REWARDKIT_JUDGE` names a judge; a model alone or an empty
+    selector leaves the task's own judge in place."""
+    assert names_no_judge_selector(env) is expected

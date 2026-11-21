@@ -7415,11 +7415,23 @@ async def test_a_meta_key_cannot_stand_in_as_another_judges_credential(
 
 
 @pytest.mark.parametrize(
-    ("judge_provider", "judge_secret", "judge_env", "status"),
+    ("judge_provider", "judge_secret", "judge_env", "status", "refusal"),
     [
-        ("meta", "meta-key-" + "D9aNf6Tz1Ha5pTz1" * 2, {}, 409),
-        ("google", "key-" + "Zq7Wm2p" * 6, {"REWARDKIT_JUDGE": "claude-code"}, 409),
-        ("google", "key-" + "Zq7Wm2p" * 6, {}, 202),
+        (
+            "meta",
+            "meta-key-" + "D9aNf6Tz1Ha5pTz1" * 2,
+            {},
+            409,
+            "meta credentials cannot judge this run",
+        ),
+        (
+            "google",
+            "key-" + "Zq7Wm2p" * 6,
+            {"REWARDKIT_JUDGE": "claude-code"},
+            409,
+            "google credentials can judge only when the job names no judge selector",
+        ),
+        ("google", "key-" + "Zq7Wm2p" * 6, {}, 202, ""),
     ],
     ids=["meta_no_selector", "google_named_selector", "google_no_selector"],
 )
@@ -7431,6 +7443,7 @@ async def test_a_google_key_judges_only_the_task_default_judge(
     judge_secret: str,
     judge_env: dict[str, str],
     status: int,
+    refusal: str,
 ) -> None:
     """The task's own judge reads a Google key, so it is accepted when the job names
     no judge selector and refused beside a named one; Meta is refused either way."""
@@ -7475,7 +7488,7 @@ async def test_a_google_key_judges_only_the_task_default_judge(
 
     assert response.status_code == status, response.text
     if status == 409:
-        assert "credentials cannot judge this run" in response.json()["detail"]
+        assert refusal in response.json()["detail"]
 
 
 #: Pairs a registry row stores a credential for with no row serving the judge surface.
@@ -7538,7 +7551,12 @@ async def test_no_run_only_credential_can_judge_beside_a_named_selector(
     assert (CredentialProvider.META, CredentialKind.API_KEY) in _RUN_ONLY_PAIRS
     assert _TASK_JUDGE_PAIR in _RUN_ONLY_PAIRS
     stored = await _register_run_only(session, secret_store, users["contributor"], pair)
-    with pytest.raises(CredentialUnusable, match="cannot judge this run"):
+    refusal = (
+        "can judge only when the job names no judge selector"
+        if pair == _TASK_JUDGE_PAIR
+        else "cannot judge this run"
+    )
+    with pytest.raises(CredentialUnusable, match=refusal):
         await assert_usable_for_run(
             session,
             credential_id=stored.credential_id,

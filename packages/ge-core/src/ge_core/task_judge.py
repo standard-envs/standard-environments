@@ -28,6 +28,12 @@ from ge_core.models.model_providers import (
 JUDGE_SELECTOR = "REWARDKIT_JUDGE"
 
 
+def names_no_judge_selector(env: Mapping[str, str] | None) -> bool:
+    """Whether *env* leaves the judge to the task: no non-empty `REWARDKIT_JUDGE`
+    (a `REWARDKIT_MODEL` alone still runs the task's own judge)."""
+    return not (env or {}).get(JUDGE_SELECTOR)
+
+
 def task_forwards_judge(task: Mapping[str, Any]) -> bool:
     """Whether a parsed task.toml's verifier, or any step's, forwards the launch's
     judge: its grader calls an AI judge the launch must name."""

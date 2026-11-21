@@ -105,7 +105,12 @@ from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import CatalogFreshness
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub as shape_scrub
-from ge_core.task_judge import JUDGE_SELECTOR, harness_judges, pick_judge_env
+from ge_core.task_judge import (
+    JUDGE_SELECTOR,
+    harness_judges,
+    names_no_judge_selector,
+    pick_judge_env,
+)
 from ge_core.task_tree import ManifestPath
 
 HarborChecksState = Literal["none", "running", "failed_lines", "passed"]
@@ -522,7 +527,7 @@ async def enqueue_harbor_checks(
         # (2026-11-12).
         if judge_env is not None:
             env, judge_credential_id = {**(env or {}), **judge_env}, credential_id
-    task_default_judge = not (env or {}).get(JUDGE_SELECTOR)
+    task_default_judge = names_no_judge_selector(env)
     try:
         if through_gateway:
             if gateway_lifecycle is None or registry is None or catalogs is None:
