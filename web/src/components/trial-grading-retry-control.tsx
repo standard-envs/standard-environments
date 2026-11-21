@@ -137,7 +137,9 @@ export function TrialGradingRetryControl({
   });
   // A no-output trial's one-task rerun; the kept key replays a lost response.
   const latestIntents = useRef<Record<string, LatestVersionKey>>({});
-  const [latestPendingTrial, setLatestPendingTrial] = useState<string | null>(null);
+  const [latestPendingTrials, setLatestPendingTrials] = useState<
+    Record<string, boolean>
+  >({});
   const [latestOutcomes, setLatestOutcomes] = useState<
     Record<string, { done?: RunGroup; error?: Error }>
   >({});
@@ -149,25 +151,29 @@ export function TrialGradingRetryControl({
       offer: LatestVersionRerun;
       trialId: string;
     }) => {
-      setLatestPendingTrial(target);
+      setLatestPendingTrials((pending) => ({ ...pending, [target]: true }));
       const key = latestVersionKey(latestIntents.current[target], [offer.taskId]);
       latestIntents.current[target] = key;
       return rerunRunGroup(offer.groupId, key.key, "newer_versions", offer.taskId);
     },
     onSuccess: async (group, { trialId: target }) => {
-      delete latestIntents.current[target];
-      setLatestPendingTrial(null);
       setLatestOutcomes((outcomes) => ({
         ...outcomes,
         [target]: { done: group },
       }));
+      // Keep the button disabled until the refresh removes the now-held offer.
       await Promise.all([
         invalidateTrialDetail(queryClient, target, devUserId),
         queryClient.invalidateQueries({ queryKey: ["runs"] }),
       ]);
+      delete latestIntents.current[target];
+      setLatestPendingTrials((pending) => {
+        const next = { ...pending };
+        delete next[target];
+        return next;
+      });
     },
     onError: async (error, { trialId: target }) => {
-      setLatestPendingTrial(null);
       setLatestOutcomes((outcomes) => ({
         ...outcomes,
         [target]: { error },
@@ -177,11 +183,16 @@ export function TrialGradingRetryControl({
       if (error instanceof RerunRefused && error.status < 500) {
         await invalidateTrialDetail(queryClient, target, devUserId);
       }
+      setLatestPendingTrials((pending) => {
+        const next = { ...pending };
+        delete next[target];
+        return next;
+      });
     },
   });
   const latestDone = latestOutcomes[trialId]?.done ?? null;
   const latestError = latestOutcomes[trialId]?.error ?? null;
-  const latestPending = latestPendingTrial === trialId;
+  const latestPending = latestPendingTrials[trialId] === true;
   useEffect(() => {
     if (replacementJobId === null) return;
     if (active) {

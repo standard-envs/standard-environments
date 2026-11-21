@@ -508,6 +508,52 @@ it("keeps each trial's finished rerun when another is pressed", async () => {
   );
 });
 
+it("keeps the button pending until a launched offer is refreshed", async () => {
+  /** The button must not re-enable before the refresh drops the now-held offer. */
+  let release: ((response: Response) => void) | undefined;
+  let launched = false;
+  const detail = {
+    ...TRIAL_DETAIL,
+    grading_retryable: false,
+    grading_retry_reason: "agent execution did not complete",
+    latest_version_rerun: {
+      group_id: RERUN_GROUP,
+      task_id: NEWER_TASK,
+      version: 5,
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        launched = true;
+        return Response.json(rerunGroupWire(), { status: 202 });
+      }
+      if (launched) {
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      }
+      return Response.json(detail);
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await vi.waitFor(() => expect(release).toBeDefined());
+  expect(
+    screen.getByRole("button", { name: "Starting…" }),
+  ).toBeDisabled();
+  release?.(Response.json({ ...detail, latest_version_rerun: null }));
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Starting…" }),
+    ).toBeNull(),
+  );
+});
+
 it("does not carry a finished rerun to another trial", async () => {
   /** A cached control reused for trial B must not claim A's new run. */
   const OTHER = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
