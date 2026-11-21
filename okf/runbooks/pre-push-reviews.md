@@ -262,8 +262,10 @@ or by the path an import uses, which leaves off a script's extension and an inde
 (`services/zero/src/queries` for `queries.ts`). A name that goes on as a word, a `/` or a `-`
 (`queries-extra`) is not a match, but one that goes on after a dot (`queries.tsx`, `queries.test.ts`)
 is, which only runs one more test. They run on their own, with no lint of files nobody changed, and
-the hook prints them as `web tests naming a changed file`. A full web run already includes them. A
-web test that reaches a changed file only through another module it imports is not selected.
+the hook prints them as `web tests naming a changed file`. Each pushed tree's web tests are read
+when that tree is scanned, and no snapshot is kept from one tree to the next. A full web run already
+includes them. A web test that reaches a changed file only through another module it imports is not
+selected.
 Before then a push that changed no `web/` file ran no web test, so a web test reading the API
 contract or importing Zero's queries was skipped when only the API or Zero changed.
 

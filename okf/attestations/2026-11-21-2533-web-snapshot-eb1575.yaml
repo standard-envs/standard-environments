@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2533-web-snapshot"
+  at: "2026-11-21T21:40:21Z"
+  kind: reread
+  status: pass
+  method: "Read the web-test selection paragraph against run_touched_tests.web_readers and _web_test_texts after the cache was dropped; the rest of the note was not re-read."
+  details: "Attested: each pushed tree's web tests are read when that tree is scanned, with no snapshot kept from one tree to the next."

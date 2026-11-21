@@ -1575,9 +1575,20 @@ def test_a_rescanned_tree_sees_an_edited_web_test(
         'read("../services/api/unread.json")\n'
     )
     second = gate.web_readers(["services/api/unread.json"])
+    other = tmp_path / "other"
+    other.mkdir()
+    web_tree(
+        other,
+        monkeypatch,
+        {"web/src/lib/other.test.ts": 'read("../services/api/other.json")\n'},
+    )
+    third = gate.web_readers(["services/api/other.json"])
 
     assert first == ["web/src/lib/catalog.test.ts"]
     assert second == ["web/src/lib/catalog.test.ts"], "the second read used a snapshot"
+    assert third == ["web/src/lib/other.test.ts"], (
+        "the other tree used this tree's text"
+    )
 
 
 def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(
