@@ -851,19 +851,16 @@ async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
         stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
     )
 
-    response = await client.post(
-        "/jobs",
-        json={
-            "task_id": str(task.task_id),
-            "targets": [
-                {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
-            ],
-            "credential_id": str(credential.credential_id),
-            "gateway": "litellm",
-        },
-        headers=as_user("dev-contributor"),
-    )
-
+    body = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    headers = as_user("dev-contributor")
+    response = await client.post("/jobs", json=body, headers=headers)
     assert response.status_code == (409 if row == "still_absent" else 202), (
         response.text
     )
@@ -872,9 +869,13 @@ async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
     stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
     assert stored is not None and stored.observed_at > now
     if row == "still_absent":
-        assert response.json()["detail"] == (
-            "Anthropic model requires a fresh credential-scoped price"
-        )
+        detail = "Anthropic model requires a fresh credential-scoped price"
+        assert response.json()["detail"] == detail
+        again = await client.post("/jobs", json=body, headers=headers)
+        assert again.status_code == 409, again.text
+        assert again.json()["detail"] == detail
+        assert len(gateway.asked) == 2
+        assert held == [False, False]
         assert (
             await session.scalar(sa.select(sa.func.count(JobGatewayRoute.job_id))) == 0
         )

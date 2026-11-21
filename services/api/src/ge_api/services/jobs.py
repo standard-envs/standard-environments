@@ -242,6 +242,7 @@ from ge_core.ports.model_gateway import (
     ModelCatalog,
     ModelCredentialRef,
     ModelGateway,
+    ModelPrice,
     ModelRoute,
     ModelRouteTarget,
     ModelSelection,
@@ -898,7 +899,7 @@ async def _litellm_byok_intent(
     self_hosted: Mapping[str, SelfHostedAliasFacts],
     judge_selector: str | None,
     judge_credential_id: UUID | None,
-    admission: ModelAdmission | None,
+    admission: ModelAdmission | None = None,
     replay_route: JobGatewayRoute | None = None,
 ) -> PlatformGatewayIntent | None:
     """Freeze a user-funded route on the credential's own-key row (460): priced by
@@ -3047,6 +3048,11 @@ def _public_stored_ids(catalogs: ModelCatalogService) -> tuple[str, ...]:
     )
 
 
+def _borrowed_price_is_missing(price: ModelPrice | None) -> bool:
+    """Apply the own-key refresh rule to the selected public quote."""
+    return price is None or not cheaperinference_price_is_fresh(price.observed_at)
+
+
 class ModelAdmission:
     """One request's model checks: a launch's jobs share their models, credentials,
     agents and versions, so the stored lists are read once, not once per job."""
@@ -3149,7 +3155,7 @@ class ModelAdmission:
                 continue
             model_id = model.removeprefix(f"{row.harbor_model_prefix}/")
             price = catalogs.openrouter_price_for(row.id, model_id, snapshot)
-            if price is not None and cheaperinference_price_is_fresh(price.observed_at):
+            if not _borrowed_price_is_missing(price):
                 continue
             ref = credential_ref(credential)
             key = (row.id, ref)
