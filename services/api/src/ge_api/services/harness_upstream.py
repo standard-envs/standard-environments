@@ -142,6 +142,9 @@ async def tree_sizes(
         .on_conflict_do_nothing(index_elements=["repo", "revision"])
     )
     if kept is not None:
+        # Review (eq-42c, Code rule 12), shown invalid: this delete holds no count or
+        # size; a HEAD row exists because the server chose that commit, and once HEAD
+        # moves nothing chooses it, so its row goes, as #2543's Codex ruling set.
         # Review (eq-42c), shown invalid: a slow listing of an older HEAD can store
         # last and delete the newer row; the next listing then downloads the newer
         # HEAD again and replaces the row. Nothing stored orders two HEADs without a
