@@ -54,7 +54,7 @@ _APT_PROGRAM = Path("scripts/hosted_image_apt.sh")
 _RUNNER_METADATA = Path("runner-code/runner-contract.json")
 #: The services the control-plane image runs; their workspace members come along.
 CONTROL_PLANE_PACKAGES = ("ge-api", "ge-worker", "ge-orchestrator")
-_EXPORT = ("export", "--frozen", "--no-hashes", "--no-dev", "--no-header")
+_EXPORT = ("export", "--frozen", "--no-dev", "--no-header")
 
 
 def _archive(context: Path, *paths: str) -> None:
@@ -69,6 +69,7 @@ def _archive(context: Path, *paths: str) -> None:
 
 
 def control_plane_export(*extra: str) -> str:
+    """Export the control-plane's frozen requirements with their artifact hashes."""
     packages = [arg for name in CONTROL_PLANE_PACKAGES for arg in ("--package", name)]
     return subprocess.run(
         ["uv", *_EXPORT, *packages, *extra],
@@ -83,7 +84,7 @@ def _stage_control_plane(context: Path) -> None:
     stage = context / "stage"
     stage.mkdir()
     stage_harbor_wheels(harbor_fork_pin(), stage)
-    for member in workspace_members(control_plane_export()):
+    for member in workspace_members(control_plane_export("--no-hashes")):
         subprocess.run(
             ["uv", "build", "--quiet", "--wheel", "--out-dir", str(stage)],
             cwd=REPO_ROOT / member,

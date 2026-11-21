@@ -419,6 +419,8 @@ Web hashes its archived files and build URL, control-plane hashes its staged fil
 including the baked CLIs and runner contract, and plugin-run uses the exact
 control-plane digest as a build input and requires it for every pushed build. A reused control-plane must carry a matching
 runner contract and a source commit in the release's history.
+The staged Python requirements include artifact hashes from `uv.lock`, and pip
+verifies them before installing the control-plane dependencies.
 
 The Debian images resolve packages and dependencies on their pinned amd64 bases and
 check the same plan before installing. Build and Deploy's recovery build fetch commit history on Beast

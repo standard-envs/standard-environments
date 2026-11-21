@@ -25,7 +25,7 @@ RUN --mount=type=cache,target=/var/cache/ge-clis,sharing=locked \
 
 COPY stage /stage
 RUN set -eux; \
-    pip install --no-cache-dir --requirement /stage/requirements.txt; \
+    pip install --no-cache-dir --require-hashes --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps /stage/*.whl; \
     install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json; \
     rm -rf /stage; \

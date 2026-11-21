@@ -68,3 +68,10 @@
   status: pass
   method: "Read image build, recovery and cleanup paragraphs against both workflows, the image builder and the image pruner. The rest of the note was outside this re-read."
   details: "Describe recovery checkout ancestry, the required published plugin-run base digest, and holds for the current and preceding successful payloads and their child manifests."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent4"
+  at: "2026-11-21T18:29:47Z"
+  kind: reread
+  status: pass
+  method: "Read the hosted image reuse paragraph against the control-plane build script and Dockerfile. The rest of the note was outside this re-read."
+  details: "Document locked Python artifact hashes in the hosted context and pip verification in the image."

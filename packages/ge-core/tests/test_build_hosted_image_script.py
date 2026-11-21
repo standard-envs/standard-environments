@@ -160,7 +160,7 @@ def test_a_push_prints_the_digest_reference_buildx_reported(
 
 
 def test_the_control_plane_image_installs_the_anthropic_usage_sdk() -> None:
-    """The API image's requirements include the Agent SDK the usage check imports."""
+    """The API image verifies locked artifacts, including the Agent SDK."""
     mod = _load()
     requirements = mod.control_plane_export(
         "--no-emit-workspace",
@@ -170,6 +170,14 @@ def test_the_control_plane_image_installs_the_anthropic_usage_sdk() -> None:
         "harbor-rewardkit",
     )
     assert "claude-agent-sdk==0.2.169" in requirements
+    entries = requirements.replace("\\\n", "").splitlines()
+    assert all(
+        "--hash=sha256:" in line
+        for line in entries
+        if line.strip() and not line.lstrip().startswith("#")
+    )
+    dockerfile = mod.IMAGES["control-plane"].dockerfile.read_text()
+    assert "--require-hashes --requirement /stage/requirements.txt" in dockerfile
 
 
 def test_the_control_plane_requirements_leave_out_workspace_and_harbor(
