@@ -927,6 +927,7 @@ class MovingHandleRunner(PlacementFakeRunner):
     async def status(  # type: ignore[override]
         self, handle: RunHandle, *, observer: PlacementObserver | None = None
     ) -> RunHandle:
+        """Poll as the base runner does, then return a handle whose ref moved on."""
         self.polls += 1
         current = await super().status(handle, observer=observer)
         moved = batch_handle_json(handle.job_id, job_name=f"moved-{self.polls}")

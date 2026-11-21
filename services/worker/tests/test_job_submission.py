@@ -170,6 +170,7 @@ class FakeRunner:
         self.selected_runner_image = reference
 
     async def submit(self, spec: JobSpec) -> RunHandle:
+        """Record the spec and return a running handle with the lane's ref."""
         self.submissions.append(spec)
         return RunHandle(
             job_id=spec.job_id,

@@ -672,6 +672,7 @@ async def test_the_boundary_scrubs_the_message_and_drops_the_cause() -> None:
 
 class FakeDispatch:
     def __init__(self) -> None:
+        """Start with no passes recorded and no scripted looks."""
         self.passes: list[str] = []
         #: What each due-look pass returns, in order; None once the script runs out.
         self.next_looks: list[float | None] = []

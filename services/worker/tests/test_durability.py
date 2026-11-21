@@ -138,6 +138,7 @@ class FakeRunner:
         self.discarded.append(job_id)
 
     async def submit(self, spec: JobSpec) -> RunHandle:
+        """Raise the scripted error, else record the spec and return a handle."""
         if self.submit_error is not None:
             raise self.submit_error
         self.submissions.append(spec)
