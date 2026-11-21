@@ -48,6 +48,8 @@ _OAUTH_AGENTS: dict[str, CredentialProvider] = {
     "claude-code": CredentialProvider.ANTHROPIC,
     "codex": CredentialProvider.OPENAI,
     "antigravity-cli": CredentialProvider.ANTIGRAVITY,
+    # A `muse login` auth.json, which Harbor seeds when no META_API_KEY is set.
+    "muse-code": CredentialProvider.META,
 }
 
 #: Agents whose credential provider cannot be read off `MODEL_CONNECTION`.

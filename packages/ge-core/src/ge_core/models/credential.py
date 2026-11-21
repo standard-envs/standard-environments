@@ -41,10 +41,11 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, Field
@@ -67,6 +68,7 @@ __all__ = [
     "EXPIRY_WARNING_WINDOW",
     "PROVIDER_CREDENTIAL_ENV_NAMES",
     "PROVIDER_ENV_SURFACE",
+    "SIGN_IN_EXPIRY",
     "SUBSCRIPTION_MAX_CONCURRENCY_DEFAULTS",
     "CredentialHealth",
     "AgentCredentialFile",
@@ -81,11 +83,13 @@ __all__ = [
     "credential_source_for",
     "env_for",
     "health_of",
+    "muse_login_expiry",
     "provider_display_name",
     "reject_kind_without_a_path",
     "reject_wrong_antigravity_token",
     "reject_wrong_cursor_login",
     "reject_wrong_grok_session",
+    "reject_wrong_muse_login",
     "subscription_max_concurrency_default",
     "usable_kinds_for",
 ]
@@ -131,6 +135,13 @@ AGENT_CREDENTIAL_FILES = (
         path_env="CURSOR_AUTH_JSON_PATH",
         superseded_env=("CURSOR_AUTH_JSON",),
     ),
+    AgentCredentialFile(
+        harness="muse-code",
+        blob_env="MUSE_AUTH_JSON",
+        filename="muse-auth.json",
+        path_env="MUSE_AUTH_JSON_PATH",
+        superseded_env=("MUSE_AUTH_JSON",),
+    ),
 )
 
 
@@ -175,10 +186,10 @@ class CredentialProvider(StrEnum):
     #: Cursor's CLI. An API key is `CURSOR_API_KEY`; a browser login is the JSON
     #: `agent login` writes, seeded at `~/.config/cursor/auth.json` on Linux.
     CURSOR = "cursor"
-    #: Meta's Muse Code CLI takes an API key as `META_API_KEY` and reads no login
-    #: file, so it has no OAuth path (muse_code.py). Review finding shown invalid (no
-    #: save-time probe): no Meta probe endpoint is recorded yet, so, like the other
-    #: native API-key providers, it is shape-checked at save and live-checked at run.
+    #: Meta's Muse Code CLI takes a `META_API_KEY` or the `muse login` auth.json Harbor
+    #: seeds from `MUSE_AUTH_JSON_PATH`. Review finding shown invalid (no save-time
+    #: probe): no Meta probe endpoint is recorded yet, so, like the other native
+    #: API-key providers, it is shape-checked at save and live-checked at run.
     META = "meta"
     #: A user-run model server reached through the gateway (ticket 144). Never a
     #: vault row: the endpoint owns its secrets, so `env_for` refuses every kind.
@@ -490,10 +501,6 @@ class CredentialNotMaterialisable(Exception):
             "all -- only an OAuth token file (harbor's antigravity_cli.py: "
             "216-231) -- so there is no key for this pair to carry"
         ),
-        ("meta", "oauth_subscription"): (
-            "the Muse Code CLI reads only META_API_KEY (muse_code.py) and no "
-            "login file, so there is no OAuth path to carry"
-        ),
         **{
             ("self_hosted", kind): (
                 "a self-hosted server is registered as an endpoint and reached "
@@ -715,6 +722,63 @@ def reject_wrong_grok_session(secret: str) -> None:
         )
 
 
+def _muse_meta_entry(secret: str) -> dict[str, object] | None:
+    """`providers.meta` of a `muse login` auth.json, or None when the JSON lacks it;
+    raises ValueError or TypeError when *secret* is not JSON."""
+    document = json.loads(secret)
+    providers = document.get("providers") if isinstance(document, dict) else None
+    entry = providers.get("meta") if isinstance(providers, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def reject_wrong_muse_login(secret: str) -> None:
+    """Refuse anything but a `muse login` auth.json whose `providers.meta` has an oauth
+    `mechanism` and an `access_token`, the fields Muse's launcher reads."""
+    try:
+        entry = _muse_meta_entry(secret) or {}
+    except (TypeError, ValueError):
+        raise CredentialShapeRejected(
+            "this is not a Muse Code sign-in; upload the auth.json `muse login` "
+            "writes, or register a Meta API key"
+        ) from None
+    if entry.get("mechanism") != "oauth":
+        raise CredentialShapeRejected(
+            'this auth.json has no providers.meta mechanism "oauth"; upload the '
+            "file `muse login` writes, or register a Meta API key"
+        )
+    token = entry.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise CredentialShapeRejected(
+            "this Muse Code sign-in has no access_token; sign in again with "
+            "`muse login` and upload its auth.json"
+        )
+
+
+def muse_login_expiry(secret: str) -> datetime | None:
+    """When a `muse login` sign-in's token expires, from its Unix-seconds `expires_at`;
+    None when the file or the field is unreadable."""
+    try:
+        entry = _muse_meta_entry(secret) or {}
+    except (TypeError, ValueError):
+        return None
+    raw = entry.get("expires_at")
+    if isinstance(raw, bool) or not isinstance(raw, int | float):
+        return None
+    try:
+        return datetime.fromtimestamp(raw, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+#: The expiry reader of each sign-in the platform cannot refresh but whose file states
+#: an expiry; refreshable pairs read theirs from `SUBSCRIPTION_REFRESH`.
+SIGN_IN_EXPIRY: Mapping[
+    tuple[CredentialProvider, CredentialKind], Callable[[str], datetime | None]
+] = MappingProxyType(
+    {(CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION): muse_login_expiry}
+)
+
+
 class CredentialMaterial(BaseModel):
     """A credential, resolved into what a child process should see.
 
@@ -819,6 +883,9 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         # inherit from a shell (native-only, so it is unset, never set).
         "META_API_KEY",
         "MUSE_CODE_BASE_URL",
+        # Its sign-in: our blob, and the path Harbor seeds auth.json from with no key.
+        "MUSE_AUTH_JSON",
+        "MUSE_AUTH_JSON_PATH",
     }
 )
 
@@ -840,6 +907,7 @@ PROVIDER_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "CURSOR_API_KEY",
         "CURSOR_AUTH_JSON",
         "META_API_KEY",
+        "MUSE_AUTH_JSON",
     }
 )
 
@@ -1030,11 +1098,24 @@ def env_for(
             )
 
         case (CredentialProvider.META, CredentialKind.API_KEY):
-            # muse_code.py run() reads META_API_KEY and has no OAuth path. Its
+            # muse_code.py run() reads META_API_KEY, which wins over a sign-in. Its
             # base URL is native-only for now, so an inherited override is removed.
             return CredentialMaterial(
                 env={"META_API_KEY": secret},
-                unset=frozenset({"MUSE_CODE_BASE_URL"}),
+                unset=frozenset(
+                    {"MUSE_CODE_BASE_URL", "MUSE_AUTH_JSON", "MUSE_AUTH_JSON_PATH"}
+                ),
+                source=source,
+            )
+
+        case (CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION):
+            # The runner writes the blob and sets the path; with no key, Harbor seeds
+            # the run's muse/auth.json from it and sets MUSE_AUTH_PATH.
+            return CredentialMaterial(
+                env={"MUSE_AUTH_JSON": secret},
+                unset=frozenset(
+                    {"META_API_KEY", "MUSE_AUTH_JSON_PATH", "MUSE_CODE_BASE_URL"}
+                ),
                 source=source,
             )
 

@@ -98,6 +98,7 @@ from ge_core.models.compute_providers import compute_credential_kinds
 from ge_core.models.credential import (
     ADMIN_KEY_REASON,
     RUNNABLE_HEALTH,
+    SIGN_IN_EXPIRY,
     CredentialHealth,
     CredentialKind,
     CredentialMaterial,
@@ -112,6 +113,7 @@ from ge_core.models.credential import (
     reject_wrong_antigravity_token,
     reject_wrong_cursor_login,
     reject_wrong_grok_session,
+    reject_wrong_muse_login,
 )
 from ge_core.models.model_providers import (
     gateway_only_credential_providers,
@@ -706,9 +708,13 @@ async def publish_rotated_sign_in(
 def _row_expiry(
     provider: CredentialProvider, kind: CredentialKind, blob: str
 ) -> datetime | None:
-    """The access token's expiry read by the provider/kind refresh row, or None."""
+    """The access token's expiry read by the pair's refresh row, else by its sign-in
+    reader for a file the platform cannot refresh, or None."""
     row = SUBSCRIPTION_REFRESH.get((provider, kind))
-    return row.expiry(blob) if row is not None else None
+    if row is not None:
+        return row.expiry(blob)
+    reader = SIGN_IN_EXPIRY.get((provider, kind))
+    return reader(blob) if reader is not None else None
 
 
 def run_lead(row: SubscriptionRefresh, run_seconds: float = 0.0) -> timedelta:
@@ -1403,6 +1409,11 @@ def _reject_inadmissible_secret(
         and kind is CredentialKind.OAUTH_SUBSCRIPTION
     ):
         reject_wrong_cursor_login(secret)
+    if (
+        provider is CredentialProvider.META
+        and kind is CredentialKind.OAUTH_SUBSCRIPTION
+    ):
+        reject_wrong_muse_login(secret)
 
 
 async def _live_names(

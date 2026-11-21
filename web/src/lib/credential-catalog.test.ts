@@ -140,13 +140,17 @@ describe("descriptors", () => {
     expect(Object.keys(PROVIDER_DESCRIPTORS).sort()).toEqual(vaulted);
   });
 
-  it("names Meta and asks for its API key, the one kind it takes", () => {
+  it("names Meta and asks for a `muse login` file upload or a pasted API key", () => {
     expect(providerLabel("meta")).toBe("Meta");
+    expect(secretDescriptor("meta", "oauth_subscription")).toMatchObject({
+      entry: "file",
+      hint: expect.stringContaining("muse/auth.json"),
+    });
     expect(secretDescriptor("meta", "api_key")).toMatchObject({
       entry: "paste",
       hint: expect.stringContaining("Meta"),
     });
-    expect(Object.keys(PROVIDER_DESCRIPTORS.meta.secrets)).toEqual(["api_key"]);
+    expect(Object.keys(PROVIDER_DESCRIPTORS.meta.secrets)).toEqual(["oauth_subscription", "api_key"]);
   });
 
   it("names both kinds", () => {

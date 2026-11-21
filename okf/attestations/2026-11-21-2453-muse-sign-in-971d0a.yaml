@@ -1,0 +1,70 @@
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:39Z"
+  kind: reread
+  status: pass
+  method: "Read the Meta passage against env_for's META cases, reject_wrong_muse_login, muse_login_expiry and SIGN_IN_EXPIRY in credential.py, _row_expiry, _reject_inadmissible_secret and select_credentials_for_job in credentials.py, and the meta descriptor in web credential-catalog.ts. Did not re-read the OIDC sections."
+  details: "Meta takes a muse login sign-in (oauth_subscription) as well as an API key: MUSE_AUTH_JSON file, save-time shape check, expiry from the file, no refresh, ambiguity when both are saved, the upload field in the web catalog."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:41Z"
+  kind: reread
+  status: pass
+  method: "Read the 0.25 pin paragraph against both pyproject pins and gh compare ac78d9da...a054db56 (3 files, muse_code only), and the Muse Code section against the muse ModelProvider row, harbor_roster _OAUTH_AGENTS, and the AccessMode.API_KEY branches in services/model_catalogs.py, adapters/model_catalogs.py and _is_own_key_row. Did not re-read other harness sections."
+  details: "Pin is a054db56 (harbor-patches#106, ac78d9da added to the earlier pins); muse-code takes a muse login sign-in, access_mode stays api_key, roster kinds come from _OAUTH_AGENTS."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:43Z"
+  kind: reread
+  status: pass
+  method: "Wrote the 2026-11-21 section from gh compare ac78d9da...a054db56 and the pinned muse_code.py run(); ran test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file on a054db56 (pass) and on ac78d9da via the root venv with this worktree's ge_core (fails: META_API_KEY is required). Did not re-read earlier pin sections."
+  details: "New section for the ac78d9da -> a054db56 pin move: the sign-in file Harbor seeds, GE's side, the test red on the old pin and green on the new, and the native CLI path still unverified."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:44Z"
+  kind: reread
+  status: pass
+  method: "Searched for meta, muse, settings-credentials and sign-in and read lines 105-116: the note names the credentials guide only for its expiry-stops-conversations paragraph, which still holds (a Muse sign-in is never refreshed, so its expiry stops a conversation). Did not read the rest."
+  details: "No change: the credentials guide gains a Muse Code sign-in row and sentence, which this note does not describe."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because packages/ge-core/tests/test_local_runner.py changed (two muse sign-in tests). Searched both for muse, MUSE_AUTH and AGENT_CREDENTIAL_FILES: no hits. Did not read either note."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because packages/ge-core/tests/test_local_runner.py changed (two muse sign-in tests). Searched both for muse, MUSE_AUTH and AGENT_CREDENTIAL_FILES: no hits. Did not read either note."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T17:49:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."

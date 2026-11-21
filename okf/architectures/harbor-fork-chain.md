@@ -942,3 +942,26 @@ did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`
   - `test_the_pinned_rewardkit_grades_a_large_part_of_one_format_in_one_request` sends 30 Binary
     criteria to the same refusing provider and expects one request. It fails on `64d7feea`, which
     is refused and halves the part, and passes on `ac78d9da`. The other cases pass on both pins.
+
+## 2026-11-21 pin move for the Muse Code sign-in
+
+The pin moved from `ac78d9da` to `a054db56`, harbor-patches#106 squash-merged onto
+`patched/v0.25.0` as one commit. Upstream's base did not move. `git diff ac78d9da..a054db56`
+touches only `src/harbor/agents/installed/muse_code.py`, its unit test and
+`examples/configs/agents/muse-code-job.yaml`, so RewardKit and every other harness are unchanged.
+`packages/ge-core/pyproject.toml` and `packages/ge-criteria/pyproject.toml` both name the commit.
+
+- With no `META_API_KEY`, muse-code reads `MUSE_AUTH_JSON_PATH`, the host path of a `muse login`
+  auth.json. `check_model_credentials` accepts that path in place of a key. `run()` uploads the
+  file to `$XDG_CONFIG_HOME/muse/auth.json` in the sandbox and sets `MUSE_AUTH_PATH` to it. A key
+  wins: with one set, the file is not uploaded.
+- GE's side is in [oidc-byok-vaulting.md](oidc-byok-vaulting.md): a Meta `oauth_subscription`
+  credential reaches the run as `MUSE_AUTH_JSON`, which the runner writes owner-only and names as
+  `MUSE_AUTH_JSON_PATH` (`AGENT_CREDENTIAL_FILES`).
+- `test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file` in
+  `packages/ge-core/tests/test_local_runner.py` drives the pinned `MuseCode.run()` with the env
+  GE's channel produces, a contributor's own key and path included. It expects the runner's file
+  uploaded to the path set as `MUSE_AUTH_PATH`, and no key. It fails on `ac78d9da`, whose adapter
+  refuses a run without `META_API_KEY`, and passes on `a054db56`.
+- No real `muse login` file has run through Meta's CLI, so whether the CLI accepts one this way
+  is unverified.

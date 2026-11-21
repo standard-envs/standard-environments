@@ -189,7 +189,7 @@ async def test_credential_options_include_meta(
     assert meta == {
         "provider": "meta",
         "label": "Meta",
-        "kinds": ["api_key"],
+        "kinds": ["oauth_subscription", "api_key"],
         "delivery": "native",
         "task_secret_env": [],
     }
@@ -4280,6 +4280,124 @@ async def test_a_meta_key_admits_a_prefixed_muse_model_by_shape(
             await check(refused)
 
 
+#: The fields Muse's launcher reads from a `muse login` file (fake token, 2100 expiry).
+_MUSE_LOGIN = (
+    '{"providers":{"meta":{"mechanism":"oauth",'
+    '"access_token":"fake-sign-in-token","expires_at":4102444800}}}'
+)
+
+
+async def test_a_meta_sign_in_saves_its_file_expiry_and_runs_as_its_login_file(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store,
+) -> None:
+    """A `muse login` auth.json is stored with the expiry its file states and reaches a
+    muse-code run as MUSE_AUTH_JSON, with no key or base URL beside it."""
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "oauth_subscription",
+            "label": "muse_sign_in",
+            "secret": _MUSE_LOGIN,
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert registered.status_code == 201, registered.text
+    assert datetime.fromisoformat(registered.json()["expires_at"]) == datetime(
+        2100, 1, 1, tzinfo=UTC
+    )
+    material = await resolve_for_run(
+        session,
+        secret_store,
+        credential_id=UUID(registered.json()["credential_id"]),
+        user_id=users["contributor"],
+    )
+    assert material.apply(
+        {"META_API_KEY": "operator-key", "MUSE_CODE_BASE_URL": "https://x.invalid"}
+    ) == {"MUSE_AUTH_JSON": _MUSE_LOGIN}
+
+
+async def test_a_meta_sign_in_that_is_not_an_oauth_login_is_refused_at_save(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Save refuses a Meta sign-in whose file Muse would not read as one, with a 422."""
+    for secret, reason in (
+        ("meta_" + "Ab3" * 12, "not a Muse Code sign-in"),
+        (_MUSE_LOGIN.replace('"oauth"', '"api_key"'), "mechanism"),
+        (_MUSE_LOGIN.replace('"fake-sign-in-token"', '""'), "access_token"),
+    ):
+        refused = await client.post(
+            "/settings/credentials",
+            json={
+                "provider": "meta",
+                "kind": "oauth_subscription",
+                "label": "muse_sign_in",
+                "secret": secret,
+            },
+            headers=as_user(users["contributor"]),
+        )
+        assert refused.status_code == 422, refused.text
+        assert reason in refused.json()["detail"]
+
+
+async def test_an_expired_meta_sign_in_fails_the_run_by_name(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """The platform cannot refresh a Muse sign-in, so a file past expiry is refused."""
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.META,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="old_muse_sign_in",
+        secret=_MUSE_LOGIN.replace("4102444800", "946684800"),
+        salt=SALT,
+    )
+    assert credential.expires_at == datetime(2000, 1, 1, tzinfo=UTC)
+
+    with pytest.raises(CredentialUnusable, match="old_muse_sign_in.*expired"):
+        await resolve_for_run(
+            session,
+            secret_store,
+            credential_id=credential.credential_id,
+            user_id=users["contributor"],
+        )
+
+
+async def test_a_muse_code_launch_admits_a_meta_sign_in(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """A Meta sign-in launches muse-code with the `meta/<slug>` models a key does."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "oauth_subscription",
+            "label": "muse_sign_in",
+            "secret": _MUSE_LOGIN,
+        },
+        headers=headers,
+    )
+    assert registered.status_code == 201, registered.text
+    launch = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-3"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=headers,
+    )
+    assert launch.status_code == 202, launch.text
+
+
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
@@ -7725,6 +7843,7 @@ _SIGN_INS = {
         '{"accessToken":"header.payload.signature","refreshToken":"refresh.payload.sig"}'
     ),
     (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION): _grok_session(),
+    (CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION): _MUSE_LOGIN,
 }
 
 

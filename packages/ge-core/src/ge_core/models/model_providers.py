@@ -606,7 +606,10 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 label="muse — Muse Code CLI",
                 access_mode=AccessMode.API_KEY,
                 credential_provider=CredentialProvider.META,
-                credential_kinds=(CredentialKind.API_KEY,),
+                credential_kinds=(
+                    CredentialKind.OAUTH_SUBSCRIPTION,
+                    CredentialKind.API_KEY,
+                ),
                 catalog_source=CatalogSource.SHAPE_ADMITTED,
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,

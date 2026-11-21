@@ -434,31 +434,89 @@ def test_a_cursor_login_that_is_not_the_cli_json_is_refused() -> None:
         reject_wrong_cursor_login('{"apiKey":"crsr_' + "Ab3" * 8 + '"}')
 
 
+#: The fields Muse's launcher reads from a `muse login` file (fake token, 2100 expiry).
+_MUSE_LOGIN = (
+    '{"providers":{"meta":{"mechanism":"oauth",'
+    '"access_token":"fake-sign-in-token","expires_at":4102444800}}}'
+)
+
+
 def test_meta_api_key_sets_the_key_and_unsets_the_base_url() -> None:
-    """Muse Code is API-key only; a native run removes an inherited base URL."""
+    """A key run unsets an inherited base URL and sign-in file."""
     secret = "meta_" + "Ab3" * 12
     material = env_for(CredentialProvider.META, CredentialKind.API_KEY, secret)
 
     assert material.env == {"META_API_KEY": secret}
-    assert material.unset == frozenset({"MUSE_CODE_BASE_URL"})
+    assert material.unset == frozenset(
+        {"MUSE_CODE_BASE_URL", "MUSE_AUTH_JSON", "MUSE_AUTH_JSON_PATH"}
+    )
     assert material.source is CredentialSource.BYO_API_KEY
     assert "META_API_KEY" in PROVIDER_CREDENTIAL_ENV_NAMES
     assert {"META_API_KEY", "MUSE_CODE_BASE_URL"} <= PROVIDER_ENV_SURFACE
     applied = material.apply(
-        {"MUSE_CODE_BASE_URL": "https://attacker.invalid", "PATH": "/usr/bin"}
+        {
+            "MUSE_CODE_BASE_URL": "https://attacker.invalid",
+            "MUSE_AUTH_JSON_PATH": "/operator/auth.json",
+            "PATH": "/usr/bin",
+        }
     )
     assert applied == {"META_API_KEY": secret, "PATH": "/usr/bin"}
 
 
-def test_meta_has_no_oauth_path() -> None:
-    """muse_code.py reads only META_API_KEY, so OAuth is refused at save and at run."""
+def test_a_meta_sign_in_hands_muse_its_login_file() -> None:
+    """A sign-in run gets the login file and must not also see a key or base URL."""
     from ge_core.models.credential import reject_kind_without_a_path
 
-    with pytest.raises(CredentialNotMaterialisable) as refused:
-        env_for(CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, "token")
-    assert refused.value.measured_absent
-    with pytest.raises(CredentialShapeRejected, match="api_key"):
-        reject_kind_without_a_path(
-            CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION
-        )
-    reject_kind_without_a_path(CredentialProvider.META, CredentialKind.API_KEY)
+    material = env_for(
+        CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, _MUSE_LOGIN
+    )
+
+    assert material.env == {"MUSE_AUTH_JSON": _MUSE_LOGIN}
+    assert material.unset == frozenset(
+        {"META_API_KEY", "MUSE_AUTH_JSON_PATH", "MUSE_CODE_BASE_URL"}
+    )
+    assert material.source is CredentialSource.BYO_OAUTH
+    assert "MUSE_AUTH_JSON" in PROVIDER_CREDENTIAL_ENV_NAMES
+    assert "MUSE_AUTH_JSON_PATH" in PROVIDER_ENV_SURFACE
+    assert "MUSE_AUTH_JSON_PATH" not in PROVIDER_CREDENTIAL_ENV_NAMES
+    applied = material.apply(
+        {
+            "META_API_KEY": "operator-key",
+            "MUSE_CODE_BASE_URL": "https://attacker.invalid",
+            "PATH": "/usr/bin",
+        }
+    )
+    assert applied == {"MUSE_AUTH_JSON": _MUSE_LOGIN, "PATH": "/usr/bin"}
+    reject_kind_without_a_path(
+        CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION
+    )
+
+
+def test_a_meta_sign_in_that_is_not_a_muse_login_is_refused() -> None:
+    """Save takes only an oauth sign-in with a token, which is what Muse reads."""
+    from ge_core.models.credential import reject_wrong_muse_login
+
+    reject_wrong_muse_login(_MUSE_LOGIN)
+    with pytest.raises(CredentialShapeRejected, match="not a Muse Code sign-in"):
+        reject_wrong_muse_login("meta_" + "Ab3" * 12)
+    with pytest.raises(CredentialShapeRejected, match="mechanism"):
+        reject_wrong_muse_login(_MUSE_LOGIN.replace('"oauth"', '"api_key"'))
+    with pytest.raises(CredentialShapeRejected, match="access_token"):
+        reject_wrong_muse_login(_MUSE_LOGIN.replace('"fake-sign-in-token"', '""'))
+    with pytest.raises(CredentialShapeRejected, match="mechanism"):
+        reject_wrong_muse_login('{"providers":{"openai":{"mechanism":"oauth"}}}')
+
+
+def test_a_meta_sign_in_expires_when_its_file_says() -> None:
+    """`expires_at` is Unix seconds; a file without a numeric one has no expiry."""
+    from datetime import UTC, datetime
+
+    from ge_core.models.credential import muse_login_expiry
+
+    assert muse_login_expiry(_MUSE_LOGIN) == datetime(2100, 1, 1, tzinfo=UTC)
+    assert (
+        muse_login_expiry(_MUSE_LOGIN.replace(',"expires_at":4102444800', "")) is None
+    )
+    assert muse_login_expiry(_MUSE_LOGIN.replace("4102444800", '"soon"')) is None
+    assert muse_login_expiry(_MUSE_LOGIN.replace("4102444800", "true")) is None
+    assert muse_login_expiry("not json") is None

@@ -2811,6 +2811,98 @@ async def test_pinned_harbor_antigravity_uploads_the_host_token_into_the_contain
     assert uploads == [(selected_path, "/tmp/.agy-auth.json")]
 
 
+#: The fields Muse's launcher reads from a `muse login` file (fake token, 2100 expiry).
+_MUSE_LOGIN = (
+    '{"providers":{"meta":{"mechanism":"oauth",'
+    '"access_token":"fake-sign-in-token","expires_at":4102444800}}}'
+)
+
+
+def test_a_muse_sign_in_lands_as_an_owner_only_file(tmp_path: Path) -> None:
+    """muse-code reads a sign-in from MUSE_AUTH_JSON_PATH, so the runner writes the
+    blob owner-only there and hands the agent no key, base URL or raw blob."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, _MUSE_LOGIN
+        )
+    )
+
+    child_env = runner._child_env(spec, runner.job_dir(spec.job_id))
+    agent_env, verifier_env = runner._credential_channels(
+        spec, runner.job_dir(spec.job_id)
+    )
+
+    path = Path(agent_env["MUSE_AUTH_JSON_PATH"])
+    assert path.read_text() == _MUSE_LOGIN
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(path.parent).st_mode) == 0o700
+    assert {"META_API_KEY", "MUSE_CODE_BASE_URL"} <= agent_env.unset
+    assert "MUSE_AUTH_JSON" not in agent_env
+    assert verifier_env.env == _JUDGE_SWITCHES
+    assert "MUSE_AUTH_JSON_PATH" not in child_env
+
+
+async def test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file(
+    tmp_path: Path,
+) -> None:
+    """Given our channel's env, the pinned adapter uploads the runner's file to the
+    auth.json it names as MUSE_AUTH_PATH, ignoring a contributor's key and path."""
+    from pathlib import PurePosixPath
+    from unittest.mock import AsyncMock, patch
+
+    from harbor.agents.installed.muse_code import MuseCode
+    from harbor.models.agent.context import AgentContext
+
+    from ge_core.harbor_process import _inject_channels
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    spec = _spec(
+        credential=env_for(
+            CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, _MUSE_LOGIN
+        )
+    )
+    agent_channel, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+    config: dict[str, Any] = {
+        "agents": [
+            {
+                "env": {
+                    "MUSE_AUTH_JSON_PATH": "/contributor/auth.json",
+                    "META_API_KEY": "contributor-key",
+                }
+            }
+        ]
+    }
+    _inject_channels(config, agent_channel, RoleCredentialChannel())
+    resolved_agent_env = config["agents"][0]["env"]
+    assert "META_API_KEY" not in resolved_agent_env
+
+    uploads: dict[str, str] = {}
+
+    async def upload(source: Path, target: str) -> None:
+        """Record what the adapter copies into the sandbox, by sandbox path."""
+        uploads[str(target)] = Path(source).read_text()
+
+    environment = AsyncMock()
+    environment.default_user = None
+    environment.exec.return_value = AsyncMock(return_code=0, stdout="1001\n", stderr="")
+    environment.upload_file.side_effect = upload
+    # A host META_API_KEY would win over the file, so the adapter sees none.
+    with patch.dict(os.environ, clear=True):
+        agent = MuseCode(
+            logs_dir=tmp_path / "logs",
+            environment_logs_dir=PurePosixPath("/logs/agent"),
+            extra_env=resolved_agent_env,
+        )
+        await agent.run("do the task", environment, AgentContext())
+
+    target = f"{agent._config_home}/muse/auth.json"
+    assert uploads[target] == _MUSE_LOGIN
+    run_env = environment.exec.await_args_list[-1].kwargs["env"]
+    assert run_env["MUSE_AUTH_PATH"] == target
+    assert "META_API_KEY" not in run_env
+
+
 def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:
     """013's column comes from the spec, never from what a trial claims."""
     assert _spec().credential_source is CredentialSource.UNKNOWN
