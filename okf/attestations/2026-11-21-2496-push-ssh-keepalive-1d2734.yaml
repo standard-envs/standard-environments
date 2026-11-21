@@ -1,0 +1,70 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T04:33:06Z"
+  kind: reread
+  status: pass
+  method: "Read the intro (receipts, the mise hand-off, the uv environment binding) and the new SSH keepalive paragraph against .githooks/pre-push (first stage) and the Makefile install-hooks target; the Polling, Codex review, merge-result, watcher and event-hook sections were not read"
+  details: "Added the SSH keepalive paragraph: the hook's first stage refuses an SSH push with no ServerAliveInterval before mise or any lane starts, and make install-hooks sets core.sshCommand when unset (#2496)"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T04:39:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against .githooks/pre-push (first stage, after the review fixes) and the Makefile install-hooks target; other sections not re-read"
+  details: "Paragraph now says which ssh command is checked (GIT_SSH_COMMAND, else core.sshCommand, via ssh -G with its own -F and -o), that a GIT_SSH program is not checked, that the refusal names the setting to change, and that install-hooks skips a clone with GIT_SSH set"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T04:42:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against the GitHub idle-connection proof log (two receive-pack sessions, 04:27-04:42Z) and the hook's first stage; other sections not re-read"
+  details: "Added the measured GitHub idle cutoff: 361 s without a keepalive, 900 s held with ServerAliveInterval=60"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T05:32:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh, the hook's first stage and the Makefile install-hooks target after the review round; other sections not re-read"
+  details: "Paragraph now says the check is scripts/ssh_keepalive.sh, that only ssh -G on the URL's port counts for an ssh command (OpenSSH keeps the first ServerAliveInterval, so =0 then =60 is refused), that the refusal says to put the keepalive ahead of any interval, and that install-hooks keeps an ssh_config keepalive and fails on a failed write"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T05:37:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh after adding the 361 s cutoff and the wrapper's first-interval rule; other sections not re-read"
+  details: "Paragraph now says an interval counts only above zero and under the 361 s cutoff (600 is refused), and that a non-ssh command is judged by the first ServerAliveInterval its text names, else plain ssh -G"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T06:04:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh and the Makefile install-hooks target after round 2; other sections not re-read"
+  details: "Paragraph now says a non-ssh command hands its first named ServerAliveInterval to plain ssh -G so OpenSSH reads its units (10m is 600 s, refused), and that install-hooks asks about every remote's push URL without the shell's GIT_SSH_COMMAND; a push to a URL that is no remote is named as not covered"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T06:23:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against the Makefile install-hooks target after round 3; other sections not re-read"
+  details: "Paragraph now says install-hooks warns when the shell's own GIT_SSH_COMMAND still has no keepalive, since it outranks core.sshCommand, and names the same fix as the hook's refusal"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T06:25:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh after the wrapper probe gained -F /dev/null; other sections not re-read"
+  details: "Paragraph now says a wrapper's named interval is converted by plain ssh -G with -F /dev/null, so an ssh_config the wrapper does not use cannot fail the check"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T06:59:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against the Makefile install-hooks target after round 4; other sections not re-read"
+  details: "Paragraph now says install-hooks asks nothing for its write when the clone has its own core.sshCommand or GIT_SSH"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T07:32:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh and .githooks/pre-push after round 5; other sections not re-read"
+  details: "Paragraph now says a command git does not know is asked for -G itself as git does, plink, putty and tortoiseplink never are, OpenSSH's config decides when no interval is named, and the refusal gives the git config command for a URL no remote names"

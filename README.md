@@ -174,7 +174,7 @@ scripts/             repo tooling, including the pre-push classifier and
 ```bash
 uv sync --all-packages
 pnpm --dir web install --frozen-lockfile
-make install-hooks            # points core.hooksPath at this checkout's .githooks
+make install-hooks            # points core.hooksPath at this checkout's .githooks and sets an SSH keepalive if a remote has none
 ```
 
 ### Configure

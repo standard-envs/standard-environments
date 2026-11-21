@@ -38,6 +38,7 @@ HOOK_TOOLING_FILES = (
     "review_receipt.py",
     "suite_lock.py",
     "polling_parser_install.py",
+    "ssh_keepalive.sh",
 )
 
 
