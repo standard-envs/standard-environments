@@ -54,9 +54,8 @@ def task_forwards_judge(task: Mapping[str, Any]) -> bool:
 
 #: Where Reward Kit reads rubric TOMLs: the task's own tests and each step's.
 RUBRIC_GLOBS = ("tests/**/*.toml", "steps/*/tests/**/*.toml")
-#: The grader scripts a task's verifier may run, in the task's tests and each step's.
-#: Only these extensions are read, since every file under `tests/` would pull vendored
-#: trees; a script of another extension falls to the grader's own error.
+#: Grader scripts in the task's tests and each step's, by extension: all of `tests/`
+#: would pull vendored trees, and another extension falls to the grader's own error.
 GRADER_GLOBS = tuple(
     f"{base}/**/*.{ext}"
     for base in ("tests", "steps/*/tests")

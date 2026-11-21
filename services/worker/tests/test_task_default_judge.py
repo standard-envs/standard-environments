@@ -15,9 +15,10 @@ from test_job_submission import (
 
 from ge_api.db.tables import PluginRunGatewayRoute
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.credentials import register_credential
 from ge_api.services.jobs import submit_task_job
 from ge_api.testing import write_bundle
-from ge_core.models.credential import CredentialProvider
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import JUDGE_ROLE
 from ge_worker.testing import drive
@@ -55,6 +56,12 @@ async def _task_with_rubric(
     if script is not None:
         (root / script_at).parent.mkdir(parents=True, exist_ok=True)
         (root / script_at).write_text(script)
+    placed = (rubric_at, *([script_at] if script is not None else []))
+    for step in sorted({p.split("/")[1] for p in placed if p.startswith("steps/")}):
+        (root / "steps" / step / "tests").mkdir(parents=True, exist_ok=True)
+        (root / "steps" / step / "instruction.md").write_text("Validate.\n")
+        with (root / "task.toml").open("a") as task_toml:
+            task_toml.write(f'\n[[steps]]\nname = "{step}"\n')
     if vendored_bytes:
         (root / "tests" / "vendor.js").write_bytes(b"x" * vendored_bytes)
     return (
@@ -73,8 +80,10 @@ async def _launch_task_default_judge(
     vendored_bytes: int = 0,
     rubric_at: str = "tests/rubric/judge.toml",
     script_at: str = "tests/grade.py",
+    sign_in: bool = False,
 ):
-    """Submit a task with a saved *provider* key as judge and no selector; drive it."""
+    """Submit a task with a saved *provider* key (a sign-in when *sign_in*) as judge
+    and no selector; drive it."""
     from ge_core.ports.model_gateway import ModelTarget
 
     _own_key_price(monkeypatch)
@@ -100,7 +109,19 @@ async def _launch_task_default_judge(
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
     )
-    key = await _saved_key(session, service, provider)
+    if sign_in:
+        key = await register_credential(
+            session,
+            service._services.secrets,
+            user_id="dev-contributor",
+            provider=provider,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            label="Sign-in",
+            secret="sk-ant-oat01-" + "a" * 40,
+            salt="task-default-sign-in-test",
+        )
+    else:
+        key = await _saved_key(session, service, provider)
     job = await submit_task_job(
         session,
         task,
@@ -304,8 +325,6 @@ async def test_a_rubric_only_under_a_step_still_routes_the_task_default_judge(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     """Step rubrics are read from `steps/<step>/tests/`, where Reward Kit keeps them."""
-    # Review finding shown invalid: the launch selects files by manifest path alone and
-    # never reads a step declaration, so declaring the step in task.toml adds nothing.
     job, runner, _ = await _launch_task_default_judge(
         session,
         bundle_storage,
@@ -419,3 +438,26 @@ async def test_the_rubric_and_script_scans_run_off_the_event_loop(
 
     assert set(ran_on) == {"rubric_judge_names", "grader_script_key_read"}
     assert loop_thread not in ran_on.values()
+
+
+async def test_a_sign_in_judge_keeps_its_credential_and_mints_no_own_key_route(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Only a saved API key is rerouted: a sign-in judge on a rubric that names its
+    model stays attached to the verifier, as before, and gets no gateway route."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        "anthropic/claude-opus-5-5",
+        sign_in=True,
+    )
+
+    await session.refresh(job)
+    assert job.failure_reason is None
+    assert await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE)) is None
+    spec = runner.submissions[0]
+    assert spec.judge_credential is not None
+    assert spec.judge_gateway_runtime is None
+    assert "REWARDKIT_JUDGE" not in spec.extra_env

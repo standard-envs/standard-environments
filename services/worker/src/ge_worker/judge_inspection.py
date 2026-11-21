@@ -64,7 +64,7 @@ async def task_default_judge_for(
     except CredentialNotMaterialisable:  # a gateway-only key lands in no env name
         # Review finding shown invalid: the job-scoped key reaching the verifier is
         # the design of every own-key judge (one frozen model, revoked at job end);
-        # this scan refuses only scripts that expect the raw saved key by its name.
+        # this scan refuses scripts that name the raw key's variable, text match only.
         key_names = {}
     # Scripts matter only when a key is handed over, and only for a name it lands in.
     for raw in tasks if selector is not None and key_names else ():
