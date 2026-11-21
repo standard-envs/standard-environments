@@ -693,8 +693,9 @@ def run(
         # This folder owns TMPDIR now, so each chunk writes inside it and a killed run
         # leaves neither a numbered basetemp nor a log behind.
         environment["TMPDIR"] = str(logs)
-        if temp_root := os.environ.get("PYTEST_DEBUG_TEMPROOT"):
-            environment["PYTEST_DEBUG_TEMPROOT"] = temp_root
+        inherited_root = os.environ.get("PYTEST_DEBUG_TEMPROOT")
+        if "PYTEST_DEBUG_TEMPROOT" not in environment and inherited_root:
+            environment["PYTEST_DEBUG_TEMPROOT"] = inherited_root
         try:
             stops.take()
             while pending or running:

@@ -19,11 +19,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
 
-# The hook runs this with a bare interpreter that cannot see the workspace packages,
-# so the checkout's own ge-core joins the path when the import needs it.
-# The hook runs this with a bare interpreter that cannot see the workspace packages,
-# so the checkout's own ge-core joins the path when the import needs it. A revision
-# older than `process_identity` keeps the helper in harbor_runtime, so both are read.
+# The hook's bare interpreter cannot see the workspace packages, so the checkout's own
+# ge-core joins the path; a revision older than `process_identity` keeps it in its
+# harbor_runtime, so both homes are read.
 try:
     from ge_core.process_identity import process_start_identity
 except ModuleNotFoundError:  # pragma: no cover - the hook's bare interpreter
