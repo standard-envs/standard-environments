@@ -1,8 +1,13 @@
 """Keep Aikido security fixes in every shipped lockfile."""
 
+import hashlib
+import io
 import json
+import os
 import re
+import shutil
 import subprocess
+import tarfile
 import tomllib
 from pathlib import Path
 
@@ -296,6 +301,119 @@ def test_plugin_run_validates_pnpm_integrity(locator: str, status: int) -> None:
         check=False,
     )
     assert result.returncode == status, result.stderr
+
+
+@pytest.mark.parametrize("matching", [True, False], ids=["matching", "wrong-hash"])
+def test_plugin_run_corepack_checks_downloaded_pnpm_integrity(
+    tmp_path: Path, matching: bool
+) -> None:
+    """Run the image's install command through bundled Corepack with offline bytes."""
+    release = (ROOT / ".nvmrc").read_text().strip()
+    data = Path(
+        os.environ.get("MISE_DATA_DIR")
+        or Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "mise"
+    )
+    node = data / "installs/node" / release / "bin/node"
+    if not node.is_file() and (installed := shutil.which("node")):
+        node = Path(installed).resolve()
+    corepack = node.with_name("corepack")
+    if not node.is_file() or not corepack.is_file():
+        pytest.skip(f"Node {release} with bundled Corepack is not installed locally")
+    installed_version = subprocess.check_output([node, "--version"], text=True).strip()
+    if installed_version != f"v{release}":
+        pytest.skip(
+            f"Bundled Corepack belongs to {installed_version}, not Node {release}"
+        )
+    version = (
+        json.loads((ROOT / "web/package.json").read_text())["packageManager"]
+        .split("@", 1)[1]
+        .split("+", 1)[0]
+    )
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w:gz") as files:
+        for name, contents in {
+            "package.json": json.dumps(
+                {"name": "pnpm", "version": version, "bin": {"pnpm": "bin/pnpm.cjs"}}
+            ),
+            "bin/pnpm.cjs": "process.stdout.write('fixture pnpm\\n');\n",
+        }.items():
+            member = tarfile.TarInfo(f"package/{name}")
+            member.size = len(contents.encode())
+            files.addfile(member, io.BytesIO(contents.encode()))
+    package = tmp_path / "pnpm.tgz"
+    package.write_bytes(archive.getvalue())
+    digest = hashlib.sha512(package.read_bytes()).hexdigest()
+    expected = digest if matching else "0" * 128
+    locator = f"pnpm@{version}+sha512.{expected}"
+    shim = tmp_path / "offline.cjs"
+    shim.write_text(
+        "const fs = require('node:fs');\n"
+        "fs.writeFileSync(process.env.TEST_ARGS, JSON.stringify({\n"
+        "  node: process.versions.node, args: process.argv.slice(2)\n"
+        "}));\n"
+        "require('node:net').Socket.prototype.connect = () => {\n"
+        "  throw new Error('External sockets forbidden in offline Corepack test');\n"
+        "};\n"
+        "globalThis.fetch = async (input) => {\n"
+        "  fs.appendFileSync(process.env.TEST_REQUESTS, String(input) + '\\n');\n"
+        "  if (String(input) !== process.env.TEST_URL)\n"
+        "    throw new Error('Unexpected offline Corepack request: ' + input);\n"
+        "  return new Response(fs.readFileSync(process.env.TEST_PACKAGE));\n"
+        "};\n"
+    )
+    dockerfile = (ROOT / "images/plugin-run/Dockerfile").read_text()
+    command = next(
+        line.strip().removesuffix("; \\")
+        for line in dockerfile.splitlines()
+        if line.strip().startswith("corepack install ")
+    )
+    url = f"https://registry.npmjs.org/pnpm/-/pnpm-{version}.tgz"
+    cache = tmp_path / "corepack"
+    result = subprocess.run(
+        [
+            "/bin/sh",
+            "-ec",
+            "corepack() {\n"
+            '  "$TEST_NODE" --require "$TEST_SHIM" "$TEST_COREPACK" "$@"\n'
+            "}\n"
+            f"pnpm_release=$1\n{command}",
+            "pnpm-install",
+            locator,
+        ],
+        cwd=tmp_path,
+        env={
+            "PATH": os.defpath,
+            "COREPACK_HOME": str(cache),
+            "COREPACK_DEFAULT_TO_LATEST": "0",
+            "COREPACK_ENV_FILE": "0",
+            "TEST_NODE": str(node),
+            "TEST_COREPACK": str(corepack.resolve()),
+            "TEST_SHIM": str(shim),
+            "TEST_ARGS": str(tmp_path / "args.json"),
+            "TEST_REQUESTS": str(tmp_path / "requests"),
+            "TEST_PACKAGE": str(package),
+            "TEST_URL": url,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    output = result.stdout + result.stderr
+    (tmp_path / "corepack-output.txt").write_text(output)
+    assert json.loads((tmp_path / "args.json").read_text()) == {
+        "node": release,
+        "args": ["install", "--global", locator],
+    }
+    assert (tmp_path / "requests").read_text().splitlines() == [url]
+    if matching:
+        assert result.returncode == 0, result.stderr
+        assert json.loads((cache / "lastKnownGood.json").read_text()) == {
+            "pnpm": locator.removeprefix("pnpm@")
+        }
+    else:
+        assert result.returncode != 0
+        assert f"Mismatch hashes. Expected {expected}, got {digest}" in output
+        assert not (cache / "lastKnownGood.json").exists()
 
 
 def test_the_zero_client_and_zero_cache_are_one_version() -> None:
