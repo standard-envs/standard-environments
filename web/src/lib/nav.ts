@@ -43,9 +43,11 @@ export const NAV: readonly NavItem[] = [
   },
   { href: "/campaigns", label: "Campaigns", visible: always },
   {
+    // Kept, and never shown (#2475). RouteStub reads this row, and a missing
+    // row would open /review to every identity.
     href: "/review",
     label: "Review",
-    visible: (_identity, caps) => caps.canReview,
+    visible: () => false,
   },
   // No "Bench" entry. The bench was a top-level page listing every trial we
   // hold; it now renders inside the benchmark that owns those trials, as the

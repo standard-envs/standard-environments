@@ -33,10 +33,9 @@ export function RouteStub({ href, title, summary, children }: RouteStubProps) {
     return (
       <div className="grid h-full place-content-center justify-items-center gap-3 p-10 text-center">
         <div className="grid h-14 w-14 place-items-center rounded-2xl border border-accent/30 bg-accent-dim text-[26px] text-accent shadow-[0_0_35px_var(--accent-dim)]">◈</div>
-        <h1 className="text-base font-semibold text-text">Not available for this identity</h1>
+        <h1 className="text-base font-semibold text-text">Not available</h1>
         <p className="max-w-[320px] text-[12.5px] leading-relaxed text-faint">
-          {title} is gated by capability, not by a separate route tree. Switch
-          identity in the top bar to see it.
+          {title} is hidden for every identity.
         </p>
       </div>
     );

@@ -107,7 +107,7 @@ Allows benchmark engineers to select certified software bases (e.g., Python 3.12
 The admin-audience "Dataset imports" section of Settings (`web/src/app/(app)/settings/dataset-imports.tsx`) publishes catalog datasets through the Temporal pipeline:
 - **Catalog snapshot**: "Sync catalog" reads the configured local catalog file and reports active and blocked counts and the catalog digest.
 - **Definitions and runs**: a paged definition table (readiness, source, blockers) starts a publication run, and a paged run table shows status and offers Cancel or Retry cancel.
-- **Route stubs**: `/review` under `web/src/app/(app)/` is a `RouteStub` page that describes the intended surface; no console sits behind it, and the web has no private-MCP promotion control.
+- **Route stubs**: `/review` under `web/src/app/(app)/` is a `RouteStub` page that describes the intended surface; no console sits behind it, and the web has no private-MCP promotion control. The nav row stays and is never shown (#2475), so the stub refuses the URL for every identity. A missing row would open the page.
 
 ### 4. Streaming Trajectory Console (Tickets 137, 414)
 Provides real-time tool telemetry for active evaluation trials on every lane:
