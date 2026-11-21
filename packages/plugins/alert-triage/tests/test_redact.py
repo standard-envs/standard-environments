@@ -1,4 +1,5 @@
 import json
+import time
 
 from alert_triage.redact import redact, redact_json
 
@@ -23,6 +24,22 @@ def test_a_jwt_after_a_non_ascii_letter_is_masked_as_the_plain_pattern_masks_it(
     the plugin's Unicode `\\b` lets match after `é-`."""
     token = "eyJ" + "a" * 8 + ".bbbbbbbb.cccccccc"
     assert token not in redact(f"éeyJ-{token}")
+
+
+def test_hostile_text_redacts_in_linear_time():
+    """Repeated `eyJ-` makes the plain JWT pattern rescan the rest of the text from each
+    start; four times the text must cost under 8x the CPU time (linear 4x, quadratic 16x)."""
+
+    def best(size: int) -> float:
+        """The least CPU time of three redactions of *size* bytes of `eyJ-`."""
+        runs = []
+        for _ in range(3):
+            started = time.process_time()
+            redact("eyJ-" * (size // 4))
+            runs.append(time.process_time() - started)
+        return min(runs)
+
+    assert best(4 * 32 * 1024) < 8 * best(32 * 1024)
 
 
 def test_a_bearer_header_is_masked():
