@@ -53,7 +53,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import UserCredential
 from ge_api.services.credentials import CredentialConflict, register_credential
-from ge_api.services.task_qa import mark_expiring_sessions
+from ge_api.services.task_qa_expiry import mark_expiring_sessions
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,

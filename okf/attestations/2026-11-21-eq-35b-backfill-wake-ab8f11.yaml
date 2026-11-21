@@ -128,3 +128,46 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because live-events.md item 14 and the task-qa.md expiry paragraph changed again; searched each for look_at, mark_expiring, re-import, backfill, expires_at and wake_due and found none, so the fresh-look change alters nothing they state. The rest of each note was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:58:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md item 14 against the new ge_api/services/task_qa_expiry.py and its two callers (credential_import._backfill_expiry, ge_worker.task_qa start pass); the rest of the note was not re-read."
+  details: "mark_expiring_sessions moved from ge_api.services.task_qa to ge_api.services.task_qa_expiry unchanged; item 14 now names the new module path."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:06:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the task-qa.md expiry paragraph against ge_api/services/task_qa_expiry.py and ge_worker.task_qa's start pass after mark_expiring_sessions moved there unchanged; added the new module and its test to the note's code paths. The rest of the note was not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:06:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md, credential_import.py and ge_worker/task_qa.py changed for a move of mark_expiring_sessions to ge_api.services.task_qa_expiry (two import lines and a module path). Searched each for mark_expiring_sessions, services.task_qa and task_qa_expiry and found none, so the move changes nothing they state. The rest of each note was not read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:06:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md, credential_import.py and ge_worker/task_qa.py changed for a move of mark_expiring_sessions to ge_api.services.task_qa_expiry (two import lines and a module path). Searched each for mark_expiring_sessions, services.task_qa and task_qa_expiry and found none, so the move changes nothing they state. The rest of each note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:06:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md, credential_import.py and ge_worker/task_qa.py changed for a move of mark_expiring_sessions to ge_api.services.task_qa_expiry (two import lines and a module path). Searched each for mark_expiring_sessions, services.task_qa and task_qa_expiry and found none, so the move changes nothing they state. The rest of each note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md's code-path list gained task_qa_expiry.py and its test; searched each for mark_expiring, task_qa_expiry, look_at and expires_at and found none. The rest of each note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md's code-path list gained task_qa_expiry.py and its test; searched each for mark_expiring, task_qa_expiry, look_at and expires_at and found none. The rest of each note was not read."

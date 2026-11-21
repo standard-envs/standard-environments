@@ -127,6 +127,8 @@ covers:
   - "services/api/src/ge_api/services/prompt_workspaces.py"
   - "services/api/src/ge_api/services/task_qa.py"
   - "services/api/src/ge_api/services/task_qa_wakes.py"
+  - "services/api/src/ge_api/services/task_qa_expiry.py"
+  - "services/worker/tests/test_task_qa_expiry.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/tests/test_task_qa_wakes.py"
   - "services/api/src/ge_api/services/task_qa_analyze.py"

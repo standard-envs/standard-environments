@@ -32,9 +32,9 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     append_event,
-    mark_expiring_sessions,
     runtime_allowed,
 )
+from ge_api.services.task_qa_expiry import mark_expiring_sessions
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.models.credential import CredentialKind, agent_secret
 from ge_core.pinned_clis import pinned_cli

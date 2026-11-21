@@ -926,7 +926,7 @@ authorization and durable evidence rules.
     expiring sessions once at control-worker startup) for a credential that is never refreshed;
     a sign-in that each launch refreshes (a `SUBSCRIPTION_REFRESH` row) arms none. Both that
     start pass and an import that backfills a held sign-in's expiry (`_backfill_expiry`) mark
-    the live sessions with `ge_api.services.task_qa.mark_expiring_sessions`, which writes a
+    the live sessions with `ge_api.services.task_qa_expiry.mark_expiring_sessions`, which writes a
     fresh `look_at` (`clock_timestamp()`) even over a pending one: a wake that delivered the
     pending look before the import committed read no expiry, and the dispatcher clears a
     look only while it still equals the one delivered. The import then
