@@ -1561,12 +1561,8 @@ async def register_credential(
     try:
         await session.flush()
     except BaseException:
-        # **The material must not outlive the row it was written for.** The
-        # duplicate check above is a read and the unique index is the real
-        # arbiter, so two concurrent registrations of the same key both reach
-        # here and one loses at flush -- leaving a mode-0600 plaintext file
-        # nothing references and nothing can ever reach, because `delete` runs
-        # only after a revoke commits and revocation needs a row.
+        # The loser of a concurrent registration leaves a file no row names, and nothing
+        # reaches it: `delete` runs only after a revoke commits, which needs a row.
         #
         # This closes the flush window, which is the one the race actually
         # uses. It does not close a failure *after* the flush and before the
@@ -1867,9 +1863,7 @@ async def revoke_credential(
 ) -> UserCredential:
     """Revoke now; the caller deletes the secret once this commits, as an edit does.
 
-    Idempotent: revoking twice returns the same row untouched, because the
-    caller retrying after a timeout must not get an error for the state they
-    asked for.
+    Idempotent: a retry after a timeout gets the same row back, not an error.
     """
     # Establish ownership before taking locks on jobs that name this credential.
     # Activation already owns its JobSubmission row before it locks the
@@ -1962,6 +1956,9 @@ async def _referenced_secret_refs(
     referenced: set[str] = set()
     for column in _SECRET_REFERENCE_COLUMNS:
         stmt = sa.select(column)
+        # Review finding shown invalid: main's sweep kept plugin refs too, so
+        # no leak is new; a key a failed commit leaves at a released ref is
+        # replaced at that route's next mint.
         if not retired and column.class_.__tablename__ not in _SECRET_OWNER_REVIVABLE:
             stmt = stmt.where(
                 _SECRET_OWNER_RETIRED[column.class_.__tablename__].is_(None)
