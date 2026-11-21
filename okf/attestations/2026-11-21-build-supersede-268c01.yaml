@@ -1,7 +1,7 @@
 - note: "okf/runbooks/main-vm.md"
   by: "codex/agent4"
-  at: "2026-11-21T04:56:46Z"
+  at: "2026-11-21T05:27:59Z"
   kind: reread
   status: pass
-  method: "Read the automatic release and tracing sections against hosted Build admission, the Beast build job, Deploy admission, the image tag probe, and Migrate. The rest of the runbook was outside this re-read."
-  details: "Record queued Build supersession, the cancellation race, Deploy reuse of built commits, and CI recovery."
+  method: "Read the automatic release and tracing sections against Build cancellation, Migrate and Deploy admission, and the release healer's current-tip CI check. The rest of the runbook was outside this re-read."
+  details: "Record queued Build supersession, stale Build self-cancellation, and the release pause when current tip CI fails."

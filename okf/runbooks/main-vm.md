@@ -638,11 +638,13 @@ When `main` moves mid-chain:
   Beast `build` job are eligible. Beast builds an admitted commit even while newer
   CI is pending. A job that starts between the job lookup and cancellation request
   may be cancelled after it starts.
-- An older Build that exits successfully after skipping its image push can still
-  reach Migrate and Deploy. Automatic Deploy admission skips an older commit when
-  any of its four release image tags is absent. A finished image set can proceed
-  to Deploy's existing ancestry guard. The newest migration decision covers changes
-  since the last applied run.
+- A Build that hosted admission finds stale records both SHAs and requests its own
+  cancellation. If GitHub has not stopped it within 60 seconds of that request,
+  the step fails. Migrate starts work only after a successful Build.
+- An older Build that already succeeded can still reach Migrate and Deploy.
+  Automatic Deploy admission skips an older commit when any of its four release
+  image tags is absent. A finished image set can proceed to Deploy's existing
+  ancestry guard. The newest migration decision covers changes since the last applied run.
 - A chain migrates and releases the commit CI tested, never `main`'s tip, which another
   actor may have moved: each run's own `head_sha` is the tip when it starts, so Build's
   and Migrate's run names carry the commit to Deploy. A dispatched Migrate uses `main`.
@@ -679,19 +681,19 @@ skipped). Never infer a no-op from the merge's own paths: `pending` diffs everyt
 the last successful release and retries a failed one. Report build, migrate, deploy and browser checks separately, and keep
 following a run that is still going.
 
-For a Build that skipped its image push, read its admission log for the
-superseding SHA. If CI on that `main` tip fails to succeed, the older commit's Build
-has already skipped its image push. Fix the failing CI or rerun it on the tip so
-the release chain can continue. For a Build with GitHub's `cancelled` conclusion,
-look for its run ID and SHA in the replacement Build's summary. That record distinguishes an
-intentional supersession from another cancellation. Follow the replacement through
-Migrate and Deploy using its own titled SHA.
+For a superseded Build, find the two SHAs in its admission summary or its run ID
+in the replacement Build's summary. If the newer tip's CI fails, the superseded
+commit waits for the next eligible main push or a successful rerun of the owner's
+tip CI. Its migrations wait too, so production stays on the old code and schema.
+The release healer waits for successful owner CI on the current tip. A tip pushed
+by another actor needs a new owner push to restart automatic releases. Follow
+the replacement through Migrate and Deploy using its own titled SHA.
 
 When a stage fails, read its failing step (`gh run view <id> --log-failed`) and check
 whether a newer merge's chain already superseded it, then act under the rules above: a
-chain stopped by CI at the superseding tip resumes when that tip's CI passes. A chain
-stopped at Build images can restart with a dispatched Migrate, which decides like a
-merge and builds any missing image in Deploy. A failed migration
+chain stopped by CI at the superseding tip resumes when that tip's CI passes. After
+the current tip passes CI, a failed Build can restart through a dispatched Migrate,
+which decides like a merge and builds any missing image in Deploy. A failed migration
 follows [approved migrations](approved-database-migrations.md) (a rerun of its failed run
 never starts Deploy, so dispatch Migrate), and a bad release is rolled back as described
 above.

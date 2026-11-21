@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from time import sleep
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 #: Paths whose change ships in the images or beast's worktree. infra/main-vm is
@@ -118,6 +120,15 @@ def _build_job_waiting(run_endpoint: str) -> bool:
     )
 
 
+def _request_build_cancel(run_endpoint: str) -> subprocess.CompletedProcess[str]:
+    """Request ordinary GitHub workflow cancellation."""
+    return subprocess.run(
+        ["gh", "api", "--method", "POST", f"{run_endpoint}/cancel"],
+        capture_output=True,
+        text=True,
+    )
+
+
 def _cancel_older_builds(
     head: str, repository: str, summary: Path, *, cwd: Path
 ) -> None:
@@ -155,17 +166,7 @@ def _cancel_older_builds(
                 run_endpoint = f"repos/{repository}/actions/runs/{run_id}"
                 if not _build_job_waiting(run_endpoint):
                     continue
-                result = subprocess.run(
-                    [
-                        "gh",
-                        "api",
-                        "--method",
-                        "POST",
-                        f"{run_endpoint}/cancel",
-                    ],
-                    capture_output=True,
-                    text=True,
-                )
+                result = _request_build_cancel(run_endpoint)
                 if result.returncode and "(HTTP 409)" not in result.stderr:
                     raise RuntimeError(
                         f"Could not cancel Build run {run_id}: {result.stderr.strip()}"
@@ -251,7 +252,7 @@ def main(argv: list[str] | None = None) -> int:
     stale.add_argument("--paused", action="store_true")
     stale.add_argument("--built-head", default="")
     stale.add_argument("--released-head", default="")
-    build = commands.add_parser("build-admission", help="print current=true|false")
+    build = commands.add_parser("build-admission", help="admit main or stop this run")
     build.add_argument("--head", required=True)
     build.add_argument("--repository", required=True)
     build.add_argument("--summary", required=True, type=Path)
@@ -275,7 +276,24 @@ def main(argv: list[str] | None = None) -> int:
             summary=args.summary,
             cancel_older=args.cancel_older,
         )
-        print(f"current={'true' if accepted else 'false'}")
+        if not accepted:
+            run_id = int(os.environ["GITHUB_RUN_ID"])
+            result = _request_build_cancel(
+                f"repos/{args.repository}/actions/runs/{run_id}"
+            )
+            if result.returncode:
+                print(
+                    f"Build cancellation request failed: {result.stderr.strip()}",
+                    file=sys.stderr,
+                )
+            # One deadline for GitHub to stop this job. Success would admit Migrate.
+            sleep(60)
+            print(
+                "GitHub did not stop the superseded Build within the deadline.",
+                file=sys.stderr,
+            )
+            return 1
+        print("current=true")
         return 0
     if args.command == "pending":
         decision, reason = pending_decision(args.since, args.head, retry=args.retry)
