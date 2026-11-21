@@ -8,7 +8,7 @@ import pytest
 from fastapi import HTTPException
 
 from ge_api.deps import upload_slot
-from ge_api.routers import analyses, bundles, rounds, skill2env, skill_overlays, task_qa
+from ge_api.routers import analyses, bundles, rounds, skill_overlays, task_qa
 from ge_core.ports.identity import Principal, Role
 
 
@@ -41,7 +41,6 @@ async def test_a_user_holds_at_most_two_uploads_whatever_the_key():
         bundles.ingest,
         analyses.publish_analysis,
         rounds.publish_round_analysis,
-        skill2env.uploaded_source,
         skill_overlays.upload_skill_overlay,
         task_qa.prepare_refinement,
         task_qa.refinement_decision,
@@ -50,7 +49,6 @@ async def test_a_user_holds_at_most_two_uploads_whatever_the_key():
         "bundles",
         "analyses",
         "round-analyses",
-        "skill2env-sources",
         "skill-overlays",
         "skill-refinement-prepare",
         "skill-refinement-decision",

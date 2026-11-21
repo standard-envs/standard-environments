@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: Skill2Env private task conversion
-description: External skill intake, isolated NVIDIA conversion, exact-version runtime receipts, and private portfolio history.
+description: The Skill2Env conversion removed on 2026-11-21, and the generated-task records, receipts and guards that stay until its tables are dropped.
 status: draft
 tags:
 - skill2env
@@ -11,15 +11,15 @@ tags:
 - portfolio
 sources:
 - resource: https://github.com/NVlabs/Skill2Env/tree/3fe416cecfeb1ac1d62bd1b5e799f8f248c5ba91
-- resource: packages/ge-core/src/ge_core/plugins/skill2env/engine.py
-- resource: services/api/src/ge_api/services/skill2env.py
+- resource: https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/packages/ge-core/src/ge_core/plugins/skill2env/engine.py
+- resource: https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/services/api/src/ge_api/services/skill2env.py
 - resource: services/api/src/ge_api/services/review.py
 - resource: services/worker/src/ge_worker/main.py
-- resource: packages/ge-core/src/ge_core/plugins/skill2env/runtime.py
+- resource: https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/packages/ge-core/src/ge_core/plugins/skill2env/runtime.py
 - resource: packages/ge-core/src/ge_core/plugins/__init__.py
-- resource: packages/ge-core/src/ge_core/plugins/skill2env/contracts.py
-- resource: packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md
-- resource: packages/ge-core/src/ge_core/plugins/skill2env/sources.py
+- resource: https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/packages/ge-core/src/ge_core/plugins/skill2env/contracts.py
+- resource: https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/packages/ge-core/src/ge_core/plugins/skill2env/_upstream/UPSTREAM.md
+- resource: https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/packages/ge-core/src/ge_core/plugins/skill2env/sources.py
 - resource: packages/ge-core/src/ge_core/adapters/gcp_batch_runner.py
 - resource: packages/ge-core/src/ge_core/adapters/factory.py
 - resource: services/api/src/ge_api/db/schema_revision.py
@@ -417,8 +417,13 @@ covers:
 
 ## What the tool does
 
+Skill2Env conversion was removed on 2026-11-21 (see [Removal](#removal-2026-11-21)):
+most sections below describe code that is gone and stay as the record of how
+existing generated tasks were made. The tables, guards and run admission for those tasks
+stay until the tables are dropped.
+
 This is the single Skill2Env architecture and operations note. The
-[package README](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md)
+[package README](https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/packages/ge-core/src/ge_core/plugins/skill2env/README.md)
 contains the app quickstart and real-project testing checklist. Technical contracts,
 API behavior and dated evidence are kept here rather than in per-PR notes.
 
@@ -434,7 +439,7 @@ records the projects, commits, scores and limitations. Hosted GCP conversion
 still needs live acceptance. Passing unit tests does not establish that path.
 An exact generated-task creation or validation receipt permits owner execution
 on Docker and GCP Batch. When the task store cannot be reached as a launch reads the creation
-receipt (`skill2env.runnable_generated_tasks`), the launch answers 503 with a retry message
+receipt (`generated_task_receipts.runnable_generated_tasks`), the launch answers 503 with a retry message
 instead of a 500 (`services/task_storage.py`). The task remains private and draft; execution does not approve
 sharing. Edited versions require revalidation. A generated task's org is
 `skill2env-` plus a hash of its owner, and its first mint claims that org for the
@@ -459,7 +464,7 @@ For example, choose `https://github.com/theskumar/python-dotenv`, target
 `2592a17ebc2ac1381aa30c48d7ff2005cc8be5f6` and comparison
 `751f8c148222e58aa173c83c4e5e6cfccb2cc124`, then assign a review of that actual
 diff with file/line evidence and reproductions. The
-[package walkthrough](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#use-a-real-project)
+[package walkthrough](https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/packages/ge-core/src/ge_core/plugins/skill2env/README.md#use-a-real-project)
 gives the form inputs, generated Dockerfiles and first-trial steps.
 
 Both Docker and GCP authoring call the same engine. Before native inference,
@@ -593,7 +598,7 @@ GE_SKILL2ENV__ENABLED=true
 ```
 
 This is the feature switch. Backend images and runtime configuration belong to
-[local setup](../../packages/ge-core/src/ge_core/plugins/skill2env/README.md#local-conversion)
+[local setup](https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/packages/ge-core/src/ge_core/plugins/skill2env/README.md#local-conversion)
 and the [hosted runtime](#hosted-runner-operations).
 
 The worker checks creation-runner readiness only for a job waiting for admission
@@ -974,7 +979,9 @@ reward is shown as Scored even without criterion details; grading method and
 validity-gate status remain separate. Reward dimensions, readable output and
 trajectory should be inspected rather than interpreting one aggregate as proof.
 
-## Web pages removed (2026-11-21)
+## Removal (2026-11-21)
+
+### Web pages
 
 Since 2026-11-21 the web has no Skill2Env page: My Tasks lost its Skill2Env tile and
 the generated task's workbench lost its portfolio, revalidation, sharing and run-history
@@ -982,17 +989,42 @@ panel. `web/src/data/skill2env-client.ts` is gone, the web no longer subscribes 
 owner's `skill2env:` topic, and the bridge no longer streams `/skill2env/sources/upload`.
 Tasks Skill2Env already generated still list in My Tasks and open as ordinary private
 tasks; their runs are deleted from a run table's row menu (`run-delete.tsx`), which
-calls `/runs/delete/preview` and `/runs/delete` through `runs-client.ts`. The API
-routes, worker kind and tables in the sections above stay until a later removal PR takes them out.
-Until then an owner cancels a running conversion with `POST /skill2env/generations/{id}/cancel`
-and withdraws a sharing request with `POST /skill2env/sharing-requests/{id}/withdraw`.
-Run admission still refuses an edited generated version until it is revalidated
-(`_require_generated_validation` in `services/sandbox.py`), on every lane. Revalidation
-(`revalidate_task` in `routers/skill2env.py`) answers 409 unless a deployment sets
-`skill2env.enabled` and configures Skill2Env. `deployment_switches.py` records that switch
-as off on every deployment, so no owner can clear that refusal there. A deployment that set
-it and configured Skill2Env could still revalidate through the API. This was already true
-before the web pages were removed.
+calls `/runs/delete/preview` and `/runs/delete` through `runs-client.ts`.
+
+### API, plugin and live conversions
+
+The same day the API lost every `/skill2env/*` route, `services/skill2env.py`, the API
+plugin and `skill2env_schemas`. A former route now answers 404. The ge-core
+`plugins/skill2env` package (engine, runners, the NVIDIA upstream code and its README)
+is gone, and so are the `skill2env.*` settings and the `skill2env.enabled` deployment
+switch; a deployment env file that still sets `GE_SKILL2ENV__*` is ignored.
+
+Migration `0fe4b2a49b67` moves every `skill2env_generate` job that is `pending` or
+`running` to `failed` with `failure_reason` `kind_retired`, not retryable, and its
+`skill2env_generations` row to stage `failed` with the same error. It prints how many rows
+it changed, and its downgrade changes nothing. It cannot stop a conversion already running
+on GCP Batch. That Batch job runs until it finishes, and nothing reads what it writes.
+
+Run admission still refuses an edited generated version until it is revalidated, on every
+lane (`_require_generated_validation` in `services/sandbox.py`, reading
+`services/generated_task_receipts.py`). Revalidation was removed with the routes, so that
+refusal is now permanent. Before the removal, revalidation answered 409 unless a deployment
+set `skill2env.enabled` and configured Skill2Env, and `deployment_switches.py` recorded that
+switch as off on every deployment. Cancelling a conversion and withdrawing a sharing request
+were removed with the routes too.
+
+### What stays
+
+Until the tables are dropped, these stay:
+
+- the `skill2env_*` tables and their triggers, which keep generated tasks and their
+  successors private and out of listings and RFQs until security approval;
+- the `skill2env:` live topic those triggers send, which no page reads;
+- the content-store sweep's hold on generation evidence;
+- the receipt checks in `generated_task_receipts.py`.
+
+The code that looks up a creation plugin (`kind_runners`, `task_creation_plugins` and
+`plugin_for`) also stays, with no plugin registered.
 
 ## Hosted runner operations
 

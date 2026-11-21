@@ -84,7 +84,6 @@ from ge_api.routers import (
     run_groups,
     run_purge,
     runs,
-    skill2env,
     skill_overlays,
     sync_reads,
     task_deletion,
@@ -585,8 +584,6 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         # Owner-only benchmarks and private forks, reads and writes alike.
         or path == "/custom-benchmarks"
         or path.startswith("/custom-benchmarks/")
-        or path == "/skill2env"
-        or path.startswith("/skill2env/")
         or path == "/forks"
         or path.startswith("/forks/")
         # Connect and add return the caller's GitHub repositories, as reads do.
@@ -728,7 +725,6 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(datasets.router)
     app.include_router(custom_benchmarks.router)
     app.include_router(leaderboard_model_groups.router)
-    app.include_router(skill2env.router)
     app.include_router(forks.router)
     app.include_router(dataset_pipelines.router)
     app.include_router(authoring.router)

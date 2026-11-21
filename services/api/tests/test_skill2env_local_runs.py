@@ -1,7 +1,7 @@
 """Exact-version admission and durable local generated-task image pins."""
 
 import pytest
-from test_skill2env_portfolio import generated_task
+from skill2env_support import generated_task
 
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 
@@ -268,16 +268,16 @@ async def test_runtime_receipt_policy_is_shared_by_single_and_grouped_admission(
     """Both launch paths consume the existing receipt service's batched verdict."""
     from unittest.mock import AsyncMock
 
-    from ge_api.services import skill2env
+    from ge_api.services import generated_task_receipts
     from ge_api.services.jobs import JobSubmissionRefused
     from ge_api.services.sandbox import _require_generated_validation
 
     task = await generated_task(session, users)
     receipts = AsyncMock(return_value={(task.task_id, task.digest): False})
-    monkeypatch.setattr(skill2env, "runtime_validated_tasks", receipts, raising=False)
-    assert not await skill2env.runtime_validated(session, task.task_id, task.digest)
-    with pytest.raises(JobSubmissionRefused, match="revalidation"):
-        await _require_generated_validation(session, [task] * 50)
+    monkeypatch.setattr(generated_task_receipts, "runtime_validated_tasks", receipts)
+    for tasks in ([task], [task] * 50):
+        with pytest.raises(JobSubmissionRefused, match="revalidation"):
+            await _require_generated_validation(session, tasks)
     assert receipts.await_count == 2
 
 

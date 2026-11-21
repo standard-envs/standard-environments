@@ -1,21 +1,17 @@
-"""Exercise retained-score, recovery, cancellation and intake error boundaries."""
+"""Exercise retained-score, recovery and owned run deletion boundaries."""
 
 import asyncio
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
-import httpx
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import _benchmark, _request
+from skill2env_support import generated_task
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_dataset_reads_api import _member, _publication, _run, _score
-from test_skill2env_portfolio import generated_task
 
 from ge_api.db.tables import JobSubmission, Trial, TrialReward, User
-from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvTaskOrigin
-from ge_api.routers import skill2env as routes
 from ge_api.schemas import RunGroupSubmitRequest
 from ge_api.services import owned_run_deletion as deletion
 from ge_api.services import run_group_retries as recovery
@@ -23,15 +19,12 @@ from ge_api.services import trial_analysis as analysis
 from ge_api.services.dataset_leaderboard import dataset_leaderboard
 from ge_api.services.run_groups import finalize_run_group, prepare_run_group
 from ge_api.services.trial_policy import authoritative_trial, completed_graded_run
-from ge_api.testing import as_user, drain_score_queue
-from ge_core.config import Skill2EnvSettings, StorageSettings
+from ge_api.testing import drain_score_queue
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.plugins.skill2env.contracts import CandidateResult
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 OWNER = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
-PIN = "registry.example/egress@sha256:" + "e" * 64
 
 
 async def no_outputs(*args):
@@ -209,145 +202,6 @@ async def test_result_recovery_refuses_purge_committed_during_lock_wait(
         assert source.status is RunStatus.FAILED and source.purged_at is not None
 
 
-async def test_generation_cancel_waiter_refreshes_worker_terminal_receipt(
-    isolated_engine,
-):
-    """The owner receives the worker's committed status without a late cancel marker."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    async with factory() as seed:
-        seed.add(User(user_id=OWNER.user_id, role=OWNER.role))
-        await seed.flush()
-        task = await generated_task(seed, None)
-        origin = await seed.get(Skill2EnvTaskOrigin, task.task_id)
-        generation = await seed.get(Skill2EnvGeneration, origin.generation_id)
-        job = await seed.get(JobSubmission, generation.job_id)
-        job.status = RunStatus.RUNNING
-        generation_id, job_id = generation.generation_id, job.job_id
-        candidate = CandidateResult(
-            variant=0,
-            task_name=f"{task.org}/{task.name}",
-            status="retained",
-            task_id=task.task_id,
-            task_digest=task.digest,
-            archive_digest="sha256:" + "c" * 64,
-            evidence_digest=origin.evidence_digest,
-        )
-        await seed.commit()
-    async with factory() as worker, factory() as cancelling, factory() as observer:
-        stale = await cancelling.get(JobSubmission, job_id)
-        assert stale.status is RunStatus.RUNNING
-        await worker.execute(
-            sa.select(JobSubmission)
-            .where(JobSubmission.job_id == job_id)
-            .with_for_update()
-        )
-        job = await worker.get(JobSubmission, job_id)
-        job.status = RunStatus.SUCCEEDED
-        generation = await worker.get(Skill2EnvGeneration, generation_id)
-        generation.stage = "completed"
-        generation.candidates = [candidate.model_dump(mode="json")]
-        generation.updated_at = datetime.now(UTC)
-        completed_at = generation.updated_at
-        await worker.flush()
-        holder = await worker.scalar(sa.text("SELECT pg_backend_pid()"))
-        waiter = await cancelling.scalar(sa.text("SELECT pg_backend_pid()"))
-        pending = asyncio.create_task(
-            routes.cancel_generation(generation_id, OWNER, cancelling)
-        )
-        try:
-            await blocked(observer, waiter, holder)
-            stale_generation = await cancelling.get(Skill2EnvGeneration, generation_id)
-            assert stale_generation.stage == "queued"
-            assert stale_generation.candidates == []
-            await worker.commit()
-            response = await asyncio.wait_for(pending, 5)
-            assert response.status is RunStatus.SUCCEEDED
-            assert response.stage == "completed"
-            assert response.candidates == [candidate]
-            assert response.updated_at == completed_at
-            await cancelling.commit()
-        finally:
-            pending.cancel()
-            await asyncio.gather(pending, return_exceptions=True)
-            await worker.rollback()
-    async with factory() as check:
-        assert (await check.get(JobSubmission, job_id)).cancel_requested_at is None
-
-
-def enable(api_app, tmp_path, *, sidecar=PIN):
-    """Set supported local isolation and the existing immutable sidecar reference."""
-    settings = api_app.state.services.settings
-    api_app.state.services = replace(
-        api_app.state.services,
-        settings=settings.model_copy(
-            update={
-                "data_dir": tmp_path,
-                "environment_name": "local",
-                "storage": StorageSettings(backend="local"),
-                "gcpbatch": settings.gcpbatch.model_copy(
-                    update={"egress_sidecar_image": sidecar}
-                ),
-                "skill2env": Skill2EnvSettings(
-                    enabled=True,
-                    backend="docker",
-                    codex_image="sha256:" + "a" * 64,
-                    isolation_policy_version="1",
-                ),
-            }
-        ),
-    )
-
-
-@pytest.mark.parametrize("route", ["github", "skillhub"])
-@pytest.mark.parametrize("failure", [403, 429, 503, "network"])
-async def test_source_transient_failures_are_retryable(
-    client, api_app, users, tmp_path, monkeypatch, route, failure
-):
-    """Real source readers preserve upstream failure types across the HTTP boundary."""
-    from ge_core.plugins.skill2env import sources
-
-    enable(api_app, tmp_path)
-    original = httpx.AsyncClient
-    calls = []
-
-    def upstream_response(request):
-        """Model rate limits, server errors and transport loss without networking."""
-        calls.append(request)
-        if failure == "network":
-            raise httpx.ConnectError("upstream unavailable", request=request)
-        return httpx.Response(failure, request=request)
-
-    def transport(*args, **kwargs):
-        """Keep the real streaming client while replacing its network transport."""
-        return original(
-            *args, **kwargs, transport=httpx.MockTransport(upstream_response)
-        )
-
-    monkeypatch.setattr(sources.httpx, "AsyncClient", transport)
-    monkeypatch.setattr(sources, "_catalog_cache", None)
-    body = (
-        {"url": "https://github.com/demo/review"}
-        if route == "github"
-        else {"path": "SkillHub/skills/demo"}
-    )
-    response = await client.post(
-        "/skill2env/sources/" + route, headers=as_user(OWNER.user_id), json=body
-    )
-    assert response.status_code == 503, response.text
-    assert calls
-
-
-@pytest.mark.parametrize("route", ["github", "skillhub"])
-async def test_malformed_sources_remain_422(client, api_app, users, tmp_path, route):
-    """Malformed source input keeps its permanent validation response."""
-    enable(api_app, tmp_path)
-    body = {"url": "https://evil.invalid/skill"} if route == "github" else {"path": ""}
-    response = await client.post(
-        "/skill2env/sources/" + route, headers=as_user(OWNER.user_id), json=body
-    )
-    assert response.status_code == 422, response.text
-
-
 @pytest.mark.parametrize(
     "visibility,graded",
     [
@@ -420,67 +274,6 @@ async def test_owner_deletion_preserves_public_canonical_grades(
         assert preview["job_ids"] == [job.job_id]
 
 
-@pytest.mark.parametrize(
-    "sidecar,expected",
-    [(PIN, True), (None, False), ("registry.example/egress:latest", False)],
-)
-async def test_task_tool_availability_includes_sidecar_readiness(
-    client, api_app, users, tmp_path, sidecar, expected
-):
-    """The Tasks API exposes a tool only with immutable sidecar readiness."""
-    enable(api_app, tmp_path, sidecar=sidecar)
-    response = await client.get("/skill2env/config", headers=as_user(OWNER.user_id))
-    assert response.status_code == 200
-    assert response.json()["enabled"] is expected
-
-
-async def test_blob_download_failure_retains_retryable_response(
-    client, api_app, users, tmp_path, monkeypatch
-):
-    """Concurrent blob download errors retain their type through TaskGroup handling."""
-    from ge_core.plugins.skill2env import sources
-
-    enable(api_app, tmp_path)
-    original = httpx.AsyncClient
-    calls = []
-
-    def upstream_response(request):
-        """Resolve real inventory before failing the selected file download."""
-        calls.append(str(request.url))
-        if "/commits/" in request.url.path:
-            return httpx.Response(200, json={"sha": "a" * 40})
-        if "/git/trees/" in request.url.path:
-            return httpx.Response(
-                200,
-                json={
-                    "tree": [
-                        {
-                            "path": "SKILL.md",
-                            "type": "blob",
-                            "mode": "100644",
-                            "size": 40,
-                        }
-                    ]
-                },
-            )
-        return httpx.Response(503)
-
-    def transport(*args, **kwargs):
-        """Replace only networking on the actual streaming HTTP client."""
-        return original(
-            *args, **kwargs, transport=httpx.MockTransport(upstream_response)
-        )
-
-    monkeypatch.setattr(sources.httpx, "AsyncClient", transport)
-    response = await client.post(
-        "/skill2env/sources/github",
-        headers=as_user(OWNER.user_id),
-        json={"url": "https://github.com/demo/review"},
-    )
-    assert response.status_code == 503, response.text
-    assert any("raw.githubusercontent.com" in url for url in calls)
-
-
 async def test_owner_confirmation_is_distinct_from_admin_retention(session, users):
     """Explicit recent-run selection does not alter the automatic sweep age gate."""
     from ge_api.services.run_purge import RunPurgeFilterValues, eligible_job_ids
@@ -500,33 +293,3 @@ async def test_owner_confirmation_is_distinct_from_admin_retention(session, user
         ),
     )
     assert job.job_id not in sweep
-
-
-@pytest.mark.parametrize("sidecar", [None, "registry.example/egress:latest"])
-async def test_missing_sidecar_blocks_generation_and_revalidation(
-    client, session, api_app, users, tmp_path, sidecar
-):
-    """Admission refuses unavailable isolation before reading creator credentials."""
-    from ge_api.services.skill2env import Skill2EnvRefused, submit_generation
-    from ge_core.plugins.skill2env.contracts import GenerationOptions
-
-    enable(api_app, tmp_path, sidecar=sidecar)
-    task = await generated_task(session, users)
-    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
-    generation = await session.get(Skill2EnvGeneration, origin.generation_id)
-    with pytest.raises(Skill2EnvRefused, match="not ready"):
-        await submit_generation(
-            session,
-            settings=api_app.state.services.settings,
-            catalogs=None,
-            secrets=None,
-            owner_id=OWNER.user_id,
-            source_id=generation.source_id,
-            credential_id=uuid4(),
-            options=GenerationOptions(),
-            idempotency_key=uuid4().hex,
-        )
-    response = await client.post(
-        f"/skill2env/tasks/{task.task_id}/revalidate", headers=as_user(OWNER.user_id)
-    )
-    assert response.status_code == 409, response.text

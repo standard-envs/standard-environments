@@ -1715,7 +1715,9 @@ owner-bound and consumed once. Pending sharing requests, active regrades, retain
 pending or running trial analyses keep their source runs ineligible; a retained regrade
 selected in the same deletion does not, and confirmation purges each regrade before
 the run it regraded (`_children_first`), so a source whose regrade failed stays. Public
-canonical graded runs and recoverable group results are also excluded. Owner
+canonical graded runs and recoverable group results are also excluded. The pending sharing
+requests are Skill2Env's (`skill2env_share_requests`). Their withdraw route was removed on
+2026-11-21, so a run one of them names stays ineligible until those tables are dropped. Owner
 confirmation has no age cutoff; the admin bulk sweep keeps its minimum age.
 The purge audit's `requested_by` names whoever confirmed: the owner here, or the admin who
 deleted an idle benchmark. Benchmark deletion (below) reuses this path through

@@ -852,12 +852,10 @@ with `provider_unavailable` until the first sync writes its row. On the VM, dock
 `GE_GCPBATCH__LEGACY_TREES_MIGRATED` is gone (#710, 2026-10-17): pre-U9 trees are read only
 from the shared CAS, and a VM env file that still sets it is ignored.
 
-`skill2env.enabled` is registered as `off` by design. Deploying this change does
-not enable conversion. Conversion reuses the ordinary Batch runner image and account;
-a Codex image, phase images and phase accounts are optional overrides. Live GCP
-isolation acceptance remains required and pending.
-See [Skill2Env](../architectures/skill2env-authoring.md) and
-[its runtime setup](../../infra/gcpbatch/skill2env-runtime.md).
+Skill2Env conversion was removed on 2026-11-21, with its `skill2env.enabled` switch
+and `skill2env.*` settings, so a VM env file that still sets `GE_SKILL2ENV__*` is
+ignored. Its bucket prefixes and service accounts stay in Terraform until its tables
+are dropped. See [Skill2Env](../architectures/skill2env-authoring.md#removal-2026-11-21).
 
 ## Beast's dataset worker
 
@@ -933,8 +931,7 @@ runs with a read-only root filesystem, so a write anywhere else fails instead of
 in the container layer on the boot disk, and `TMPDIR=/run/ge` sends a library's temp
 files (an upload's spool, for one) to the same folder. The static guard
 (`packages/ge-core/tests/control_plane_allowlist.toml`) lists the writers as `SCRATCH`:
-a vendor CLI home per model-listing call, the skill2env authoring intake's temporary
-folder (128 MiB of sources at most, not yet called by any service), and the worker's
+a vendor CLI home per model-listing call and the worker's
 catalog search build (54.3 MB a version on 2026-11-09). Each is removed by its writer
 before the call returns. The one `DERIVED` copy is not: the API extracts the catalog
 search index from the CAS under `catalog-search/` and keeps it until a newer version

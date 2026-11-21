@@ -384,8 +384,8 @@ async def _require_generated_validation(
     ids = [task.task_id for task in tasks if task.task_id is not None]
     if session is None or not ids:
         return set()
+    from ge_api.services.generated_task_receipts import runnable_generated_tasks
     from ge_api.services.owner_trust import author_scoped_tasks
-    from ge_api.services.skill2env import runnable_generated_tasks
 
     # A draft is admitted as its submitter's own bytes (`_trusted_runtime`), not by
     # a receipt for its slot's committed digest.

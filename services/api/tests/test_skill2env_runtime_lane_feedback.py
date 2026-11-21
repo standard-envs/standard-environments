@@ -7,8 +7,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
+from skill2env_support import generated_task
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_skill2env_portfolio import generated_task
 
 from ge_api.db.tables import JobSubmission, Task, User
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
@@ -275,7 +275,6 @@ async def test_private_creation_can_request_first_trial(
     import json
 
     from ge_api.db.tables.skill2env import Skill2EnvGeneration
-    from ge_core.plugins.skill2env.contracts import CREATION_SUMMARY
 
     case = admission_case
     publisher, liveness = AsyncMock(), AsyncMock(return_value=set())
@@ -288,7 +287,10 @@ async def test_private_creation_can_request_first_trial(
             "variant": 0,
             "task_digest": task.digest,
             "archive_digest": task.archive_digest,
-            **CREATION_SUMMARY,
+            "schema_valid": True,
+            "creation_checks_passed": True,
+            "runtime_validated": False,
+            "quality_check_passed": False,
         }
         receipt = await case.storage.put_bytes(json.dumps(evidence).encode())
         origin.evidence_digest = receipt.digest

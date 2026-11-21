@@ -1,97 +1,41 @@
 """Skill2Env exact-version containment, portfolio membership, and retained history."""
 
+import json
+import shutil
+import subprocess
+from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from skill2env_support import (
+    OWNER,
+    accepted_parent,
+    add_generation,
+    candidate,
+    generated_task,
+    receipt,
+    request,
+    revalidation_job,
+)
 from sqlalchemy.exc import DBAPIError
 
 from ge_api.db.tables import JobSubmission, Task, TaskShare
-from ge_api.db.tables.skill2env import (
-    Skill2EnvGeneration,
-    Skill2EnvSource,
-    Skill2EnvTaskOrigin,
-)
+from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvTaskOrigin
+from ge_api.services.generated_task_receipts import runtime_validated_tasks
 from ge_api.services.owned_run_deletion import preview_owned_deletion
 from ge_api.services.run_visibility import job_visible_to
-from ge_api.services.skill2env import runtime_validated
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 
-async def generated_task(session, users):
-    """Create a private generated version with a trusted runtime receipt."""
-    del users
-    from ge_core.plugins.skill2env.contracts import (
-        GenerationInput,
-        GenerationOptions,
-        SkillSource,
-    )
-
-    source_model = SkillSource(
-        source_kind="upload",
-        skill_path="demo",
-        name="demo",
-        manifest_digest="sha256:" + "f" * 64,
-        bundle_digest="a" * 64,
-        file_count=1,
-        size_bytes=10,
-    )
-    source = Skill2EnvSource(
-        owner_id="dev-contributor",
-        manifest_digest=source_model.manifest_digest,
-        snapshot=source_model.model_dump(mode="json"),
-    )
-    session.add(source)
-    await session.flush()
-    job = JobSubmission(
-        submitted_by="dev-contributor",
-        kind="skill2env_generate",
-        harbor_job_config={},
-        status=RunStatus.SUCCEEDED,
-    )
-    session.add(job)
-    await session.flush()
-    job.harbor_job_config = {
-        "skill2env": GenerationInput(
-            job_id=job.job_id, owner_id="dev-contributor", source=source_model
-        ).model_dump(mode="json")
-    }
-    generation = Skill2EnvGeneration(
-        job_id=job.job_id,
-        owner_id="dev-contributor",
-        source_id=source.source_id,
-        idempotency_key=str(uuid4()),
-        options=GenerationOptions().model_dump(mode="json"),
-    )
-    session.add(generation)
-    await session.flush()
-    task = Task(
-        org="skill2env-test",
-        name="generated",
-        digest="sha256:" + "a" * 64,
-        title="Generated",
-        contributor_id="dev-contributor",
-        visibility=TaskVisibility.PRIVATE,
-        state=ReviewState.DRAFT,
-    )
-    session.add(task)
-    await session.flush()
-    from datetime import UTC, datetime
-
-    session.add(
-        Skill2EnvTaskOrigin(
-            task_id=task.task_id,
-            digest=task.digest,
-            generation_id=generation.generation_id,
-            evidence_digest="sha256:" + "b" * 64,
-            validated_at=datetime.now(UTC),
-        )
-    )
-    await session.flush()
-    return task
+async def runtime_validated(session, task_id, digest):
+    """One version's verdict from the batched receipt query that admission uses."""
+    receipts = await runtime_validated_tasks(session, [(task_id, digest)])
+    return receipts.get((task_id, digest), False)
 
 
 async def test_runtime_receipt_is_exact_version(session, users):
@@ -240,203 +184,6 @@ async def test_owned_tasks_append_exact_versions_and_retry(session, users):
         )
 
 
-async def conversion_fixture(session, users, bundle_dir, bundle_storage):
-    """Build a real CAS candidate and exact trusted validation evidence."""
-    import json
-    from hashlib import sha256
-
-    from ge_api.services.bundles import harbor_content_digest
-    from ge_api.services.forks import rewrite_task_name
-    from ge_core.plugins.skill2env.contracts import (
-        CandidateResult,
-        GenerationInput,
-        GenerationOptions,
-        GenerationResult,
-        SkillSource,
-    )
-
-    owner = "dev-contributor"
-    job_id = uuid4()
-    variant = 0
-    qualified = (
-        f"skill2env-{sha256(owner.encode()).hexdigest()[:16]}/"
-        f"generation-{job_id.hex}-v0"
-    )
-    rewrite_task_name(bundle_dir / "task.toml", qualified)
-    stored = await bundle_storage.put_dir_layered(bundle_dir)
-    task_digest = harbor_content_digest(bundle_dir)
-    source_model = SkillSource(
-        source_kind="upload",
-        skill_path="demo",
-        name="demo",
-        manifest_digest="sha256:" + "f" * 64,
-        bundle_digest="a" * 64,
-        file_count=1,
-        size_bytes=10,
-    )
-    source = Skill2EnvSource(
-        owner_id=owner,
-        manifest_digest=source_model.manifest_digest,
-        snapshot=source_model.model_dump(mode="json"),
-    )
-    session.add(source)
-    await session.flush()
-    request = GenerationInput(job_id=job_id, owner_id=owner, source=source_model)
-    job = JobSubmission(
-        job_id=job_id,
-        submitted_by=owner,
-        kind="skill2env_generate",
-        harbor_job_config={"skill2env": request.model_dump(mode="json")},
-        status=RunStatus.SUCCEEDED,
-    )
-    session.add(job)
-    await session.flush()
-    generation = Skill2EnvGeneration(
-        job_id=job_id,
-        source_id=source.source_id,
-        owner_id=owner,
-        idempotency_key=str(uuid4()),
-        options=GenerationOptions().model_dump(mode="json"),
-    )
-    session.add(generation)
-    await session.flush()
-    from ge_core.plugins.skill2env._upstream.buildaudit import BuildAuditReport
-
-    evidence = {
-        "harbor": BuildAuditReport(
-            status="accepted",
-            task_digest=task_digest,
-            oracle_reward={"reward": 1},
-            nop_reward={"reward": 0},
-        ).to_dict(),
-        "task_digest": task_digest,
-        "archive_digest": stored.digest,
-        "job_id": str(job_id),
-        "variant": variant,
-        "oracle_reward": 1,
-        "nop_reward": 0,
-        "oracle_exceptions": 0,
-        "nop_exceptions": 0,
-        "schema_valid": True,
-        "quality_check_passed": False,
-        "deterministic_checks_passed": True,
-    }
-    evidence_object = await bundle_storage.put_bytes(
-        json.dumps(evidence).encode(), content_type="application/json"
-    )
-    result = GenerationResult(
-        job_id=job_id,
-        owner_id=owner,
-        source_bundle_digest=source_model.bundle_digest,
-        candidates=[
-            CandidateResult(
-                variant=variant,
-                task_name=qualified,
-                status="retained",
-                task_digest=task_digest,
-                archive_digest=stored.digest,
-                evidence_digest=evidence_object.digest,
-            )
-        ],
-    )
-    return job, generation, request, result, evidence
-
-
-@pytest.mark.parametrize("legacy_options", [False, True])
-async def test_import_recomputes_digest_and_retains_idempotent_private_portfolio(
-    session, users, bundle_dir, bundle_storage, legacy_options
-):
-    """Trusted evidence imports one private authored task with provenance."""
-    from ge_api.services.skill2env import complete_generation
-
-    job, generation, _, result, _ = await conversion_fixture(
-        session, users, bundle_dir, bundle_storage
-    )
-    if legacy_options:
-        generation.options = {
-            key: value
-            for key, value in generation.options.items()
-            if key not in {"project", "assignment"}
-        }
-        job.harbor_job_config = {
-            **job.harbor_job_config,
-            "skill2env": {
-                **job.harbor_job_config["skill2env"],
-                "options": generation.options,
-            },
-        }
-        await session.flush()
-    imported = await complete_generation(session, bundle_storage, job, result)
-    repeated = await complete_generation(session, bundle_storage, job, result)
-    assert imported.candidates[0].task_id == repeated.candidates[0].task_id
-    task = await session.get(Task, imported.candidates[0].task_id)
-    assert task.visibility is TaskVisibility.PRIVATE and task.state is ReviewState.DRAFT
-    assert task.source_draft_revision_id is not None
-    assert await runtime_validated(session, task.task_id, task.digest)
-
-
-@pytest.mark.parametrize(
-    "fault",
-    [None, "job_id", "archive_digest", "schema_valid", "runtime_validated", "harbor"],
-)
-async def test_structural_creation_imports_private_draft_without_runtime_validation(
-    session, users, bundle_dir, bundle_storage, fault
-):
-    """Private creation does not fabricate trial evidence or publication approval."""
-    import json
-
-    from ge_api.services.skill2env import Skill2EnvRefused, complete_generation
-
-    pinned = "docker.io/library/alpine@sha256:" + "b" * 64
-    for role in ("environment", "tests"):
-        (bundle_dir / role / "Dockerfile").write_text(f"FROM {pinned}\n")
-    (bundle_dir / "tests/rubric.md").write_text("Match the corrected ledger.")
-    with (bundle_dir / "task.toml").open("a") as document:
-        document.write(
-            '\n[metadata.ge]\nimage_policy="on_demand"\n'
-            '[metadata.ge.build_network]\nmode="none"\n'
-            f'[metadata.ge.source_images]\n"{pinned}"="{pinned}"\n'
-        )
-    job, _, _, result, _ = await conversion_fixture(
-        session, users, bundle_dir, bundle_storage
-    )
-    candidate = result.candidates[0]
-    evidence = {
-        "job_id": str(job.job_id),
-        "variant": candidate.variant,
-        "task_digest": candidate.task_digest,
-        "archive_digest": candidate.archive_digest,
-        "schema_valid": True,
-        "creation_checks_passed": True,
-        "runtime_validated": False,
-        "quality_check_passed": False,
-    }
-    if fault is not None:
-        evidence[fault] = {
-            "job_id": str(uuid4()),
-            "archive_digest": "sha256:" + "d" * 64,
-            "schema_valid": False,
-            "runtime_validated": True,
-            "harbor": {},
-        }[fault]
-    receipt = await bundle_storage.put_bytes(json.dumps(evidence).encode())
-    candidate.evidence_digest = receipt.digest
-    if fault is not None:
-        with pytest.raises(Skill2EnvRefused, match="exact bytes"):
-            await complete_generation(session, bundle_storage, job, result)
-        assert not await session.scalar(sa.select(Task.task_id))
-        return
-    imported = await complete_generation(session, bundle_storage, job, result)
-    repeated = await complete_generation(session, bundle_storage, job, result)
-    task = await session.get(Task, imported.candidates[0].task_id)
-    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
-    assert repeated.candidates[0].task_id == task.task_id
-    assert task.visibility is TaskVisibility.PRIVATE and task.state is ReviewState.DRAFT
-    assert origin.evidence_digest == receipt.digest
-    assert origin.validated_at is None and origin.security_approved_at is None
-    assert not await runtime_validated(session, task.task_id, task.digest)
-
-
 @pytest.mark.parametrize(
     ("approved", "visibility", "public"),
     [
@@ -488,303 +235,6 @@ async def test_generated_trial_visibility_requires_security_approval_and_public_
             )
             is public
         )
-
-
-async def test_intake_catalog_and_preview_do_not_cross_owners(
-    client, api_app, users, monkeypatch
-):
-    """Public catalog rows become private, owner-scoped immutable previews."""
-    from dataclasses import replace
-
-    import ge_core.plugins.skill2env.sources as sources
-    from ge_api.testing import as_user
-    from ge_core.config import Skill2EnvSettings, StorageSettings
-    from ge_core.plugins.skill2env.contracts import SkillSource
-
-    async def catalog(query, limit, offset):
-        """Return one discovered row without making a network call."""
-        return (
-            [
-                {
-                    "path": "demo",
-                    "name": "demo",
-                    "description": "",
-                    "license": "MIT",
-                    "source_url": "https://github.com/demo/skill",
-                    "source_revision": "a" * 40,
-                }
-            ],
-            1,
-        )
-
-    monkeypatch.setattr(sources, "search_skillhub", catalog)
-
-    async def preview(storage, url, skill_path=None, *, before_store):
-        """Return one hermetic selected skill without performing network intake."""
-        snapshots = [
-            SkillSource(
-                source_kind="github",
-                source_url=url,
-                source_revision="a" * 40,
-                skill_path="demo",
-                name="demo",
-                manifest_digest="sha256:" + "f" * 64,
-                bundle_digest="a" * 64,
-                file_count=1,
-                size_bytes=10,
-            )
-        ]
-        await before_store(snapshots)
-        return snapshots
-
-    monkeypatch.setattr(sources, "preview_github", preview)
-    headers = as_user("dev-contributor")
-    catalog = await client.get("/skill2env/skillhub", headers=headers)
-    assert catalog.status_code == 200 and catalog.json()["total"] == 1
-    services = api_app.state.services
-    api_app.state.services = replace(
-        services,
-        settings=services.settings.model_copy(
-            update={
-                "environment_name": "local",
-                "skill2env": Skill2EnvSettings(enabled=True, backend="docker"),
-                "storage": StorageSettings(),
-            }
-        ),
-    )
-    intake = await client.post(
-        "/skill2env/sources/github",
-        headers=headers,
-        json={"url": "https://github.com/demo/skill/tree/main/demo"},
-    )
-    assert intake.status_code == 200
-    source_id = intake.json()["items"][0]["source_id"]
-    api_app.state.services = services
-    body = {
-        "source_id": source_id,
-        "credential_id": str(uuid4()),
-        "idempotency_key": "convert",
-    }
-    own = await client.post("/skill2env/generations", headers=headers, json=body)
-    assert own.status_code == 409 and "not enabled" in own.text
-    foreign = await client.post(
-        "/skill2env/generations", headers=as_user("dev-reviewer"), json=body
-    )
-    assert foreign.status_code == 404
-
-
-async def test_generated_share_request_defaults_to_no_trials(client, session, users):
-    """Sharing intent persists across navigation; withdrawal keeps the task private."""
-    from ge_api.testing import as_user
-
-    task = await generated_task(session, users)
-    headers = as_user("dev-contributor")
-    created = await client.post(
-        f"/skill2env/tasks/{task.task_id}/sharing-requests", headers=headers, json={}
-    )
-    assert created.status_code == 201, created.text
-    assert created.json()["selected_trial_ids"] == []
-    listed = await client.get(
-        f"/skill2env/tasks/{task.task_id}/sharing-requests", headers=headers
-    )
-    assert len(listed.json()["items"]) == 1
-    foreign = await client.get(
-        f"/skill2env/tasks/{task.task_id}/sharing-requests",
-        headers=as_user("dev-reviewer"),
-    )
-    assert foreign.status_code == 404
-    request_id = created.json()["request_id"]
-    withdrawn = await client.post(
-        f"/skill2env/sharing-requests/{request_id}/withdraw", headers=headers
-    )
-    assert withdrawn.json()["status"] == "withdrawn"
-    assert task.visibility is TaskVisibility.PRIVATE
-
-
-async def test_sharing_requests_are_bounded_and_task_scoped(client, session, users):
-    """Sharing history paginates pending and withdrawn requests deterministically."""
-    from datetime import UTC, datetime
-
-    from ge_api.db.tables.skill2env import Skill2EnvShareRequest
-    from ge_api.testing import as_user
-
-    task = await generated_task(session, users)
-    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
-    other = Task(
-        org=task.org,
-        name="another-generated",
-        digest="sha256:" + "c" * 64,
-        title="Another generated task",
-        contributor_id=task.contributor_id,
-        visibility=TaskVisibility.PRIVATE,
-        state=ReviewState.DRAFT,
-    )
-    session.add(other)
-    await session.flush()
-    session.add(
-        Skill2EnvTaskOrigin(
-            task_id=other.task_id,
-            digest=other.digest,
-            generation_id=origin.generation_id,
-            evidence_digest=origin.evidence_digest,
-            validated_at=origin.validated_at,
-        )
-    )
-    now = datetime(2026, 10, 6, tzinfo=UTC)
-    rows = [
-        Skill2EnvShareRequest(
-            owner_id=task.contributor_id,
-            task_id=task.task_id,
-            digest=task.digest,
-            selected_trial_ids=[],
-            status="withdrawn" if index % 2 else "pending",
-            created_at=now,
-            withdrawn_at=now if index % 2 else None,
-        )
-        for index in range(55)
-    ]
-    unrelated = Skill2EnvShareRequest(
-        owner_id=task.contributor_id,
-        task_id=other.task_id,
-        digest=other.digest,
-        selected_trial_ids=[],
-    )
-    session.add_all([*rows, unrelated])
-    await session.flush()
-    rows.sort(key=lambda row: row.request_id, reverse=True)
-    path = f"/skill2env/tasks/{task.task_id}/sharing-requests"
-    headers = as_user(task.contributor_id)
-    default = await client.get(path, headers=headers)
-    assert default.status_code == 200, default.text
-    assert [row["request_id"] for row in default.json()["items"]] == [
-        str(row.request_id) for row in rows[:50]
-    ]
-    page = await client.get(path, headers=headers, params={"limit": 2, "offset": 1})
-    assert page.status_code == 200, page.text
-    assert [row["request_id"] for row in page.json()["items"]] == [
-        str(row.request_id) for row in rows[1:3]
-    ]
-    tail = await client.get(path, headers=headers, params={"limit": 100, "offset": 50})
-    assert tail.status_code == 200, tail.text
-    assert [row["request_id"] for row in tail.json()["items"]] == [
-        str(row.request_id) for row in rows[50:]
-    ]
-    foreign = await client.get(path, headers=as_user("dev-reviewer"))
-    assert foreign.status_code == 404
-    second = await client.get(
-        f"/skill2env/tasks/{other.task_id}/sharing-requests", headers=headers
-    )
-    assert second.status_code == 200, second.text
-    assert [row["request_id"] for row in second.json()["items"]] == [
-        str(unrelated.request_id)
-    ]
-
-
-@pytest.mark.parametrize(
-    "parameter,value", [("limit", 0), ("limit", 101), ("offset", -1)]
-)
-async def test_sharing_pagination_rejects_invalid_bounds(
-    client, session, users, parameter, value
-):
-    """Sharing history rejects invalid limits and offsets before reading rows."""
-    from ge_api.testing import as_user
-
-    task = await generated_task(session, users)
-    response = await client.get(
-        f"/skill2env/tasks/{task.task_id}/sharing-requests",
-        headers=as_user(task.contributor_id),
-        params={parameter: value},
-    )
-    assert response.status_code == 422, response.text
-
-
-async def credential_rotation_fixture(session, users, tmp_path, changed):
-    """Persist selected Codex launch and current vault material."""
-    import json
-
-    from ge_api.db.tables import JobCredential, UserCredential
-    from ge_core.adapters.local_secrets import LocalFileSecretStore
-    from ge_core.models.credential import (
-        CredentialKind,
-        CredentialProvider,
-        CredentialRole,
-    )
-
-    original = json.dumps(
-        {
-            "tokens": {
-                "access_token": "original-access-token-value-12345",
-                "refresh_token": "original-refresh-token-value-12345",
-                "account_id": "selected-account",
-            }
-        }
-    )
-    rotated = json.dumps(
-        {
-            "tokens": {
-                "access_token": "rotated-access-token-value-67890",
-                "refresh_token": "rotated-refresh-token-value-67890",
-                "account_id": "selected-account",
-            }
-        }
-    )
-    other = json.dumps(
-        {
-            "tokens": {
-                "access_token": "other-live-access-token-value-54321",
-                "refresh_token": "other-live-refresh-token-value-54321",
-                "account_id": "selected-account",
-            }
-        }
-    )
-    store = LocalFileSecretStore(tmp_path / "vault")
-    live = other if changed else original
-    credential = UserCredential(
-        user_id="dev-contributor",
-        provider=CredentialProvider.OPENAI,
-        kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="Codex",
-        secret_ref=await store.put(live),
-        fingerprint=uuid4().hex,
-        hint="auth.json",
-    )
-    session.add(credential)
-    await session.flush()
-    job = JobSubmission(
-        submitted_by="dev-contributor",
-        kind="skill2env_generate",
-        harbor_job_config={},
-        credentials=[
-            JobCredential(
-                role=CredentialRole.AGENT, credential_id=credential.credential_id
-            )
-        ],
-    )
-    session.add(job)
-    await session.flush()
-    return store, credential, job, original, rotated, other
-
-
-@pytest.mark.parametrize("changed", [False, True])
-async def test_generation_credential_rotation_compares_launch_material(
-    session, users, tmp_path, changed
-):
-    """Credential rotation preserves a token that was replaced during conversion."""
-    from ge_api.services.skill2env import reconcile_generation_credential
-
-    (
-        store,
-        credential,
-        job,
-        original,
-        rotated,
-        other,
-    ) = await credential_rotation_fixture(session, users, tmp_path, changed)
-    published = await reconcile_generation_credential(
-        session, store, job, original, rotated
-    )
-    assert published is not changed
-    assert await store.get(credential.secret_ref) == (other if changed else rotated)
 
 
 async def test_confirmed_owner_deletion_removes_selected_results_preserves_other_runs(
@@ -868,294 +318,24 @@ async def test_confirmed_owner_deletion_removes_selected_results_preserves_other
         )
 
 
-async def test_generation_polling_uses_constant_queries_for_fifty_rows(
-    client, session, users
-):
-    """Polling a full conversion page batches source and lightweight job projections."""
-    from sqlalchemy import event
-
-    from ge_api.testing import as_user
-
-    task = await generated_task(session, users)
-    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
-    original = await session.get(Skill2EnvGeneration, origin.generation_id)
-    owner = "dev-contributor"
-    for index in range(49):
-        job = JobSubmission(
-            submitted_by=owner,
-            kind="skill2env_generate",
-            harbor_job_config={},
-            status=RunStatus.SUCCEEDED,
-        )
-        session.add(job)
-        await session.flush()
-        session.add(
-            Skill2EnvGeneration(
-                job_id=job.job_id,
-                owner_id=owner,
-                source_id=original.source_id,
-                idempotency_key=f"page-{index}",
-                options=original.options,
-            )
-        )
-    await session.flush()
-    # Count only the route: the test client's score drain and board pass add reads.
-    session.info["score_projector"] = False
-    count = 0
-
-    def count_selects(connection, cursor, statement, parameters, context, executemany):
-        """Count executed reads without retaining query parameters or user data."""
-        nonlocal count
-        if statement.lstrip().upper().startswith("SELECT"):
-            count += 1
-
-    event.listen(session.bind.sync_engine, "before_cursor_execute", count_selects)
-    try:
-        response = await client.get(
-            "/skill2env/generations?limit=50", headers=as_user(owner)
-        )
-    finally:
-        event.remove(session.bind.sync_engine, "before_cursor_execute", count_selects)
-    assert response.status_code == 200, response.text
-    assert response.json()["total"] == 50 and len(response.json()["items"]) == 50
-    assert count <= 5, f"conversion polling executed {count} SELECTs for 50 rows"
-
-
-async def test_history_preserves_exact_versions_and_excludes_purged_runs(
-    client, session, users
-):
-    """History retains exact versions and refuses foreign or ordinary tasks."""
-    from datetime import UTC, datetime
-
-    from ge_api.testing import as_user
-
-    first = await generated_task(session, users)
-    second = Task(
-        org=first.org,
-        name=first.name,
-        version=2,
-        digest="sha256:" + "c" * 64,
-        title="Edited generated task",
-        contributor_id=first.contributor_id,
-        visibility=TaskVisibility.PRIVATE,
-        state=ReviewState.DRAFT,
-    )
-    ordinary = Task(
-        org="ordinary",
-        name="task",
-        digest="sha256:" + "d" * 64,
-        title="Ordinary task",
-        contributor_id=first.contributor_id,
-        visibility=TaskVisibility.PRIVATE,
-        state=ReviewState.DRAFT,
-    )
-    session.add_all([second, ordinary])
-    await session.flush()
-    first.superseded_by_task_id = second.task_id
-    jobs = [
-        JobSubmission(
-            submitted_by=first.contributor_id,
-            task_id=task.task_id,
-            kind="harbor_run",
-            harbor_job_config={},
-            status=RunStatus.SUCCEEDED,
-            purged_at=datetime.now(UTC) if purged else None,
-        )
-        for task, purged in [(first, False), (second, False), (first, True)]
-    ]
-    session.add_all(jobs)
-    await session.flush()
-    response = await client.get(
-        f"/skill2env/tasks/{first.task_id}/history",
-        headers=as_user(first.contributor_id),
-    )
-    assert response.status_code == 200
-    payload = response.json()
-    assert payload["versions"] == [
-        {
-            "task_id": str(second.task_id),
-            "digest": second.digest,
-            "version": 2,
-            "current": True,
-        },
-        {
-            "task_id": str(first.task_id),
-            "digest": first.digest,
-            "version": 1,
-            "current": False,
-        },
-    ]
-    runs = {row["job_id"]: row for row in payload["runs"]}
-    assert set(runs) == {str(job.job_id) for job in jobs[:2]}
-    assert runs[str(jobs[0].job_id)]["earlier_task_version"] is True
-    assert runs[str(jobs[1].job_id)]["earlier_task_version"] is False
-    for task_id, user in [
-        (first.task_id, "dev-reviewer"),
-        (ordinary.task_id, first.contributor_id),
-    ]:
-        refused = await client.get(
-            f"/skill2env/tasks/{task_id}/history", headers=as_user(user)
-        )
-        assert refused.status_code == 404
-
-
-async def test_history_pages_versions_and_runs_independently(client, session, users):
-    """Bound independent pages while retaining off-page runs and current identity."""
-    from datetime import UTC, datetime
-    from hashlib import sha256
-
-    from ge_api.testing import as_user
-
-    first = await generated_task(session, users)
-    versions = [first] + [
-        Task(
-            org=first.org,
-            name=first.name,
-            version=version,
-            digest="sha256:" + sha256(f"version-{version}".encode()).hexdigest(),
-            title="Edited generated task",
-            contributor_id=first.contributor_id,
-            visibility=TaskVisibility.PRIVATE,
-            state=ReviewState.DRAFT,
-        )
-        for version in range(2, 56)
-    ]
-    session.add_all(versions[1:])
-    await session.flush()
-    for older, newer in zip(versions[:-1], versions[1:], strict=True):
-        older.superseded_by_task_id = newer.task_id
-    jobs = [
-        JobSubmission(
-            submitted_by=first.contributor_id,
-            task_id=versions[index % 55].task_id,
-            kind="harbor_run",
-            harbor_job_config={"agents": [{"name": "nop"}]},
-            status=RunStatus.SUCCEEDED,
-            submitted_at=datetime(2026, 10, 6, tzinfo=UTC),
-        )
-        for index in range(60)
-    ]
-    session.add_all(jobs)
-    await session.flush()
-    jobs.sort(key=lambda row: row.job_id)
-    jobs[-1].task_id, jobs[-2].task_id = versions[-1].task_id, first.task_id
-    await session.flush()
-    path = f"/skill2env/tasks/{first.task_id}/history"
-    headers = as_user(first.contributor_id)
-    default = await client.get(path, headers=headers)
-    assert default.status_code == 200, default.text
-    assert len(default.json()["versions"]) == len(default.json()["runs"]) == 50
-    page = await client.get(
-        path,
-        headers=headers,
-        params={
-            "versions_limit": 1,
-            "versions_offset": 1,
-            "runs_limit": 2,
-            "runs_offset": 0,
-        },
-    )
-    assert page.status_code == 200, page.text
-    assert [row["task_id"] for row in page.json()["versions"]] == [
-        str(versions[-2].task_id)
-    ]
-    assert [
-        (row["job_id"], row["earlier_task_version"]) for row in page.json()["runs"]
-    ] == [(str(jobs[-1].job_id), False), (str(jobs[-2].job_id), True)]
-    older = await client.get(
-        path,
-        headers=headers,
-        params={
-            "versions_limit": 100,
-            "versions_offset": 50,
-            "runs_limit": 100,
-            "runs_offset": 50,
-        },
-    )
-    assert older.status_code == 200, older.text
-    assert [row["task_id"] for row in older.json()["versions"]] == [
-        str(row.task_id) for row in reversed(versions[:5])
-    ]
-    assert [row["job_id"] for row in older.json()["runs"]] == [
-        str(row.job_id) for row in reversed(jobs[:10])
-    ]
-
-
-@pytest.mark.parametrize(
-    "parameter,value",
-    [
-        ("versions_limit", 0),
-        ("versions_limit", 101),
-        ("runs_limit", 0),
-        ("runs_limit", 101),
-        ("versions_offset", -1),
-        ("runs_offset", -1),
-    ],
-)
-async def test_history_pagination_rejects_invalid_bounds(
-    client, session, users, parameter, value
-):
-    """Both independent pages reject invalid offsets and excessive or empty limits."""
-    from ge_api.testing import as_user
-
-    task = await generated_task(session, users)
-    response = await client.get(
-        f"/skill2env/tasks/{task.task_id}/history",
-        headers=as_user(task.contributor_id),
-        params={parameter: value},
-    )
-    assert response.status_code == 422, response.text
-
-
-@pytest.mark.parametrize("surface", ["generations", "history", "sharing"])
-async def test_skill2env_owner_responses_have_private_cache_boundary(
-    client, session, users, surface
-):
-    """Different principals' read and mutation responses cannot enter shared caches."""
-    from ge_api.testing import as_user
-
-    task = await generated_task(session, users)
-    path = (
-        "/skill2env/generations"
-        if surface == "generations"
-        else f"/skill2env/tasks/{task.task_id}/history"
-        if surface == "history"
-        else f"/skill2env/tasks/{task.task_id}/sharing-requests"
-    )
-    responses = []
-    for owner in ("dev-contributor", "dev-reviewer"):
-        response = (
-            await client.post(path, headers=as_user(owner), json={})
-            if surface == "sharing"
-            else await client.get(path, headers=as_user(owner))
-        )
-        responses.append(response)
-    assert responses[0].status_code == (201 if surface == "sharing" else 200)
-    assert responses[1].status_code == (200 if surface == "generations" else 404)
-    assert responses[0].json() != responses[1].json()
-    for response in responses:
-        assert response.headers.get("cache-control") == "private, no-store"
-        vary = {
-            value.strip().casefold()
-            for value in response.headers.get("vary", "").split(",")
-        }
-        assert "x-dev-user" in vary
+def _files(root: Path) -> dict[str, bytes]:
+    """Every file under *root* by relative path, to compare two trees byte for byte."""
+    return {
+        str(path.relative_to(root)): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
 
 
 @pytest.mark.parametrize("revalidated", [False, True])
 async def test_original_project_survives_referenced_sync_after_generation_purge(
-    session, users, bundle_dir, bundle_storage, tmp_path, revalidated
+    session, users, bundle_storage, tmp_path, revalidated
 ):
     """Portfolio provenance keeps the original Git snapshot after phase removal."""
-    import json
-    import subprocess
-    from datetime import UTC, datetime
-
+    from ge_api.db.tables import JobProviderPhase
     from ge_api.services.content_store_sweep import sweep_content_store
-    from ge_api.services.skill2env import complete_generation
     from ge_api.services.storage_sync import sync_storage
     from ge_core.adapters.local_storage import LocalFileStorage
-    from ge_core.plugins.skill2env.project import snapshot_digest
 
     snapshot = tmp_path / "original-project"
     snapshot.mkdir()
@@ -1180,54 +360,36 @@ async def test_original_project_survives_referenced_sync_after_generation_purge(
         ["git", "-C", str(snapshot), "rev-parse", "HEAD"], text=True
     ).strip()
     original = await bundle_storage.put_dir_layered(snapshot)
-    job, generation, request, result, evidence = await conversion_fixture(
-        session, users, bundle_dir, bundle_storage
+    task = await accepted_parent(
+        session, bundle_storage, tmp_path, "project", generated=True
     )
-    from ge_core.plugins.skill2env.contracts import GenerationOptions
-
-    request = request.model_copy(
-        update={
-            "options": GenerationOptions(
-                project={
-                    "repository_url": "https://github.com/example/project",
-                    "commit": commit,
-                },
-                assignment="Review the selected project.",
-            )
-        }
-    )
-    job.harbor_job_config = {"skill2env": request.model_dump(mode="json")}
-    generation.options = request.options.model_dump(mode="json")
-    evidence["project_input"] = {
-        "project": {
-            "repository_url": "https://github.com/example/project",
-            "commit": commit,
-            "comparison_commit": None,
-        },
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    generation = await session.get(Skill2EnvGeneration, origin.generation_id)
+    job = await session.get(JobSubmission, generation.job_id)
+    project = {"repository_url": "https://github.com/example/project", "commit": commit}
+    generation.options = {
+        **generation.options,
+        "project": project,
+        "assignment": "Review the selected project.",
+    }
+    job.harbor_job_config = {
+        "skill2env": {**request(job.job_id, OWNER), "options": generation.options}
+    }
+    project_input = {
+        "project": {**project, "comparison_commit": None},
         "assignment": "Review the selected project.",
         "checkout_representation": "git-core-symlinks-false",
         "snapshot_digest": original.digest,
     }
-    result.candidates[0].evidence_digest = (
-        await bundle_storage.put_bytes(json.dumps(evidence).encode())
-    ).digest
-    await complete_generation(session, bundle_storage, job, result)
-    origin = await session.scalar(
-        sa.select(Skill2EnvTaskOrigin).where(
-            Skill2EnvTaskOrigin.generation_id == generation.generation_id
-        )
+    evidence = await bundle_storage.put_bytes(
+        json.dumps(receipt(task, job, project_input=project_input)).encode()
     )
+    generation.candidates = [candidate(task, evidence.digest)]
+    origin.evidence_digest = evidence.digest
     if revalidated:
-        later = {
-            key: value for key, value in evidence.items() if key != "project_input"
-        }
         origin.evidence_digest = (
-            await bundle_storage.put_bytes(json.dumps(later).encode())
+            await bundle_storage.put_bytes(json.dumps(receipt(task, job)).encode())
         ).digest
-    import shutil
-
-    from ge_api.db.tables import JobProviderPhase
-
     phase = tmp_path / "generation-phase"
     shutil.copytree(snapshot, phase / "candidates/project-input")
     phase_tree = await bundle_storage.put_dir_layered(phase)
@@ -1247,74 +409,32 @@ async def test_original_project_survives_referenced_sync_after_generation_purge(
     assert original.digest in report.copied
     restored = tmp_path / "restored-original"
     await target.materialise_dir(original.digest, restored)
-    assert snapshot_digest(restored) == original.digest
+    assert _files(restored) == _files(snapshot)
     await sweep_content_store(
         session, bundle_storage, delete=True, writers_stopped=True
     )
     assert await bundle_storage.exists(original.digest)
     after_purge = tmp_path / "after-purge"
     await bundle_storage.materialise_dir(original.digest, after_purge)
-    assert snapshot_digest(after_purge) == original.digest
+    assert _files(after_purge) == _files(snapshot)
 
 
 @pytest.mark.parametrize("world_section", ["project_world", "world_identity"])
 async def test_every_revalidation_receipt_survives_referenced_sync(
-    session, users, bundle_dir, bundle_storage, tmp_path, world_section
+    session, users, bundle_storage, tmp_path, world_section
 ):
-    """Repeated production completions keep intermediate receipts and build journals."""
-    import json
-    from datetime import UTC, datetime
-
+    """Repeated revalidations keep every intermediate receipt and build journal."""
     from ge_api.services.content_store_sweep import live_root_digests
-    from ge_api.services.skill2env import complete_generation
     from ge_api.services.storage_sync import sync_storage
     from ge_core.adapters.local_storage import LocalFileStorage
 
-    job, generation, request, result, original = await conversion_fixture(
-        session, users, bundle_dir, bundle_storage
+    task = await accepted_parent(
+        session, bundle_storage, tmp_path, "revalidated", generated=True
     )
-    imported = await complete_generation(session, bundle_storage, job, result)
-    task = await session.get(Task, imported.candidates[0].task_id)
     origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
-    receipts = [origin.evidence_digest]
-    journals = []
+    generation = await session.get(Skill2EnvGeneration, origin.generation_id)
+    receipts, journals = [origin.evidence_digest], []
     for attempt in range(2):
-        job_id = uuid4()
-        validation = request.model_copy(
-            update={
-                "job_id": job_id,
-                "revalidate_task_id": task.task_id,
-                "revalidate_task_digest": task.digest,
-                "revalidate_archive_digest": task.archive_digest,
-            }
-        )
-        next_job = JobSubmission(
-            job_id=job_id,
-            submitted_by=task.contributor_id,
-            kind="skill2env_generate",
-            status=RunStatus.SUCCEEDED,
-            harbor_job_config={
-                "skill2env": validation.model_dump(mode="json"),
-                "skill2env_revalidate": {
-                    "task_id": str(task.task_id),
-                    "digest": task.digest,
-                    "archive_digest": task.archive_digest,
-                    "owner_id": task.contributor_id,
-                    "variant": 0,
-                },
-            },
-        )
-        session.add(next_job)
-        await session.flush()
-        next_generation = Skill2EnvGeneration(
-            job_id=job_id,
-            source_id=generation.source_id,
-            owner_id=task.contributor_id,
-            idempotency_key=str(uuid4()),
-            options=validation.options.model_dump(mode="json"),
-        )
-        session.add(next_generation)
-        await session.flush()
         journal = await bundle_storage.put_bytes(
             (
                 json.dumps(
@@ -1324,28 +444,24 @@ async def test_every_revalidation_receipt_survives_referenced_sync(
             ).encode()
         )
         journals.append(journal.digest)
-        evidence = {
-            **original,
-            "job_id": str(job_id),
-            world_section: {
-                "agent_user": "1000",
-                "build_evidence_digest": journal.digest,
-            },
-        }
-        receipt = await bundle_storage.put_bytes(json.dumps(evidence).encode())
-        candidate = result.candidates[0].model_copy(
-            update={"evidence_digest": receipt.digest}
+        job = revalidation_job(task)
+        world = {"agent_user": "1000", "build_evidence_digest": journal.digest}
+        evidence = await bundle_storage.put_bytes(
+            json.dumps(receipt(task, job, **{world_section: world})).encode()
         )
-        next_result = result.model_copy(
-            update={"job_id": job_id, "candidates": [candidate]}
+        await add_generation(
+            session,
+            task.contributor_id,
+            job,
+            source_id=generation.source_id,
+            stage="completed",
+            candidates=[candidate(task, evidence.digest)],
+            completed_at=datetime.now(UTC),
         )
-        await complete_generation(session, bundle_storage, next_job, next_result)
-        assert next_generation.candidates[0]["evidence_digest"] == receipt.digest
-        assert origin.evidence_digest == receipt.digest
-        assert origin.generation_id == generation.generation_id
-        receipts.append(receipt.digest)
-        next_job.purged_at = datetime.now(UTC)
-    job.purged_at = datetime.now(UTC)
+        origin.evidence_digest = evidence.digest
+        receipts.append(evidence.digest)
+        job.purged_at = datetime.now(UTC)
+    (await session.get(JobSubmission, generation.job_id)).purged_at = datetime.now(UTC)
     await session.flush()
     assert set(receipts) <= await live_root_digests(session, exclude_purged=True)
     target = LocalFileStorage(tmp_path / "history-copy")

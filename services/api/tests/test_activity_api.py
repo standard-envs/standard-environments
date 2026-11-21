@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from skill2env_support import add_generation
 from test_analyses_api import OWNER, STRANGER, _custom_run_group
 from test_analysis_deletion_api import TREE, _analysis
 
@@ -12,11 +13,9 @@ from ge_api.db.tables import (
     Analysis,
     JobSubmission,
     Skill2EnvGeneration,
-    Skill2EnvSource,
     TaskQaSession,
 )
 from ge_api.testing import as_user
-from ge_core.plugins.skill2env.contracts import GenerationOptions, SkillSource
 from ge_core.ports.runner import RunStatus
 
 BASE = "/admin/activity"
@@ -31,32 +30,7 @@ def _job(kind: str, status: RunStatus, by: str = OWNER) -> JobSubmission:
 
 async def _generation(session, by: str, job: JobSubmission) -> Skill2EnvGeneration:
     """A skill2env conversion of an uploaded skill, linked to its running job."""
-    source_model = SkillSource(
-        source_kind="upload",
-        skill_path="demo",
-        name="demo",
-        manifest_digest="sha256:" + "f" * 64,
-        bundle_digest="a" * 64,
-        file_count=1,
-        size_bytes=10,
-    )
-    source = Skill2EnvSource(
-        owner_id=by,
-        manifest_digest=source_model.manifest_digest,
-        snapshot=source_model.model_dump(mode="json"),
-    )
-    session.add(source)
-    await session.flush()
-    generation = Skill2EnvGeneration(
-        job_id=job.job_id,
-        owner_id=by,
-        source_id=source.source_id,
-        idempotency_key=f"activity-{job.job_id}",
-        options=GenerationOptions().model_dump(mode="json"),
-    )
-    session.add(generation)
-    await session.flush()
-    return generation
+    return await add_generation(session, by, job)
 
 
 def _chat(by: str, status: str, **fields) -> TaskQaSession:

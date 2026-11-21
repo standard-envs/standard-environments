@@ -8,10 +8,10 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from skill2env_support import accepted_parent
 from taxonomy_support import label_task, task_labels
 from test_fork_origin import ADMIN, FORKER, NEW_BENCHMARK, OWNER, _fork_into_benchmark
 from test_run_groups_api_regrade import _fail, _keep_trial
-from test_skill2env_fork_feedback import _accepted_parent
 
 from ge_api.db.tables import (
     CustomBenchmarkTask,
@@ -600,7 +600,7 @@ async def test_an_update_of_a_generated_fork_awaits_its_own_approval(
 ) -> None:
     """The insert trigger gives the new version an unapproved Skill2Env origin row, as
     it gives a first fork, so an update holding only origin content stays a draft."""
-    origin = await _accepted_parent(
+    origin = await accepted_parent(
         session, bundle_storage, tmp_path, "gen", generated=True
     )
     # A generated task is private until shared, and its owner saves its next version.

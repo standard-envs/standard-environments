@@ -120,7 +120,7 @@ async def test_a_generated_tasks_evidence_read_cannot_reach_task_storage(
     """Review (PR storage-503): a launch of a Skill2Env creation reads its receipt."""
     from uuid import uuid4
 
-    from ge_api.services import skill2env
+    from ge_api.services import generated_task_receipts
 
     task_id, digest = uuid4(), "sha256:" + "b" * 64
     origin = SimpleNamespace(
@@ -138,13 +138,13 @@ async def test_a_generated_tasks_evidence_read_cannot_reach_task_storage(
         """The receipt read fails."""
         raise _dropped()
 
-    monkeypatch.setattr(skill2env, "runtime_validated_tasks", pending)
-    monkeypatch.setattr(skill2env, "_read_evidence", unreachable)
+    monkeypatch.setattr(generated_task_receipts, "runtime_validated_tasks", pending)
+    monkeypatch.setattr(generated_task_receipts, "_read_evidence", unreachable)
     session = AsyncMock()
     session.execute.return_value = [(origin, "sha256:" + "d" * 64, uuid4())]
 
     with pytest.raises(TaskStorageUnreachable):
-        await skill2env.runnable_generated_tasks(
+        await generated_task_receipts.runnable_generated_tasks(
             session,
             GCS_LIKE,
             [(task_id, digest)],  # type: ignore[arg-type]

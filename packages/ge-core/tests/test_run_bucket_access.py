@@ -91,7 +91,9 @@ def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writ
     """Phase outputs can be replaced; trusted control records stay read-only."""
     from uuid import uuid4
 
-    from ge_core.plugins.skill2env.gcp_runner import object_name
+    def object_name(job, phase, file):
+        """Where the removed Skill2Env GCP runner wrote one phase file."""
+        return f"skill2env/{phase}/{job}/{file}"
 
     table = _write_table()
     job = uuid4()

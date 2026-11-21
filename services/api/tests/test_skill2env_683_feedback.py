@@ -1,18 +1,18 @@
-"""Exercise retained history, approved visibility and revalidation ownership."""
+"""Exercise retained history, approved visibility and the conversion downgrade."""
 
 from datetime import UTC, datetime, timedelta
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
 from alembic import command
+from skill2env_support import GENERATION_KIND, OPTIONS, SNAPSHOT, accepted_parent
+from skill2env_support import request as generation_request
 from sqlalchemy.orm import Session
 from test_custom_benchmarks_api import _forks
 from test_migrations import _alembic_config
 from test_runs_surface import _run, _stats, _trial
 from test_skill2env_benchmark_feedback import FIELDS
-from test_skill2env_fork_feedback import _accepted_parent
 
 from ge_api.db.schema_revision import alembic_head
 from ge_api.db.tables import (
@@ -25,72 +25,19 @@ from ge_api.db.tables import (
     Task,
     Trial,
     User,
-    UserCredential,
 )
 from ge_api.db.tables.run_purges import RunPurgePreviewToken
-from ge_api.services import credentials, custom_benchmarks, skill2env
-from ge_api.services.credentials import CredentialUnusable
-from ge_api.services.forks import fork_task
+from ge_api.services import custom_benchmarks
 from ge_api.services.run_visibility import job_visible_to, task_graded_counts
-from ge_api.services.skill2env import (
-    Skill2EnvRefused,
-    submit_generation,
-    submit_revalidation,
-)
 from ge_api.services.visibility import public_task_trial_clause
 from ge_api.testing import as_user, temporary_migrated_database
-from ge_core.config import GcpBatchSettings, Settings, Skill2EnvSettings
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
-from ge_core.plugins.skill2env.contracts import (
-    GENERATION_KIND,
-    GenerationInput,
-    GenerationOptions,
-    SkillSource,
-)
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 from ge_core.ports.runner import RunStatus
 
 OWNER = "dev-contributor"
 STRANGER = "dev-reviewer"
-
-
-@pytest.mark.parametrize("actor", [OWNER, STRANGER])
-async def test_revalidation_refuses_foreign_source_before_enqueueing(
-    session, users, bundle_storage, tmp_path, actor
-):
-    """An owned fork can revalidate only when its immutable source has that owner."""
-    parent = await _accepted_parent(
-        session, bundle_storage, tmp_path, "revalidation-parent", generated=True
-    )
-    parent.visibility = TaskVisibility.LISTED
-    await session.flush()
-    fork = (
-        await fork_task(
-            session,
-            bundle_storage,
-            Principal(user_id=actor, role=Role.CONTRIBUTOR),
-            parent,
-            name="owned-fork",
-        )
-    ).task
-    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
-    if actor == STRANGER:
-        with pytest.raises(Skill2EnvRefused, match="source.*owner"):
-            await submit_revalidation(session, fork, Settings())
-        assert (
-            await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
-            == before
-        )
-    else:
-        generation = await submit_revalidation(session, fork, Settings())
-        job = await session.get(JobSubmission, generation.job_id)
-        source = await session.get(Skill2EnvSource, generation.source_id)
-        assert source.owner_id == generation.owner_id == actor
-        assert job.status is RunStatus.PENDING and not job.credentials
 
 
 @pytest.mark.parametrize(
@@ -101,7 +48,7 @@ async def test_approved_generated_runs_follow_task_visibility(
     session, users, bundle_storage, tmp_path, visibility
 ):
     """Approval permits ordinary public run rules without exposing private tasks."""
-    task = await _accepted_parent(
+    task = await accepted_parent(
         session, bundle_storage, tmp_path, "approved-run", generated=True
     )
     task.visibility = visibility
@@ -142,7 +89,7 @@ async def test_graded_purged_history_remains_explicitly_readable(
     client, session, users, bundle_storage, tmp_path
 ):
     """Requested owner history includes graded purged rows, but public counts do not."""
-    task = await _accepted_parent(
+    task = await accepted_parent(
         session, bundle_storage, tmp_path, "purged-history", generated=False
     )
     task.visibility = TaskVisibility.BENCHMARK
@@ -181,19 +128,10 @@ def test_downgrade_retains_every_conversion_record(database_url, record):
         with Session(engine) as session:
             session.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
             session.flush()
-            snapshot = SkillSource(
-                source_kind="upload",
-                skill_path="sample/SKILL.md",
-                name="sample",
-                manifest_digest="sha256:" + "a" * 64,
-                bundle_digest="b" * 64,
-                file_count=1,
-                size_bytes=6,
-            )
             source = Skill2EnvSource(
                 owner_id=OWNER,
-                manifest_digest=snapshot.manifest_digest,
-                snapshot=snapshot.model_dump(mode="json"),
+                manifest_digest=SNAPSHOT["manifest_digest"],
+                snapshot=SNAPSHOT,
             )
             task = Task(
                 org="acme",
@@ -212,29 +150,27 @@ def test_downgrade_retains_every_conversion_record(database_url, record):
                 session.add(task)
                 session.flush()
             if record in ("generation", "origin"):
-                request = GenerationInput(
-                    job_id=uuid4(), owner_id=OWNER, source=snapshot
-                )
+                job_id = uuid4()
                 session.add(
                     JobSubmission(
-                        job_id=request.job_id,
+                        job_id=job_id,
                         kind=GENERATION_KIND,
                         submitted_by=OWNER,
                         status=RunStatus.FAILED,
                         environment="docker",
                         max_attempts=1,
                         harbor_job_config={
-                            "skill2env": request.model_dump(mode="json")
+                            "skill2env": generation_request(job_id, OWNER)
                         },
                     )
                 )
                 session.flush()
                 generation = Skill2EnvGeneration(
-                    job_id=request.job_id,
+                    job_id=job_id,
                     source_id=source.source_id,
                     owner_id=OWNER,
                     idempotency_key=str(uuid4()),
-                    options=request.options.model_dump(mode="json"),
+                    options=dict(OPTIONS),
                     stage="failed",
                     candidates=[],
                     error="validation failed",
@@ -291,123 +227,6 @@ def test_downgrade_retains_every_conversion_record(database_url, record):
                 }
         finally:
             engine.dispose()
-
-
-@pytest.mark.parametrize(
-    "sidecar", [None, "registry.example/egress@sha256:" + "e" * 64]
-)
-async def test_local_admission_uses_configured_egress_sidecar(
-    session, users, bundle_storage, tmp_path, sidecar
-):
-    """Pinned local deployments reach credential admission; unpinned ones refuse."""
-    task = await _accepted_parent(
-        session, bundle_storage, tmp_path, "local-admission", generated=True
-    )
-    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
-    parent = await session.get(Skill2EnvGeneration, origin.generation_id)
-    settings = Settings(
-        skill2env=Skill2EnvSettings(
-            enabled=True,
-            backend="docker",
-            codex_image="registry.example/codex@sha256:" + "f" * 64,
-            isolation_policy_version="1",
-        ),
-        gcpbatch=GcpBatchSettings(egress_sidecar_image=sidecar),
-    )
-    expected = "usable saved Codex" if sidecar else "egress_sidecar_image"
-    with pytest.raises(Skill2EnvRefused, match=expected):
-        await submit_generation(
-            session,
-            owner_id=OWNER,
-            source_id=parent.source_id,
-            credential_id=uuid4(),
-            options=GenerationOptions(),
-            idempotency_key=str(uuid4()),
-            settings=settings,
-            catalogs=None,
-            secrets=None,
-        )
-
-
-@pytest.mark.parametrize("efforts", [(), ("low",), ("high",)])
-async def test_conversion_refuses_unsupported_effort_before_refresh(
-    session, users, bundle_storage, tmp_path, monkeypatch, efforts
-):
-    """Tierless models refuse before refresh; a supported effort reaches preflight."""
-    task = await _accepted_parent(
-        session, bundle_storage, tmp_path, "effort-admission", generated=True
-    )
-    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
-    parent = await session.get(Skill2EnvGeneration, origin.generation_id)
-    credential = UserCredential(
-        user_id=OWNER,
-        provider=CredentialProvider.OPENAI,
-        kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="Test subscription",
-        secret_ref="test:" + uuid4().hex,
-        fingerprint=uuid4().hex,
-        hint="auth.json",
-    )
-    session.add(credential)
-    await session.flush()
-    options = GenerationOptions(reasoning_effort="high")
-    catalog = ModelCatalog(
-        provider=CredentialProvider.OPENAI,
-        credential_id=credential.credential_id,
-        endpoint="subscription-cli",
-        freshness=CatalogFreshness.FRESH,
-        models=(
-            CatalogModel(options.model, options.model, options.model, efforts=efforts),
-        ),
-        observed_at=datetime.now(UTC),
-        fresh_until=None,
-        stale_until=None,
-    )
-    refreshed = []
-
-    async def selected_catalog(*args, **kwargs):
-        """Return the selected account's production-shaped catalog without model I/O."""
-        return catalog
-
-    async def preflight(*args, **kwargs):
-        """Record whether effort admission reached credential preflight."""
-        refreshed.append(True)
-        raise CredentialUnusable("preflight reached")
-
-    monkeypatch.setattr(skill2env, "selected_account_catalog", selected_catalog)
-    monkeypatch.setattr(credentials, "preflight_refresh", preflight)
-    settings = Settings(
-        skill2env=Skill2EnvSettings(
-            enabled=True,
-            backend="docker",
-            codex_image="registry.example/codex@sha256:" + "f" * 64,
-            isolation_policy_version="1",
-        ),
-        gcpbatch=GcpBatchSettings(
-            egress_sidecar_image="registry.example/egress@sha256:" + "e" * 64
-        ),
-    )
-    expected = (
-        "preflight reached" if "high" in efforts else "requested reasoning effort"
-    )
-    before = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
-    with pytest.raises(Skill2EnvRefused, match=expected):
-        await submit_generation(
-            session,
-            owner_id=OWNER,
-            source_id=parent.source_id,
-            credential_id=credential.credential_id,
-            options=options,
-            idempotency_key=str(uuid4()),
-            settings=settings,
-            catalogs=SimpleNamespace(providers=MODEL_PROVIDERS),
-            secrets=None,
-        )
-    assert bool(refreshed) is ("high" in efforts)
-    assert (
-        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
-        == before
-    )
 
 
 @pytest.mark.parametrize("path", ["owned", "forks"])

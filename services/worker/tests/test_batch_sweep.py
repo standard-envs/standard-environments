@@ -396,8 +396,7 @@ async def test_the_reconcile_looks_at_each_running_creation_row_once(
     session: AsyncSession, batch: SimpleNamespace
 ) -> None:
     """skill2env keeps its own handle shape, so the reconcile backs it up by row."""
-    from ge_core.plugins.skill2env.plugin import GENERATION_KIND
-
+    GENERATION_KIND = "skill2env_generate"
     creation = _ungrouped(kind=GENERATION_KIND)
     session.add(creation)
     await session.flush()
