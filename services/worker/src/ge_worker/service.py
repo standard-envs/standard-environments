@@ -1109,6 +1109,9 @@ class JobService:
         try:
             key_names = env_for(credential.provider, credential.kind, "-").env
         except CredentialNotMaterialisable:  # a gateway-only key lands in no env name
+            # Review finding shown invalid: the job-scoped key reaching the verifier is
+            # the design of every own-key judge (one frozen model, revoked at job end);
+            # this scan refuses only scripts that expect the raw saved key by its name.
             key_names = {}
         cannot = "a saved key cannot judge this task: "
         names: list[str | None] = []
