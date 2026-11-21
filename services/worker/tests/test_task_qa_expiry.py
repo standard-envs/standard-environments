@@ -271,9 +271,11 @@ async def test_an_expiry_filled_in_while_waiting_arms_the_deadline_at_the_next_w
     assert row.execution is not None and set(jobs.cancelled) == {row.execution}
 
 
-async def _live_sign_in_awaiting_its_expiry(sessions, store) -> tuple[str, Discovered]:
-    """A running conversation on a Claude Code sign-in with no expiry, its workflow id,
-    and the re-import that reads the sign-in's expiry."""
+async def _live_sign_in_awaiting_its_expiry(
+    sessions, store, status: str = "running"
+) -> tuple[str, Discovered]:
+    """A conversation in `status` on a Claude Code sign-in with no expiry, its workflow
+    id, and the re-import that reads the sign-in's expiry."""
     from ge_worker.task_qa import task_qa_workflow_id
 
     token = "sk-ant-oat01-" + "A9x_Kd3" * 8
@@ -286,9 +288,9 @@ async def _live_sign_in_awaiting_its_expiry(sessions, store) -> tuple[str, Disco
     )
     async with sessions() as db, db.begin():
         row = await db.get_one(TaskQaSession, session_id)
-        row.status = "running"
+        row.status = status
         await db.flush()
-        # The `mark_look_at` trigger marked that move; clear it as its wake would.
+        # Clear any look the `mark_look_at` trigger set, as its wake would.
         await db.execute(
             sa.update(TaskQaSession)
             .where(TaskQaSession.session_id == session_id)
@@ -319,14 +321,17 @@ async def _signalled_by_next_wake_due(sessions) -> list[str]:
     return client.signals
 
 
+@pytest.mark.parametrize("status", ["starting", "running"])
 async def test_an_expiry_backfilled_onto_a_live_conversation_wakes_it(
-    sessions, store, monkeypatch
+    sessions, store, monkeypatch, status
 ) -> None:
     """Backfilling a live conversation's sign-in expiry marks its `look_at` and asks a
     dispatcher wake on commit, so the next `wake_due` signals its Task QA workflow."""
     from ge_api.db import session as db_session
 
-    workflow_id, found = await _live_sign_in_awaiting_its_expiry(sessions, store)
+    workflow_id, found = await _live_sign_in_awaiting_its_expiry(
+        sessions, store, status
+    )
     asked = _asyncio.Event()
 
     async def wake_dispatcher() -> None:
