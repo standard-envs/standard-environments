@@ -19,3 +19,10 @@
   status: pass
   method: "PR 2512 round 1: re-read the line-141 window sentence against triage/tools.py gcp_alerts (in-window rows plus the AFTER_WINDOW marker for a seen policy), triage/proof.py _alert_has_closed and triage/graph.py (the file is readable, write-blocked); the rest of the note was not re-read."
   details: "Says the readable evidence keeps only a recurrence marker past the window, and where the window is documented."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/fix-sec-1660-logging-filter"
+  at: "2026-11-21T07:32:16Z"
+  kind: reread
+  status: pass
+  method: "PR 2512 round 2: re-read the line-141 window sentence against triage/gate.py AFTER_WINDOW, tools.py gcp_alerts and proof.py _alert_has_closed (a marker row counts as a recurrence); the rest of the note was not re-read."
+  details: "Says the proof counts a past-window marker as a recurrence whatever its date, across calls."

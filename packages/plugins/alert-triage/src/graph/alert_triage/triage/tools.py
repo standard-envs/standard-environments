@@ -18,7 +18,7 @@ from ..monitoring import MonitoringClient, MonitoringError, Series
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
 from ..web import WebClient, WebError
-from .gate import GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
+from .gate import AFTER_WINDOW, GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
 from .locked import locked_copies as find_locked_copies
 
 _REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError, WebError)
@@ -41,10 +41,6 @@ def _reported(body: Callable[..., str]) -> Callable[..., str]:
 def _when(value: str) -> datetime:
     """Parse an RFC 3339 time the model supplied; the clients refuse one without a timezone."""
     return datetime.fromisoformat(value)
-
-
-#: The state of the one row a later alert of an already-seen policy leaves in the evidence.
-AFTER_WINDOW = "FIRED_AGAIN_AFTER_WINDOW"
 
 
 # Alert text can ask for any time (review of PR #1660, 2026-11-09): reads stay a day either side of the email.

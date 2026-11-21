@@ -235,3 +235,55 @@ def test_gcp_alerts_leaves_out_an_alert_opened_before_the_start_it_asked_for(tmp
     run.invoke()
     assert "inside-policy" in seen["alerts"] and "early-policy" not in seen["alerts"]
     assert "alerts/early" not in (run.out / "evidence" / "gcp-alerts.json").read_text()
+
+
+def test_a_recurrence_found_by_a_later_call_still_counts(tmp_path, repo, monkeypatch):
+    """The policy may come from one `gcp_alerts` call and its recurrence from a later one; the proof sees both."""
+    mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
+    pages = [
+        [{"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine}],
+        [{"name": "alerts/again", "openTime": "2026-11-12T10:00:00Z", "policy": mine}],
+    ]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer the first call with the closed alert and the second with only its later recurrence."""
+        return httpx.Response(200, json={"alerts": pages.pop(0)})
+
+    class Twice:
+        """A triage agent listing alerts once from before the alert, then again from after it."""
+
+        def __init__(self, tools: list, seen: dict) -> None:
+            """Keep the tools by name."""
+            self.tools = {t.name: t for t in tools}
+
+        async def ainvoke(self, input_value, config=None):
+            """Call `gcp_alerts` twice, as an agent re-checking the alert would."""
+            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"})
+            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T10:00:00Z"})
+            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Twice(kw["tools"], {}))
+    run.invoke()
+    assert proof._alert_has_closed(run.out, "inside") is False
+
+
+def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(tmp_path):
+    """The marker is dated at the window's end, which an in-window alert can share; it still counts as later."""
+    evidence = tmp_path / "evidence" / "gcp-alerts.json"
+    evidence.parent.mkdir(parents=True)
+    end = "2026-11-09T10:00:00+00:00"
+    evidence.write_text(
+        json.dumps(
+            {
+                "alerts/inside": {"state": "CLOSED", "policy": "p1", "opened": end, "closed": end},
+                "after-window:p1": {"state": "FIRED_AGAIN_AFTER_WINDOW", "policy": "p1", "opened": end},
+            }
+        )
+    )
+    assert proof._alert_has_closed(tmp_path, "inside") is False
