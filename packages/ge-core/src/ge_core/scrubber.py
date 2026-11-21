@@ -41,6 +41,8 @@ from collections.abc import Callable, Iterable
 from importlib.resources import files
 from typing import Any, NamedTuple
 
+from ge_core.linear_shapes import LinearShape, linear_shape
+
 __all__ = [
     "MIN_CREDENTIAL_LENGTH",
     "MIN_DISTINCT_CHARACTERS",
@@ -101,17 +103,18 @@ _KEY_NORMALIZATION_CONTRACT = (
 if _KEY_POLICY.get("key_normalization") != _KEY_NORMALIZATION_CONTRACT:
     raise RuntimeError("unsupported sensitive-key normalization contract")
 
+
 #: Token shapes we recognise without being told, newest-specific first.
 #:
 #: This table is loaded from the same policy as the browser/extraction path.
 #: Order is load-bearing: `sk-ant-...` also matches the generic `sk-...`
 #: pattern, and the first match wins, so the more specific label survives.
-SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+SHAPES: tuple[tuple[str, re.Pattern[str] | LinearShape], ...] = tuple(
     # ASCII: a binary file decodes as latin-1, where a `\b` before a key would not fall
     # after a byte that reads as a letter. Review (#1320), shown invalid: `\s` in
     # the bearer shape stops taking a non-breaking space, held by 0 of 16,562 production
     # run files, and a known vendor's key after one still matches its own shape.
-    (shape["name"], re.compile(shape["pattern"], re.ASCII))
+    (shape["name"], linear_shape(shape["name"], re.compile(shape["pattern"], re.ASCII)))
     for shape in _KEY_POLICY["shapes"]
 )
 

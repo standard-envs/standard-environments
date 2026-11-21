@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from functools import cache
 from typing import Any
 
+from ge_core.linear_shapes import linear_shape
 from ge_core.scrubber import SHAPES, is_sensitive_key, json_pair
 
 __all__ = ["before_open_match"]
@@ -22,7 +23,10 @@ def _partial_shapes() -> tuple[Any, ...]:
     # uses only Scrubber, scrub and scrub_keyed_value, never the forced-cut path.
     import regex
 
-    return tuple(regex.compile(pattern.pattern, regex.ASCII) for _, pattern in SHAPES)
+    return tuple(
+        linear_shape(name, regex.compile(pattern.pattern, regex.ASCII))
+        for name, pattern in SHAPES
+    )
 
 
 def before_open_match(text: str, cut: int, longest: int | None = None) -> int:
