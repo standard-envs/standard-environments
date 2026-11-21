@@ -51,8 +51,12 @@ def _decode_gcpbatch_ref(kind: str, ref: str) -> None:
     readers = {GENERATION_KIND: ConversionHandle.model_validate_json}
     if plugin_for(kind) is None:
         _parse_handle(ref, "external_ref")
-    else:
+    elif kind in readers:
         readers[kind](ref)
+    else:
+        # `Failed` is not an `Exception`, so the guard's handler cannot relabel it
+        # as a bad ref.
+        pytest.fail(f"creation kind {kind!r} has no gcpbatch ref reader; add one above")
 
 
 @event.listens_for(JobSubmission, "before_insert")
@@ -62,6 +66,8 @@ def _refuse_undecodable_gcpbatch_ref(
 ) -> None:
     """Refuse a gcpbatch row whose ref its production reader cannot decode, so
     fixtures match what production writes (Tests rule 3)."""
+    # A queued row has no ref, so nothing to decode; a row flipped to gcpbatch by hand
+    # while holding a plain ref is refused at its next flush, which is the guard's job.
     if not _ref_guard.armed or job.external_ref is None:
         return
     if job.environment != RunnerEnvironment.GCPBATCH:

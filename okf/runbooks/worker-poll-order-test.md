@@ -48,16 +48,18 @@ Synthetic VM fixtures now record a selected runner policy for the job’s deploy
 
 A gcpbatch row's `external_ref` in a worker test is the JSON of a typed
 `GcpBatchHandle`, as production writes it. `ge_worker.testing.batch_handle_json`
-builds one, and `FakeRunner.submit` (in `test_durability.py` and
-`test_job_submission.py`) returns it when the job's environment is `gcpbatch`; a
-docker or local job keeps the plain `"4242"`. A test that moves a launched job onto
-the gcpbatch lane calls `move_to_lane`, which sets the lane and, for gcpbatch, the
-typed ref. The skill2env `ConversionRunner` returns its `ConversionHandle` journal as
-the ref, as its production runner does. `services/worker/tests/conftest.py` refuses, on flush, a gcpbatch `JobSubmission` whose ref the production reader for
-its kind cannot decode (`_parse_handle` for ordinary kinds, `ConversionHandle` for
-`skill2env_generate`), and `test_gcpbatch_ref_guard.py` pins that. A test that
-writes an undecodable ref on purpose carries `@pytest.mark.corrupt_gcpbatch_ref`;
-only `test_batch_sweep.py`'s unparseable-handle test does.
+builds one. `launch_ref` returns it for a gcpbatch job and the plain `"4242"` for a
+docker or local one; `FakeRunner.submit` in `test_durability.py` and
+`test_job_submission.py` uses it. A test that moves a launched job onto the gcpbatch
+lane calls `move_to_lane`, which sets the lane and, for gcpbatch, the typed ref. The
+skill2env `ConversionRunner` returns its `ConversionHandle` journal as the ref, as its
+production runner does. `services/worker/tests/conftest.py` refuses, on flush, a
+gcpbatch `JobSubmission` whose ref the production reader for its kind cannot decode
+(`_parse_handle` for ordinary kinds, `ConversionHandle` for `skill2env_generate`; a
+new creation kind needs a reader added there), and `test_gcpbatch_ref_guard.py`
+pins that. A test that writes an undecodable ref on purpose carries
+`@pytest.mark.corrupt_gcpbatch_ref`; only `test_batch_sweep.py`'s unparseable-handle
+test does.
 
 `test_capacity_lock_is_released_before_runner_submit` in the same file waits on
 the blocking runner's `started` event, never on elapsed time. Admission commits

@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import JobSubmission, RunnerPreparationPolicy
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.lanes import RUNNER_IMAGE_LANES
-from ge_core.ports.runner import RunStatus
+from ge_core.ports.runner import JobSpec, RunStatus
 from ge_core.runner_images import RunnerImageRequest
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
@@ -33,6 +33,8 @@ def run_id_for(job_id: UUID) -> str:
 def batch_handle_json(job_id: UUID, **agent: Any) -> str:
     """The `external_ref` production writes for a gcpbatch row: a typed handle as JSON.
     `agent` sets the agent phase's fields; `job_name` stays unset unless passed."""
+    # Project, region and bucket stay fixed: the conftest guard checks the handle's
+    # shape, not these values, and a test that needs others builds its own handle.
     typed = GcpBatchHandle(
         job_id=job_id,
         project="p",
@@ -41,6 +43,11 @@ def batch_handle_json(job_id: UUID, **agent: Any) -> str:
         agent=PhaseRecord(**agent),
     )
     return typed.model_dump_json()
+
+
+def launch_ref(spec: JobSpec) -> str:
+    """A fake runner's `external_ref`: a typed handle on gcpbatch, else a pid."""
+    return batch_handle_json(spec.job_id) if spec.environment == "gcpbatch" else "4242"
 
 
 def move_to_lane(job: JobSubmission, lane: str) -> None:

@@ -105,7 +105,7 @@ from ge_worker import store
 from ge_worker.activities import JobActivities
 from ge_worker.service import GatewayCleanupRefused, JobService
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import batch_handle_json, claim, drive, run_id_for
+from ge_worker.testing import claim, drive, launch_ref, run_id_for
 from ge_worker.workflows.payloads import JobStep, Phase
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -174,11 +174,7 @@ class FakeRunner:
         return RunHandle(
             job_id=spec.job_id,
             status=RunStatus.RUNNING,
-            external_ref=(
-                batch_handle_json(spec.job_id)
-                if spec.environment == "gcpbatch"
-                else "4242"
-            ),
+            external_ref=launch_ref(spec),
             output_dir=Path(f"/tmp/ge-jobs/{spec.job_id}"),
             started_at=datetime.now(UTC),
         )

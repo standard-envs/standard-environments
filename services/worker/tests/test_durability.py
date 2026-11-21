@@ -79,10 +79,10 @@ from ge_worker.schema_gate import WorkerRestartRequired
 from ge_worker.service import JobService, PollOutcome
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import (
-    batch_handle_json,
     claim,
     drive,
     launch_next,
+    launch_ref,
     move_to_lane,
 )
 
@@ -144,11 +144,7 @@ class FakeRunner:
         return RunHandle(
             job_id=spec.job_id,
             status=RunStatus.RUNNING,
-            external_ref=(
-                batch_handle_json(spec.job_id)
-                if spec.environment == "gcpbatch"
-                else "4242"
-            ),
+            external_ref=launch_ref(spec),
             output_dir=Path(f"/tmp/ge-runs/{spec.job_id}/jobs/{spec.job_id}"),
             started_at=datetime.now(UTC),
         )
