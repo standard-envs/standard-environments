@@ -36,8 +36,8 @@ from ge_core.plugin_exec import (
     SANDBOX_PATH,
     WORK_DIR,
     CredentialKind,
-    _clear_cut,
     _converter,
+    _unsplit_cut,
     credential_command,
     credential_material,
     mask_native,
@@ -391,13 +391,19 @@ async def checkpoint(
         await asyncio.to_thread(shutil.rmtree, kept)
 
 
+def _window(material: tuple[str, ...]) -> int:
+    """The trailing text a stream keeps back: a token's size, or the longest value."""
+    return max(1024, max(map(len, material), default=0))
+
+
 def masked_prefix(buffer: str, material: tuple[str, ...]) -> tuple[str, str]:
-    """Keep a trailing token-sized window and never split a known secret value."""
-    candidate = len(buffer) - max(1024, max(map(len, material), default=0)) - 1
+    """Keep a trailing token-sized window and never split a known secret value, shape
+    match or keyed value."""
+    candidate = len(buffer) - _window(material) - 1
     if candidate < 0:
         return "", buffer
-    cut = _clear_cut(buffer, candidate, material)
-    if cut > candidate:
+    cut = _unsplit_cut(buffer, candidate, material)
+    if cut < 0:
         return "", buffer
     return _masked(buffer[: cut + 1], material), buffer[cut + 1 :]
 
@@ -516,6 +522,7 @@ async def _stream_turn(
     """Stream scrubbed turn events and return its terminal event for checkpointing."""
     turn_id = str(next_turn["turn_id"])
     buffer = ""
+    wait = 0  # a held buffer is looked at again only once it grew by another window
     terminal: dict[str, Any] = {
         "kind": "failed",
         "payload": {"error": "Harness ended without completion"},
@@ -535,7 +542,11 @@ async def _stream_turn(
         material = refresh_material()
         if event["kind"] == "text":
             buffer += event["payload"]["text"]
+            if len(buffer) < wait:
+                continue
             prefix, buffer = masked_prefix(buffer, material)
+            held = not prefix and len(buffer) > _window(material)
+            wait = len(buffer) + _window(material) if held else 0
             if prefix:
                 await broker.event("text", {"text": prefix}, turn_id)
         elif event["kind"] in ("completed", "failed", "interrupted"):

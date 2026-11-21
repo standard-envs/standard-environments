@@ -809,6 +809,11 @@ background agent still running ten minutes after the last turn ends, so the repo
 App Server; Claude uses its streaming control protocol with an SDK MCP server over
 stdio. Claude disables built-in tools and accepts only the declared GE broker tool.
 Stop cancels pending tool handlers before another turn may use the process.
+A turn's text streams masked (`scrubber.scrub` plus the session's credential values) with its
+last 1 KiB held back, cut never inside one of those values, a shape match such as a JWT, a
+key-and-value pair or a backslash run (`plugin_session.masked_prefix`, since 2026-11-21). After an
+unclosed quote or a `-----BEGIN` the rest of the turn's text waits for its end or the turn's end,
+and a held buffer is looked at again only once it grows by another 1 KiB.
 The Codex adapter retains Stop while awaiting its native turn ID, then interrupts
 that matching turn. A completion received first wins, and every turn exit clears
 the pending Stop.

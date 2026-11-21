@@ -4372,7 +4372,9 @@ Each file is masked a line at a time (`scrubber.scrub` plus the run's own creden
 holding 16 MiB: only a longer line is cut, at a space, tab, quote, `,` or `;`, and never
 through one of the run's own values or through a shape match, key-and-value pair or
 backslash run (`scrubber.before_open_match`, since 2026-11-21: a `bearer` value or
-`"api_key": "…"` holds spaces and quotes). A line held for such a match is looked at again once it grows by
+`"api_key": "…"` holds spaces and quotes). Both checks run again after either moves the cut,
+and a line is held, never written whole, when a value or match runs from its start
+(`plugin_exec._unsplit_cut`). A line held for such a match is looked at again once it grows by
 another 16 MiB. A private-key block is held until its END line, so the key shape matches it
 whole, past 16 MiB too. Each file streams straight into its object, with
 no second copy in the job's memory-backed `/work`, and nothing is refused. A name that

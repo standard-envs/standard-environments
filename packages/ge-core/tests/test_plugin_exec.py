@@ -1705,6 +1705,30 @@ def test_a_cut_at_the_hold_never_splits_a_bearer_or_keyed_value(
         assert target.getvalue() == plugin_exec._masked(line, ()) != line, pad
 
 
+def test_a_trace_cut_moved_by_a_run_value_still_keeps_a_jwt_whole(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify (handoff D): a run value at the held text's start sends the cut back to
+    the whole text, which ends inside a JWT; the JWT must still be masked whole."""
+    import io
+
+    from ge_core import plugin_exec
+
+    jwt = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+        ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUTfrRmOdA"
+    )
+    value = "Xr7Kp2Qm9Lw4Vb8Nz3Td"
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1)
+    for hold in range(21, 120):
+        monkeypatch.setattr(plugin_exec, "TRACE_HOLD", hold)
+        for start in ('["', '["x", "'):
+            line = start + value + '", "' + jwt + '"]'
+            target = io.StringIO()
+            plugin_exec._mask_stream(io.StringIO(line), target, [value])
+            assert target.getvalue() == plugin_exec._masked(line, [value]), hold
+
+
 @pytest.mark.parametrize(
     "line",
     [json.dumps(["ab", "", "cd e"] * 400), '"' * 4000, '\\"' * 2000, "Bearer " * 600],

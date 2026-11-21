@@ -103,3 +103,31 @@
   status: pass
   method: "Re-read the streamed-window passage and the plugin trace-masking passage against scrubber.before_open_match / _keyed_spans / _shapes_filled, file_scrub.scrubbed_text_chunks and plugin_exec._mask_stream after the hold-back rewrite; the rest of the note was not read."
   details: "The forced-cut hold-back now finds every shape match, JSON key-and-value pair (not only sensitive ones) and backslash run in one pass over the buffer, and a JSON string over 16 MiB is held to its end; the passages say so."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T07:26:56Z"
+  kind: reread
+  status: pass
+  method: "Read the in-app plugin runs passage on trace masking against plugin_exec._mask_stream and the new _unsplit_cut; added the sentence on re-running both checks and holding a line. The rest of the note was not read."
+  details: "The trace copy's forced cut re-runs the run-value check and the shape/keyed hold-back until neither moves it, and holds the line instead of writing it whole when one runs from its start."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T07:26:56Z"
+  kind: reread
+  status: pass
+  method: "Read the ConversationHarness/turn paragraph against plugin_session._stream_turn and masked_prefix; added the sentence on how a turn's streamed text is masked and held. The rest of the note was not read."
+  details: "A turn's streamed text is no longer cut inside a shape match, keyed pair or backslash run (masked_prefix via plugin_exec._unsplit_cut), and a held buffer is rechecked once per further 1 KiB."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T07:26:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for masked_prefix, _stream_turn, streamed text, mask and 1 KiB; no passage describes how a conversation turn's text is masked or cut. The notes were not otherwise read."
+  details: "Named only because task-qa.md gained a sentence on streamed-text masking; nothing here describes it."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T07:26:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for masked_prefix, _stream_turn, streamed text, mask and 1 KiB; no passage describes how a conversation turn's text is masked or cut. The notes were not otherwise read."
+  details: "Named only because task-qa.md gained a sentence on streamed-text masking; nothing here describes it."

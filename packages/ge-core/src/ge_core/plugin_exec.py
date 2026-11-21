@@ -646,6 +646,19 @@ def _clear_cut(text: str, cut: int, material: Sequence[str]) -> int:
     return cut if cut >= 0 else len(text) - 1
 
 
+def _unsplit_cut(text: str, cut: int, material: Sequence[str]) -> int:
+    """*cut* moved back until it splits no run value, shape match or keyed value, both
+    checked again after either moves it; -1 when one of them runs from the start."""
+    while (held := before_open_match(text, cut + 1) - 1) >= 0:
+        moved = _clear_cut(text, held, material)
+        if moved == held:
+            return held
+        if moved > held:
+            return -1  # `_clear_cut` found values back to the start
+        cut = moved
+    return -1
+
+
 def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
     """Copy *source* to *target* masked a line at a time, holding `TRACE_HOLD`: only a
     longer line is cut, never inside a run value, shape match or keyed value."""
@@ -674,12 +687,13 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
             cut = max(text.rfind(mark, 0, len(text) - longest + 1) for mark in _CUTS)
             if cut < 0:
                 cut = len(text) - longest
-            cut = before_open_match(text, cut + 1) - 1
+            cut = _unsplit_cut(text, cut, material)
             if cut < 0:
-                carry = text  # one shape match or keyed value runs from the start
+                carry = (
+                    text  # one value, shape match or keyed value runs from the start
+                )
                 wait = len(text) + TRACE_HOLD
                 continue
-            cut = _clear_cut(text, cut, material)
         target.write(_masked(text[: cut + 1], material))
         carry = text[cut + 1 :]
         wait = 0
