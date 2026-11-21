@@ -15,6 +15,9 @@ LAYOUT = re.compile(r'("?layoutVersion"?:\s*)(\d+)')
 
 def _pnpm(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """Run pnpm in *project* as the gate does: stdin is no TTY and CI is unset."""
+    # Review (PR 2515, github-actions), shown invalid: user config stays, since the
+    # pinned pnpm 10.32.1 has no confirm-modules-purge rc option and reads no global
+    # yaml; set off in its global rc and ~/.npmrc, a file lacking it still aborts.
     env = {
         name: value
         for name, value in os.environ.items()
