@@ -500,7 +500,7 @@ class CredentialNotMaterialisable(Exception):
                 "through the platform gateway, never as a vault credential "
                 "(ticket 144)"
             )
-            for kind in ("api_key", "oauth_subscription")
+            for kind in (candidate.value for candidate in CredentialKind)
         },
     }
 

@@ -17,7 +17,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections import Counter
@@ -27,12 +26,27 @@ from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+try:
+    from gate_temp import (
+        enclosing_gate_folder,
+        forget_lane,
+        gate_root,
+        gate_temp_dir,
+        record_lane,
+    )
+except ModuleNotFoundError:  # the package path, when the gate is imported as one
+    from scripts.gate_temp import (
+        enclosing_gate_folder,
+        forget_lane,
+        gate_root,
+        gate_temp_dir,
+        record_lane,
+    )
 from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_FILE
 from scripts.suite_lock import (
     CloneLease,
     acquire_slots,
     free_slots,
-    make_gate_temp_dir,
     note_holder,
     serial_options,
     slot_environment,
@@ -69,8 +83,6 @@ INSIDE = "GE_BOUNDED_SUITE"
 SKIPPED = frozenset(
     {"node_modules", "build", "dist", "venv", "CVS", "_darcs", "{arch}"}
 )
-#: Where chunk logs go when the caller named no TMPDIR: never the OS temp folder.
-LOGS = Path.home() / ".cache" / "ge-bounded-suite"
 #: How long the scope probe may wait on a user bus before the run goes uncapped.
 PROBE_SECONDS = 30
 #: The limits the probe scope asks for, and its cgroup's files once they hold.
@@ -609,6 +621,18 @@ def skip_recap(skipped: list[tuple[str, str, int]]) -> list[str]:
 
 # Workers, slot_fds and holders stay three arguments. Both callers pass one
 # HeldSlots; a missing map skips the pid rewrite and the slot database.
+def _suite_root(environment: dict[str, str] | None = None) -> Path:
+    """Where this suite keeps its folder: the gate's recorded root, else the caller's
+    own scratch outside the OS temp folder, else this checkout's gate folder."""
+    recorded = os.environ.get("GATE_TEMP_ROOT")
+    if recorded:
+        return Path(recorded)
+    caller = (environment or os.environ).get("TMPDIR")
+    if caller and Path(caller).is_relative_to(Path.home() / ".cache"):
+        return Path(caller)
+    return gate_root()
+
+
 def run(
     planned: list[list[str]],
     budget: Budget,
@@ -634,6 +658,7 @@ def run(
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)
     running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
+    markers: dict[int, list[Path]] = {}
     # A slot index is the worker id. Callers that hold no slot keep gw0, gw1, ...
     # and their own database, since only a slot's holder may use the slot's.
     free = list(range(budget.lanes) if workers is None else workers)
@@ -647,8 +672,6 @@ def run(
     if share := environment.get(SHARE):
         args = (int(share), lambda: list(running), over, stop)
         threading.Thread(target=guard, args=args, daemon=True).start()
-    scratch = Path(environment.get("TMPDIR") or LOGS)
-    scratch.mkdir(parents=True, exist_ok=True)
     stops = _Stops()
 
     def end(pids: list[int]) -> None:
@@ -662,9 +685,17 @@ def run(
             end_lanes(pids)
 
     with (
-        tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs,
+        gate_temp_dir(
+            "ge-bounded-suite-", root=_suite_root(environment), signals=False
+        ) as logs,
         contextlib.closing(_Exits()) as exits,
     ):
+        # This folder owns TMPDIR, so each chunk writes inside it; a caught stop removes
+        # it, and a SIGKILLed one leaves it for the next gate's prune.
+        # The lane inherits no outer pytest root: its basetemps belong to this folder,
+        # which the gate removes with the rest of its scratch.
+        environment["TMPDIR"] = str(logs)
+        environment.pop("PYTEST_DEBUG_TEMPROOT", None)
         try:
             stops.take()
             while pending or running:
@@ -699,9 +730,19 @@ def run(
                             start_new_session=True,
                             pass_fds=slot_fds,
                         )
+                        # Tracked first, so a marker write that fails still stops it.
+                        running[process.pid] = (process, lane, chunk, log)
+                        # A killed owner's folder and its tree wait for this lane, so
+                        # the record goes in before anything else can be killed.
+                        inside = enclosing_gate_folder(cwd or os.getcwd())
+                        vouched = [logs, *filter(None, [inside])]
+                        markers[process.pid] = vouched
+                        for vouched_folder in vouched:
+                            record_lane(
+                                vouched_folder, process.pid, os.getpgid(process.pid)
+                            )
                         if holders and (owner := holders.get(lane)) is not None:
                             note_holder(owner, process.pid)
-                        running[process.pid] = (process, lane, chunk, log)
                         if not exits.add(process.pid):
                             completed.append(process.pid)
                 if not running:
@@ -713,6 +754,8 @@ def run(
                 end([pid])  # the unreaped leader pins its process group
                 _, status = os.waitpid(pid, 0)
                 running.pop(pid)
+                for vouched_folder in markers.pop(pid, []):
+                    forget_lane(vouched_folder, pid)
                 process.returncode = code = exit_code(pid, status, over)
                 free.append(lane)
                 codes.add(code)
@@ -749,7 +792,12 @@ def run(
                     end(list(running))
         finally:
             stop.set()
-            end(list(running))
+            # A stop before the completion loop still reaps every lane and drops the
+            # markers that keep its folders: nothing is left behind on a SIGTERM.
+            for pid in list(running):
+                end([pid])  # the unreaped leader pins its process group
+                for vouched_folder in markers.get(pid, []):
+                    forget_lane(vouched_folder, pid)
             stops.restore()
     skipped += [row for rows in held.values() for row in rows]
     if skipped:
@@ -793,7 +841,7 @@ def main() -> int:
         flush=True,
     )
     if locked:
-        os.environ["TMPDIR"] = make_gate_temp_dir()
+        os.environ["TMPDIR"] = str(_suite_root())
     clone = CloneLease.inherited(clone_path) if clone_path else None
     released = False
     if clone is not None:

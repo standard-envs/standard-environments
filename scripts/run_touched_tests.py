@@ -11,7 +11,6 @@ import os
 import re
 import shlex
 import subprocess
-import tempfile
 import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -24,6 +23,13 @@ from typing import Any
 try:
     import surface_map
     from compile_graph import compile_graph, reached, reads_graph
+    from gate_temp import (
+        GATE_ROOT_ENV,
+        forget_child,
+        gate_temp_dir,
+        prune_gate_temp_dirs,
+        record_child,
+    )
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from polling_parser_install import ensure_parser_installed
@@ -32,6 +38,13 @@ try:
 except ModuleNotFoundError:
     from scripts import surface_map
     from scripts.compile_graph import compile_graph, reached, reads_graph
+    from scripts.gate_temp import (
+        GATE_ROOT_ENV,
+        forget_child,
+        gate_temp_dir,
+        prune_gate_temp_dirs,
+        record_child,
+    )
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
     from scripts.polling_parser_install import ensure_parser_installed
@@ -274,8 +287,21 @@ def web_readers(paths: list[str]) -> list[str]:
 
 
 def run(command: list[str], **options: Any) -> None:
-    """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`."""
-    subprocess.run(command, check=True, **options)
+    """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`.
+
+    A scope that owns the gate's folders records the child, so a signal sent to this
+    process alone leaves those folders until the child ends.
+    """
+    child = subprocess.Popen(command, **options)
+    folder = Path(os.environ.get("GATE_TEMP_ROOT") or "")
+    if folder.is_dir():
+        record_child(folder, child.pid)
+    try:
+        if child.wait():
+            raise subprocess.CalledProcessError(child.returncode, command)
+    finally:
+        if folder.is_dir():
+            forget_child(folder, child.pid)
 
 
 def python_test_role(path: str) -> str | None:
@@ -1421,6 +1447,9 @@ def use_gate_temp_dir() -> Path:
     gate's own temp folder, never the OS one, and return it."""
     scratch = Path(make_gate_temp_dir())
     os.environ["TMPDIR"] = str(scratch)
+    # Recorded once: a gate that stepped into its pushed tree still finds this root,
+    # so a nested scope lands where the next gate's prune looks.
+    os.environ[GATE_ROOT_ENV] = str(scratch)
     return scratch
 
 
@@ -1459,17 +1488,16 @@ def _tree_is_represented(sha: str) -> bool:
 
 @contextmanager
 def _pushed_tree(sha: str) -> Iterator[Path]:
+    """The tree a gate tests: this checkout when it is *sha* and clean, else a detached
+    worktree of *sha* the gate temp folder owns and removes."""
     if _tree_is_represented(sha):
         yield Path.cwd()
         return
-    scratch = use_gate_temp_dir()
-    with tempfile.TemporaryDirectory(prefix="ge-prepush-tree-", dir=scratch) as parent:
-        tree = Path(parent) / "tree"
+    use_gate_temp_dir()
+    with gate_temp_dir("ge-prepush-tree-") as parent:
+        tree = parent / "tree"
         run(["git", "worktree", "add", "--detach", "--quiet", str(tree), sha])
-        try:
-            yield tree
-        finally:
-            run(["git", "worktree", "remove", "--force", str(tree)])
+        yield tree
 
 
 @contextmanager
@@ -1694,9 +1722,7 @@ def execute_gate(
         if {"lint", "lint-web"}.intersection(targets.split()) and not owns_link:
             link_zero_packages()
         if any(target.startswith("contracts") for target in targets.split()):
-            with tempfile.TemporaryDirectory(
-                prefix="ge-prepush-contracts-", dir=make_gate_temp_dir()
-            ) as scratch:
+            with gate_temp_dir("ge-prepush-contracts-") as scratch:
                 completion = Path(scratch) / "temp-guard-passed"
                 run(["make", *targets.split(), f"{TEMP_GUARD_DONE}={completion}"])
                 _run_shared_contracts(completion)
@@ -1766,6 +1792,8 @@ def execute_groups(
 
 
 def main() -> int:
+    """What the hook asked for: a classification, a collection, or the gate's run of
+    the selected surfaces, each on the tree the push names."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--classify", action="store_true")
     parser.add_argument("--collect", nargs=2, metavar=("REMOTE", "UPDATES_FILE"))
@@ -1798,6 +1826,9 @@ def main() -> int:
     if args.run_gate:
         args.paths_file.unlink(missing_ok=True)
         use_gate_temp_dir()
+        # One bounded pass over the gate's own names: a folder whose owner is gone is
+        # leftover, and no other checkout's is ever considered.
+        prune_gate_temp_dirs()
         execute_groups(paths, groups, gate=True)
         return 0
     if not paths or any(test_kind(path) is None for path in paths):

@@ -18,6 +18,7 @@ from ge_core.models.compute_providers import (
     compute_credential_kinds,
 )
 from ge_core.models.credential import (
+    ADMIN_KEY_REASON,
     RUNNABLE_HEALTH,
     CredentialKind,
     CredentialNotMaterialisable,
@@ -46,10 +47,16 @@ def _client(status: int, seen: list[httpx.Request]) -> httpx.AsyncClient:
 
 @pytest.mark.parametrize("kind", list(CredentialKind))
 def test_a_compute_credential_is_never_handed_to_an_agent(kind: CredentialKind) -> None:
-    """`env_for` has no path for a compute credential of any kind."""
+    """`env_for` has no path for a compute credential of any kind; an admin key is
+    refused for its own reason, since it cannot call a model at all."""
     with pytest.raises(CredentialNotMaterialisable) as refused:
         env_for(CredentialProvider.HUGGINGFACE, kind, HF_TOKEN)
-    assert "never given to an agent or judge" in str(refused.value)
+    expected = (
+        ADMIN_KEY_REASON
+        if kind is CredentialKind.ADMIN_KEY
+        else "never given to an agent or judge"
+    )
+    assert expected in str(refused.value)
 
 
 def test_a_compute_token_is_storable_and_runnable_health() -> None:

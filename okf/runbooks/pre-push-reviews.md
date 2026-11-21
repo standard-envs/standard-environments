@@ -514,8 +514,19 @@ head that already contains the branch is checked too, because a `--no-verify`
 push skips the gate.
 
 It builds the squash result with `git merge-tree` and checks it out detached in
-the gate's temp folder; `run_touched_tests._pushed_tree` also sets `TMPDIR` there
-for tier 1. The gate subprocess inherits the caller's environment, including
+the gate's temp folder, which `scripts/gate_temp.py` owns: each `ge-prepush-*` and
+`ge-bounded-suite-*` folder carries an `owner.pid` marker and is removed on the way
+out however the gate ends, SIGTERM, SIGINT and SIGHUP included, with `TMPDIR` and
+pytest's numbered basetemps inside it; one bounded pass at gate start removes a
+gate folder whose owner is gone, and a registration this clone holds for a tree whose
+folder is gone goes with it; a folder a live owner still holds is kept, and a foreign
+gate folder is left to the clone that owns it; on a signal an earlier Python handler stops the children that write into
+the folder and the context manager's own exit removes it afterwards, a signal nobody
+handles reaps every open scope first, an ignored signal leaves them in use, and a run
+records its gate root so a scope opened after stepping into the pushed tree still
+lands under it, and the bounded suite takes that root too; a folder still being built
+is no leftover, and a killed owner's folder and its worktree stay while a lane it
+started still records its pid under `lanes/`. `run_touched_tests._pushed_tree` also sets `TMPDIR` there for tier 1. The gate subprocess inherits the caller's environment, including
 `PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate
 scratch before importing or executing the merged gate. The one value it does not inherit is
 `UV_PROJECT_ENVIRONMENT`: the check binds it to the merge tree's own `.venv` for tier 1 and

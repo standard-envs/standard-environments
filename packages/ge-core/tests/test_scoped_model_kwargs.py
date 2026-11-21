@@ -200,7 +200,8 @@ def fake_upstream() -> Iterator[tuple[list[dict[str, Any]], str]]:
 async def test_litellm_sdk_injection_points_stand_down_on_client_markers(
     fake_upstream: tuple[list[dict[str, Any]], str],
 ) -> None:
-    """Points mark a plain request and add nothing once any client marker exists."""
+    """Points mark a plain request, and apply alongside a client's own marks: litellm
+    skips a target that already carries one and injects the rest."""
     bodies, api_base = fake_upstream
     plain = [
         {"role": "system", "content": "sys"},
@@ -240,7 +241,11 @@ async def test_litellm_sdk_injection_points_stand_down_on_client_markers(
                 "messages": marked_system,
                 "cache_control_injection_points": _DEFAULT_POINTS,
             },
-            [("block", 0, 0, {"type": "ephemeral", "ttl": "1h"})],
+            # The client's own mark stays, and the point on the last message is added.
+            [
+                ("block", 0, 0, {"type": "ephemeral", "ttl": "1h"}),
+                ("block", 1, 0, {"type": "ephemeral"}),
+            ],
         ),
         (
             "tool",
@@ -249,7 +254,12 @@ async def test_litellm_sdk_injection_points_stand_down_on_client_markers(
                 "tools": tools,
                 "cache_control_injection_points": _DEFAULT_POINTS,
             },
-            [("function", 0, {"type": "ephemeral"})],
+            # The client's tool mark stays, and the message points are added.
+            [
+                ("block", 0, 0, {"type": "ephemeral"}),
+                ("block", 1, 0, {"type": "ephemeral"}),
+                ("function", 0, {"type": "ephemeral"}),
+            ],
         ),
     )
 

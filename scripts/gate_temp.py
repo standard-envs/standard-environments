@@ -1,0 +1,489 @@
+"""Throwaway folders a gate owns, named for their process and removed on any exit.
+
+A killed gate never unwinds, so the owner file names it instead: a marker, not a mutex.
+"""
+
+from __future__ import annotations
+
+import atexit
+import hashlib
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from types import FrameType
+
+# The hook's bare interpreter has no workspace packages: the checkout's ge-core joins
+# the path, and a revision older than `process_identity` keeps it in harbor_runtime.
+try:
+    from ge_core.process_identity import process_start_identity
+except ModuleNotFoundError:  # pragma: no cover - the hook's bare interpreter
+    import sys
+
+    checkout = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(checkout / "packages/ge-core/src"))
+    try:
+        from ge_core.process_identity import process_start_identity
+    except ModuleNotFoundError:  # a revision predating the extracted module
+        from ge_core.harbor_runtime import process_start_identity
+
+# Run as a script the sibling is importable; as `scripts.gate_temp` it is not.
+try:
+    from scripts.suite_lock import make_gate_temp_dir
+except ModuleNotFoundError:  # pragma: no cover - the hook's script path
+    from suite_lock import make_gate_temp_dir  # type: ignore[no-redef]
+
+__all__ = [
+    "GATE_ROOT_ENV",
+    "GATE_TEMP_PREFIXES",
+    "LANES_DIR",
+    "OWNER_FILE",
+    "enclosing_gate_folder",
+    "forget_child",
+    "forget_lane",
+    "gate_root",
+    "record_child",
+    "record_lane",
+    "gate_temp_dir",
+    "prune_gate_temp_dirs",
+]
+
+#: The folders this module creates, so the prune recognises only what the gate left.
+GATE_TEMP_PREFIXES = ("ge-prepush-", "ge-bounded-suite-")
+#: The gate's temp root, recorded once per run so a nested scope uses the same one.
+GATE_ROOT_ENV = "GATE_TEMP_ROOT"
+#: The marker naming the process that owns a folder; a dead pid means a dead run.
+OWNER_FILE = "owner.pid"
+#: Children a scope started, per folder, so its folder waits for them: every gate
+#: command runs in one scope, and a signal to the gate alone must not take it away.
+_CHILDREN: dict[str, set[int]] = {}
+#: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
+LANES_DIR = "lanes"
+_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+#: Scopes open in this process, innermost last: one signal reaps them all.
+_ACTIVE: list[_Owned] = []
+#: Whether the process already registered its one exit hook for those scopes.
+_exit_hook_installed = [False]
+#: What `signal.signal` returns and accepts: an earlier handler.
+_Handler = Callable[[int, FrameType | None], object] | int | None
+_ENV = ("TMPDIR", "PYTEST_DEBUG_TEMPROOT")
+
+
+def gate_root(worktree: str | None = None, root: Path | None = None) -> Path:
+    """The gate's temp root: the caller's, the one this run recorded, else this
+    checkout's folder; a gate inside its pushed tree keeps the root it started from."""
+    if root is not None:
+        return Path(root)
+    recorded = os.environ.get(GATE_ROOT_ENV)
+    if recorded:
+        return Path(recorded)
+    return Path(make_gate_temp_dir(worktree))
+
+
+def _tree_of(path: Path) -> Path:
+    """Where a folder keeps its detached worktree, when it holds one."""
+    return path / "tree"
+
+
+def _owning_git_dir(tree: Path) -> Path | None:
+    """The `.git` of the clone that registered *tree*: two checkouts can share a root,
+    and only the owning clone can drop that registration."""
+    try:
+        pointer = (tree / ".git").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    if not pointer.startswith("gitdir:"):
+        return None
+    admin = Path(pointer.removeprefix("gitdir:").strip())
+    return admin.parent.parent if admin.parent.name == "worktrees" else None
+
+
+def _forget_worktree(path: Path) -> None:
+    """Remove *path*'s own worktree registration: a killed gate leaves it behind."""
+    tree = _tree_of(path)
+    if not (tree / ".git").exists():
+        return
+    subprocess.run(
+        ["git", "worktree", "remove", "--force", str(tree)],
+        capture_output=True,
+        check=False,
+    )
+    owner = _owning_git_dir(tree)
+    if owner is None:
+        return
+    subprocess.run(
+        ["git", f"--git-dir={owner}", "worktree", "remove", "--force", str(tree)],
+        capture_output=True,
+        check=False,
+    )
+
+
+def _clean_all() -> None:
+    """Remove every scope this process holds and no lane still writes into; a folder a
+    lane keeps is left for the next gate's prune, which skips live owners."""
+    for owned in reversed(list(_ACTIVE)):
+        if not _children_alive(owned.path) and not _lanes_alive(owned.path):
+            owned.clean()
+
+
+def _remove(path: Path) -> None:
+    """Take *path*'s worktree registration, then the folder; never raise."""
+    _forget_worktree(path)
+    shutil.rmtree(path, ignore_errors=True)
+
+
+class _Owned:
+    """One gate folder: the marker naming this process, and its cleanup handlers."""
+
+    def __init__(self, path: Path) -> None:
+        """Own *path*: its marker names this process until the scope ends."""
+        self.path = path
+        self.previous: dict[int, _Handler] = {}
+        self.done = False
+        self.installed = False
+
+    def clean(self) -> None:
+        """Remove the folder once, whoever asks, unless a child or lane uses it."""
+        if self.done:
+            return
+        self.done = True
+        if _children_alive(self.path) or _lanes_alive(self.path):
+            # Its lanes outlived this scope: the next gate's prune finds it by marker.
+            return
+        _remove(self.path)
+
+    def install(self) -> None:
+        """Take SIGTERM, SIGINT and SIGHUP for the folder's lifetime."""
+        self.previous = {
+            number: signal.signal(number, self._on_signal) for number in _SIGNALS
+        }
+        self.installed = True
+        _ACTIVE.append(self)
+        if not _exit_hook_installed[0]:
+            _exit_hook_installed[0] = True
+            atexit.register(_clean_all)
+
+    def restore(self) -> None:
+        """Put the previous handlers back and leave the scope's registry."""
+        if self in _ACTIVE:
+            _ACTIVE.remove(self)
+        if self.installed is False:
+            return
+        for number, handler in self.previous.items():
+            signal.signal(number, handler)
+
+    def _on_signal(self, number: int, frame: FrameType | None) -> None:
+        """Let an earlier handler stop the writers first; clean only when none will."""
+        earlier = self.previous.get(number)
+        if earlier is signal.SIG_IGN:
+            # The caller ignores this signal, so its scopes stay open and in use.
+            return
+        if callable(earlier):
+            # Its stop path unwinds this scope, whose `finally` cleans after writers.
+            earlier(number, frame)
+            return
+        # Nothing unwinds from here, so every scope no lane still uses is reaped first.
+        _clean_all()
+        self.restore()
+        os.kill(os.getpid(), number)
+
+
+@contextmanager
+def gate_temp_dir(
+    prefix: str,
+    *,
+    worktree: str | None = None,
+    root: Path | None = None,
+    signals: bool = True,
+) -> Iterator[Path]:
+    """A fresh *prefix* folder under the gate's root, removed however this run ends,
+    with `TMPDIR` and basetemps inside it; `signals=False` leaves handlers alone."""
+    root = gate_root(worktree, root)
+    # A recorded root or a caller's own can be new to this machine, so make it first.
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # A folder is built under a name the prune ignores, given its marker, then renamed:
+    # a concurrent gate can never see a gate-named folder that has no owner yet.
+    staging = Path(tempfile.mkdtemp(prefix=_staging_prefix(prefix), dir=root))
+    _write_marker(staging / OWNER_FILE, f"{_marker_text(os.getpid())}\n")
+    path = staging.with_name(staging.name[1:])
+    staging.rename(path)
+    saved = {name: os.environ.get(name) for name in _ENV}
+    os.environ["TMPDIR"] = str(path)
+    # A caller's own pytest root outside the gate is honoured: it is not ours to move.
+    caller_pytest_root = saved["PYTEST_DEBUG_TEMPROOT"]
+    recorded = Path(caller_pytest_root) if caller_pytest_root else None
+    inside_gate = recorded is not None and recorded.is_relative_to(root)
+    if caller_pytest_root is None or inside_gate:
+        pytest_root = path / "pytest"
+        pytest_root.mkdir(mode=0o700, exist_ok=True)
+        os.environ["PYTEST_DEBUG_TEMPROOT"] = str(pytest_root)
+    owned = _Owned(path)
+    if signals:
+        owned.install()
+    try:
+        yield path
+    finally:
+        owned.clean()
+        owned.restore()
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+def _owner_alive(path: Path) -> bool:
+    """Whether *path*'s owner marker names a live process; no marker means no owner."""
+    return _marker_alive(path / OWNER_FILE)
+
+
+def _in_use(path: Path) -> bool:
+    """Whether *path* is still owned, or a lane or child still writes into it."""
+    return _owner_alive(path) or _lanes_alive(path) or _children_alive(path)
+
+
+def enclosing_gate_folder(path: Path | str) -> Path | None:
+    """The gate folder whose pushed tree holds *path*, so a run inside it can vouch
+    for that tree while its lanes work."""
+    resolved = Path(path).resolve()
+    for parent in (resolved, *resolved.parents):
+        if parent.name == "tree" and _is_gate_folder(parent.parent):
+            return parent.parent
+    return None
+
+
+def record_lane(folder: Path, pid: int, group: int | None = None) -> None:
+    """Record lane *pid*, and the group it leads, under *folder* while it runs."""
+    lanes = folder / LANES_DIR
+    lanes.mkdir(mode=0o700, exist_ok=True)
+    text = _marker_text(pid)
+    if group is not None:
+        text = f"{text} {group}"
+    _write_marker(lanes / str(pid), text)
+
+
+def forget_lane(folder: Path, pid: int) -> None:
+    """Drop lane *pid*'s record once that lane ended."""
+    (folder / LANES_DIR / str(pid)).unlink(missing_ok=True)
+
+
+def _registrations() -> list[Path]:
+    """Every worktree path this clone has registered, as git lists them."""
+    listed = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listed.returncode != 0:
+        return []
+    return [
+        Path(line.removeprefix("worktree "))
+        for line in listed.stdout.splitlines()
+        if line.startswith("worktree ")
+    ]
+
+
+def _is_gate_folder(path: Path) -> bool:
+    """Whether *path* is one of this module's own finished folders, by its name."""
+    return path.name.startswith(GATE_TEMP_PREFIXES)
+
+
+def _staging_prefix(prefix: str) -> str:
+    """A hidden name the prune can judge before the marker exists: the pid and the
+    hash of the identity it started with, never the raw `ps` text."""
+    identity = _identity(os.getpid())
+    return f".{prefix}{os.getpid()}-{identity or 'none'}-"
+
+
+_STAGING_NAME = re.compile(
+    r"^\.(?:ge-prepush-[a-z]+-|ge-bounded-suite-)(\d+)-(?P<identity>[0-9a-f]{16}|none)-"
+)
+
+
+def _staging_alive(path: Path) -> bool:
+    """Whether the builder of staging folder *path* still runs: its marker, else the
+    pid and identity hash its own name carries."""
+    marker = path / OWNER_FILE
+    if marker.exists():
+        return _marker_alive(marker)
+    found = _STAGING_NAME.match(path.name)
+    if found is None:
+        return False
+    identity = found.group("identity")
+    return _alive(found.group(1), None if identity == "none" else identity)
+
+
+def _is_staging(path: Path) -> bool:
+    """Whether *path* is a folder still being built: a leading dot, no prefix match."""
+    return path.name.startswith(tuple(f".{prefix}" for prefix in GATE_TEMP_PREFIXES))
+
+
+def _abandoned_staging(path: Path) -> bool:
+    """A staging folder whose builder is gone, judged without any lock."""
+    return not _staging_alive(path)
+
+
+def _identity(pid: int) -> str | None:
+    """A short, filesystem-safe form of *pid*'s kernel-backed start identity: the same
+    pid reused later hashes differently, and a gone pid has none."""
+    identity = process_start_identity(pid)
+    if identity is None:
+        return None
+    return hashlib.sha256(identity.encode()).hexdigest()[:16]
+
+
+def _alive(pid_text: str, identity_text: str | None = None) -> bool:
+    """Whether *pid_text* names a live, non-zombie process whose identity matches the
+    recorded one: no identity, a reused pid and a zombie all read as dead."""
+    try:
+        pid = int(pid_text)
+    except ValueError:
+        return False
+    if pid <= 0:
+        return False
+    current = _identity(pid)
+    if current is None:
+        return False
+    if identity_text is not None and identity_text != current:
+        return False
+    return not _zombie(pid)
+
+
+def _zombie(pid: int) -> bool:
+    """Whether *pid* has exited and only its table row is left."""
+    done = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.returncode == 0 and done.stdout.strip().startswith("Z")
+
+
+def _write_marker(marker: Path, text: str) -> None:
+    """Write *marker* whole: another gate's prune reads it only once it is complete."""
+    partial = marker.with_name(f".{marker.name}.{os.getpid()}")
+    partial.write_text(text, encoding="utf-8")
+    os.replace(partial, marker)
+
+
+def _marker_text(pid: int) -> str:
+    """A marker for *pid*: its pid and the hash of the identity it started with."""
+    identity = _identity(pid)
+    return f"{pid} {identity}".strip() if identity else f"{pid} -"
+
+
+def _marker_alive(marker: Path) -> bool:
+    """Whether *marker* names a live process, or a group one of whose members still
+    runs: a lane's leader can exit while its subprocesses keep working."""
+    try:
+        fields = marker.read_text(encoding="utf-8").strip().split()
+    except OSError:
+        return False
+    if not fields:
+        return False
+    pid_text = fields[0]
+    identity = fields[1] if len(fields) > 1 else "-"
+    if _alive(pid_text, None if identity in ("", "-") else identity):
+        return True
+    return len(fields) > 2 and _group_alive(fields[2])
+
+
+def _group_alive(group_text: str) -> bool:
+    """Whether process group *group_text* still has a member, its leader included."""
+    try:
+        group = int(group_text)
+    except ValueError:
+        return False
+    if group <= 0:
+        return False
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def record_child(folder: Path, pid: int) -> None:
+    """Record a child *folder* holds, so a prune leaves the folder while it runs."""
+    _CHILDREN.setdefault(str(folder), set()).add(pid)
+
+
+def forget_child(folder: Path, pid: int) -> None:
+    """Drop a child's record once it has ended."""
+    _CHILDREN.get(str(folder), set()).discard(pid)
+
+
+def _children_alive(folder: Path) -> bool:
+    """Whether a child this process started in *folder* still runs."""
+    return any(_alive(str(pid)) for pid in _CHILDREN.get(str(folder), set()))
+
+
+def _lanes_alive(folder: Path) -> bool:
+    """Whether a lane this suite started still runs, so its scratch is in use."""
+    lanes = folder / LANES_DIR
+    if not lanes.is_dir():
+        return False
+    try:
+        markers = list(lanes.iterdir())
+    except OSError:
+        # Another pruner took the folder between the check above and this read.
+        return False
+    return any(_marker_alive(marker) for marker in markers)
+
+
+def prune_gate_temp_dirs(
+    worktree: str | None = None, *, root: Path | None = None
+) -> list[Path]:
+    """Remove the gate's own leftovers whose owner is gone, in one bounded pass, and
+    only their own registrations, so a lane's checkout is never touched."""
+    root = gate_root(worktree, root)
+    removed: list[Path] = []
+    if not root.is_dir():
+        return removed
+    for tree in _registrations():
+        folder = tree.parent
+        if folder.parent != root or not _is_gate_folder(folder):
+            continue
+        if not folder.exists():
+            # The folder is gone, so nothing is testing there: its registration stays
+            # only if it is not ours to drop.
+            subprocess.run(
+                ["git", "worktree", "remove", "--force", str(tree)],
+                capture_output=True,
+                check=False,
+            )
+            removed.append(tree)
+            continue
+        if not (folder / OWNER_FILE).exists():
+            # A gate on the older code writes no marker and may be testing right now.
+            continue
+        if _in_use(folder):
+            # A worker in its own session may still have this tree as its cwd.
+            continue
+        subprocess.run(
+            ["git", "worktree", "remove", "--force", str(tree)],
+            capture_output=True,
+            check=False,
+        )
+        removed.append(tree)
+    for folder in sorted(root.iterdir()):
+        # A finished folder from a gate older than this fix carries no marker, and
+        # could still be in use: only a staging folder is judged without one.
+        finished = _is_gate_folder(folder) and (folder / OWNER_FILE).exists()
+        abandoned = _is_staging(folder) and _abandoned_staging(folder)
+        if not folder.is_dir() or not (finished or abandoned):
+            continue
+        if _in_use(folder):
+            continue
+        _remove(folder)
+        removed.append(folder)
+    return removed

@@ -213,6 +213,8 @@ def check(pr: int, remote: str) -> int:
     # Review finding shown invalid: these helpers are private, but the scripts ship
     # together; test_merge_check exercises the merged gate's _diff_changes and the
     # launcher worktree helpers for real when run_touched_tests.py changes.
+    # Recorded before entering the pushed tree: deriving it later names that tree.
+    gate_tmpdir = gate.make_gate_temp_dir()
     with (
         gate._pushed_tree(commit) as worktree,
         gate._working_directory(worktree),
@@ -228,11 +230,13 @@ def check(pr: int, remote: str) -> int:
                     "base": tip,
                     "head": commit,
                     "launcher_scripts": str(launcher_scripts),
-                    "gate_tmpdir": gate.make_gate_temp_dir(),
+                    "gate_tmpdir": gate_tmpdir,
                 }
             ),
             text=True,
-            env={**caller_env, **bound},
+            # The merged gate keeps its folders under the root this check recorded,
+            # so a later gate's cleanup finds them.
+            env={**caller_env, **bound, gate.GATE_ROOT_ENV: gate_tmpdir},
         )
         if done.returncode == 2:
             return 2

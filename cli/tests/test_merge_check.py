@@ -86,6 +86,7 @@ for _file in (
     "scripts/import_cache.py",
     "scripts/polling_parser_install.py",
     "scripts/suite_lock.py",
+    "scripts/gate_temp.py",
     "scripts/lanes/bounded_suite.py",
     "scripts/lanes/lane_plugin/lane_share.py",
     "scripts/lanes/lane_plugin/rss_budget.py",
@@ -99,7 +100,7 @@ REAL_RUNNER = (
     "from scripts import suite_lock\n"
     "from scripts.lanes import bounded_suite\n"
     "suite_lock.LOCK_DIRECTORY = os.environ['MERGE_CHECK_LOCKS']\n"
-    "bounded_suite.make_gate_temp_dir = lambda: os.environ['TMPDIR']\n"
+    "bounded_suite._suite_root = lambda *_: os.environ['TMPDIR']\n"
     "sys.argv = ['bounded_suite.py', *sys.argv[1:]]\n"
     "raise SystemExit(bounded_suite.main())\n"
 )
@@ -146,7 +147,15 @@ def clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _git(work, "push", "-q", "origin", "main")
     scratch = tmp_path / "scratch"
     scratch.mkdir()
-    monkeypatch.setattr(gate, "make_gate_temp_dir", lambda: str(scratch))
+    named: list[str] = []
+    gate.ROOT_NAMES = named
+
+    def derived() -> str:
+        """Record the directory each call happened in, and name the gate's scratch."""
+        named.append(Path.cwd().name)
+        return str(scratch)
+
+    monkeypatch.setattr(gate, "make_gate_temp_dir", derived)
     monkeypatch.setenv("TMPDIR", str(scratch))
     monkeypatch.setattr(merge_check, "PYTHON", (sys.executable,))
     # GitHub's answer for the PR's base branch; a stacked-PR test names another.
@@ -689,6 +698,7 @@ def test_the_merged_gate_uses_the_cache_temp_directory(
     output = capfd.readouterr().out
     assert f"child TMPDIR: {clone.parent / 'scratch'}" in output
     assert f"child tempfile: {clone.parent / 'scratch'}" in output
+    assert "tree" not in gate.ROOT_NAMES, "the root came after entering the tree"
 
 
 def test_a_missing_merged_gate_cannot_fall_back_to_pythonpath(
