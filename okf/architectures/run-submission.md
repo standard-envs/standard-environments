@@ -1069,7 +1069,9 @@ since in production they were mostly quotas that reset hours later.
   (`retained_agent_provenance`), so a later failed read does not withhold it. Ingest
   reads the agent `lock.json` only for a job this check applies to (`_checks_agent_lock`,
   before the tree read), so a failed lock read cannot fail the ingest of a verified grade or
-  of any job that is not a source-only regrade. Ingest finds that trial under the source job's id, the
+  of any job that is not a source-only regrade. A local corpus import (`ingest_job`) asks
+  the same of the job an earlier ingest wrote under its Harbor id, and a submission the
+  import creates names no source agent. Ingest finds that trial under the source job's id, the
   layout of the agent digest a regrade-only job mounts (`regrade_source_job_id`). A
   missing `lock.json`, or one that is not JSON or holds no `task` object, also stores
   the errored grade; any other read failure fails the ingest, which retries.

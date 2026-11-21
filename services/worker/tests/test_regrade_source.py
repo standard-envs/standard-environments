@@ -792,6 +792,72 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
     assert statuses == {expected}
 
 
+async def test_a_corpus_import_of_an_unknown_source_regrade_reads_its_agent_lock(
+    session, users, ingested_task, tmp_path
+) -> None:
+    """Importing a regrade's Batch tree as a local corpus into its job checks the agent
+    lock as worker ingest does, so an answer to the source's task scores."""
+    import json
+    from uuid import UUID
+
+    from test_ingest import _shipped_batch_job
+
+    from ge_api.db.tables import Job, JobSubmission, TrialReward
+    from ge_api.services.ingest import ingest_job
+    from ge_core.ports.identity import Principal, Role
+
+    source = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+    )
+    session.add(source)
+    await session.flush()
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+        source_agent_job_id=source.job_id,
+        source_agent_provenance={"outcome": "unknown", "trial_id": None},
+    )
+    session.add(job)
+    await session.flush()
+    graded, _ = _shipped_batch_job(
+        tmp_path / "vm",
+        job.job_id,
+        task_digest="sha256:" + "f" * 64,
+        agent_task_digest=ingested_task.digest,
+        regrade_source=source.job_id,
+    )
+    harbor_job_id = UUID(json.loads((graded / "result.json").read_text())["id"])
+    # The job row an earlier ingest wrote, which the import matches by Harbor's id.
+    session.add(
+        Job(
+            job_id=job.job_id,
+            harbor_job_id=harbor_job_id,
+            harbor_payload={},
+            n_total_trials=1,
+        )
+    )
+    await session.flush()
+
+    principal = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    await ingest_job(session, object(), principal, graded)
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    statuses = set(
+        await session.scalars(
+            sa.select(TrialReward.status).where(TrialReward.trial_id == trial.trial_id)
+        )
+    )
+    assert statuses == {"scored"}
+
+
 async def test_a_source_only_regrade_reports_its_source_agents_window_and_usage(
     session, users, ingested_task, tmp_path
 ) -> None:

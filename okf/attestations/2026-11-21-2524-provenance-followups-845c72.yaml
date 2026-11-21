@@ -132,3 +132,9 @@
   kind: reread
   status: pass
   method: "Reread after the round-4 edits: the source-only regrade paragraph against results.py (_checks_agent_lock gates the agent lock read before the threaded tree read, matching the one branch of _regrade_source_failure that uses agent_lock_digest), the fail_stored_attempt sentence against the worklist in attempt_outcome_backfill.py, and the regrade-only mount sentence with its date removed"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T16:29:24Z"
+  kind: reread
+  status: pass
+  method: "Reread the source-only regrade paragraph after adding the corpus import: ingest_job in ingest.py looks up the submission an earlier ingest wrote by Harbor id (_imported_submission, also used by _ensure_submission) and passes read_agent_lock from _checks_agent_lock for it, False for a new submission, which never carries source_agent_job_id; test_a_corpus_import_of_an_unknown_source_regrade_reads_its_agent_lock"
