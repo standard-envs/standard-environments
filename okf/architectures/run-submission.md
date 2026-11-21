@@ -2981,8 +2981,10 @@ lane, whichever lane produced it (2026-10-18, `jobs.source_output_tree`): a
 worker-local run's shipped tree (`LOCAL_SHIP_PHASE`) or a remote run's
 `cas:<digest>:<job_id>` retained output, the trial filed under
 `jobs/<job_id>/<trial>/` in both. A docker regrade rebuilds the one trial from it;
-a gcpbatch regrade names it as its CAS source. Since 2026-10-28 a run folder that held a
-link or special file the tree could not carry lists those paths in its own
+a gcpbatch regrade names it as its CAS source. Ingest reads a regrade-only gcpbatch
+job's agent trial from that mounted digest under `jobs/<regrade_source_job_id>/`, the
+source job's folder, not its own (2026-11-21, #2524). Since 2026-10-28 a run folder that
+held a link or special file the tree could not carry lists those paths in its own
 `unshipped-paths.json`, at the folder's root beside `harbor.log` (`put_run_tree`).
 
 Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.

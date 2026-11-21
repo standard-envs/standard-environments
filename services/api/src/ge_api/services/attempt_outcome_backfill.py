@@ -195,7 +195,11 @@ async def backfill_attempt_outcomes(
         if dry_run:
             # As apply does, only a stored agent failure fails the replacements.
             if recorded_agent_failure({ATTEMPT_FAILURE_KEY: failure.projection()}):
-                replaced.extend(await _replacements_failed_with(session, trial))
+                replaced.extend(
+                    await _replacements_failed_with(
+                        session, trial, done={*reclassified, *replaced}
+                    )
+                )
             continue
         rewards_errored += await fail_stored_attempt(
             session, trial, failure, replaced=replaced
@@ -282,10 +286,12 @@ async def _fail_graded_replacements(
     return rewritten
 
 
-async def _replacements_failed_with(session: AsyncSession, trial: Trial) -> list[UUID]:
-    """The replacements an apply would fail with *trial*, read without writing, so a
-    dry run names the scores it rewrites in other jobs."""
-    seen = {trial.trial_id}
+async def _replacements_failed_with(
+    session: AsyncSession, trial: Trial, *, done: set[UUID]
+) -> list[UUID]:
+    """The replacements an apply would fail with *trial*, read without writing; one in
+    *done* was failed earlier in this run, so apply no longer finds it scored."""
+    seen = {trial.trial_id, *done}
     found: list[UUID] = []
     pending = [trial]
     while pending:

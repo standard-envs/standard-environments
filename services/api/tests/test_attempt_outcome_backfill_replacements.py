@@ -171,3 +171,23 @@ async def test_a_failed_trial_fails_its_retries_and_theirs_in_one_write(
         assert {row[1] for row in await _reward_rows(session, trial.trial_id)} == {
             "errored"
         }
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_replacement_failed_before_its_source_is_not_listed_again(
+    session, users, dry_run
+) -> None:
+    """A failed replacement that sorts before its source is failed on its own first,
+    so neither a dry run nor apply lists it again under the source."""
+    source = await _batch_job(session)
+    failed = await _scored_in(session, _trial(0, trial_id=UUID(int=2)), source)
+    replacement = await _scored_in(
+        session,
+        _trial(0, trial_id=UUID(int=1)),
+        await _batch_job(session, retry_of_trial_id=failed.trial_id),
+    )
+
+    report = await backfill_attempt_outcomes(session, dry_run=dry_run)
+
+    assert report.reclassified_trial_ids == [replacement.trial_id, failed.trial_id]
+    assert report.replacement_trial_ids == []
