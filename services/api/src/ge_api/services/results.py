@@ -534,8 +534,10 @@ def _read_trial_results(
     task_trees: Mapping[str, TaskPath] | None = None,
     task_bundle_root: Path | None = None,
     expected_task_digests: frozenset[str] | None = None,
+    read_agent_lock: bool = False,
 ) -> _TrialReadBatch:
-    """Read trials and retain an explicit count of files that could not parse."""
+    """Read trials and retain an explicit count of files that could not parse; read
+    the agent trial's lock only with *read_agent_lock*, since a failed read raises."""
     if output_dir is None:
         return _TrialReadBatch([], 0)
     root: TaskPath = (
@@ -716,7 +718,7 @@ def _read_trial_results(
                     agent_record=agent_record,
                     agent_lock_digest=(
                         _read_lock_digest(agent_trial / "lock.json")
-                        if agent_trial is not None
+                        if agent_trial is not None and read_agent_lock
                         else None
                     ),
                     batch_tree=batch_tree,
@@ -1252,6 +1254,7 @@ async def ingest_job_result(
             task_trees=task_trees,
             task_bundle_root=task_bundle_root,
             expected_task_digests=expected_task_digests,
+            read_agent_lock=await _checks_agent_lock(session, job_id),
         )
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
@@ -1630,6 +1633,26 @@ class _TrialIngestionContext:
     catalogs: ModelCatalogService | None = None
     catalog_cache: dict[str, Any] | None = None
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
+
+
+async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:
+    """Whether `_regrade_source_failure` reads the agent lock: a source-only regrade
+    with no provenance decision, a decision stored only when the regrade is made."""
+    lineage = (
+        await session.execute(
+            sa.select(
+                JobSubmission.retry_of_trial_id,
+                JobSubmission.source_agent_job_id,
+                JobSubmission.source_agent_provenance,
+            ).where(JobSubmission.job_id == job_id)
+        )
+    ).one_or_none()
+    return (
+        lineage is not None
+        and lineage.retry_of_trial_id is None
+        and lineage.source_agent_job_id is not None
+        and not has_provenance_decision(lineage.source_agent_provenance)
+    )
 
 
 async def _regrade_source_failure(

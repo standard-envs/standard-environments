@@ -111,8 +111,8 @@ async def test_a_replacement_failed_with_its_source_is_not_classified_again(
 async def test_a_dry_run_adds_each_replacement_it_finds_to_the_shared_set(
     session, users
 ) -> None:
-    """A dry run keeps one set of the trials it would fail, so no failure copies it;
-    copying it per failure took 22 s for 20,000 failures (2026-11-21)."""
+    """A dry run keeps one set of the trials it would fail and adds each replacement it
+    finds to that set, so no failure copies it."""
     source = await _batch_job(session)
     trial = await _scored_in(session, _trial(0), source)
     replacement = await _batch_job(
@@ -198,6 +198,84 @@ async def test_a_failed_trial_fails_its_retries_and_theirs_in_one_write(
         assert {row[1] for row in await _reward_rows(session, trial.trial_id)} == {
             "errored"
         }
+
+
+async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_limit(
+    monkeypatch,
+) -> None:
+    """A retry chain has no depth limit, so failing its first trial errors every link
+    of a chain longer than Python's recursion limit allows nested calls for."""
+    import sys
+    from types import SimpleNamespace
+
+    from ge_api.services import attempt_outcome_backfill as backfill
+    from ge_core.harbor.attempt_outcome import AttemptFailure
+
+    links = [_trial(412) for _ in range(sys.getrecursionlimit() + 10)]
+    following = {
+        link.trial_id: [after] for link, after in zip(links, links[1:], strict=False)
+    }
+
+    class Session:
+        """Stands in for the database: each update errors one scored reward."""
+
+        async def execute(self, _statement):
+            """One row for each update or delete."""
+            return SimpleNamespace(rowcount=1)
+
+    async def graded(_session, trial):
+        """The next link, the one scored replacement graded from *trial*'s agent."""
+        return following.get(trial.trial_id, [])
+
+    monkeypatch.setattr(backfill, "_graded_replacements", graded)
+    replaced: list[UUID] = []
+    failure = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, None, False)
+
+    rewritten = await backfill.fail_stored_attempt(
+        Session(), links[0], failure, replaced=replaced
+    )
+
+    assert replaced == [link.trial_id for link in links[1:]]
+    assert rewritten == len(links)
+    assert all(link.harbor_payload[ATTEMPT_FAILURE_KEY] for link in links)
+
+
+async def test_the_backfill_command_names_each_replacement_it_would_fail(
+    session, users, monkeypatch, capsys
+) -> None:
+    """The command's dry run prints a `replacement:` line for each trial in another job
+    that it would fail with the source, so the operator sees that rewrite first."""
+    import contextlib
+    from argparse import Namespace
+
+    from ge_api import cli
+
+    source = await _batch_job(session)
+    await _scored_in(session, _trial(0), source)
+    replacement = await _batch_job(
+        session, source_agent_job_id=source, source_agent_provenance=UNNAMED
+    )
+    graded = await _scored_in(session, _trial(412), replacement)
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """The test's own session, which a dry run leaves unwritten."""
+        yield session
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    args = Namespace(
+        limit=None,
+        job_id=source,
+        dry_run=True,
+        after=None,
+        include_score_reasons=False,
+        include_graded_timeouts=False,
+        include_grader_refusals=False,
+        include_soft_refusals=False,
+    )
+
+    assert await cli._run_attempt_outcome_backfill(args) == 0
+    assert f"  replacement: {graded.trial_id}" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])

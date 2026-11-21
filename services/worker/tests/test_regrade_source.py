@@ -673,6 +673,8 @@ async def test_unknown_source_follows_legacy_ingestion(
         ("malformed", "errored"),
         ("unreadable", "errored"),
         ("verified", "scored"),
+        ("verified-lock", "scored"),
+        ("verified-failed", "errored"),
     ],
 )
 async def test_unknown_source_only_regrade_checks_the_retained_task(
@@ -685,14 +687,16 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
     expected,
     source_trial,
 ) -> None:
-    """A retained Batch answer that cannot be read, or whose lock is missing, malformed
-    or names another task than its source's, scores only if the request verified it."""
+    """An unreadable retained answer or lock, or a lock missing, malformed or naming
+    another task, scores only if the request verified it and its source later recorded
+    no agent failure."""
     import json
     from pathlib import Path
 
     from test_ingest import RECOVERY, _shipped_batch_job
 
     from ge_api.db.tables import Job, JobSubmission, TrialReward
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
     from ge_core.models.market import CredentialSource
     from ge_worker.ingest import ingest_job_result
 
@@ -706,21 +710,6 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
     )
     session.add(source)
     await session.flush()
-    if source_trial:
-        # A source trial that recorded its agent's answer, as ingested Batch runs do.
-        session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
-        session.add(
-            Trial(
-                trial_id=uuid4(),
-                job_id=source.job_id,
-                trial_name="source-trial",
-                task_name=ingested_task.name,
-                agent_name="nop",
-                credential_source=CredentialSource.UNKNOWN,
-                harbor_payload={"agent_result": {"n_input_tokens": 10}},
-            )
-        )
-        await session.flush()
     job = JobSubmission(
         submitted_by="dev-contributor",
         status=RunStatus.RUNNING,
@@ -728,12 +717,7 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
         task_id=ingested_task.task_id,
         harbor_job_config={"jobs": []},
         source_agent_job_id=source.job_id,
-        # The request checked a verified source, so its answer read may fail later.
-        source_agent_provenance=(
-            {"outcome": "succeeded", "trial_id": str(uuid4())}
-            if lock_task == "verified"
-            else {"outcome": "unknown", "trial_id": None}
-        ),
+        source_agent_provenance={"outcome": "unknown", "trial_id": None},
     )
     session.add(job)
     await session.flush()
@@ -747,12 +731,50 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
         regrade_source=source.job_id,
         agent_lock={"missing": "", "malformed": "[]"}.get(lock_task),
     )
-    if lock_task in {"unreadable", "verified"}:
+    lock = json.loads(next(graded.glob("*/lock.json")).read_text())
+    retained = lock["source_trial"]["trial_id"]
+    stored = uuid4()
+    if source_trial or lock_task == "verified-failed":
+        # A source trial that recorded its agent's answer, as ingested Batch runs do.
+        payload: dict[str, object] = {"agent_result": {"n_input_tokens": 10}}
+        if lock_task == "verified-failed":
+            payload[ATTEMPT_FAILURE_KEY] = {
+                "phase": "agent",
+                "code": "agent_no_model_calls",
+            }
+            if not source_trial:
+                # Stored after the request, a Batch grader trial names the retained one.
+                payload["config"] = {"source_trial": {"trial_id": retained}}
+        session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+        session.add(
+            Trial(
+                trial_id=stored,
+                job_id=source.job_id,
+                trial_name="source-trial",
+                task_name=ingested_task.name,
+                agent_name="nop",
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload=payload,
+            )
+        )
+    if lock_task.startswith("verified"):
+        # The request verified the stored trial if any, otherwise the retained one.
+        job.source_agent_provenance = {
+            "outcome": "succeeded",
+            "trial_id": str(stored) if source_trial else retained,
+        }
+    await session.flush()
+    dropped_file = {
+        "unreadable": "result.json",
+        "verified": "result.json",
+        "verified-lock": "lock.json",
+    }.get(lock_task)
+    if dropped_file is not None:
         real = Path.read_text
 
         def dropped(self, *args, **kwargs):
-            """Fail the source agent result's read as a dropped storage link does."""
-            if self.name == "result.json" and str(source.job_id) in self.parts:
+            """Fail a source agent file's read as a dropped storage link does."""
+            if self.name == dropped_file and str(source.job_id) in self.parts:
                 raise ConnectionError("tree store connection dropped")
             return real(self, *args, **kwargs)
 

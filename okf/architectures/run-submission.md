@@ -1066,7 +1066,10 @@ since in production they were mostly quotas that reset hours later.
   `result.json` whose read fails, or that is not JSON, also stores the errored grade.
   A grade with a verified (`succeeded`) source record skips this check, since the request
   already verified that source from its attested trial or by reading the answer and lock
-  (`retained_agent_provenance`), so a later failed read does not withhold it. Ingest finds that trial under the source job's id, the
+  (`retained_agent_provenance`), so a later failed read does not withhold it. Ingest
+  reads the agent `lock.json` only for a job this check applies to (`_checks_agent_lock`,
+  before the tree read), so a failed lock read cannot fail the ingest of a verified grade or
+  of any job that is not a source-only regrade. Ingest finds that trial under the source job's id, the
   layout of the agent digest a regrade-only job mounts (`regrade_source_job_id`). A
   missing `lock.json`, or one that is not JSON or holds no `task` object, also stores
   the errored grade; any other read failure fails the ingest, which retries.
@@ -2988,7 +2991,7 @@ worker-local run's shipped tree (`LOCAL_SHIP_PHASE`) or a remote run's
 `jobs/<job_id>/<trial>/` in both. A docker regrade rebuilds the one trial from it;
 a gcpbatch regrade names it as its CAS source. Ingest reads a regrade-only gcpbatch
 job's agent trial from that mounted digest under `jobs/<regrade_source_job_id>/`, the
-source job's folder, not its own (2026-11-21, #2524). Since 2026-10-28 a run folder that
+source job's folder, not its own (#2524). Since 2026-10-28 a run folder that
 held a link or special file the tree could not carry lists those paths in its own
 `unshipped-paths.json`, at the folder's root beside `harbor.log` (`put_run_tree`).
 

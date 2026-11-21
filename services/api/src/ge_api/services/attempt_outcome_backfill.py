@@ -233,6 +233,30 @@ async def fail_stored_attempt(
 ) -> int:
     """Mark a stored trial failed as live ingest does, return how many scored rewards
     it errored, and add each replacement it failed with it to *replaced*."""
+    rewritten = 0
+    queued = {trial.trial_id}
+    pending = [(trial, failure)]
+    # A worklist, as the dry run uses, since a retry chain has no depth limit (#2524).
+    while pending:
+        current, current_failure = pending.pop()
+        rewritten += await _fail_one_attempt(session, current, current_failure)
+        if not (source_failure := recorded_agent_failure(current.harbor_payload)):
+            continue
+        # Each scored replacement graded from this agent fails with it, as ingest does.
+        for replacement in await _graded_replacements(session, current):
+            if replacement.trial_id not in queued:
+                queued.add(replacement.trial_id)
+                if replaced is not None:
+                    replaced.append(replacement.trial_id)
+                pending.append((replacement, source_failure))
+    return rewritten
+
+
+async def _fail_one_attempt(
+    session: AsyncSession, trial: Trial, failure: AttemptFailure
+) -> int:
+    """Mark *trial* failed and error its scored rewards, returning how many it errored;
+    its replacements are left to `fail_stored_attempt`."""
     # Ingest scrubs a failure message before storing it; a backfill reads raw files.
     if failure.message:
         failure = failure._replace(message=shape_scrub(failure.message))
@@ -261,30 +285,7 @@ async def fail_stored_attempt(
             TrialCriterionResult.trial_id == trial.trial_id
         )
     )
-    rewritten = int(getattr(result, "rowcount", 0) or 0)
-    if source_failure := recorded_agent_failure(trial.harbor_payload):
-        rewritten += await _fail_graded_replacements(
-            session, trial, source_failure, replaced
-        )
-    return rewritten
-
-
-async def _fail_graded_replacements(
-    session: AsyncSession,
-    trial: Trial,
-    failure: AttemptFailure,
-    replaced: list[UUID] | None,
-) -> int:
-    """Fail each scored replacement graded from *trial*'s agent, and the replacements
-    graded from those, as ingest does once the source failure is stored (#2524)."""
-    rewritten = 0
-    for replacement in await _graded_replacements(session, trial):
-        if replaced is not None:
-            replaced.append(replacement.trial_id)
-        rewritten += await fail_stored_attempt(
-            session, replacement, failure, replaced=replaced
-        )
-    return rewritten
+    return int(getattr(result, "rowcount", 0) or 0)
 
 
 async def _replacements_failed_with(

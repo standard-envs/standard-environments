@@ -120,3 +120,15 @@
   kind: reread
   status: pass
   method: "Read the regrade source-check paragraph against _regrade_source_failure (provenance and no-record branches), has_provenance_decision, retained_agent_provenance, and the backfill paragraph against backfill_attempt_outcomes, _replacements_failed_with and fail_stored_attempt; ran test_unknown_source_only_regrade_checks_the_retained_task (14 passed) and test_attempt_outcome_backfill_replacements (11 passed)"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T15:51:31Z"
+  kind: reread
+  status: pass
+  method: "Reread the source-only regrade paragraph against results.py: _checks_agent_lock reads the job's retry_of_trial_id, source_agent_job_id and source_agent_provenance before the threaded tree read and passes read_agent_lock, which matches the branch of _regrade_source_failure that alone uses agent_lock_digest; test_unknown_source_only_regrade_checks_the_retained_task verified-lock and verified-failed cases"
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T16:11:44Z"
+  kind: reread
+  status: pass
+  method: "Reread after the round-4 edits: the source-only regrade paragraph against results.py (_checks_agent_lock gates the agent lock read before the threaded tree read, matching the one branch of _regrade_source_failure that uses agent_lock_digest), the fail_stored_attempt sentence against the worklist in attempt_outcome_backfill.py, and the regrade-only mount sentence with its date removed"
