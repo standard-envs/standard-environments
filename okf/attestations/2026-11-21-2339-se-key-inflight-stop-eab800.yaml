@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2339-se-key-inflight-stop"
+  at: "2026-11-21T03:16:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SE key grant/stop paragraph of okf/architectures/platform-gateway.md against grant_se_key, stop_se_key and drain_sync_asks in services/api/src/ge_api/services/se_key_access.py and the two new tests in services/api/tests/test_se_key_access.py."
+  details: "A grant whose mint did not answer now always writes the se_key ask, since its re-check cannot see a stop's release still committing; with no stop that ask keeps an unreleased working key."

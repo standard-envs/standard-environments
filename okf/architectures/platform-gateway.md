@@ -1267,7 +1267,14 @@ whose key no longer works, even when `released_at` is already set, and on every 
 row even while its key works, since nothing mints a released key again. It commits `released_at`
 before the alias lookup, so a grant whose re-check runs after that commit finds the row released
 and writes the ask, and one whose re-check ran first had already minted a key that lookup finds
-(`test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_key`); a failed revoke
+(`test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_key`). A mint whose answer
+was lost may make its key after that lookup, and the re-check cannot see a release still
+committing, so the grant writes the ask whenever the mint did not answer
+(`test_a_lost_mint_asks_a_stop_while_a_release_is_still_committing`); with no stop, that ask's
+stop finds the key unreleased and working and leaves it live
+(`test_a_lost_mint_with_no_stop_keeps_its_working_key`). Until 2026-11-21 a lost mint whose
+re-check found the key working and unreleased wrote no ask, so a stop still committing then left
+the late key live. A failed revoke
 leaves the row released and its ask kept. The re-check reads the row after its works check, so a
 stop that commits while that check runs is seen as a release, and the key a lost mint made after
 that stop's empty lookup is revoked by the ask
