@@ -10,11 +10,22 @@ from litellm.integrations.anthropic_cache_control_hook import (
     AnthropicCacheControlHook,
 )
 from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+from litellm.llms.anthropic.messages.adapters.handler import (
+    LiteLLMMessagesToCompletionTransformationHandler,
+)
+from litellm.llms.anthropic.messages.native.transformation import (
+    AnthropicMessagesConfig,
+)
+from litellm.llms.anthropic.messages.native.utils import (
+    AnthropicMessagesRequestUtils,
+    prepare_native_messages,
+)
 from litellm.llms.bedrock.chat.converse_transformation import AmazonConverseConfig
 from litellm.llms.openrouter.chat.transformation import OpenrouterConfig
 from litellm.llms.vertex_ai.vertex_ai_partner_models.anthropic.transformation import (
     VertexAIAnthropicConfig,
 )
+from litellm.types.router import GenericLiteLLMParams
 from litellm.types.utils import CallTypes
 from test_ge_callbacks import _callbacks
 
@@ -573,27 +584,100 @@ async def test_a_marker_inside_a_tool_result_counts_toward_the_four() -> None:
     }
 
 
-@pytest.mark.parametrize("call_type", ["acompletion", "anthropic_messages"])
-@pytest.mark.parametrize(
-    "fields",
-    [{"cache_control": MARK}, {"extra_body": {"cache_control": MARK}}],
-    ids=["request field", "extra body"],
-)
-async def test_request_level_cache_control_uses_the_fourth_slot(
-    call_type: str, fields: dict
+REQUEST_CACHE_FIELDS = [
+    pytest.param({"cache_control": MARK}, id="request field"),
+    pytest.param({"extra_body": {"cache_control": MARK}}, id="extra body"),
+]
+OPENROUTER_CLAUDE = {
+    "model": "anthropic/claude-haiku-5-5",
+    "custom_llm_provider": "openrouter",
+    "api_base": OPENROUTER_BASE,
+}
+CHAT_CACHE_PATHS = [
+    "",
+    ".messages[0].content[0]",
+    ".messages[1].content[0]",
+    ".messages[2].content[0]",
+]
+
+
+@pytest.mark.parametrize("fields", REQUEST_CACHE_FIELDS)
+async def test_request_level_cache_control_uses_the_fourth_chat_slot(
+    fields: dict,
 ) -> None:
-    """Three block markers plus automatic caching leave no room for an end fill."""
+    """OpenRouter receives three marked messages and the request-level marker."""
     kwargs = _chat(
         _msg("system", marked=True),
         _msg("user", marked=True),
         _msg("assistant", marked=True),
         _msg("user"),
+        **OPENROUTER_CLAUDE,
         **fields,
     )
     expected = copy.deepcopy(kwargs)
     del expected["cache_control_injection_points"]
 
-    assert await _filled(kwargs, call_type) == expected
+    sent = await _filled(kwargs)
+
+    assert sent == expected
+    assert sorted(_on_the_wire(OpenrouterConfig, sent)) == CHAT_CACHE_PATHS
+
+
+@pytest.mark.parametrize("fields", REQUEST_CACHE_FIELDS)
+async def test_request_level_cache_control_reserves_a_messages_slot(
+    fields: dict,
+) -> None:
+    """Native Messages drops the envelope while its chat bridge sends the marker."""
+    kwargs = _chat(
+        _msg("user", marked=True),
+        _msg("assistant", marked=True),
+        _msg("user"),
+        system=[_text("rules", marked=True)],
+        **fields,
+    )
+    expected = copy.deepcopy(kwargs)
+    del expected["cache_control_injection_points"]
+
+    sent = await _filled(kwargs, "anthropic_messages")
+
+    assert sent == expected
+    options = copy.deepcopy(sent)
+    model = options.pop("model")
+    messages = options.pop("messages")
+    system = options.pop("system")
+    messages, system = prepare_native_messages(
+        messages, system, options, model=model, custom_llm_provider="anthropic"
+    )
+    native_options = (
+        AnthropicMessagesRequestUtils.get_requested_anthropic_messages_optional_param(
+            {**options, "system": system, "max_tokens": 16},
+            model=model,
+            custom_llm_provider="anthropic",
+        )
+    )
+    native = AnthropicMessagesConfig().transform_anthropic_messages_request(
+        model, messages, native_options, GenericLiteLLMParams(), {}
+    )
+    native_paths = [".messages[0].content[0]", ".messages[1].content[0]", ".system[0]"]
+    if "cache_control" in fields:
+        native_paths.insert(0, "")
+    assert "extra_body" not in native
+    assert sorted(_marker_paths(native)) == native_paths
+
+    bridge, _ = (
+        LiteLLMMessagesToCompletionTransformationHandler._prepare_completion_kwargs(
+            max_tokens=16,
+            messages=messages,
+            system=system,
+            model=OPENROUTER_CLAUDE["model"],
+            extra_kwargs={
+                **options,
+                "custom_llm_provider": "openrouter",
+                "api_base": OPENROUTER_BASE,
+            },
+        )
+    )
+    assert sorted(_on_the_wire(OpenrouterConfig, bridge)) == CHAT_CACHE_PATHS
 
 
 async def test_a_call_with_no_client_marker_is_left_to_litellms_own_markers() -> None:
