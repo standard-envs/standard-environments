@@ -12,3 +12,10 @@
   status: pass
   method: "SEC-1808 (2026-11-21): read the guide-content paragraph's new Workbench sentence against docs_seed/workbench.json's workbench-harbor-checks-judge-p block; test_docs_seed.py and test_docs_seed_content.py pass. The rest of the note was not re-read."
   details: "Names the Workbench guide's new owner-only judge override sentence."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-sec-1808-judge-override"
+  at: "2026-11-21T03:33:49Z"
+  kind: reread
+  status: pass
+  method: "Pre-push review fixes (2026-11-21): re-read the Harbor checks Admins only press sentence against enqueue_harbor_checks, whose owner-only guard now runs before the active-run return and whose pressed_by is required; the rest of the note was not re-read."
+  details: "Says the 409 holds whether or not a run is going."

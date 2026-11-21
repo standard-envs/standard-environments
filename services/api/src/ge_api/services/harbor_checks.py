@@ -479,11 +479,14 @@ async def enqueue_harbor_checks(
     registry: HarnessRegistryView | None = None,
     catalogs: ModelCatalogService | None = None,
     judged: bool = False,
-    pressed_by: str | None = None,
+    pressed_by: str,
 ) -> GateEnqueueResult:
-    """Queue one run for a locked subject on the checker *pick*, run as
-    *submitted_by*; a run already going is returned instead. A *judged* task (its
-    grader calls the launch's judge) is judged by the pick, when it can judge."""
+    """Queue one run for a locked subject on the checker *pick*, run as *submitted_by*
+    and pressed by *pressed_by*, who alone names a judge if they are the owner."""
+    # The job runs as the pick's owner, so only the owner may pick its judge (SEC-1808),
+    # checked before a running job is returned so the answer never depends on timing.
+    if pressed_by != submitted_by and (judge_credential_id or env):
+        raise HarborChecksRefused(OWNER_ONLY_OVERRIDES)
     latest = await _latest(session, subject.task_id, subject.draft_revision_id)
     if latest is not None:
         run, _, job = latest
@@ -504,9 +507,6 @@ async def enqueue_harbor_checks(
 
     if (complete := checker_of(pick)) is None:
         raise HarborChecksRefused(NO_PICK)
-    # The job runs as the pick's owner, so only the owner may pick its judge (SEC-1808).
-    if (pressed_by or submitted_by) != submitted_by and (judge_credential_id or env):
-        raise HarborChecksRefused(OWNER_ONLY_OVERRIDES)
     agent, saved_model, credential_id = complete
     credential = await read_credential(
         session, credential_id=credential_id, user_id=submitted_by
@@ -591,7 +591,7 @@ async def enqueue_harbor_checks(
     config[CHECKS_CONFIG_KEY]["judge_needed"] = judged
     # The pick's owner submits and pays (the worker scopes credentials to the
     # submitter); under Admins only another admin may press, recorded here.
-    config[CHECKS_CONFIG_KEY]["pressed_by"] = pressed_by or submitted_by
+    config[CHECKS_CONFIG_KEY]["pressed_by"] = pressed_by
     if (
         source := source_build_environment(environment, environment_kwargs)
     ) is not None:

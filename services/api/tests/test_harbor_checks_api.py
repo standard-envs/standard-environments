@@ -1265,11 +1265,10 @@ async def test_another_admins_press_cannot_bind_the_shared_gateway_key_as_its_ju
         headers=as_user(users["dev"]),
     )
 
-    if pressed.status_code == 202:
-        _, bound = await _job_facts(session, UUID(pressed.json()["run"]["job_id"]))
-        assert bound == {}
-    else:
-        assert pressed.status_code in (403, 409), pressed.text
+    count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
+    assert pressed.status_code == 409, pressed.text
+    assert "only the pick's owner may name a judge" in pressed.json()["detail"]
+    assert count == 0
 
 
 @pytest.mark.parametrize(
@@ -1315,3 +1314,25 @@ async def test_only_the_shared_picks_owner_may_name_a_press_judge(
     assert "only the pick's owner may name a judge" in refused.json()["detail"]
     assert count == 0
     assert owned.status_code == 202, owned.text
+
+
+async def test_another_admins_judge_is_refused_while_the_owners_run_is_going(
+    client, session, users, bundle_storage, tmp_path
+) -> None:
+    """The refusal does not depend on timing: a non-owner naming a judge while a run
+    is going hears 409, not the running job (pre-push review, SEC-1808)."""
+    task = await _judged_task(session, bundle_storage, tmp_path, users)
+    shared = await _claude(session, users["admin"], pick=False)
+    await _set_switch(
+        client, users, "admins", **CLAUDE_PICK, credential_id=str(shared.credential_id)
+    )
+    path = f"/tasks/{task.task_id}/harbor-checks"
+    running = await client.post(path, json={}, headers=as_user(users["admin"]))
+
+    refused = await client.post(
+        path, json={"env": {"REWARDKIT_JUDGE": "codex"}}, headers=as_user(users["dev"])
+    )
+
+    assert running.status_code == 202, running.text
+    assert refused.status_code == 409, refused.text
+    assert "only the pick's owner may name a judge" in refused.json()["detail"]
