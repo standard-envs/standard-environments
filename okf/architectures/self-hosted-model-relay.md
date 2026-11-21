@@ -331,8 +331,9 @@ rows are never rewritten.
    unloaded the model. The gateway writes after either probe (`refresh_endpoint` with
    `prior_probe`) run outside the deadline, so a slow gateway can hold the task past its
    lease, as cut they would leave a deployment the
-   catalog rolled back; a probe older than a catalog another refresh committed meanwhile
-   is dropped (`ProbeSuperseded`), so the newer catalog stands. The progress route's reads are each bounded by the probe's
+   catalog rolled back; a load probes before it takes the endpoint lock, so a load probe older than a
+   catalog another refresh committed meanwhile is dropped (`ProbeSuperseded`) and the newer catalog
+   stands (an unload holds the lock from before its probe, so nothing commits in between). The progress route's reads are each bounded by the probe's
    `PROBE_TIMEOUT_SECONDS` (10 s) since the page asks every 2 s: an untracked read answers
    502 when it passes, and a tracked load's read answers still loading with no numbers.
    Unload's wait for the endpoint lock has no deadline: only the owner's own refresh, create or
@@ -399,8 +400,9 @@ rows are never rewritten.
    `/v1/status` refresh (the stored `loaded`/`parallel_slots` facts are
    stale the moment the principal edits Studio's own UI), throttled to once
    per endpoint per `STUDIO_LANE_REFRESH_SECONDS` (30s) and best-effort
-   (unreachable keeps the stored facts, logs once). The whole pass, every due
-   endpoint's DNS lookup, key read and `/v1/status`, ends within that same 30 s
+   (unreachable keeps the stored facts, logs once). Every pass in one admission tick, the
+   settling passes and the pass that may start loads, shares one 30 s window for every due
+   endpoint's DNS lookup, key read and `/v1/status`, and a pass that starts after it ends refreshes nothing
    (2026-11-21, PR 2499 parity: the refresh runs under the admission lock, and a
    server dripping bytes under the 10 s per-read bound held every tenant's tick); an
    endpoint the pass did not finish keeps its stored facts and, like every endpoint

@@ -102,3 +102,9 @@
   kind: reread
   status: pass
   method: "Reread the Studio load/unload/progress paragraph against studio_control.py (load post-steps, unload's ProbeSuperseded catch, progress reads) and endpoints.refresh_endpoint's prior_probe check; corrected the lease promise to the Studio reads and added the superseded-probe rule."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T21:26:30Z"
+  kind: reread
+  status: pass
+  method: "Reread the load/unload refresh paragraph against studio_control.load's run (probe before refresh_endpoint's lock) and unload (_lock before its probe), and the lane-refresh paragraph against service._joint_admission's one refresh_deadline shared by every pass; corrected both."

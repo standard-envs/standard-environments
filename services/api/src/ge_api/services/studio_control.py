@@ -28,7 +28,6 @@ from ge_api.services.endpoints import (
     EditSuperseded,
     EndpointNotFound,
     EndpointRefused,
-    ProbeSuperseded,
     Resolver,
     _lock,
     _probe_target,
@@ -780,20 +779,16 @@ async def unload(
             "after it; the model list updates at the next refresh",
         ) from exc
     # The gateway writes run past the deadline: cut, they would orphan a deployment.
-    try:
-        refreshed, _ = await refresh_endpoint(
-            session,
-            store,
-            settings,
-            proxy,
-            endpoint,
-            transport=transport,
-            resolver=resolver,
-            prior_probe=probed,
-        )
-    except ProbeSuperseded:
-        # A newer refresh committed its catalog first; the lock re-read it here.
-        return endpoint
+    refreshed, _ = await refresh_endpoint(
+        session,
+        store,
+        settings,
+        proxy,
+        endpoint,
+        transport=transport,
+        resolver=resolver,
+        prior_probe=probed,
+    )
     return refreshed
 
 

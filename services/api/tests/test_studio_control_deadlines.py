@@ -604,35 +604,3 @@ async def test_a_load_keeps_a_newer_catalog_the_owner_refreshed_meanwhile(
     await asyncio.wait_for(job.task, timeout=10)
     assert job.state == "loaded", job.error
     assert "unsloth/Qwen3.5-4B-GGUF" in await _listed(session, endpoint_id)
-
-
-async def test_an_unload_keeps_a_newer_catalog_the_owner_refreshed_meanwhile(
-    client: httpx.AsyncClient,
-    users: dict[str, str],
-    api_app,
-    session: AsyncSession,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """An unload's refresh probe, older than an owner's refresh that committed first,
-    returns the newer catalog instead of dropping the models it found."""
-    headers = as_user(users["contributor"])
-    server = FakeServer(
-        {
-            **_STUDIO_ROUTES,
-            ("POST", "/v1/unload"): (
-                200,
-                {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"},
-            ),
-        }
-    )
-    api_app.state.endpoint_transport = server
-    endpoint_id = await _create_studio_endpoint(client, headers)
-    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
-    _owner_refresh_during(client, headers, endpoint_id, server, monkeypatch)
-    unloaded = await client.post(
-        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/unload",
-        headers=headers,
-    )
-    assert unloaded.status_code == 200, unloaded.text
-    assert len(unloaded.json()["models"]) == 2
-    assert "unsloth/Qwen3.5-4B-GGUF" in await _listed(session, endpoint_id)
