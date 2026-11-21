@@ -386,6 +386,7 @@ const agentModelCatalogWireSchema = z.object({
   truncated: z.boolean().optional(),
   user_listed: z.boolean().optional(),
   listed_release: z.string().min(1).nullable().optional(),
+  prefix: z.string().min(1).nullable().optional(),
 });
 const harnessRoutingWireSchema = z.object({
   classification: z.enum([
@@ -1123,6 +1124,7 @@ function modelCatalogFromWire(
     ...(wire.truncated !== undefined ? { truncated: wire.truncated } : {}),
     ...(wire.user_listed ? { userListed: true } : {}),
     ...(wire.listed_release ? { listedRelease: wire.listed_release } : {}),
+    ...(wire.prefix ? { prefix: wire.prefix } : {}),
   };
 }
 

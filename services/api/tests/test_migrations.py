@@ -1577,6 +1577,52 @@ def test_deepseek_enum_downgrade_is_refused_while_credentials_exist(
         engine.dispose()
 
 
+def test_meta_enum_downgrade_is_refused_while_credentials_exist(
+    downgrade_refusal_database: str,
+) -> None:
+    """A stored Meta key cannot ride a downgrade an older binary could not load."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    user_id = f"meta-migration-{uuid4()}"
+    credential_id = uuid4()
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "INSERT INTO users (user_id, role) VALUES (:user, 'contributor')"
+                ),
+                {"user": user_id},
+            )
+            connection.execute(
+                sa.text(
+                    "INSERT INTO user_credentials "
+                    "(credential_id,user_id,provider,kind,label,secret_ref,"
+                    "fingerprint,hint) "
+                    "VALUES (:id,:user,'meta','api_key','migration guard',"
+                    "'opaque','fingerprint','meta_...test')"
+                ),
+                {"id": credential_id, "user": user_id},
+            )
+
+        with pytest.raises(
+            sa.exc.DBAPIError, match="cannot downgrade: Meta credentials exist"
+        ):
+            command.downgrade(config, "6519f00fbe02")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM user_credentials WHERE credential_id=:id"),
+                {"id": credential_id},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id=:user"), {"user": user_id}
+            )
+        engine.dispose()
+
+
 def test_login_entry_downgrade_is_refused_while_the_gateway_holds_an_entry(
     downgrade_refusal_database: str,
 ) -> None:

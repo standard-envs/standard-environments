@@ -2972,6 +2972,28 @@ async def test_a_saved_meta_key_keeps_muse_code_runtime_default(
     assert muse["state"] == "available"
     assert muse["model_catalog"]["state"] == "runtime_default"
     assert muse["model_catalog"]["choices"] == []
+    assert muse["model_catalog"]["prefix"] == "meta"
+    assert all(
+        choice["model_catalog"]["prefix"] == "meta"
+        for choice in muse["credential_choices"]
+    )
+    codex = next(e for e in response.json()["items"] if e["name"] == "codex")
+    assert "prefix" not in codex["model_catalog"]
+
+    deferred = await client.get(
+        "/agents",
+        params={"defer_models": "true"},
+        headers=as_user(users["contributor"]),
+    )
+    assert deferred.status_code == 200, deferred.text
+    deferred_muse = next(
+        e for e in deferred.json()["items"] if e["name"] == "muse-code"
+    )
+    assert deferred_muse["model_catalog"]["prefix"] == "meta"
+    assert all(
+        choice["model_catalog"]["prefix"] == "meta"
+        for choice in deferred_muse["credential_choices"]
+    )
 
 
 async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models(

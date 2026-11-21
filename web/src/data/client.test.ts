@@ -1138,7 +1138,7 @@ describe("fetchAgentModels", () => {
                 evidence_freshness: "fresh",
                 evidence_error: null,
               },
-              model_catalog: { state: "runtime_default", choices: [] },
+              model_catalog: { state: "runtime_default", choices: [], prefix: "meta" },
             },
             {
               name: "kimi-code",
@@ -1190,6 +1190,7 @@ describe("fetchAgentModels", () => {
               model_catalog: {
                 state: "gateway_proven",
                 choices: ["inclusionai/ling-3.0-flash-fin:free"],
+                prefix: null,
               },
             },
           ],
@@ -1223,7 +1224,7 @@ describe("fetchAgentModels", () => {
           selfHostedSmokeProven: false,
           evidenceFreshness: "fresh",
         },
-        modelCatalog: { state: "runtime_default", choices: [] },
+        modelCatalog: { state: "runtime_default", choices: [], prefix: "meta" },
       },
       {
         name: "kimi-code",

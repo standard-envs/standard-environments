@@ -4155,7 +4155,13 @@ async def test_a_muse_code_launch_admits_a_shape_admitted_model(
     )
     assert launch.status_code == 202, launch.text
 
-    for refused in ("muse-3", "openrouter/muse-3"):
+    for refused in (
+        "muse-3",
+        "openrouter/muse-3",
+        "meta/Muse-3",
+        "meta/not a slug",
+        "meta/sk-leaked",
+    ):
         bad = await client.post(
             "/jobs",
             json={
@@ -4211,7 +4217,13 @@ async def test_a_meta_key_admits_a_prefixed_muse_model_by_shape(
         )
 
     await check("meta/muse-3")
-    for refused in ("muse-3", "openai/muse-3", "meta/not a slug", "meta/sk-leaked"):
+    for refused in (
+        "muse-3",
+        "openai/muse-3",
+        "meta/Muse-3",
+        "meta/not a slug",
+        "meta/sk-leaked",
+    ):
         with pytest.raises(JobSubmissionRefused, match="models not allowed"):
             await check(refused)
 

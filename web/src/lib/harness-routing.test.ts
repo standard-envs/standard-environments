@@ -13,6 +13,7 @@ import {
   agentOffersGatewayModel,
   credentialListingRefusal,
   agentOffersModel,
+  agentOffersNativeModel,
   agentOffersSelfHostedModel,
   agentUsesGatewayRoute,
   byokRouteLabel,
@@ -1069,5 +1070,26 @@ describe("withSatisfyingCredential (488)", () => {
       credentialId: "cred-1",
       credentialSource: "byo_api_key",
     });
+  });
+});
+
+describe("a shape-admitted free-text model", () => {
+  const muse = agent({
+    name: "muse-code",
+    selfHostedModels: undefined,
+    modelCatalog: { state: "runtime_default", choices: [], prefix: "meta" },
+  });
+
+  it("offers the prefixed slug and nothing the catalog did not prefix", () => {
+    expect(agentOffersNativeModel(muse, "meta/muse-3")).toBe(true);
+    expect(agentOffersNativeModel(muse, "muse-3")).toBe(false);
+    expect(agentOffersNativeModel(muse, "meta/")).toBe(false);
+    expect(agentOffersModel(muse, "meta/muse-3")).toBe(true);
+    expect(
+      agentOffersNativeModel(
+        agent({ selfHostedModels: undefined, modelCatalog: { state: "runtime_default", choices: [] } }),
+        "meta/muse-3",
+      ),
+    ).toBe(false);
   });
 });

@@ -286,6 +286,24 @@ describe("resolveRunTargets", () => {
 });
 
 describe("runTargetRefusal", () => {
+  it("lets a shape-admitted slug through and keeps an empty field on the runtime default", () => {
+    const muse = agent({
+      name: "muse-code",
+      credentialProvider: "meta",
+      modelCatalog: { state: "runtime_default", choices: [], prefix: "meta" },
+    });
+    expect(
+      runTargetRefusal([muse], [{ harness: "muse-code", providerModelId: "meta/muse-3", credentialId: "cred-1" }]),
+    ).toBeNull();
+    expect(runTargetRefusal([muse], [{ harness: "muse-code", credentialId: "cred-1" }])).toBeNull();
+    const listed = agent({
+      modelCatalog: { state: "runtime_default", choices: [] },
+    });
+    expect(
+      runTargetRefusal([listed], [{ harness: "aider", providerModelId: "meta/muse-3", credentialId: "cred-1" }]),
+    ).toBe("The selected model is no longer in the server roster.");
+  });
+
   it("does not refuse a live-fresh pick despite a stale embedded catalog (PR 236, Greptile P1)", () => {
     const roster = [
       agent({

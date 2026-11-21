@@ -498,6 +498,14 @@ def test_review_guide_says_the_placeholder_is_hidden():
     assert "refused for every identity" in text
 
 
+def test_run_setup_describes_the_free_text_model_field():
+    """The run-setup guide names the free-text field and its empty default."""
+    text = _inline(_block("run-setup", "run-setup-agent-p")["content"])
+    assert "text field beside the provider's prefix" in text
+    assert "empty field runs the harness's own default model" in text
+    assert "Run setup, the benchmark launcher and Settings plugins" in text
+
+
 def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
     """The table skips `disable web search`, so the sentence above it says most pinned
     harnesses offer it and gives its values; a pin that changes either fails here."""
