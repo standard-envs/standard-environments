@@ -4739,3 +4739,35 @@ async def test_a_refresh_registers_one_model_at_a_time(
         assert peak == 1
     finally:
         api_app.state.services = services
+
+
+async def test_a_background_reprobe_ends_before_its_claim_expires(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    beside,
+    monkeypatch,
+) -> None:
+    """Codex, PR 1906: a server that keeps each read inside the transport's per-read
+    timeout must not hold a re-probe past its claim; it ends as a provider timeout."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", timedelta(seconds=1))
+    server = GatedServer(LLAMA_CPP_ROUTES)
+    api_app.state.endpoint_transport = server
+    try:
+        read = await client.get("/agents", headers=as_user(users["contributor"]))
+        # The gate never opens: only a whole-probe deadline lets the re-probe end.
+        await asyncio.wait_for(beside(), timeout=5)
+    finally:
+        server.gate.set()
+
+    assert read.status_code == 200, read.text
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.probe_reason == "provider_timeout"

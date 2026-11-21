@@ -1001,9 +1001,10 @@ async def _reprobe(
 
 
 # Review (ticket 39, a >2 min probe expires its claim and `result.ok` clears a newer
-# claim) does not hold: `_TIMEOUT` is 10 s, expiry recovers dead probes without a
-# timer, and `result.ok` dates `last_probe_at` fresh (`CATALOG_FRESH`, 30 min) so
-# reads skip the row and any second probe stands down under `skip_if_fresh`.
+# claim) does not hold: `_probe_at` ends within half of REPROBE_BACKOFF, expiry
+# recovers dead probes without a timer, and `result.ok` dates `last_probe_at` fresh
+# (`CATALOG_FRESH`, 30 min) so reads skip the row and any second probe stands down
+# under `skip_if_fresh`.
 def _unclaimed(now: datetime) -> sa.ColumnElement[bool]:
     """The one backoff rule the read and the claim share: no re-probe claim on the row,
     or one at least REPROBE_BACKOFF old."""
@@ -1080,14 +1081,18 @@ async def _probe_at(
     resolver: Resolver | None,
     transport: EndpointTransport | None,
 ) -> tuple[ProbeTarget | CatalogUnavailableReason, ProbeResult]:
-    """Resolve the destination and probe it; a timeout reads as PROVIDER_TIMEOUT."""
+    """Resolve the destination and probe it within half of REPROBE_BACKOFF, so a
+    re-probe ends before its claim expires; a timeout reads as PROVIDER_TIMEOUT."""
     try:
-        target = await probe_target_for_url(
-            base_url, access, secret_ref, store, resolver or Resolver()
-        )
-        if isinstance(target, CatalogUnavailableReason):
-            return target, ProbeResult(None, (), False, target)
-        return target, await probe_endpoint(target, transport)
+        # One deadline over DNS, the secret and every request: the transport's 10 s
+        # bounds each read, so a server dripping bytes would otherwise never end.
+        async with asyncio.timeout(REPROBE_BACKOFF.total_seconds() / 2):
+            target = await probe_target_for_url(
+                base_url, access, secret_ref, store, resolver or Resolver()
+            )
+            if isinstance(target, CatalogUnavailableReason):
+                return target, ProbeResult(None, (), False, target)
+            return target, await probe_endpoint(target, transport)
     except TimeoutError:
         reason = CatalogUnavailableReason.PROVIDER_TIMEOUT
         return reason, ProbeResult(None, (), False, reason)
