@@ -15,6 +15,7 @@ sources:
   - "scripts/polling_parser_install.py"
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
+  - "scripts/compile_graph.py"
   - "scripts/run_zero_tests.py"
   - "cli/tests/test_zero_node_checks.py"
   - "scripts/import_cache.py"
@@ -315,10 +316,22 @@ database URL is local, a `ge_test*` name and free of a query or fragment is
 `is_local_test_database` in `scripts/local_test_database.py`, which
 `scripts/time_board_rebuild.py` calls too with a narrower list of drivers. Motion changes install
 web's packages (its imports resolve from web), then its own lockfile, then run its type check and tests;
-a web change runs motion's check only when it touches a web file motion imports
-(`NODE_PACKAGE_INPUTS["motion/"]` in `scripts/run_touched_tests.py`, held to motion's `@/` imports by
-`test_every_web_file_motion_imports_is_a_registered_motion_input`, 2026-11-12: PR 1804 added two required
-props to `CampaignSetupFields` and broke motion's type check with no check selected).
+a change outside `motion/` runs motion's check when it touches a file motion's own tsc compiles.
+`NODE_PACKAGE_GRAPHS["motion/"]` in `scripts/run_touched_tests.py` names the tsconfig and the install, and
+`scripts/compile_graph.py` lists the graph with `motion/node_modules/.bin/tsc -p motion/tsconfig.json
+--listFilesOnly`, once per pushed tree in each hook process (a push of several revisions lists it once per
+revision's tree), in about a second. The graph also holds each listed declaration's
+runtime module (`.d.mts` to `.mjs`) and the `package.json` and lockfile of each package a listed file sits in,
+such as `web/pnpm-lock.yaml`. Only a changed `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` or
+`.json` path, or a lockfile, reads the graph, a web one included, so a Python or Markdown push never starts tsc.
+When motion's tsc is missing, as in a scratch tree the hook builds for a pushed commit, the hook first runs
+only motion's own install (`pnpm --dir motion install --frozen-lockfile`), the second step of motion's check,
+which runs `make web/node_modules` before it; the graph needs no web install, as a tree with no `node_modules`
+lists the same repository files as an installed one. When
+that install or tsc fails or cannot start, motion's check runs, and the hook prints one line saying why (the
+command's exit code and last error line, why it could not start, or that the install left no tsc). A pushed tree with no `motion/` folder, such as a
+branch from before motion existed, never reads the graph and so never selects motion through it. A deleted path runs it too when the graph holds a file in the
+same folder, to two levels (`web/src/`), since tsc skips an import of a missing file.
 Landing's check and tests run for two web files it copies (`NODE_PACKAGE_INPUTS["landing/"]`): the brand mark
 `web/src/components/brand-mark.tsx` and the sector hues `web/src/components/analyze-board/board-theme.ts`.
 An unknown renamed-away Python source can

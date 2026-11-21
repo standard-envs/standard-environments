@@ -23,6 +23,7 @@ from typing import Any
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
     import surface_map
+    from compile_graph import compile_graph, reached, reads_graph
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from polling_parser_install import ensure_parser_installed
@@ -30,6 +31,7 @@ try:
     from surface_map import test_roots
 except ModuleNotFoundError:
     from scripts import surface_map
+    from scripts.compile_graph import compile_graph, reached, reads_graph
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
     from scripts.polling_parser_install import ensure_parser_installed
@@ -1103,6 +1105,9 @@ def _shared_guard_readers(path: str) -> list[str]:
     ]
 
 
+# Motion's install from its own lockfile, which its check and its compile graph run.
+MOTION_INSTALL = ("pnpm", "--dir", "motion", "install", "--frozen-lockfile")
+
 # Self-contained JavaScript packages outside web/: a path prefix and the commands, run
 # from the repository root, that check everything under it. The next one is a row.
 NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
@@ -1129,35 +1134,40 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
     # Motion renders web's components, and its imports resolve from web's packages.
     "motion/": (
         ("make", "web/node_modules"),
-        ("pnpm", "--dir", "motion", "install", "--frozen-lockfile"),
+        MOTION_INSTALL,
         ("pnpm", "--dir", "motion", "run", "typecheck"),
         ("pnpm", "--dir", "motion", "test"),
     ),
 }
 
 
-# Files outside a package's prefix that its checks read: landing copies the app's brand
-# mark and sector hues, and Motion type-checks the web files it imports.
+# Files outside a package's prefix that its checks read and no compiler lists: landing
+# copies the app's brand mark and sector hues as text.
 NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
     "landing/": (
         "web/src/components/brand-mark.tsx",
         "web/src/components/analyze-board/board-theme.ts",
     ),
-    # Review finding shown invalid: only motion's direct `@/` imports are listed. Web's
-    # tsc already checks every file motion compiles; motion alone breaks when an export
-    # its sources call changes shape, and those exports live in these files. tsc reads
-    # no CSS, so the web styles motion's style.css pulls in select nothing.
-    "motion/": (
-        "web/src/components/campaign-board/campaign-setup.tsx",
-        "web/src/components/campaign-board/scoreboard.tsx",
-        "web/src/components/campaign-board/task-grid.tsx",
-        "web/src/components/ui/button.tsx",
-        "web/src/components/workspace-header.tsx",
-        "web/src/data/campaigns-client.ts",
-        "web/src/lib/campaign-standing.ts",
-        "web/src/lib/campaign-target.ts",
-    ),
 }
+
+# Each package's tsconfig, whose `tsc --listFilesOnly` names the files outside the
+# package's prefix that it compiles, and the install that puts that tsc in place.
+NODE_PACKAGE_GRAPHS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "motion/": ("motion/tsconfig.json", MOTION_INSTALL),
+}
+
+
+def _compiles(prefix: str, paths: list[str]) -> bool:
+    """Whether *prefix*'s compile graph holds a changed path that can alter it; a
+    missing graph, or a deleted path in a folder the graph reaches, selects it."""
+    changed = [p for p in paths if reads_graph(p)]
+    # A pushed tree from before the package existed has nothing of it to break.
+    if prefix not in NODE_PACKAGE_GRAPHS or not changed or not Path(prefix).is_dir():
+        return False
+    graph = compile_graph(str(Path.cwd().resolve()), *NODE_PACKAGE_GRAPHS[prefix])
+    return graph is None or any(
+        p in graph or (not Path(p).exists() and reached(p, graph)) for p in changed
+    )
 
 
 def node_packages(paths: list[str]) -> list[str]:
@@ -1169,6 +1179,7 @@ def node_packages(paths: list[str]) -> list[str]:
             p.startswith(prefix) or p in NODE_PACKAGE_INPUTS.get(prefix, ())
             for p in paths
         )
+        or _compiles(prefix, paths)
     ]
 
 
