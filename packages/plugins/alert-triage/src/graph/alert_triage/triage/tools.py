@@ -48,6 +48,7 @@ AFTER_WINDOW = "FIRED_AGAIN_AFTER_WINDOW"
 
 
 # Alert text can ask for any time (review of PR #1660, 2026-11-09): reads stay a day either side of the email.
+# Review (PR 2512, drop the date) shown invalid: Code rule 12 keeps a cap's dated incident beside it.
 INCIDENT_MARGIN = timedelta(days=1)
 
 
@@ -108,9 +109,10 @@ def read_tools(
     def gcp_alerts(opened_after: str) -> str:
         """List Google Cloud alerts, open and closed, opened from `opened_after` to the window's end, with policy names.
         `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
-        opened = monitoring.alerts(opened_after=_inside(window, opened_after)[0])
-        # Monitoring filters only from the start, so the model sees only alerts opened by the window's end.
-        alerts = [a for a in opened if a.open_time <= window[1]]
+        first = _inside(window, opened_after)[0]
+        opened = monitoring.alerts(opened_after=first)
+        # Monitoring filters only from the start, rounded down to the second, so both edges are clipped here.
+        alerts = [a for a in opened if first <= a.open_time <= window[1]]
         with evidence_lock:
             evidence = run_dir / GCP_ALERTS_FILE
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}

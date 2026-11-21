@@ -179,3 +179,58 @@ def test_gcp_alerts_leaves_out_alerts_opened_after_the_window(tmp_path, repo, mo
     assert "alertPolicies/2" not in evidence
     # So the proof still treats the closed alert that fired again as live.
     assert proof._alert_has_closed(run.out, "inside") is False
+
+
+def test_a_read_that_ends_after_the_window_is_refused():
+    """A read starting inside the window but ending past it is refused, not trimmed, before any request."""
+    window = incident_window(datetime(2026, 11, 8, 10, tzinfo=UTC))
+    with pytest.raises(ValueError, match="around this alert"):
+        _inside(window, "2026-11-08T09:00:00Z", "2026-11-10T09:00:00Z")
+
+
+def test_the_logging_client_drops_an_entry_outside_the_window_it_was_sent():
+    """Logging may return an entry outside the query's window; the client keeps only those inside it."""
+    inside = {"insertId": "in", "timestamp": "2026-11-08T09:30:00Z", "logName": AUDIT, "textPayload": "ok"}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer with one entry inside the window and one months before it, as a misbehaving server might."""
+        return httpx.Response(200, json={"entries": [HELD, inside]})
+
+    client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
+    start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
+    found = client.entries(f'logName="{AUDIT}"', start=start, end=end)
+    assert [entry.insert_id for entry in found] == ["in"]
+
+
+def test_gcp_alerts_leaves_out_an_alert_opened_before_the_start_it_asked_for(tmp_path, repo, monkeypatch):
+    """Monitoring rounds the start down to the second, so an alert opened just before it is clipped here."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """List an alert opened half a second before the requested start, and one after it."""
+        alerts = [
+            {"name": "alerts/early", "openTime": "2026-11-08T08:59:59.500Z", "policy": {"displayName": "early-policy"}},
+            {"name": "alerts/inside", "openTime": "2026-11-08T09:30:00Z", "policy": {"displayName": "inside-policy"}},
+        ]
+        return httpx.Response(200, json={"alerts": alerts})
+
+    class Asks:
+        """A triage agent listing alerts from a start with a fraction of a second."""
+
+        def __init__(self, tools: list, seen: dict) -> None:
+            """Keep the tools by name and the dict the answer goes into."""
+            self.tools, self.seen = {t.name: t for t in tools}, seen
+
+        async def ainvoke(self, input_value, config=None):
+            """Call `gcp_alerts` from 09:00:00.0, inside the window."""
+            self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00.000Z"}))
+            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Asks(kw["tools"], seen))
+    run.invoke()
+    assert "inside-policy" in seen["alerts"] and "early-policy" not in seen["alerts"]
