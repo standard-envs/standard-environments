@@ -80,13 +80,18 @@ async def rerun_request(
     principal: Principal,
     idempotency_key: str,
     scope: RunGroupRerunScope = "all",
+    newer_task_id: UUID | None = None,
 ) -> RunGroupSubmitRequest | ComparisonRerun | CampaignRejoin | RerunReplay:
-    """*group_id*'s launch again over its source's tasks now (a custom benchmark's
-    current version of each), or over only its failed tasks that moved to newer ones."""
+    """*group_id*'s launch again over its source's tasks now, or only its failed tasks
+    that moved to newer versions; *newer_task_id* runs that one eligible task alone."""
     group = await session.get(RunGroup, group_id)
     if not can_read_run_group(group, principal):
         raise RunGroupNotFound(f"no run group {group_id}")
     newer = scope == "newer_versions"
+    if newer_task_id is not None and not newer:
+        raise RunGroupRefused(
+            "a newer task filters Use latest version; Run again runs the whole launch"
+        )
     if newer and group.comparison_id is not None:
         raise RunGroupRefused(
             "a compared run moves to newer versions with its siblings; use Run again"
@@ -112,7 +117,7 @@ async def rerun_request(
             )
         )
     position = siblings.index(group)
-    key = _rerun_key(source, idempotency_key, scope)
+    key = _rerun_key(source, idempotency_key, scope, newer_task_id)
     # A retried request replays before anything mutable, such as members, is read. Only
     # this source's own rerun replays: a first launch may sit under any key it chose.
     keyed = [key if group.comparison_id is None else f"{key}:{position}"]
@@ -133,7 +138,9 @@ async def rerun_request(
         # Review finding shown invalid: Retry failed pressed as well is a second run
         # the user asked for, on the old version; once it starts, its slot is no
         # longer failed, so it is not offered here.
-        return await _newer_versions_request(session, group, principal, key, runs[0])
+        return await _newer_versions_request(
+            session, group, principal, key, runs[0], newer_task_id
+        )
     if await unsettled(session, [sibling.group_id for sibling in siblings]):
         raise RunGroupRefused(
             "this run is still going, or may yet retry a failed task; run it again "
@@ -182,9 +189,10 @@ async def _newer_versions_request(
     principal: Principal,
     key: str,
     run: RunGroupLaunchRequest,
+    newer_task_id: UUID | None = None,
 ) -> RunGroupSubmitRequest | CampaignRejoin:
     """The stored launch over the newer version of each failed task that has one; a
-    campaign's run rejoins its campaign for those tasks' open tiles."""
+    campaign rejoins for those tiles. *newer_task_id*, when named, runs one task."""
     # At most the launch schema's own subset limit (#597, no new cap), in member order;
     # the rerun then holds those tasks, so the next press selects the rest.
     # Review finding shown invalid: a press that waited on the lock selects what no
@@ -192,9 +200,7 @@ async def _newer_versions_request(
     # does; every newer task still runs once, and the guide states the per-press limit.
     # Review finding shown invalid: a member added after this read is the same as a
     # press made just before it; this version runs and the source then offers that one.
-    moved = (await newer_version_task_ids(session, group, principal))[
-        :RUN_GROUP_SUBSET_LIMIT
-    ]
+    moved = await newer_version_task_ids(session, group, principal)
     if not moved and group.campaign_id is not None:
         # A repeat of a press still launching finds its tiles claimed by its own join,
         # which replays that launch, so those claims are its tasks.
@@ -204,6 +210,14 @@ async def _newer_versions_request(
         raise RunGroupRefused(
             "no failed task of this run has a newer version in its benchmark"
         )
+    if newer_task_id is not None:
+        if newer_task_id not in moved:
+            raise RunGroupRefused(
+                "that task's newer version is not offered by this run"
+            )
+        moved = [newer_task_id]
+    else:
+        moved = moved[:RUN_GROUP_SUBSET_LIMIT]
     # It runs the benchmark's published newer versions; a draft named an old task.
     run = run.model_copy(update={"task_drafts": {}})
     if group.campaign_id is None:
@@ -252,12 +266,19 @@ async def require_rerun_of(
 
 
 def _rerun_key(
-    source: UUID, idempotency_key: str, scope: RunGroupRerunScope = "all"
+    source: UUID,
+    idempotency_key: str,
+    scope: RunGroupRerunScope = "all",
+    newer_task_id: UUID | None = None,
 ) -> str:
     """The key a rerun is stored under: the caller's key bound to the run or comparison
-    it reruns and to its scope, so one key is one launch per source and action."""
+    it reruns, its scope and any one-task filter, so one key is one launch."""
     bound = hashlib.sha256(f"{source}:{idempotency_key}".encode()).hexdigest()
-    return f"rerun-{bound}" if scope == "all" else f"rerun-latest-{bound}"
+    if scope == "all":
+        return f"rerun-{bound}"
+    if newer_task_id is None:
+        return f"rerun-latest-{bound}"
+    return f"rerun-latest-{bound}-{newer_task_id}"
 
 
 async def run_going_on(

@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "deepseek/lane6-T55-trial-latest-rerun"
+  at: "2026-11-21T19:38:35Z"
+  kind: reread
+  status: pass
+  method: "Read the changed trial-control and rerun paragraphs against trial_projection._latest_version_rerun, schemas.RunGroupRerunRequest/TrialLatestVersionRerunRead, run_group_reruns.rerun_request/_newer_versions_request/_rerun_key, run_group_retries.newer_version_task_ids, trial-grading-retry-control.tsx, trial-stream.ts, run-groups-client.rerunRunGroup and test_run_group_reruns plus the control test. The rest of each note was not re-read."
+  details: "T55: a no-agent-output trial's page offers Use latest version for its own task alone, through the rerun's optional newer_task_id filter bound into the key; the unavailable text remains when no offer applies."
+- note: "okf/architectures/run-submission.md"
+  by: "deepseek/lane6-T55-trial-latest-rerun"
+  at: "2026-11-21T19:38:35Z"
+  kind: reread
+  status: pass
+  method: "Read the changed trial-control and rerun paragraphs against trial_projection._latest_version_rerun, schemas.RunGroupRerunRequest/TrialLatestVersionRerunRead, run_group_reruns.rerun_request/_newer_versions_request/_rerun_key, run_group_retries.newer_version_task_ids, trial-grading-retry-control.tsx, trial-stream.ts, run-groups-client.rerunRunGroup and test_run_group_reruns plus the control test. The rest of each note was not re-read."
+  details: "T55: a no-agent-output trial's page offers Use latest version for its own task alone, through the rerun's optional newer_task_id filter bound into the key; the unavailable text remains when no offer applies."

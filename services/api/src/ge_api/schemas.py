@@ -1355,6 +1355,8 @@ class RunGroupRerunRequest(BaseModel):
     idempotency_key: str = Field(min_length=1, max_length=190)
     #: `newer_versions` reruns only failed tasks the benchmark holds a newer version of.
     scope: RunGroupRerunScope = "all"
+    #: With `newer_versions`, runs only this newer task (a trial page's one-task offer).
+    newer_task_id: UUID | None = None
 
     @field_validator("idempotency_key")
     @classmethod
@@ -3146,6 +3148,14 @@ class TrialRead(ORMModel):
     redacted: bool = False
 
 
+class TrialLatestVersionRerunRead(BaseModel):
+    """The run group and newer task version a no-output trial's page may rerun alone."""
+
+    group_id: UUID
+    task_id: UUID
+    version: int
+
+
 class TrialDetail(TrialRead):
     """A trial with its rewards and, for the submitter, the Harbor document.
 
@@ -3169,6 +3179,8 @@ class TrialDetail(TrialRead):
     grading_source_judge: str | None = None
     #: The task versions a grading retry may target, newest first (submitter only).
     grading_task_versions: list[GradingTaskVersionRead] = Field(default_factory=list)
+    #: The one newer task a no-agent-output trial's page may rerun, when offered.
+    latest_version_rerun: TrialLatestVersionRerunRead | None = None
     criterion_results: list[TrialCriterionResultRead] = Field(default_factory=list)
     harbor_payload: dict = Field(default_factory=dict)
 

@@ -62,7 +62,12 @@ async def rerun_run_group(
     admission = await ModelAdmission().prime(session, catalogs)
     with http_refusals():
         submit = await rerun_request(
-            session, group_id, principal, body.idempotency_key, body.scope
+            session,
+            group_id,
+            principal,
+            body.idempotency_key,
+            body.scope,
+            body.newer_task_id,
         )
         if isinstance(submit, RerunReplay):
             return await read_run_group(session, submit.group_id, principal)

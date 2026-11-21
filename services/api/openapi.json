@@ -27069,6 +27069,18 @@
             "title": "Idempotency Key",
             "type": "string"
           },
+          "newer_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newer Task Id"
+          },
           "scope": {
             "default": "all",
             "enum": [
@@ -32846,6 +32858,16 @@
               }
             ]
           },
+          "latest_version_rerun": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialLatestVersionRerunRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "leaderboard_unrecorded": {
             "anyOf": [
               {
@@ -33510,6 +33532,32 @@
           "trial_id"
         ],
         "title": "TrialHumanReviewRead",
+        "type": "object"
+      },
+      "TrialLatestVersionRerunRead": {
+        "description": "The run group and newer task version a no-output trial's page may rerun alone.",
+        "properties": {
+          "group_id": {
+            "format": "uuid",
+            "title": "Group Id",
+            "type": "string"
+          },
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "group_id",
+          "task_id",
+          "version"
+        ],
+        "title": "TrialLatestVersionRerunRead",
         "type": "object"
       },
       "TrialOutcomeCountsRead": {

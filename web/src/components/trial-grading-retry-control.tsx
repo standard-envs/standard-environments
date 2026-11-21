@@ -10,7 +10,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import {
@@ -18,6 +18,7 @@ import {
   isActiveStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
+import { latestVersionKey, rerunRunGroup, type LatestVersionKey } from "@/data/run-groups-client";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { invalidateTrialDetail, trialDetailQuery } from "@/data/trial-detail-query";
 import {
@@ -28,6 +29,7 @@ import {
   fetchTrialRetryState,
   type GradingRetryRequest,
   JUDGE_FAILURE_CODES,
+  type LatestVersionRerun,
   retryTrialGrading,
   type TrialAttemptFailure,
 } from "@/data/trial-stream";
@@ -125,6 +127,26 @@ export function TrialGradingRetryControl({
       await invalidateTrialDetail(queryClient, trialId, devUserId, "retry");
     },
   });
+  // A no-output trial's one-task rerun; the kept key replays a lost response.
+  const latestIntent = useRef<LatestVersionKey | undefined>(undefined);
+  const latestVersion = useMutation({
+    mutationFn: (offer: LatestVersionRerun) => {
+      latestIntent.current = latestVersionKey(latestIntent.current, [offer.taskId]);
+      return rerunRunGroup(
+        offer.groupId,
+        latestIntent.current.key,
+        "newer_versions",
+        offer.taskId,
+      );
+    },
+    onSuccess: async () => {
+      latestIntent.current = undefined;
+      await Promise.all([
+        invalidateTrialDetail(queryClient, trialId, devUserId),
+        queryClient.invalidateQueries({ queryKey: ["runs"] }),
+      ]);
+    },
+  });
   useEffect(() => {
     if (replacementJobId === null) return;
     if (active) {
@@ -164,6 +186,51 @@ export function TrialGradingRetryControl({
     </Link>
   ) : null;
   if (!state.data.retryable) {
+    const offer = state.data.latestVersionRerun;
+    // T55: this trial's agent left no output, so Retry grading cannot work; the
+    // task's own newer version can, as one task's new run. A finished press keeps
+    // its notice after the refreshed detail stops offering the now-held version.
+    if (offer || latestVersion.data) {
+      return (
+        <>
+          {replacement}
+          {offer ? (
+            <>
+              <Button
+                disabled={latestVersion.isPending}
+                onClick={() => latestVersion.mutate(offer)}
+              >
+                {latestVersion.isPending ? "Starting…" : "Use latest version"}
+              </Button>
+              <HeaderNote
+                tone="faint"
+                text={`this trial's task has a newer version (v${offer.version}); runs it as a new run on that version`}
+              />
+            </>
+          ) : null}
+          {latestVersion.data ? (
+            <span
+              role="status"
+              aria-label="Use latest version result"
+              className="flex flex-wrap items-center gap-2 text-ok"
+            >
+              Started a new run on this trial&apos;s newer version.
+              <Link
+                href={`/runs?view=runs&group=${latestVersion.data.groupId}`}
+                className={buttonVariants({ size: "sm" })}
+              >
+                Open the new run
+              </Link>
+            </span>
+          ) : null}
+          {latestVersion.error ? (
+            <span role="alert" className="text-err">
+              {latestVersion.error.message}
+            </span>
+          ) : null}
+        </>
+      );
+    }
     // Any retained trial is regradable (2026-09-15); a reason here is a real
     // gap (no evidence, task changed, replacement active), so show it.
     return (

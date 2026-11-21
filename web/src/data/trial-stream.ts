@@ -1293,6 +1293,16 @@ const trialRetryStateSchema = z.object({
       }),
     )
     .default([]),
+  /** The newer task a no-agent-output trial's page may rerun alone; absent on
+   *  older servers and null when not offered. */
+  latest_version_rerun: z
+    .object({
+      group_id: z.string().uuid(),
+      task_id: z.string().uuid(),
+      version: z.number().int(),
+    })
+    .nullable()
+    .default(null),
 });
 
 /** Verifier failure codes that name the judge itself (attempt_outcome.py):
@@ -1327,6 +1337,15 @@ export interface TrialRetryState {
   /** undefined: server did not say; null: the source ran with no judge. */
   readonly sourceJudge: string | null | undefined;
   readonly taskVersions: readonly GradingTaskVersion[];
+  /** The group and newer task a no-output page reruns, or null when not offered. */
+  readonly latestVersionRerun: LatestVersionRerun | null;
+}
+
+/** The run group and newer version of this trial's task a no-output page reruns. */
+export interface LatestVersionRerun {
+  readonly groupId: string;
+  readonly taskId: string;
+  readonly version: number;
 }
 
 /** One version of the trial's task; `refusal` null when it can grade the trial. */
@@ -1368,6 +1387,13 @@ export async function fetchTrialRetryState(
       refusal: row.refusal,
       isDefault: row.default,
     })),
+    latestVersionRerun: wire.latest_version_rerun
+      ? {
+          groupId: wire.latest_version_rerun.group_id,
+          taskId: wire.latest_version_rerun.task_id,
+          version: wire.latest_version_rerun.version,
+        }
+      : null,
   };
 }
 

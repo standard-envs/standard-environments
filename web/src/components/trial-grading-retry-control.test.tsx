@@ -239,3 +239,103 @@ it("grades on the chosen lane", async () => {
 
   await vi.waitFor(() => expect(posts).toEqual([{ environment: "gcpbatch" }]));
 });
+
+const RERUN_GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
+const NEWER_TASK = "ffe034ed-b1d7-4cd4-a7bf-f974df7e4be5";
+
+/** Wire shape of the RunGroupRead a rerun answers with. */
+function rerunGroupWire() {
+  return {
+    group_id: RERUN_GROUP,
+    dataset_id: null,
+    dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+    task_set_digest: `sha256:${"b".repeat(64)}`,
+    comparison_fingerprint: null,
+    selected_task_count: 1,
+    total_task_count: 1,
+    target_count: 1,
+    n_attempts: 1,
+    planned_trial_count: 1,
+    submitted_by: "dev-contributor",
+    created_at: "2026-09-23T12:00:00Z",
+    environment: "docker",
+    targets: [
+      { harness: "codex", model_name: "openai/gpt-6", harness_version: "0.155.0" },
+    ],
+    children: [],
+    progress: {
+      queued_count: 1,
+      running_count: 0,
+      terminal_count: 0,
+      succeeded_count: 0,
+      failed_count: 0,
+      cancelled_count: 0,
+    },
+    attempts: {
+      complete_count: 0,
+      scored_count: 0,
+      void_count: 0,
+      unscored_count: 0,
+      total_count: 1,
+    },
+    elapsed_seconds: null,
+    cost_usd: null,
+    harbor_aggregates: [],
+  };
+}
+
+it("offers a one-task rerun when the agent left no output", async () => {
+  /** T55: the trial page replaces the unavailable Retry grading with Use latest
+   *  version for this trial's own task, never the whole group. */
+  const posts: { url: string; body: Record<string, unknown> }[] = [];
+  let started = false;
+  let detailReads = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts.push({ url: String(url), body: JSON.parse(String(init.body)) });
+        started = true;
+        return Response.json(rerunGroupWire(), { status: 202 });
+      }
+      detailReads += 1;
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: started
+          ? null
+          : {
+              group_id: RERUN_GROUP,
+              task_id: NEWER_TASK,
+              version: 5,
+            },
+      });
+    }),
+  );
+  mount();
+
+  expect(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  ).toBeEnabled();
+  expect(screen.getByText(/newer version \(v5\)/)).toBeVisible();
+  expect(screen.queryByText("grading retry unavailable")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  await vi.waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].url).toContain(`/run-groups/${RERUN_GROUP}/rerun`);
+  expect(posts[0].body).toMatchObject({
+    scope: "newer_versions",
+    newer_task_id: NEWER_TASK,
+  });
+  expect(
+    await screen.findByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
+  await vi.waitFor(() => expect(detailReads).toBeGreaterThan(1));
+  expect(
+    screen.getByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: "Use latest version" }),
+  ).toBeNull();
+});
