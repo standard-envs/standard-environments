@@ -170,6 +170,40 @@ async def test_attested_cas_source_without_trial_survives_grader_failure(
     assert successor.source_agent_provenance == replacement.source_agent_provenance
 
 
+@pytest.mark.parametrize(
+    "reason,expected_reads", [("platform_failure", 1), ("rate_limit", 0)]
+)
+async def test_regrade_prefetch_reads_only_the_selected_reason(
+    client, batch_source_case, monkeypatch, reason, expected_reads
+) -> None:
+    """An explicit reason reads only matching retained Batch sources."""
+    from ge_api.services import run_group_retries
+
+    group_id, source, *_ = batch_source_case
+    original = run_group_retries.source_agent_provenance
+    reads = []
+
+    async def record_read(session, job, storage):
+        """Observe real provenance reads without changing their behavior."""
+        reads.append(job.job_id)
+        return await original(session, job, storage)
+
+    monkeypatch.setattr(run_group_retries, "source_agent_provenance", record_read)
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": f"reason-{reason}",
+            "max_replacements": 1,
+            "action": "regrade",
+            "reason_codes": [reason],
+        },
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == expected_reads
+    assert reads == [source.job_id] * expected_reads
+
+
 @pytest.mark.parametrize("path", ["operator", "automatic"])
 async def test_batch_provenance_reads_storage_before_retry_locks(
     api_app, isolated_engine, bundle_storage, monkeypatch, path

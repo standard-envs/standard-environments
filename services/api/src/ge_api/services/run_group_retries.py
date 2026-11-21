@@ -1575,7 +1575,11 @@ async def _source_provenance_state(
 
 
 async def _prefetch_source_provenance(
-    session: AsyncSession, job_ids: Sequence[UUID], storage: ObjectStorage | None
+    session: AsyncSession,
+    job_ids: Sequence[UUID],
+    storage: ObjectStorage | None,
+    *,
+    reason_codes: tuple[SystemErrorKind, ...] | None = None,
 ) -> dict[UUID, _SourceProvenanceSnapshot]:
     """Verify candidate no-Trial Batch sources before retry locks are acquired."""
     if storage is None or not job_ids:
@@ -1586,7 +1590,11 @@ async def _prefetch_source_provenance(
     snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
     for source in sources:
         if (
-            source.environment != "gcpbatch"
+            (
+                reason_codes is not None
+                and _operator_retry_classification(source).reason not in reason_codes
+            )
+            or source.environment != "gcpbatch"
             or source.source_agent_job_id is not None
             or source.retry_of_trial_id is not None
             or not _is_grader_regrade(source)
@@ -2778,7 +2786,7 @@ async def _retry_run_group_failures(
                 )
             )
             source_snapshots = await _prefetch_source_provenance(
-                session, source_ids, regrade.storage
+                session, source_ids, regrade.storage, reason_codes=reason_codes
             )
     scope = json.dumps(
         ["run-group-operator-retry", principal.user_id, idempotency_key],
