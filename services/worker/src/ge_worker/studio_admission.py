@@ -3,6 +3,7 @@ trials at the loaded model's probed `parallel_slots`; queue the rest."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from collections import defaultdict
@@ -58,7 +59,7 @@ from ge_worker.store import claim_readiness_conditions, job_id_filter
 logger = logging.getLogger(__name__)
 
 #: Backstop for a load stuck "loading" (423 addendum); Studio's own load
-#: transport timeout is the primary bound.
+#: deadline (`STUDIO_LOAD_TIMEOUT_SECONDS`) is the primary bound.
 STUDIO_LOAD_HOLD_TIMEOUT_SECONDS = 900.0
 
 #: Server kinds whose probe reports a lane count; every other kind's
@@ -231,54 +232,90 @@ async def _refresh_lane_facts(
             )
         )
     ).all()
-    for endpoint in endpoints:
-        refresh_cache[endpoint.endpoint_id] = now
-        target = await _probe_target(endpoint, store, settings, resolver or Resolver())
-        if isinstance(target, CatalogUnavailableReason):
-            logger.warning(
-                "Studio lane refresh unreachable for endpoint %s: %s",
-                endpoint.endpoint_id,
-                target.value,
-            )
-            continue
-        try:
-            live = await fetch_status(transport or HttpxEndpointTransport(), target)
-        except Exception as exc:  # noqa: BLE001 -- best-effort, stored facts stand
-            logger.warning(
-                "Studio lane refresh failed for endpoint %s: %s",
-                endpoint.endpoint_id,
-                exc,
-            )
-            continue
-        for model in endpoint.models:
-            model.loaded = model.model_id == live.active_model
-            if model.loaded:
-                served_before = _served_facts(model)
-                model.parallel_slots = live.parallel_slots
-                if live.context_length is not None:
-                    model.context_length = live.context_length
-                if live.native_context_length is not None:
-                    model.training_context_length = live.native_context_length
-                # Review (admitting on settings an unusable report left stale): a
-                # report is unusable only with a control character in an argument or
-                # over 32,768 characters of them, which takes a hand-built command line.
-                # The stored values stand, as when the server cannot be reached at all.
-                if live.load_settings is not None:
-                    model.load_settings = live.load_settings
-                # The active build too, so a reload from Studio's own UI to
-                # another variant is visible to the frozen-route check (PR 479).
-                if live.gguf_variant and live.gguf_variant != model.quantization:
-                    model.quantization = live.gguf_variant
-                # As the full refresh does: a changed context or build voids the cert.
-                if (
-                    model.judge_certified_at is not None
-                    and _served_facts(model) != served_before
-                ):
-                    model.judge_certified_at = None
-                    model.judge_certification_reason = (
-                        "the served model changed; certify again"
-                    )
+    # 2026-11-21, PR 2499 parity (reproduced): a server dripping bytes under the 10 s
+    # per-read bound held this pass, and the admission lock, without end.
+    deadline = asyncio.timeout(STUDIO_LANE_REFRESH_SECONDS)
+    try:
+        async with deadline:
+            for endpoint in endpoints:
+                await _refresh_one(
+                    endpoint,
+                    now,
+                    store=store,
+                    settings=settings,
+                    resolver=resolver,
+                    transport=transport,
+                    refresh_cache=refresh_cache,
+                )
+    except TimeoutError:
+        if not deadline.expired():
+            raise
+        # Endpoints not reached keep their stored facts and are due next tick.
+        logger.warning(
+            "Studio lane refresh did not finish within %s seconds",
+            STUDIO_LANE_REFRESH_SECONDS,
+        )
     await session.flush()
+
+
+async def _refresh_one(
+    endpoint: ModelEndpoint,
+    now: float,
+    *,
+    store: SecretStore,
+    settings: Settings,
+    resolver: Resolver | None,
+    transport: EndpointTransport | None,
+    refresh_cache: dict[UUID, float],
+) -> None:
+    """Apply one endpoint's live `/v1/status` to its stored model facts; an
+    unreachable server keeps them and logs once."""
+    refresh_cache[endpoint.endpoint_id] = now
+    target = await _probe_target(endpoint, store, settings, resolver or Resolver())
+    if isinstance(target, CatalogUnavailableReason):
+        logger.warning(
+            "Studio lane refresh unreachable for endpoint %s: %s",
+            endpoint.endpoint_id,
+            target.value,
+        )
+        return
+    try:
+        live = await fetch_status(transport or HttpxEndpointTransport(), target)
+    except Exception as exc:  # noqa: BLE001 -- best-effort, stored facts stand
+        logger.warning(
+            "Studio lane refresh failed for endpoint %s: %s",
+            endpoint.endpoint_id,
+            exc,
+        )
+        return
+    for model in endpoint.models:
+        model.loaded = model.model_id == live.active_model
+        if model.loaded:
+            served_before = _served_facts(model)
+            model.parallel_slots = live.parallel_slots
+            if live.context_length is not None:
+                model.context_length = live.context_length
+            if live.native_context_length is not None:
+                model.training_context_length = live.native_context_length
+            # Review (admitting on settings an unusable report left stale): a
+            # report is unusable only with a control character in an argument or
+            # over 32,768 characters of them, which takes a hand-built command line.
+            # The stored values stand, as when the server cannot be reached at all.
+            if live.load_settings is not None:
+                model.load_settings = live.load_settings
+            # The active build too, so a reload from Studio's own UI to
+            # another variant is visible to the frozen-route check (PR 479).
+            if live.gguf_variant and live.gguf_variant != model.quantization:
+                model.quantization = live.gguf_variant
+            # As the full refresh does: a changed context or build voids the cert.
+            if (
+                model.judge_certified_at is not None
+                and _served_facts(model) != served_before
+            ):
+                model.judge_certified_at = None
+                model.judge_certification_reason = (
+                    "the served model changed; certify again"
+                )
 
 
 def _served_facts(model: EndpointModel) -> tuple[object, ...]:

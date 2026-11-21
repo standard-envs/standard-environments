@@ -318,7 +318,16 @@ rows are never rewritten.
    reads this route again 2 s after each reply (Studio exposes progress only as a snapshot),
    so the line keeps moving and a load whose API process died is still seen to end. `POST …/unload` sends `POST /v1/unload` then
    refreshes the same way, and cancels a load of that endpoint still waiting
-   for running trials, which would otherwise send `/v1/load` once they drain. `EndpointModelRead.load_options` prefills the
+   for running trials, which would otherwise send `/v1/load` once they drain. Each Studio
+   call has one total deadline of `STUDIO_LOAD_TIMEOUT_SECONDS` (600 s), DNS lookup and key
+   read included, because httpx's timeout bounds each read only (2026-11-21, PR 2499 parity:
+   a server sending a byte at a time held a load task past its lease): the load task's
+   deadline starts after its wait for running trials and also covers the post-load
+   `refresh_endpoint` and `/v1/status`, so the task ends inside its lease and the load
+   fails with "Studio did not finish answering within 600 seconds"; unload's covers the
+   endpoint read and `/v1/unload`, and the progress route's its Studio reads, each
+   answering 502 when it passes. Unload's own refresh afterwards keeps only the per-read
+   bound, like an owner's refresh. `EndpointModelRead.load_options` prefills the
    launcher from the model's own probed columns (`training_context_length`,
    `context_length`, `parallel_slots`, quantization, `speculative_decoding`,
    `server_build`); it is null for every other server kind. `load_options.requested`
@@ -381,7 +390,12 @@ rows are never rewritten.
    `/v1/status` refresh (the stored `loaded`/`parallel_slots` facts are
    stale the moment the principal edits Studio's own UI), throttled to once
    per endpoint per `STUDIO_LANE_REFRESH_SECONDS` (30s) and best-effort
-   (unreachable keeps the stored facts, logs once). A RUNNING job with no
+   (unreachable keeps the stored facts, logs once). The whole pass, every due
+   endpoint's DNS lookup, key read and `/v1/status`, ends within that same 30 s
+   (2026-11-21, PR 2499 parity: the refresh runs under the admission lock, and a
+   server dripping bytes under the 10 s per-read bound held every tenant's tick); an
+   endpoint the pass did not finish keeps its stored facts, and one it never reached
+   is due again next tick. A RUNNING job with no
    `n_concurrent_trials` stamp (a legacy row) is charged `min(trial_count,
    ceiling)`, not zero. A RUNNING row holding no execution slot -- a stray
    `terminal_status` (ingestion retry) or a GCP Batch quota-wait with no

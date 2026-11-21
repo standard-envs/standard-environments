@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T08:59:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for settings-credentials, self-hosted and Studio; the hits (lines 89 and 113) describe the guide's layout and the expiry paragraph, none the new Studio paragraph. Not re-read otherwise."
+  details: "settings-credentials.json gains one self-hosted paragraph on the Studio load, unload and progress deadline and the 30 s admission refresh."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T08:59:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Load / unload paragraph against begin_load.run, unload, progress, _read_live and _studio_deadline in services/studio_control.py, and the PR 410 admission refresh sentence against _refresh_lane_facts and _refresh_one in worker studio_admission.py; the deadline tests failed on main and pass. The rest of the note was not re-read."
+  details: "Says each Studio load, unload and progress call has one total deadline of STUDIO_LOAD_TIMEOUT_SECONDS, DNS and key read included, and the admission refresh pass ends within STUDIO_LANE_REFRESH_SECONDS."

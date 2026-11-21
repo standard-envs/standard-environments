@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets as _secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -116,7 +118,8 @@ async def _read_live(job: StudioLoadJob) -> StudioLoadProgress | None:
     if job.follow is None:
         return None
     try:
-        return await fetch_load_progress(*job.follow)
+        async with _studio_deadline(_load_deadline()):
+            return await fetch_load_progress(*job.follow)
     except Exception:
         # A failed read is not an empty snapshot: the page shows no numbers.
         logger.debug("load progress unavailable for %s", job.load_request_id)
@@ -240,8 +243,33 @@ async def _target(
 
 def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
     """`/v1/load` and `/v1/unload` can block for minutes; give them a long
-    timeout instead of the probe's 10s default for cheap status calls."""
+    per-read timeout, as `_studio_deadline` bounds the whole call."""
     return transport or HttpxEndpointTransport(timeout=STUDIO_LOAD_TIMEOUT_SECONDS)
+
+
+def _load_deadline() -> float:
+    """Loop time by which a Studio control call started now must end."""
+    return asyncio.get_running_loop().time() + STUDIO_LOAD_TIMEOUT_SECONDS
+
+
+@asynccontextmanager
+async def _studio_deadline(when: float) -> AsyncIterator[None]:
+    """End the Studio work inside, DNS and key read included, by loop time *when*,
+    raising a `StudioControlError` the routes and the load task already report."""
+    # 2026-11-21, PR 2499 parity (reproduced): httpx's timeout bounds each read, so a
+    # server dripping bytes held a load task past its settings lease without end.
+    deadline = asyncio.timeout_at(when)
+    try:
+        async with deadline:
+            yield
+    except TimeoutError as exc:
+        if not deadline.expired():
+            raise
+        raise StudioControlError(
+            504,
+            f"Studio did not finish answering within "
+            f"{STUDIO_LOAD_TIMEOUT_SECONDS:g} seconds",
+        ) from exc
 
 
 def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str, ...]:
@@ -548,20 +576,23 @@ async def begin_load(
                         or current[2] is not None
                     ):
                         raise EndpointRefused("endpoint routing changed before load")
-                target = await probe_target_for_url(
-                    base_url, access, secret_ref, store, resolver or Resolver()
-                )
-                if isinstance(target, CatalogUnavailableReason):
-                    raise EndpointRefused(
-                        f"the endpoint is unreachable ({target.value})"
+                # One deadline from here to the post-load status, inside the lease.
+                deadline = _load_deadline()
+                async with _studio_deadline(deadline):
+                    target = await probe_target_for_url(
+                        base_url, access, secret_ref, store, resolver or Resolver()
                     )
-                sent_secrets = _sent_secrets(target.api_key, options)
-                job.follow = (transport or HttpxEndpointTransport(), target)
-                # A transport failure may follow a swap Studio already made.
-                load_sent = True
-                await load_model(
-                    resolved_transport, target, options, model_id, load_request_id
-                )
+                    if isinstance(target, CatalogUnavailableReason):
+                        raise EndpointRefused(
+                            f"the endpoint is unreachable ({target.value})"
+                        )
+                    sent_secrets = _sent_secrets(target.api_key, options)
+                    job.follow = (transport or HttpxEndpointTransport(), target)
+                    # A transport failure may follow a swap Studio already made.
+                    load_sent = True
+                    await load_model(
+                        resolved_transport, target, options, model_id, load_request_id
+                    )
             except StudioControlError as exc:
                 job.state = "failed"
                 job.error = _truncate_error(exc.message, sent_secrets)
@@ -598,23 +629,22 @@ async def begin_load(
                         job.state = "failed"
                         job.error = "endpoint routing changed during load"
                         return
-                    _refreshed, probe = await refresh_endpoint(
-                        fresh_session,
-                        store,
-                        settings,
-                        proxy,
-                        fresh_endpoint,
-                        transport=transport,
-                        resolver=resolver,
-                        expected_routing=routing,
-                    )
+                    async with _studio_deadline(deadline):
+                        _refreshed, probe = await refresh_endpoint(
+                            fresh_session,
+                            store,
+                            settings,
+                            proxy,
+                            fresh_endpoint,
+                            transport=transport,
+                            resolver=resolver,
+                            expected_routing=routing,
+                        )
                     await fresh_session.commit()
                     if probe.ok:
-                        verify_loaded_settings(
-                            model_id,
-                            options,
-                            await fetch_status(resolved_transport, target),
-                        )
+                        async with _studio_deadline(deadline):
+                            live = await fetch_status(resolved_transport, target)
+                        verify_loaded_settings(model_id, options, live)
                         job.state = "loaded"
                     else:
                         # refresh_endpoint returns normally on a failed probe
@@ -642,11 +672,9 @@ async def begin_load(
                     # manual refresh route's `_persist_partial` does.
                     try:
                         await fresh_session.commit()
-                        verify_loaded_settings(
-                            model_id,
-                            options,
-                            await fetch_status(resolved_transport, target),
-                        )
+                        async with _studio_deadline(deadline):
+                            live = await fetch_status(resolved_transport, target)
+                        verify_loaded_settings(model_id, options, live)
                         job.state = "loaded"
                     except StudioControlError as exc:
                         job.state = "failed"
@@ -709,8 +737,9 @@ async def unload(
     await _lock(session, endpoint)
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
-    target = await _target(session, store, settings, resolver, endpoint)
-    await unload_model(_load_transport(transport), target, model.model_id)
+    async with _studio_deadline(_load_deadline()):
+        target = await _target(session, store, settings, resolver, endpoint)
+        await unload_model(_load_transport(transport), target, model.model_id)
     # Studio accepted the unload; forget this alias's job, cancelling a load still
     # waiting to send. Another alias's queued load is not this unload's to cancel.
     tracked = jobs.get(endpoint.endpoint_id)
@@ -766,15 +795,16 @@ async def progress(
         # Another alias is loading; the endpoint-wide live phase is its
         # progress, not this alias's, so nothing here is reportable.
         return StudioProgressView(state="idle", job=None, progress=None)
-    target = await _target(session, store, settings, resolver, endpoint)
     default_transport = transport or HttpxEndpointTransport()
-    try:
-        live = await fetch_load_progress(default_transport, target)
-        live_status = await fetch_status(default_transport, target)
-    except StudioControlError:
-        raise
-    except Exception as exc:
-        raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
+    async with _studio_deadline(_load_deadline()):
+        target = await _target(session, store, settings, resolver, endpoint)
+        try:
+            live = await fetch_load_progress(default_transport, target)
+            live_status = await fetch_status(default_transport, target)
+        except StudioControlError:
+            raise
+        except Exception as exc:
+            raise StudioControlError(502, f"Studio unreachable: {exc}") from exc
     if live_status.active_model == model.model_id:
         # Only saved intent is verified: stored facts are an observation, and a
         # reload from Studio's own UI does not make a model nobody configured fail.
