@@ -104,6 +104,9 @@ async def own_key_catalogs(
             if pair[0].provider in bare and pair[0].credential_id not in fetched
         ],
     )
+    # Review: a key with no stored list yet is dropped like one its provider refuses
+    # (2026-11-12); registration stores the list its validation read, else queues a
+    # sweep, so a plugin pick says no key lists, not that one is pending.
     unlisted = [
         key.credential_id for key, _row in keys if key.credential_id not in fetched
     ]

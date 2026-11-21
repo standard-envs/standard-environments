@@ -236,8 +236,9 @@ now empty by default) resolves them by `(credential_provider, kind)` instead.
 No API process holds a source's list across requests (2026-11-21, Code rule 13): in
 `ge_core.adapters.provider_http_catalogs` a page read takes a stored row at any age,
 the platform key's `platform_catalogs` row or the caller's group list in
-`user_cli_models` (only for the key the group's newest good list was `listed_with`; any
-other key of the group lists live on a page read until the per-credential store, T14b),
+`user_cli_models` (only for the key the group's newest good list was `listed_with`, judged
+and answered from one read of the group row; any other key of the group lists live on a
+page read until the per-credential store, T14b),
 and only paid admission lists live, on every read. The platform
 rows are filled at worker start and by the `POST
 /settings/credentials/catalogs/refresh` action, which for a provider whose list is a stored

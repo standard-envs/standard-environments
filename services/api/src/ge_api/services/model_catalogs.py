@@ -127,6 +127,22 @@ async def user_listed_catalog(
 ) -> ModelCatalog:
     """The list of `credential`'s group (its user, CLI and kind) at `version`, default
     the newest release, else the group's newest list; no read asks for a listing."""
+    row = await read_listing(
+        session, user_id=credential.user_id, harness=listing_provider_id(provider)
+    )
+    return await listed_catalog(session, provider, credential, row, version=version)
+
+
+async def listed_catalog(
+    session: AsyncSession,
+    provider: ModelProvider,
+    credential: UserCredential,
+    row: UserCliModels | None,
+    *,
+    version: str | None,
+) -> ModelCatalog:
+    """`user_listed_catalog` from the group row already read, so a caller that judged
+    that row (its owner) answers from the same snapshot."""
     harness = listing_provider_id(provider)
     key = await listing_key(session, provider, version)
     endpoint = f"{harness} {key}" if key is not None else harness
@@ -147,7 +163,6 @@ async def user_listed_catalog(
 
     if key is None:
         return unavailable(CatalogUnavailableReason.LISTING_UNSUPPORTED)
-    row = await read_listing(session, user_id=credential.user_id, harness=harness)
     group = credential.kind.value
     versions = row.versions if row is not None else {}
     entries = group_entries(versions, group)
@@ -221,7 +236,9 @@ class StoredAccountCatalogs:
             taken = last_listed_with(versions, row.kind.value)
             if taken is not None and taken != str(row.credential_id):
                 return None
-            return await user_listed_catalog(self._session, provider, row, version=None)
+            return await listed_catalog(
+                self._session, provider, row, stored, version=None
+            )
 
 
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:

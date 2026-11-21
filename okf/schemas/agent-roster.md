@@ -102,7 +102,10 @@ hours `cache_expired`), so a model priced fresh at the sync stays listed after i
 passes 24 hours, until the next start or admin refresh; a provider with no row yet adds
 no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) reads the roster again
 at the earliest price deadline still ahead when it loaded, and for none already past,
-since a stored list read at any age returns the same row. A read loads these rows only for a full (not `defer_models`) read by a caller who
+since a stored list read at any age returns the same row. It also drops a held
+credential listing and asks again once, per roster read, when a route of that credential
+was observed after the listing (`rosterObservedAt`), and `rosterWithListings` leaves such
+a route to the roster until then. A read loads these rows only for a full (not `defer_models`) read by a caller who
 may spend owner keys and not on a `plugin_picks` read, in a deployment with the gateway
 route lifecycle and LiteLLM proxy configured; whether a harness then lists the platform
 route still depends on its retained gateway proof. A sync whose stored
@@ -148,8 +151,10 @@ listings return, so a key revoked during the read is dropped, as a listed one is
 `services/api/src/ge_api/services/own_key_catalogs.py` makes this choice and lists the keys, and
 `list_agent_roster` builds the routes from what it returns. Since 2026-11-21 (PR 2552) a
 listed key reads the group list in `user_cli_models` with no call to its provider, but only
-the key that list was `listed_with`; another key of the group asks its provider on each
-read, until each key has its own stored list (T14b).
+the key that list was `listed_with` (the group row is read once, so the owner and the
+list come from one snapshot); another key of the group asks its provider on each
+read, until each key has its own stored list (T14b). A key whose group has no stored list
+yet reads `listing` and is dropped, as a key its provider refuses is.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no

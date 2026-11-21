@@ -62,6 +62,7 @@ export function rosterWithListings(
       if (!isByokRoute(route)) return route;
       const listing = listings.get(route.credentialId);
       if (listing?.freshness !== "fresh" && listing?.freshness !== "unavailable") return route;
+      if (rosterReadAfter(route.catalog.observedAt, listing)) return route;
       changed = true;
       if (listing.freshness === "unavailable") {
         return {
@@ -96,6 +97,33 @@ export function rosterWithListings(
     });
     return changed ? { ...agent, modelRoutes } : agent;
   });
+}
+
+/** True when the roster observed a credential's models at `seen`, after a fresh
+ *  `listing` did, so the roster read is the later word. */
+export function rosterReadAfter(
+  seen: string | undefined,
+  listing: CredentialModelListing,
+): boolean {
+  if (listing.freshness !== "fresh" || !seen || !listing.observedAt) return false;
+  return Date.parse(seen) > Date.parse(listing.observedAt);
+}
+
+/** When the roster last observed this credential's models, over every route that runs
+ *  on it; undefined when none of its routes carries an observation. */
+export function rosterObservedAt(
+  roster: Iterable<AgentRosterEntry>,
+  credentialId: string,
+): string | undefined {
+  let latest: string | undefined;
+  for (const agent of roster) {
+    for (const route of agent.modelRoutes ?? []) {
+      const seen = route.catalog.observedAt;
+      if (route.credentialId !== credentialId || !seen) continue;
+      if (!latest || Date.parse(seen) > Date.parse(latest)) latest = seen;
+    }
+  }
+  return latest;
 }
 
 /** A selected BYOK target whose credential's own listing came back

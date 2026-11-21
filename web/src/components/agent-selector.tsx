@@ -34,6 +34,8 @@ import {
   OWNER_KEYS_PROVIDER,
   ownerKeysProviderLabel,
   ownerKeysRouteLabel,
+  rosterObservedAt,
+  rosterReadAfter,
   withSatisfyingCredential,
 } from "@/lib/harness-routing";
 import {
@@ -803,6 +805,24 @@ export function AgentSelector({
       if (timer !== undefined) clearTimeout(timer);
     };
   }, [credentialFetcher, targetCredentialIds, listingRecords, clock]);
+  // A roster read after a held listing is the later word (a refresh reached it): the
+  // record is dropped and asked again, once per roster read, never on a timer.
+  const askedAfterRoster = useRef(new Map<string, string>());
+  useEffect(() => {
+    const dropped = Array.from(listingRecords).filter(([id, record]) => {
+      const seen = rosterObservedAt(rows.values(), id);
+      if (!seen || !record.listing || askedAfterRoster.current.get(id) === seen) return false;
+      if (!rosterReadAfter(seen, record.listing)) return false;
+      askedAfterRoster.current.set(id, seen);
+      return true;
+    });
+    if (dropped.length === 0) return;
+    setListingRecords((current) => {
+      const next = new Map(current);
+      for (const [id, record] of dropped) if (next.get(id) === record) next.delete(id);
+      return next;
+    });
+  }, [rows, listingRecords]);
   const targetRows = useMemo(() => [...rows.values()], [rows]);
   const addable = useMemo(
     () =>

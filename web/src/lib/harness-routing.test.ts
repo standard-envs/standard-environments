@@ -22,6 +22,7 @@ import {
   isByokRoute,
   ownerKeysRouteLabel,
   nativeRouteLabel,
+  rosterObservedAt,
   rosterWithListings,
   studioLoadNoticeText,
   studioLoadNotices,
@@ -944,6 +945,56 @@ describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
     expect(catalog?.freshUntil).toBe("2026-09-17T01:00:00Z");
     // The input roster is untouched.
     expect(roster[0].modelRoutes?.[0].catalog.choices).toEqual(["cheaperinference/acme-model"]);
+  });
+
+  it("lets a roster route read after its listing speak, and names when the roster last read a credential (PR 2552)", () => {
+    const route = roster[0].modelRoutes?.[0];
+    if (!route) throw new Error("fixture route");
+    const rosterReadAt = (observedAt: string): AgentRosterEntry[] => [
+      {
+        ...roster[0],
+        modelRoutes: [
+          {
+            ...route,
+            catalog: { ...route.catalog, choices: ["cheaperinference/refreshed"], observedAt },
+          },
+        ],
+      },
+    ];
+    const held = new Map([
+      [
+        credentialId,
+        {
+          items: [
+            {
+              providerModelId: "acme-model",
+              harborModelName: "cheaperinference/acme-model",
+              displayName: "Acme",
+              contextLength: null,
+              inputModalities: [],
+              outputModalities: [],
+              supportedParameters: [],
+              price: null,
+              efforts: [],
+              isFree: false,
+              available: true,
+            },
+          ],
+          total: 1,
+          freshness: "fresh" as const,
+          observedAt: "2026-11-21T10:00:00Z",
+        },
+      ],
+    ]);
+
+    const refreshed = rosterReadAt("2026-11-21T12:00:00Z");
+    expect(rosterWithListings(refreshed, held)[0]).toBe(refreshed[0]);
+    expect(rosterObservedAt(refreshed, credentialId)).toBe("2026-11-21T12:00:00Z");
+    expect(rosterObservedAt(refreshed, "another-credential")).toBeUndefined();
+
+    // A roster read before the listing is still overridden by it.
+    const older = rosterReadAt("2026-11-21T09:00:00Z");
+    expect(rosterWithListings(older, held)[0]).not.toBe(older[0]);
   });
 
   it("closes the route when its listing is unavailable and leaves it alone when stale (Codex r6)", () => {

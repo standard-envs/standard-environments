@@ -1257,6 +1257,74 @@ describe("AgentSelector", () => {
     }
   });
 
+  it("asks a held listing again once the roster is read after it, once per roster read (PR 2552)", async () => {
+    const providerModelId = "cheaperinference/acme-model";
+    const routedAt = (observedAt: string): AgentRosterEntry => ({
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+      modelRoutes: [
+        {
+          provider: "cheaperinference",
+          credentialId: OTHER_CREDENTIAL_ID,
+          credentialLabel: "Personal CI",
+          gateway: "litellm",
+          catalog: {
+            state: "gateway_proven",
+            choices: [providerModelId],
+            freshness: "fresh",
+            observedAt,
+          },
+        },
+      ],
+    });
+    const byokTarget: RunTargetSelection = {
+      harness: "goose",
+      providerModelId,
+      gateway: "litellm",
+      credentialId: OTHER_CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+    };
+    const listed = { ...model("acme-model"), harborModelName: providerModelId, provider: "cheaperinference" };
+    const loadCredentialModels = vi
+      .fn()
+      .mockResolvedValueOnce({
+        items: [listed],
+        total: 1,
+        freshness: "fresh",
+        observedAt: "2026-11-21T10:00:00Z",
+      })
+      .mockResolvedValue({
+        items: [listed],
+        total: 1,
+        freshness: "fresh",
+        observedAt: "2026-11-21T12:00:00Z",
+      });
+    const selector = (observedAt: string) => (
+      <AgentSelector
+        {...selectorRoster([routedAt(observedAt)])}
+        targets={[byokTarget]}
+        onTargetsChange={vi.fn()}
+        loadCredentialModels={loadCredentialModels}
+      />
+    );
+
+    const view = render(selector("2026-11-21T10:00:00Z"));
+    await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(1));
+
+    // A refresh lands: the roster is read again, after the listing the page holds.
+    view.rerender(selector("2026-11-21T12:00:00Z"));
+    await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
+
+    // The new listing matches that roster read, so nothing asks a third time.
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(loadCredentialModels).toHaveBeenCalledTimes(2);
+  });
+
   it("offers another harness after the first target is selected", async () => {
     const agents = [openRouterAgent("aider")];
     const onTargetsChange = vi.fn();

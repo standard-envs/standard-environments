@@ -938,15 +938,15 @@ def test_a_credential_listing_follows_a_key_edited_mid_fetch(monkeypatch) -> Non
     assert listed == "listing for vault:new-key"
 
 
-async def test_two_keys_of_one_provider_each_read_their_own_models(
+async def _two_cheaperinference_keys(
     client: httpx.AsyncClient,
     api_app,
     session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
-) -> None:
-    """PR 2552: a group's stored list belongs to the key it was listed with, so the
-    other key lists live and shows its own models, never the first key's."""
+) -> tuple[dict[str, UUID], list[str], ModelCatalogService]:
+    """Register two CheaperInference keys that each list their own model, the second
+    one's list being the group's; returns their ids, the asking log and the service."""
 
     async def accept(*args, **kwargs):
         return None
@@ -998,6 +998,22 @@ async def test_two_keys_of_one_provider_each_read_their_own_models(
     for name in ("first", "second"):
         await _store_listing(session, ids[name], service, "cheaperinference")
     asked.clear()
+    return ids, asked, service
+
+
+async def test_two_keys_of_one_provider_each_read_their_own_models(
+    client: httpx.AsyncClient,
+    api_app,
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """PR 2552: a group's stored list belongs to the key it was listed with, so the
+    other key lists live and shows its own models, never the first key's."""
+
+    ids, asked, service = await _two_cheaperinference_keys(
+        client, api_app, session, monkeypatch, users
+    )
     api_app.dependency_overrides[get_model_catalogs] = lambda: service
     try:
         listed = {
@@ -1020,6 +1036,45 @@ async def test_two_keys_of_one_provider_each_read_their_own_models(
     } == {"first": ["claude-opus-5"], "second": ["glm-5.3"]}
     # Only the key that did not list the group's stored list asks the provider.
     assert asked == ["first"]
+
+
+async def test_a_stored_account_read_answers_from_one_snapshot_of_its_group(
+    client: httpx.AsyncClient,
+    api_app,
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """PR 2552: the other key re-listing the group after the owner was judged must not
+    put its models on the key judged, so the owner and the list come from one read."""
+    import ge_api.services.model_catalogs as catalogs
+    from ge_api.db.tables import UserCredential
+
+    ids, _asked, service = await _two_cheaperinference_keys(
+        client, api_app, session, monkeypatch, users
+    )
+    real_read = catalogs.read_listing
+    reads = 0
+
+    async def relisted_on_second_read(read_session, **kwargs):
+        """The group's row as stored, after the first key lists it again on read two."""
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            await _store_listing(session, ids["first"], service, "cheaperinference")
+        return await real_read(read_session, **kwargs)
+
+    monkeypatch.setattr(catalogs, "read_listing", relisted_on_second_read)
+    credential = await session.get(UserCredential, ids["second"])
+    provider = catalogs.provider_for_credential(service, credential)
+    assert provider is not None
+
+    stored = await catalogs.StoredAccountCatalogs(session).read(
+        provider, catalogs.credential_ref(credential)
+    )
+
+    assert stored is not None
+    assert [model.provider_model_id for model in stored.models] == ["glm-5.3"]
 
 
 @pytest.mark.parametrize(

@@ -96,3 +96,17 @@
   status: pass
   method: "Re-read the edited stored-list and Refresh paragraphs of harbor-harness-matrix.md against StoredAccountCatalogs, the Refresh route's cleared list and the gateway proxy check in routers/settings.py; other sections were not re-read."
   details: "Round 1 of PR 2552: the stored group list serves only the key it was listed_with, and Refresh names a gateway provider in cleared once its proxy is wired."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:29:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited picker paragraph (listingExpiresAt, rosterObservedAt, rosterWithListings) and the own-key route paragraph against agent-selector.tsx, harness-routing.ts, own_key_catalogs.py (a key with no stored list is dropped) and StoredAccountCatalogs/listed_catalog in services/model_catalogs.py; the rest of the note was not re-read."
+  details: "Round 2 of PR 2552: a roster route observed after a held listing wins and the picker asks again once per roster read; a key whose group has no stored list yet is dropped as a refused key is; the owner read is one snapshot."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:29:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited stored-list sentence against StoredAccountCatalogs.read and listed_catalog in services/model_catalogs.py; other sections were not re-read."
+  details: "The listed_with check and the list answered come from one read of the group row (PR 2552 round 2)."
