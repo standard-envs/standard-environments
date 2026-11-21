@@ -1,0 +1,7 @@
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/eq-2562-oidc-refresh-note"
+  at: "2026-11-21T19:03:05Z"
+  kind: reread
+  status: pass
+  method: "Read the Stored-list and catalog refresh paragraph against refresh_credential_catalog in services/api/src/ge_api/routers/settings.py and the named DeepSeek no-gateway case in services/api/tests/test_platform_catalogs.py; the rest of the note was not re-read."
+  details: "Correct the named gateway provider with no LiteLLM response to 502; a named non-gateway provider with no refreshable catalog still answers 409."
