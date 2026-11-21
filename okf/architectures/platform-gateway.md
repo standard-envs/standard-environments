@@ -1210,8 +1210,9 @@ model, alias `ge-se-<prefix>`, metadata `{ge_user_id, ge_se_key}`. Its `se_key_a
 before the mint with `minted_at` NULL, and a stop revokes by that alias (`revoke_se_key`), so a key LiteLLM made but never
 answered for is still revoked with the SE key; `grant_se_key` stamps `minted_at` only once `mint_se_key` succeeds and the key and owner still work (`_still_works`).
 The row commits unreleased, so a `released_at` the grant finds set means a stop ran during the mint (an owner deactivated and reactivated mid-mint, say).
-That stop may have revoked before LiteLLM held the key, so the grant leaves `minted_at` NULL and revokes the alias itself (`test_an_owner_reactivated_during_the_mint_gets_no_live_key`).
-If that revoke fails, the grant logs the error and the key's next stop revokes it by alias (`test_a_failed_revoke_after_a_stop_during_the_mint_is_logged`).
+That stop may have revoked before LiteLLM held the key, so the grant leaves `minted_at` NULL and writes an `se_key` ask, whose stop revokes the alias (`test_an_owner_reactivated_during_the_mint_gets_no_live_key`).
+The key stays unconfirmed and its owner issues another one, since minting it again would undo that stop.
+Every stop-ask trigger skips a released row, so this ask is that key's only revoke: a failed one is logged and the ask kept for the next pass (`test_a_failed_revoke_after_a_stop_during_the_mint_is_logged_and_retried`).
 Migration `4b7d2e8f1c3a` backfills `minted_at` solely from `gateway_call_records` rows matching `(user_id, se_key_prefix)` with `key_kind = 'se'`; because pre-PR-#2396 call records carry no `se_key_prefix`, existing SE keys stay `minted_at` NULL and read `ApiKeyRead.reaches_models = false` on `GET /settings/api-keys` until their next recorded SE call through the gateway confirms them in one `minted_at IS NULL`-guarded batch `UPDATE` inside `store_call_records` (or until a new key is granted). `ApiKeyRead.reaches_models`
 on `GET` and `POST /settings/api-keys` shares one SQL predicate (`se_key_reaches_models_expr`): true only while `minted_at` is set, `released_at` is NULL, the key is unrevoked and unexpired, and its owner can still sign in (`can_sign_in`). For a call on such a key,
 `ServingProviderStamp.async_pre_call_hook` names the credential `ge-sk-cred-<sha256(user/name)[:32]>`
@@ -1257,7 +1258,8 @@ With own-key routing off only revokes reach the gateway. An SE key is revoked on
 the key no longer works; a revoke that lands while the key is being made may be settled before the
 key exists, so the grant's own re-check reopens the row and writes the ask; a key deleted meanwhile
 took its row with it, so the re-check writes the ask alone. `stop_se_key` revokes on every ask
-whose key no longer works, even when `released_at` is already set. A stop can look the alias up
+whose key no longer works, even when `released_at` is already set, and on every ask for a released
+row even while its key works, since nothing mints a released key again. A stop can look the alias up
 before the mint and commit `released_at` after the grant's re-check wrote its ask; until
 2026-11-15 that ask then found the row released, did nothing, and left the new LiteLLM key live
 (`test_a_mint_landing_inside_a_stops_revoke_is_still_revoked`). A repeated revoke costs one

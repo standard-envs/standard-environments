@@ -1154,8 +1154,8 @@ def test_the_recorded_notice_carries_the_attributes_the_parse_reads() -> None:
 
 def _call_record_notice(*, ack_id: str = "ack-call", **fields: str | None) -> Received:
     """A real call record's notice (logbook Step 22) as the client library hands it
-    over; *fields* replace its object metadata, None removing one, and the object
-    is renamed to match, as the callback's `object_name` names it."""
+    over; *fields* replace its object metadata, None removing one, and while the owner,
+    session, start and call id remain it is renamed as `object_name` names it."""
     message = json.loads(
         (DATA / "gateway_calls" / "call-record-notice.json").read_text()
     )[0]["message"]

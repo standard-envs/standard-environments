@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2339-se-key-followup"
+  at: "2026-11-21T01:37:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SE key paragraphs (the mint, minted_at and the stop during a mint) against grant_se_key, stop_se_key, drain_sync_asks and the 20261109_one_se_key stop-ask triggers; did not re-read the saved-key, plugin-route or record-switch sections."
+  details: "A stop that released an SE key's row during its mint now gets a fresh se_key ask from the grant and minted_at stays NULL; stop_se_key revokes a released row even while its key works, and a failed revoke keeps its ask for the next pass."

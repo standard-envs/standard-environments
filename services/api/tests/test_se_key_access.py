@@ -919,26 +919,27 @@ async def _minted_at(session, prefix: str) -> datetime | None:
 async def test_an_owner_reactivated_during_the_mint_gets_no_live_key(
     client, session, users, gateway, api_app
 ):
-    """The stop revoked before the key existed, so the grant revokes the key the mint
-    made and leaves it unconfirmed."""
+    """The stop revoked before the key existed, so the grant asks for another stop,
+    which revokes the key the mint made, and leaves it unconfirmed."""
     store = _KeyStore()
     _switch(api_app, byok=True, lifecycle=store)
     _stop_an_owner_mid_mint(session, store, api_app)
 
     made = await _se_key(client)
-
     prefix = made["api_key"]["prefix"]
+    await _drain(session, store, api_app)
+
     assert ("mint", prefix) in [call[:2] for call in store.calls]
     assert store.live == set()
     assert made["reaches_models"] is False
     assert await _minted_at(session, prefix) is None
 
 
-async def test_a_failed_revoke_after_a_stop_during_the_mint_is_logged(
+async def test_a_failed_revoke_after_a_stop_during_the_mint_is_logged_and_retried(
     client, session, users, gateway, api_app, caplog
 ):
-    """When the grant's revoke after a mid-mint stop fails, the key stays unconfirmed
-    and the failure is logged; the key's next stop revokes it by alias."""
+    """A failed revoke of that key is logged and its ask kept, so the next pass
+    revokes it even though the owner works and the row is released."""
     store = _KeyStore()
     _switch(api_app, byok=True, lifecycle=store)
     _stop_an_owner_mid_mint(session, store, api_app)
@@ -948,19 +949,23 @@ async def test_a_failed_revoke_after_a_stop_during_the_mint_is_logged(
         store.failing.add("revoke_se_key")
 
     store.during["mint"] = gateway_goes_down
-
     with caplog.at_level(logging.WARNING, logger=se_key_access.__name__):
         made = await _se_key(client)
+        prefix = made["api_key"]["prefix"]
+        assert await _drain(session, store, api_app) == (True, True)
 
-    prefix = made["api_key"]["prefix"]
     assert store.live == {prefix}
-    assert made["reaches_models"] is False
-    assert await _minted_at(session, prefix) is None
+    assert await _asks(session) == [("se_key", prefix)]
     assert any(
         prefix in record.getMessage()
         and "LiteLLM was unreachable" in record.getMessage()
         for record in caplog.records
     )
+    store.failing.discard("revoke_se_key")
+    await _drain(session, store, api_app)
+    assert store.live == set()
+    assert await _asks(session) == []
+    assert await _minted_at(session, prefix) is None
 
 
 async def test_a_mint_whose_answer_was_lost_is_still_stopped_on_revoke(

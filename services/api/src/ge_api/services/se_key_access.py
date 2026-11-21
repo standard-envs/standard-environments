@@ -128,12 +128,13 @@ async def stop_se_key(
     prefix: str,
     gateway_id: str | None,
 ) -> None:
-    """Revoke an SE key's LiteLLM key by alias on every ask once it no longer works,
-    released or not, and commit; a deleted row stops on its ask's gateway."""
+    """Revoke an SE key's LiteLLM key by alias on every ask once it no longer works or
+    a stop released it, and commit; a deleted row stops on its ask's gateway."""
     access = await session.get(SeKeyAccess, prefix, populate_existing=True)
     if access is not None:
-        # A mint can land after an earlier stop's lookup, so released_at proves nothing.
-        if await _still_works(session, access):
+        # A mint can land after the stop that released the row, and nothing mints a
+        # released key again, so only an unreleased key that still works is kept.
+        if access.released_at is None and await _still_works(session, access):
             return
         gateway_id = access.gateway_id
     # A gateway dropped from the retired list has no client here, so only shutting that
@@ -183,24 +184,26 @@ async def grant_se_key(
         _log_pending(prefix, exc)
         minted = False
     # A revoke during the mint may be settled before the key exists, so ask again.
-    stopped_meanwhile = False
     try:
         access = await session.get(SeKeyAccess, prefix, populate_existing=True)
         still_works = access is not None and await _still_works(session, access)
-        # The row committed unreleased, so a release now means a stop ran mid-mint.
-        stopped_meanwhile = (
-            still_works and access is not None and access.released_at is not None
-        )
+        # The row committed unreleased, so a release now means a stop ran mid-mint and
+        # may have revoked before the key existed; the stop revokes a released row.
+        stopped_meanwhile = access is not None and access.released_at is not None
+        # Such a key stays unconfirmed and its owner issues another (review 2026-11-21);
+        # minting it again would undo the stop that released it.
         # A key deleted meanwhile took its row with it; its stop may predate the mint.
-        if not still_works:
-            if access is not None:
-                access.released_at = None
+        if not still_works and access is not None:
+            access.released_at = None
+        # A failed mint may still have made the key (review 2026-11-21), so a stop is
+        # asked whether or not the mint answered.
+        if not still_works or stopped_meanwhile:
             session.add(
                 GatewaySyncAsk(
                     kind="se_key", subject=prefix, gateway_id=lifecycle.gateway_id
                 )
             )
-        elif minted and access is not None and not stopped_meanwhile:
+        elif minted and access is not None:
             access.minted_at = datetime.now(UTC)
         await session.flush()
         reaches = await se_key_reaches_models(session, prefix)
@@ -212,13 +215,6 @@ async def grant_se_key(
         with suppress(Exception):
             await lifecycle.revoke_se_key(prefix, gateway_id=lifecycle.gateway_id)
         return False
-    if stopped_meanwhile:
-        # That stop may have revoked before the key existed, and none follows while the
-        # owner works.
-        try:
-            await lifecycle.revoke_se_key(prefix, gateway_id=lifecycle.gateway_id)
-        except Exception as exc:  # noqa: BLE001 -- the key's next stop revokes it by alias
-            _log_pending(prefix, exc)
     return reaches
 
 
