@@ -459,7 +459,7 @@ it("opens the searched runs by id, and opens nothing for none", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
   /** Show what the hook returns for the ids a search names. */
   function Probe({ ids }: { ids: string[] }) {
-    return <span data-testid="runs">{shownRuns(useZeroRunsByIds(ids, true))}</span>;
+    return <span data-testid="runs">{shownRuns(useZeroRunsByIds(ids, true).rows)}</span>;
   }
   const view = render(<ZeroReadProvider><Probe ids={[]} /></ZeroReadProvider>);
   expect(screen.getByTestId("runs")).toHaveTextContent("rest");
@@ -471,12 +471,31 @@ it("opens the searched runs by id, and opens nothing for none", async () => {
   expect(screen.getByTestId("runs")).toHaveTextContent("r2,r1");
 });
 
+it("says a search's rows are held while new ids wait, and not once the new ids' complete answer lands", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show the rows the hook returns for the ids a search names and whether they are held. */
+  function Probe({ ids }: { ids: string[] }) {
+    const { rows, held } = useZeroRunsByIds(ids, true);
+    return <span data-testid="runs">{`${shownRuns(rows)}${held ? " held" : ""}`}</span>;
+  }
+  const view = render(<ZeroReadProvider><Probe ids={["r1", "r2"]} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([runRow("r1"), runRow("r2")], "complete"));
+  expect(screen.getByTestId("runs")).toHaveTextContent(/^r1,r2$/);
+  view.rerender(<ZeroReadProvider><Probe ids={["r3", "r1", "r2"]} /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(screen.getByTestId("runs")).toHaveTextContent(/^r1,r2 held$/);
+  act(() => sync.listeners[1]([runRow("r1"), runRow("r2")], "complete"));
+  expect(screen.getByTestId("runs")).toHaveTextContent(/^r1,r2$/);
+});
+
 it("copies a stored run row's reward as null when the column is empty", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
   /** Show the reward the hook returns for one run. */
   function Probe() {
-    const rows = useZeroRunsByIds(["r1"], true);
+    const { rows } = useZeroRunsByIds(["r1"], true);
     return <span data-testid="reward">{Array.isArray(rows) ? String(rows[0].bestReward) : "pending"}</span>;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);

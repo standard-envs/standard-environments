@@ -1,0 +1,38 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix/sec-1993-search-revoked-b"
+  at: "2026-11-21T08:23:25Z"
+  kind: reread
+  status: pass
+  method: "Read the Run list rows paragraph's search sentences against web/src/data/runs-hooks.ts (useRuns, withLiveRows, useOmittedReread) and web/src/lib/zero-reads.tsx (useZeroRunsByIds, useZeroRowsHeld, useZeroRowsAnswer's held flag). The rest of the note was not re-read."
+  details: "Adds that a search re-reads REST once each time a complete runs.byIds answer leaves out a different set of the page's ids, that held rows re-read nothing, and the accepted lag-then-revoked case."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix/sec-1993-search-revoked-b"
+  at: "2026-11-21T08:23:25Z"
+  kind: reread
+  status: pass
+  method: "Read the search paragraph (the runs.byIds subjects sentences) against web/src/data/runs-hooks.ts useRuns, searchStageSubjects and useOmittedReread. The rest of the note was not re-read."
+  details: "Adds that another person's revoked run reaches the search on no subject and is heard as the replica's complete answer leaving out a different set of ids, which re-reads REST once."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix/sec-1993-search-revoked-b"
+  at: "2026-11-21T08:24:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md or zero-display-sync.md gained a sentence on a search's runs.byIds re-read; searched the body for byIds, search, useRuns, omitted, withheld and revoked, and no hit describes a search's REST re-read. Not read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix/sec-1993-search-revoked-b"
+  at: "2026-11-21T08:24:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md or zero-display-sync.md gained a sentence on a search's runs.byIds re-read; searched the body for byIds, search, useRuns, omitted, withheld and revoked, and no hit describes a search's REST re-read. Not read otherwise."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/fix/sec-1993-search-revoked-b"
+  at: "2026-11-21T08:24:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md or zero-display-sync.md gained a sentence on a search's runs.byIds re-read; searched the body for byIds, search, useRuns, omitted, withheld and revoked, and no hit describes a search's REST re-read. Not read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix/sec-1993-search-revoked-b"
+  at: "2026-11-21T08:24:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/data/runs-hooks.ts changed (useRuns gains a REST re-read when runs.byIds leaves out a different set of a search's ids); searched the body for byIds, Zero, replica, useRuns, search and re-read, and read the hits at lines 213-216 (the /runs?q= link and RunsLists keyed on the search), which still hold. Not read otherwise."
