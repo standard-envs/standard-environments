@@ -266,36 +266,44 @@ async def test_private_runtime_receipt_keeps_docker_admission(admission_case, gr
     liveness.assert_not_awaited()
 
 
+async def use_creation_receipt(case, session, task, **changes):
+    """Point the task's origin at an unvalidated creation receipt bound to it, with
+    *changes* applied to the receipt, and return the origin."""
+    import json
+
+    from ge_api.db.tables.skill2env import Skill2EnvGeneration
+
+    origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
+    generation = await session.get(Skill2EnvGeneration, origin.generation_id)
+    evidence = {
+        "job_id": str(generation.job_id),
+        "variant": 0,
+        "task_digest": task.digest,
+        "archive_digest": task.archive_digest,
+        "schema_valid": True,
+        "creation_checks_passed": True,
+        "runtime_validated": False,
+        "quality_check_passed": False,
+        **changes,
+    }
+    receipt = await case.storage.put_bytes(json.dumps(evidence).encode())
+    origin.evidence_digest = receipt.digest
+    origin.validated_at = None
+    await session.flush()
+    return origin
+
+
 @pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
 @pytest.mark.parametrize("group", [False, True])
 async def test_private_creation_can_request_first_trial(
     admission_case, provider, group
 ):
     """An exact creation receipt permits a first trial without preexisting rewards."""
-    import json
-
-    from ge_api.db.tables.skill2env import Skill2EnvGeneration
-
     case = admission_case
     publisher, liveness = AsyncMock(), AsyncMock(return_value=set())
     async with case.factory() as session:
         task = await session.get(Task, case.task_id)
-        origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
-        generation = await session.get(Skill2EnvGeneration, origin.generation_id)
-        evidence = {
-            "job_id": str(generation.job_id),
-            "variant": 0,
-            "task_digest": task.digest,
-            "archive_digest": task.archive_digest,
-            "schema_valid": True,
-            "creation_checks_passed": True,
-            "runtime_validated": False,
-            "quality_check_passed": False,
-        }
-        receipt = await case.storage.put_bytes(json.dumps(evidence).encode())
-        origin.evidence_digest = receipt.digest
-        origin.validated_at = None
-        await session.flush()
+        origin = await use_creation_receipt(case, session, task)
         resolved = await resolve(
             case, session, task, group, provider, publisher, liveness
         )
@@ -309,3 +317,37 @@ async def test_private_creation_can_request_first_trial(
         assert origin.validated_at is None and origin.security_approved_at is None
         assert task.state == ReviewState.DRAFT
     publisher.assert_not_awaited()
+
+
+@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
+@pytest.mark.parametrize("group", [False, True])
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"job_id": "00000000-0000-0000-0000-000000000000"},
+        {"task_digest": "sha256:" + "0" * 64},
+        {"archive_digest": "sha256:" + "0" * 64},
+        {"schema_valid": False},
+        {"creation_checks_passed": False},
+        {"runtime_validated": True},
+        {"quality_check_passed": True},
+        {"harbor": {"trials": []}},
+        {"oracle_reward": 1.0},
+        {"nop_reward": 0.0},
+    ],
+    ids=lambda changes: next(iter(changes)),
+)
+async def test_mismatched_creation_receipt_refuses_first_trial(
+    admission_case, provider, group, changes
+):
+    """A creation receipt bound to another job, task or archive, or carrying trial
+    results, admits no first trial on either lane."""
+    case = admission_case
+    publisher, liveness = AsyncMock(), AsyncMock(return_value=set())
+    async with case.factory() as session:
+        task = await session.get(Task, case.task_id)
+        await use_creation_receipt(case, session, task, **changes)
+        with pytest.raises(JobSubmissionRefused, match="no valid Skill2Env receipt"):
+            await resolve(case, session, task, group, provider, publisher, liveness)
+    publisher.assert_not_awaited()
+    liveness.assert_not_awaited()
