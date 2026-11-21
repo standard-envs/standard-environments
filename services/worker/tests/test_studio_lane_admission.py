@@ -3,6 +3,7 @@ probed `parallel_slots` and queues the rest (ticket 415 layer 3)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterator
 from dataclasses import replace
@@ -617,3 +618,229 @@ async def test_status_omitting_context_preserves_known_context_facts(
     assert model.parallel_slots == 2
     assert model.context_length == 128000
     assert model.training_context_length == 131072
+
+
+class _DrippingStatus(_FakeStudioTransport):
+    """A Studio whose `/v1/status` starts answering and never finishes, as one
+    sending a byte inside each per-read timeout does."""
+
+    async def request(self, method, url, **kwargs):
+        """Count the call, then hold it open for good."""
+        self.calls += 1
+        await asyncio.Event().wait()
+        raise AssertionError
+
+
+async def test_a_dripping_studio_status_does_not_hold_the_admission_tick(
+    session, users, monkeypatch
+) -> None:
+    """Security parity with PR 2499: `/v1/status` runs inline under the admission
+    lock, so a server dripping bytes must not hold the tick past its refresh window."""
+    from ge_worker import studio_admission
+
+    alias = "sh-00000300-drip"
+    await _endpoint(session, users, label="studio-drip", alias=alias, parallel_slots=4)
+    pending = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(pending)
+    await session.flush()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
+    transport = _DrippingStatus(active_model=None, parallel_slots=None)
+
+    admission = await asyncio.wait_for(
+        studio_admission_for_tick(
+            session,
+            store=_UnusedStore(),
+            settings=Settings(),
+            resolver=_FakeResolver(),
+            transport=transport,
+            refresh_cache={},
+        ),
+        timeout=5,
+    )
+
+    assert transport.calls == 1
+    assert pending.job_id in admission.reservations
+
+
+async def test_dripping_studio_statuses_share_one_refresh_deadline(
+    session, users, monkeypatch
+) -> None:
+    """Two dripping endpoints hold the tick for one refresh window, not one each, as
+    the refresh runs under the admission lock that every tenant's lanes wait on."""
+    from ge_worker import studio_admission
+
+    window = 1.0
+    jobs = []
+    for index in range(2):
+        alias = f"sh-0000031{index}-drip"
+        await _endpoint(
+            session, users, label=f"studio-drip-{index}", alias=alias, parallel_slots=4
+        )
+        jobs.append(_job(status=RunStatus.PENDING, alias=alias))
+    session.add_all(jobs)
+    await session.flush()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", window)
+    transport = _DrippingStatus(active_model=None, parallel_slots=None)
+    loop = asyncio.get_running_loop()
+
+    started = loop.time()
+    admission = await asyncio.wait_for(
+        studio_admission_for_tick(
+            session,
+            store=_UnusedStore(),
+            settings=Settings(),
+            resolver=_FakeResolver(),
+            transport=transport,
+            refresh_cache={},
+        ),
+        timeout=10,
+    )
+
+    # A quarter window of slack for the DB work: one window each would take two.
+    assert loop.time() - started < window * 1.25
+    assert all(job.job_id in admission.reservations for job in jobs)
+
+
+async def test_a_hanging_dns_lookup_does_not_hold_the_admission_tick(
+    session, users, monkeypatch
+) -> None:
+    """The refresh's DNS lookup and key read share its deadline with `/v1/status`."""
+    from ge_worker import studio_admission
+
+    class _HangingResolver:
+        """DNS that never answers."""
+
+        async def resolve(self, host: str) -> tuple[str, ...]:
+            """Wait for good."""
+            await asyncio.Event().wait()
+            raise AssertionError
+
+    alias = "sh-00000320-drip"
+    await _endpoint(session, users, label="studio-dns", alias=alias, parallel_slots=4)
+    pending = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(pending)
+    await session.flush()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
+
+    admission = await asyncio.wait_for(
+        studio_admission_for_tick(
+            session,
+            store=_UnusedStore(),
+            settings=Settings(),
+            resolver=_HangingResolver(),
+            transport=_DrippingStatus(active_model=None, parallel_slots=None),
+            refresh_cache={},
+        ),
+        timeout=5,
+    )
+
+    assert pending.job_id in admission.reservations
+
+
+async def test_an_endpoint_that_holds_the_pass_does_not_keep_the_others_behind_it(
+    session, users, monkeypatch
+) -> None:
+    """The pass reaches the least recently refreshed endpoint first, so one that holds
+    the whole window each time it is due cannot keep a never-refreshed one waiting."""
+    from ge_worker import studio_admission
+
+    first, _ = await _endpoint(
+        session, users, label="studio-old", alias="sh-00000320-old", parallel_slots=4
+    )
+    second, _ = await _endpoint(
+        session, users, label="studio-new", alias="sh-00000321-new", parallel_slots=4
+    )
+    session.add_all(
+        [
+            _job(status=RunStatus.PENDING, alias="sh-00000320-old"),
+            _job(status=RunStatus.PENDING, alias="sh-00000321-new"),
+        ]
+    )
+    await session.flush()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
+    old = datetime.now(UTC).timestamp() - 3600
+    cache = {first.endpoint_id: old}
+
+    await asyncio.wait_for(
+        studio_admission_for_tick(
+            session,
+            store=_UnusedStore(),
+            settings=Settings(),
+            resolver=_FakeResolver(),
+            transport=_DrippingStatus(active_model=None, parallel_slots=None),
+            refresh_cache=cache,
+        ),
+        timeout=5,
+    )
+
+    # Only the endpoint reached first is stamped before the window runs out.
+    assert second.endpoint_id in cache and cache[first.endpoint_id] == old
+
+
+async def test_a_check_cut_by_the_window_is_not_retried_in_the_same_tick(
+    session, users, monkeypatch
+) -> None:
+    """Admission runs more than one pass under its lock; a check the first pass's
+    window cut is stamped when it ended, so the next pass does not spend another."""
+    from ge_worker import studio_admission
+
+    alias = "sh-00000330-drip"
+    await _endpoint(
+        session, users, label="studio-drip-twice", alias=alias, parallel_slots=4
+    )
+    session.add(_job(status=RunStatus.PENDING, alias=alias))
+    await session.flush()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
+    transport = _DrippingStatus(active_model=None, parallel_slots=None)
+    cache: dict = {}
+
+    for _ in range(2):
+        await asyncio.wait_for(
+            studio_admission_for_tick(
+                session,
+                store=_UnusedStore(),
+                settings=Settings(),
+                resolver=_FakeResolver(),
+                transport=transport,
+                refresh_cache=cache,
+            ),
+            timeout=5,
+        )
+
+    assert transport.calls == 1
+
+
+async def test_every_pass_in_a_tick_shares_one_refresh_window(
+    session, users, monkeypatch
+) -> None:
+    """With two dripping endpoints, a second pass in the same tick does not open a
+    new window for the endpoint the first pass's window never reached."""
+    from ge_worker import studio_admission
+
+    for n in (1, 2):
+        alias = f"sh-0000034{n}-drip"
+        await _endpoint(
+            session, users, label=f"studio-drip-{n}", alias=alias, parallel_slots=4
+        )
+        session.add(_job(status=RunStatus.PENDING, alias=alias))
+    await session.flush()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
+    transport = _DrippingStatus(active_model=None, parallel_slots=None)
+    cache: dict = {}
+    started = asyncio.get_running_loop().time()
+
+    for _ in range(2):
+        await asyncio.wait_for(
+            studio_admission_for_tick(
+                session,
+                store=_UnusedStore(),
+                settings=Settings(),
+                resolver=_FakeResolver(),
+                transport=transport,
+                refresh_cache=cache,
+                refresh_deadline=started + 0.5,
+            ),
+            timeout=5,
+        )
+
+    assert transport.calls == 1

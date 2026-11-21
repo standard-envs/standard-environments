@@ -1228,3 +1228,44 @@ async def test_jobs_whose_cap_is_already_full_cost_no_extra_admission_passes(
     assert free.job_id in studio.reservations
     assert {job.job_id for job in capped} <= set(blocked)
     assert passes <= 3
+
+
+async def test_joint_admission_passes_share_one_studio_refresh_window(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Joint admission runs a settling pass and a load pass; with two hanging Studio
+    endpoints the second pass must not open a fresh window for the one never reached."""
+    import asyncio
+
+    from test_job_submission import FakeRunner, make_service
+    from test_studio_lane_admission import _endpoint, _job
+
+    from ge_worker import service as worker_service
+    from ge_worker import studio_admission
+
+    for n in (1, 2):
+        alias = f"sh-0000045{n}-hang"
+        await _endpoint(
+            session, users, label=f"studio-hang-{n}", alias=alias, parallel_slots=4
+        )
+        session.add(_job(status=RunStatus.PENDING, alias=alias))
+    await session.flush()
+    monkeypatch.setattr(worker_service, "STUDIO_LANE_REFRESH_SECONDS", 0.3)
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.3)
+    reached: list = []
+
+    async def _hang(endpoint, **_kwargs):
+        """Record the endpoint, then hold its check open for good."""
+        reached.append(endpoint.endpoint_id)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(studio_admission, "_refresh_one", _hang)
+    runner = FakeRunner()
+    service = make_service(
+        session, runner, data_dir=tmp_path / "data", storage=bundle_storage
+    )
+    service._services = replace(service._services, runners={"gcpbatch": runner})  # noqa: SLF001
+
+    await asyncio.wait_for(service._joint_admission(session), timeout=5)  # noqa: SLF001
+
+    assert len(reached) == 1

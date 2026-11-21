@@ -6,6 +6,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets as _secrets
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -31,6 +33,7 @@ from ge_api.services.endpoints import (
     _probe_target,
     base_url_for,
     edit_still_current,
+    probe_now,
     probe_target_for_url,
     refresh_endpoint,
     routing_snapshot,
@@ -39,6 +42,7 @@ from ge_api.services.live_changes import LIVE_CHANNEL
 from ge_api.services.worker_wakes import worker_wakes
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import (
+    PROBE_TIMEOUT_SECONDS,
     EndpointTransport,
     HttpxEndpointTransport,
     ProbeTarget,
@@ -116,7 +120,8 @@ async def _read_live(job: StudioLoadJob) -> StudioLoadProgress | None:
     if job.follow is None:
         return None
     try:
-        return await fetch_load_progress(*job.follow)
+        async with _studio_deadline(_snapshot_deadline()):
+            return await fetch_load_progress(*job.follow)
     except Exception:
         # A failed read is not an empty snapshot: the page shows no numbers.
         logger.debug("load progress unavailable for %s", job.load_request_id)
@@ -240,8 +245,39 @@ async def _target(
 
 def _load_transport(transport: EndpointTransport | None) -> EndpointTransport:
     """`/v1/load` and `/v1/unload` can block for minutes; give them a long
-    timeout instead of the probe's 10s default for cheap status calls."""
+    per-read timeout, as `_studio_deadline` bounds the whole call."""
     return transport or HttpxEndpointTransport(timeout=STUDIO_LOAD_TIMEOUT_SECONDS)
+
+
+def _load_deadline() -> float:
+    """Loop time by which a Studio control call started now must end."""
+    return asyncio.get_running_loop().time() + STUDIO_LOAD_TIMEOUT_SECONDS
+
+
+def _snapshot_deadline() -> float:
+    """Loop time by which one progress or status snapshot read started now must end:
+    the probe's own read bound, since the page asks for one every 2 s."""
+    return asyncio.get_running_loop().time() + PROBE_TIMEOUT_SECONDS
+
+
+@asynccontextmanager
+async def _studio_deadline(when: float) -> AsyncIterator[None]:
+    """End the Studio work inside, DNS and key read included, by loop time *when*,
+    raising a `StudioControlError` the routes and the load task already report."""
+    # 2026-11-21, PR 2499 parity (reproduced): httpx's timeout bounds each read, so a
+    # server dripping bytes held a load task past its settings lease without end.
+    # Review (PR 2529): the date stays, as Code rule 12 asks of a bound beside it.
+    allowed = max(when - asyncio.get_running_loop().time(), 0.0)
+    deadline = asyncio.timeout_at(when)
+    try:
+        async with deadline:
+            yield
+    except TimeoutError as exc:
+        if not deadline.expired():
+            raise
+        raise StudioControlError(
+            504, f"Studio did not finish answering within {allowed:.3g} seconds"
+        ) from exc
 
 
 def _sent_secrets(api_key: str | None, options: StudioLoadOptions) -> tuple[str, ...]:
@@ -548,20 +584,23 @@ async def begin_load(
                         or current[2] is not None
                     ):
                         raise EndpointRefused("endpoint routing changed before load")
-                target = await probe_target_for_url(
-                    base_url, access, secret_ref, store, resolver or Resolver()
-                )
-                if isinstance(target, CatalogUnavailableReason):
-                    raise EndpointRefused(
-                        f"the endpoint is unreachable ({target.value})"
+                # The load's own deadline; the post-load steps get theirs after it.
+                deadline = _load_deadline()
+                async with _studio_deadline(deadline):
+                    target = await probe_target_for_url(
+                        base_url, access, secret_ref, store, resolver or Resolver()
                     )
-                sent_secrets = _sent_secrets(target.api_key, options)
-                job.follow = (transport or HttpxEndpointTransport(), target)
-                # A transport failure may follow a swap Studio already made.
-                load_sent = True
-                await load_model(
-                    resolved_transport, target, options, model_id, load_request_id
-                )
+                    if isinstance(target, CatalogUnavailableReason):
+                        raise EndpointRefused(
+                            f"the endpoint is unreachable ({target.value})"
+                        )
+                    sent_secrets = _sent_secrets(target.api_key, options)
+                    job.follow = (transport or HttpxEndpointTransport(), target)
+                    # A transport failure may follow a swap Studio already made.
+                    load_sent = True
+                    await load_model(
+                        resolved_transport, target, options, model_id, load_request_id
+                    )
             except StudioControlError as exc:
                 job.state = "failed"
                 job.error = _truncate_error(exc.message, sent_secrets)
@@ -575,6 +614,11 @@ async def begin_load(
                     "load failed for endpoint %s alias %s", endpoint_id, gateway_alias
                 )
                 return
+            # The post-load steps get the rest of the lease, never under its 120 s
+            # margin: a load that took most of its own deadline still finishes.
+            deadline = asyncio.get_running_loop().time() + max(
+                0.0, (lease_until - datetime.now(UTC)).total_seconds()
+            )
             # job.state flips to "loaded" only once the refresh below commits, so
             # a progress poll never sees "loaded" while the endpoint row is stale
             # (Codex finding, PR 409; root cause here).
@@ -598,6 +642,12 @@ async def begin_load(
                         job.state = "failed"
                         job.error = "endpoint routing changed during load"
                         return
+                    # Only Studio's answers are bounded: a cancelled gateway write
+                    # would leave a deployment the rolled-back catalog cannot remove.
+                    async with _studio_deadline(deadline):
+                        probed = await probe_now(
+                            fresh_endpoint, settings, store, resolver, transport
+                        )
                     _refreshed, probe = await refresh_endpoint(
                         fresh_session,
                         store,
@@ -607,14 +657,13 @@ async def begin_load(
                         transport=transport,
                         resolver=resolver,
                         expected_routing=routing,
+                        prior_probe=probed,
                     )
                     await fresh_session.commit()
                     if probe.ok:
-                        verify_loaded_settings(
-                            model_id,
-                            options,
-                            await fetch_status(resolved_transport, target),
-                        )
+                        async with _studio_deadline(deadline):
+                            live = await fetch_status(resolved_transport, target)
+                        verify_loaded_settings(model_id, options, live)
                         job.state = "loaded"
                     else:
                         # refresh_endpoint returns normally on a failed probe
@@ -637,16 +686,13 @@ async def begin_load(
                     job.state = "failed"
                     job.error = "endpoint routing changed during load"
                 except EndpointRefused:
-                    # refresh_endpoint flushes registered rows before raising on
-                    # a partial gateway refusal; commit them the same way the
-                    # manual refresh route's `_persist_partial` does.
+                    # A partial gateway refusal flushes its registered rows first, and
+                    # ProbeSuperseded leaves a newer catalog: commit, then check status.
                     try:
                         await fresh_session.commit()
-                        verify_loaded_settings(
-                            model_id,
-                            options,
-                            await fetch_status(resolved_transport, target),
-                        )
+                        async with _studio_deadline(deadline):
+                            live = await fetch_status(resolved_transport, target)
+                        verify_loaded_settings(model_id, options, live)
                         job.state = "loaded"
                     except StudioControlError as exc:
                         job.state = "failed"
@@ -706,16 +752,33 @@ async def unload(
     *,
     jobs: dict[UUID, StudioLoadJob],
 ) -> ModelEndpoint:
+    # Review (Devin, PR 2529): the lock wait stays unbounded. Only the owner's own
+    # refresh, create or edit holds it unbounded, keeping the per-read bound PR 2499
+    # chose for requests the owner waits on; a dripping server stalls only that owner.
     await _lock(session, endpoint)
     _guard_studio(endpoint)
     model = _model_row(endpoint, gateway_alias)
-    target = await _target(session, store, settings, resolver, endpoint)
-    await unload_model(_load_transport(transport), target, model.model_id)
+    deadline = _load_deadline()
+    async with _studio_deadline(deadline):
+        target = await _target(session, store, settings, resolver, endpoint)
+        await unload_model(_load_transport(transport), target, model.model_id)
     # Studio accepted the unload; forget this alias's job, cancelling a load still
     # waiting to send. Another alias's queued load is not this unload's to cancel.
     tracked = jobs.get(endpoint.endpoint_id)
     if tracked is None or tracked.gateway_alias == gateway_alias:
         evict_job(jobs, endpoint.endpoint_id)
+    # The refresh runs under the endpoint's lock, so it shares the unload's deadline;
+    # past it, the error says the unload itself worked.
+    try:
+        async with _studio_deadline(deadline):
+            probed = await probe_now(endpoint, settings, store, resolver, transport)
+    except StudioControlError as exc:
+        raise StudioControlError(
+            exc.status_code,
+            "Studio unloaded the model but did not finish answering the refresh "
+            "after it; the model list updates at the next refresh",
+        ) from exc
+    # The gateway writes run past the deadline: cut, they would orphan a deployment.
     refreshed, _ = await refresh_endpoint(
         session,
         store,
@@ -724,6 +787,7 @@ async def unload(
         endpoint,
         transport=transport,
         resolver=resolver,
+        prior_probe=probed,
     )
     return refreshed
 
@@ -766,11 +830,14 @@ async def progress(
         # Another alias is loading; the endpoint-wide live phase is its
         # progress, not this alias's, so nothing here is reportable.
         return StudioProgressView(state="idle", job=None, progress=None)
-    target = await _target(session, store, settings, resolver, endpoint)
     default_transport = transport or HttpxEndpointTransport()
+    async with _studio_deadline(_snapshot_deadline()):
+        target = await _target(session, store, settings, resolver, endpoint)
     try:
-        live = await fetch_load_progress(default_transport, target)
-        live_status = await fetch_status(default_transport, target)
+        async with _studio_deadline(_snapshot_deadline()):
+            live = await fetch_load_progress(default_transport, target)
+        async with _studio_deadline(_snapshot_deadline()):
+            live_status = await fetch_status(default_transport, target)
     except StudioControlError:
         raise
     except Exception as exc:

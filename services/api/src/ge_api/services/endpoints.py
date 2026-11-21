@@ -1115,6 +1115,27 @@ async def _probe_at(
         return reason, ProbeResult(None, (), False, reason)
 
 
+async def probe_now(
+    endpoint: ModelEndpoint,
+    settings: Settings,
+    store: SecretStore,
+    resolver: Resolver | None,
+    transport: EndpointTransport | None,
+) -> tuple[datetime, ProbeTarget | CatalogUnavailableReason, ProbeResult]:
+    """Probe *endpoint*'s server now, as `refresh_endpoint`'s `prior_probe`, so a caller
+    can bound the server's reads without cutting the gateway writes that follow."""
+    probed_at = datetime.now(UTC)
+    found = await _probe_at(
+        base_url_for(endpoint, settings),
+        endpoint.access,
+        endpoint.upstream_key_secret_ref,
+        store,
+        resolver,
+        transport,
+    )
+    return (probed_at, *found)
+
+
 async def refresh_endpoint(
     session: AsyncSession,
     store: SecretStore,
@@ -1147,6 +1168,8 @@ async def refresh_endpoint(
     if prior_probe is not None:
         # The catalog is dated from what the server answered, not from the merge.
         now, target, result = prior_probe
+        if endpoint.last_probe_at is not None and endpoint.last_probe_at > now:
+            raise ProbeSuperseded("a newer probe committed while this one waited")
     else:
         now = datetime.now(UTC)
         target, result = await _probe_at(

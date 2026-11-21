@@ -18,6 +18,7 @@ from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 __all__ = [
     "KIND_PROBES",
+    "PROBE_TIMEOUT_SECONDS",
     "EndpointTransport",
     "HttpResponse",
     "HttpxEndpointTransport",
@@ -31,7 +32,9 @@ __all__ = [
 ]
 
 _MAX_BODY = 2 * 1024 * 1024
-_TIMEOUT = 10.0
+#: Each probe read's bound, and the whole bound of a snapshot read as quick.
+PROBE_TIMEOUT_SECONDS = 10.0
+_TIMEOUT = PROBE_TIMEOUT_SECONDS
 _MAX_MODELS = 512
 _PG_INTEGER_MAX = 2_147_483_647
 _JSON_SAFE_INTEGER_MAX = 9_007_199_254_740_991
