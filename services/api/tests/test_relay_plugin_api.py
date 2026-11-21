@@ -775,9 +775,23 @@ async def test_a_reconnect_voids_a_catalog_committed_after_its_lookup(
         return endpoint
 
     monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
-    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r2"))).json()[
-        "reject"
-    ] is False
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        """Keep each SQL statement the reconnect sends."""
+        statements.append(statement)
+
+    engine = (await session.connection()).sync_engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        reconnect = await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r2"))
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert reconnect.json()["reject"] is False
+    # The write above shares the reconnect's connection; only the lock proves it waits.
+    assert any("FROM model_endpoints" in s and "FOR UPDATE" in s for s in statements), (
+        statements
+    )
     headers = as_user(users["contributor"])
     (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
     dated = await session.scalar(
