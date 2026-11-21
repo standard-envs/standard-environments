@@ -933,6 +933,57 @@ async def test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_k
     assert await _minted_at(session, prefix) is None
 
 
+async def test_a_stop_landing_during_the_grants_recheck_is_still_seen(
+    client, session, users, gateway, api_app, monkeypatch
+):
+    """A stop that commits while the grant's works check runs is seen, so the key a
+    lost mint made after that stop's empty lookup is still revoked."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+    real_check = se_key_access._still_works
+    stopped: list[bool] = []
+
+    async def answer_lost() -> None:
+        """LiteLLM has not made the key yet, and its answer never arrives."""
+        raise LiteLlmProxyError("LiteLLM's answer timed out")
+
+    async def stop_then_check(*args) -> bool:
+        """On the grant's check, a worker's own session deactivates the owner, stops the
+        key and reactivates; then the lost mint's key lands."""
+        if not stopped:
+            stopped.append(True)
+            worker = async_sessionmaker(
+                bind=await session.connection(),
+                expire_on_commit=False,
+                join_transaction_mode="create_savepoint",
+            )()
+            async with worker:
+                for active in (False, True):
+                    await worker.execute(
+                        sa.update(User)
+                        .where(User.user_id == OWNER)
+                        .values(is_active=active)
+                    )
+                    await worker.commit()
+                    if not active:
+                        await _drain(worker, store, api_app)
+            store.live.add(store.named("mint")[0][1])
+        return await real_check(*args)
+
+    store.during["mint"] = answer_lost
+    monkeypatch.setattr(se_key_access, "_still_works", stop_then_check)
+
+    made = await _se_key(client)
+    await _drain(session, store, api_app)
+
+    prefix = made["api_key"]["prefix"]
+    assert stopped == [True]
+    assert made["reaches_models"] is False
+    assert store.live == set()
+    assert await _asks(session) == []
+    assert await _minted_at(session, prefix) is None
+
+
 def _stop_an_owner_mid_mint(session, store: _KeyStore, api_app) -> None:
     """Before the mint lands, deactivate the owner, run the stop, then reactivate."""
 

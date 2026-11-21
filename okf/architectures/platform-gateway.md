@@ -1263,7 +1263,12 @@ row even while its key works, since nothing mints a released key again. It commi
 before the alias lookup, so a grant whose re-check runs after that commit finds the row released
 and writes the ask, and one whose re-check ran first had already minted a key that lookup finds
 (`test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_key`); a failed revoke
-leaves the row released and its ask kept. Until 2026-11-21 the stop committed `released_at` after
+leaves the row released and its ask kept. The re-check reads the row after its works check, so a
+stop that commits while that check runs is seen as a release, and the key a lost mint made after
+that stop's empty lookup is revoked by the ask
+(`test_a_stop_landing_during_the_grants_recheck_is_still_seen`); before 2026-11-21 it read the row
+first, and a stop that landed during the check left that key live.
+Until 2026-11-21 the stop committed `released_at` after
 the revoke, so an empty lookup answered after the owner was reactivated and the mint confirmed left
 that key live with nothing to revoke it. Until 2026-11-15 a stop that looked the alias up before
 the mint and released the row after the grant's re-check wrote its ask left the key live too, as

@@ -110,14 +110,14 @@ async def se_key_reaches_models(session: AsyncSession, prefix: str) -> bool:
     return bool(reaches)
 
 
-async def _still_works(session: AsyncSession, access: SeKeyAccess) -> bool:
+async def _still_works(session: AsyncSession, prefix: str) -> bool:
     """Whether this SE key's owner can sign in and the key is live and unexpired."""
     now = datetime.now(UTC)
     works = await session.scalar(
         sa.select(sa.literal(True))
         .select_from(ApiKey)
         .join(User, User.user_id == ApiKey.user_id)
-        .where(ApiKey.prefix == access.prefix, se_key_works_expr(now))
+        .where(ApiKey.prefix == prefix, se_key_works_expr(now))
     )
     return bool(works)
 
@@ -134,7 +134,7 @@ async def stop_se_key(
     if access is not None:
         # A mint can land after the stop that released the row, and nothing mints a
         # released key again, so only an unreleased key that still works is kept.
-        if access.released_at is None and await _still_works(session, access):
+        if access.released_at is None and await _still_works(session, prefix):
             return
         gateway_id = access.gateway_id
         # Released before the lookup (review 2026-11-21), so a mint that lands during
@@ -186,8 +186,11 @@ async def grant_se_key(
         minted = False
     # A revoke during the mint may be settled before the key exists, so ask again.
     try:
+        # The row is read after the works check (review 2026-11-21), so a stop that
+        # commits while that check runs shows here as a release.
+        works = await _still_works(session, prefix)
         access = await session.get(SeKeyAccess, prefix, populate_existing=True)
-        still_works = access is not None and await _still_works(session, access)
+        still_works = access is not None and works
         # The row committed unreleased, so a release now means a stop ran mid-mint and
         # may have revoked before the key existed; the stop revokes a released row.
         stopped_meanwhile = access is not None and access.released_at is not None
