@@ -14,6 +14,10 @@ ERROR = "Skill2Env was removed on 2026-11-21; this conversion did not finish"
 
 def upgrade() -> None:
     """End each live conversion and its generation as failed, and print how many."""
+    # No later pass, sweeper or worker fence: `skill2env.enabled` is off everywhere
+    # (switch row; no env template sets GE_SKILL2ENV__*), so the old API admits none
+    # before deploy, and on 2026-11-21 GCP held no running `ge-s2e-*` Batch job for a
+    # worker to finish (one, failed 2026-10-05) and no `ge-skill2env-*` login secret.
     bind = op.get_bind()
     jobs = bind.scalars(
         sa.text(
