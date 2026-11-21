@@ -37,8 +37,7 @@ from scripts.gate_temp import (  # noqa: E402
 )
 
 #: A gate that runs one sleeping command through `run()`; the command writes its pid to
-#: argv[4] before reporting ready, so a failed test can end the group the gate would
-#: have forwarded a stop to.
+#: argv[4], so a test whose forward regresses can end that group itself.
 GATE_WITH_A_COMMAND = (
     "import os, sys\n"
     "sys.path.insert(0, os.getcwd())\n"
@@ -890,25 +889,37 @@ def test_a_command_that_leaves_a_recipe_keeps_its_marker(tmp_path) -> None:
 
     root = _gate_root(tmp_path)
     recipe_file = tmp_path / "recipe"
-    with gate_temp_dir("ge-prepush-contracts-", root=root) as folder:
-        run_touched_tests.run(
-            [
-                sys.executable,
-                "-c",
-                "import subprocess, sys\n"
-                "recipe = subprocess.Popen([sys.executable, '-c',"
-                " 'import time; time.sleep(30)'])\n"
-                "open(sys.argv[1], 'w').write(str(recipe.pid))\n",
-                str(recipe_file),
-            ]
-        )
+    gone_r, gone_w = os.pipe()
+    try:
+        with gate_temp_dir("ge-prepush-contracts-", root=root) as folder:
+            run_touched_tests.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "import subprocess, sys\n"
+                    "recipe = subprocess.Popen(\n"
+                    "    [sys.executable, '-c', 'import time; time.sleep(30)'],\n"
+                    "    pass_fds=(int(sys.argv[2]),),\n"
+                    ")\n"
+                    "open(sys.argv[1], 'w').write(str(recipe.pid))\n",
+                    str(recipe_file),
+                    str(gone_w),
+                ],
+                pass_fds=(gone_w,),
+            )
 
-        recipe = int(recipe_file.read_text())
-        try:
+            recipe = int(recipe_file.read_text())
             assert gate_temp._children_alive(folder), "the marker went with the wrapper"
-        finally:
+            os.close(gone_w)
             with contextlib.suppress(ProcessLookupError):
                 os.kill(recipe, signal.SIGKILL)
+            # The recipe holds the pipe: EOF is its exit, so the clean sees no group.
+            _readable(gone_r)
+            assert os.read(gone_r, 1) == b""
+    finally:
+        for descriptor in (gone_r, gone_w):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
 
     assert not folder.exists(), "a folder waited on a group that was gone"
 
