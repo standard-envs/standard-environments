@@ -61,3 +61,73 @@
   status: unknown
   method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
   details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:07:59Z"
+  kind: reread
+  status: pass
+  method: "Read the trajectory-redaction passage against trial_artifacts.py and the download regressions; corrected the boundary for unmatched in-span containers."
+  details: "The note now distinguishes overflow and duplicate-key fail-closed behavior from ordinary in-span streaming."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:08:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides Traces summary against read-a-trial.json; updated its phrasing to match the code and guide."
+  details: "The summary now distinguishes over-bound non-structural candidates and repeated-key objects from other in-span containers."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:08:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ATIF, trajectory, schema, credential, redact, and tool-definition terms to find claims about streamed schema redaction; did not read these note bodies in full."
+  details: "Impact dependencies only; docs-authoring's direct Traces summary was read and updated separately."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:08:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ATIF, trajectory, schema, credential, redact, and tool-definition terms to find claims about streamed schema redaction; did not read these note bodies in full."
+  details: "Impact dependencies only; docs-authoring's direct Traces summary was read and updated separately."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:08:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ATIF, trajectory, schema, credential, redact, and tool-definition terms to find claims about streamed schema redaction; did not read these note bodies in full."
+  details: "Impact dependencies only; docs-authoring's direct Traces summary was read and updated separately."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:08:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ATIF, trajectory, schema, credential, redact, and tool-definition terms to find claims about streamed schema redaction; did not read these note bodies in full."
+  details: "Impact dependencies only; docs-authoring's direct Traces summary was read and updated separately."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:08:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ATIF, trajectory, schema, credential, redact, and tool-definition terms to find claims about streamed schema redaction; did not read these note bodies in full."
+  details: "Impact dependencies only; docs-authoring's direct Traces summary was read and updated separately."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:08:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ATIF, trajectory, schema, credential, redact, and tool-definition terms to find claims about streamed schema redaction; did not read these note bodies in full."
+  details: "Impact dependencies only; docs-authoring's direct Traces summary was read and updated separately."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:08:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ATIF, trajectory, schema, credential, redact, and tool-definition terms to find claims about streamed schema redaction; did not read these note bodies in full."
+  details: "Impact dependencies only; docs-authoring's direct Traces summary was read and updated separately."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent6"
+  at: "2026-11-21T18:08:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ATIF, trajectory, schema, credential, redact, and tool-definition terms to find claims about streamed schema redaction; did not read these note bodies in full."
+  details: "Impact dependencies only; docs-authoring's direct Traces summary was read and updated separately."

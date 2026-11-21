@@ -3132,6 +3132,7 @@ class _CompositeFrame:
     key: str | None = None
     seen_keys: dict[str, int] | None = None
     seen_key_length: int = 0
+    schema_over_span: bool = False
 
 
 _ATIF_SCHEMA_ROOT_PATHS = frozenset(
@@ -3140,29 +3141,74 @@ _ATIF_SCHEMA_ROOT_PATHS = frozenset(
         ("agent", "tool_definitions", "[]", "function", "parameters"),
     }
 )
+# Review PR 2561: warm 7.7 MiB GET median was 0.637s total / 0.573s scrub here;
+# reviewed head 998795d03c was 0.564s / 0.515s; parent was 0.364s / 0.255s.
+# Parent redacted the schema to 201 B; reported 9s was not reproduced.
+# 8 MiB task-tool catalogs admit this size; preserve the stored ATIF metadata.
 _ATIF_SCHEMA_CHILD_KINDS = {
+    "$anchor": "value",
+    "$comment": "value",
     "$defs": "map",
+    "$dynamicAnchor": "value",
+    "$dynamicRef": "value",
+    "$id": "value",
+    "$recursiveAnchor": "value",
+    "$recursiveRef": "value",
+    "$ref": "value",
+    "$schema": "value",
+    "$vocabulary": "value",
     "additionalItems": "schema",
     "additionalProperties": "schema",
     "allOf": "array",
     "anyOf": "array",
     "contains": "schema",
+    "const": "value",
+    "contentEncoding": "value",
+    "contentMediaType": "value",
     "contentSchema": "schema",
+    "default": "value",
     "definitions": "map",
     "dependencies": "map",
     "dependentSchemas": "map",
+    "deprecated": "value",
+    "description": "value",
     "else": "schema",
+    "enum": "value_array",
+    "example": "value",
+    "examples": "value",
+    "exclusiveMaximum": "value",
+    "exclusiveMinimum": "value",
+    "format": "value",
     "if": "schema",
     "items": "schema_or_array",
+    "maxContains": "value",
+    "maxItems": "value",
+    "maxLength": "value",
+    "maxProperties": "value",
+    "maximum": "value",
+    "minContains": "value",
+    "minItems": "value",
+    "minLength": "value",
+    "minProperties": "value",
+    "minimum": "value",
+    "multipleOf": "value",
     "not": "schema",
+    "nullable": "value",
     "oneOf": "array",
+    "pattern": "value",
     "patternProperties": "map",
     "prefixItems": "array",
     "properties": "map",
     "propertyNames": "schema",
+    "readOnly": "value",
+    "required": "value_array",
     "then": "schema",
+    "title": "value",
+    "type": "value_array",
+    "uniqueItems": "value",
     "unevaluatedItems": "schema",
     "unevaluatedProperties": "schema",
+    "writeOnly": "value",
 }
 _ATIF_OBJECT_PATHS = (
     frozenset(
@@ -3244,8 +3290,7 @@ def _composite_events(
         return (*parent.path, "[]")
 
     def schema_kind_for_open(path: tuple[str, ...] | None, token: str) -> str | None:
-        """Classify JSON Schema containers without treating schema values as
-        structure."""
+        """Classify schema containers without assigning schema roles to data values."""
         if path in _ATIF_SCHEMA_ROOT_PATHS and token == "{":
             return "schema"
         if not frames:
@@ -3262,8 +3307,8 @@ def _composite_events(
             return {"{": "schema", "[": "array"}.get(token)
         if (kind == "schema" or kind == "map") and token == "{":
             return kind
-        if kind == "array" and token == "[":
-            return "array"
+        if kind in {"array", "value_array"} and token == "[":
+            return kind
         return None
 
     def is_atif_structure(
@@ -3272,7 +3317,7 @@ def _composite_events(
         """Whether this direct trajectory container is structural ATIF data."""
         if schema_kind is not None:
             return (token == "{" and schema_kind in {"map", "schema"}) or (
-                token == "[" and schema_kind == "array"
+                token == "[" and schema_kind in {"array", "value_array"}
             )
         if path is None:
             return False
@@ -3339,6 +3384,8 @@ def _composite_events(
         frame = frames[candidate.depth - 1]
         if not frame.is_object:
             return
+        if frame.schema_kind == "schema":
+            frame.schema_over_span = True
         keys = candidate.members
         if frame.key is not None:
             keys.setdefault(frame.key, 0)
@@ -3374,6 +3421,13 @@ def _composite_events(
                 continue
         top = candidates[-1] if candidates else None
         frame = frames[-1] if frames and frames[-1].is_object else None
+        unknown_schema_scalar = (
+            role == "value"
+            and bool(frames)
+            and frames[-1].schema_kind == "schema"
+            and frames[-1].schema_over_span
+            and frames[-1].key not in _ATIF_SCHEMA_CHILD_KINDS
+        )
         duplicate_key = role == "key" and (
             (top is not None and top.members is not None and value in top.members)
             or (
@@ -3432,6 +3486,13 @@ def _composite_events(
         if role == "key" and frames:
             frame = frames[-1]
             frame.key = value
+            if (
+                frame.schema_kind == "schema"
+                and value not in _ATIF_SCHEMA_CHILD_KINDS
+                and candidates
+                and candidates[-1].depth == len(frames)
+            ):
+                candidates[-1].structural = False
             if frame.seen_keys is not None and value not in frame.seen_keys:
                 key_weight = canonical_json_length(value)
                 if frame.seen_key_length + key_weight > span:
@@ -3444,7 +3505,7 @@ def _composite_events(
                     frame.seen_key_length += key_weight
         elif role in ("open", ",") and candidates:
             candidates[-1].member_start = length
-        if duplicate_scalar:
+        if duplicate_scalar or unknown_schema_scalar:
             install_mask(index, index + 1, fail_closed_marker)
         if candidates and weight - candidates[0].weight > span:
             failed_closed = False

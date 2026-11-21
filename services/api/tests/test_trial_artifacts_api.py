@@ -4238,7 +4238,14 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
                                 "description": "x" * (span + 500),
                                 "default": saved_login,
                                 "properties": {"path": {"type": "string"}},
-                            }
+                            },
+                            "object_items": {
+                                "type": "array",
+                                "items": {
+                                    "description": "x" * (span + 500),
+                                    "default": saved_login,
+                                },
+                            },
                         },
                         "allOf": [
                             {
@@ -4273,7 +4280,16 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
                             "type": "object",
                             "description": "x" * (span + 500),
                             "default": saved_login,
-                        }
+                        },
+                        "array_items": {
+                            "type": "array",
+                            "items": [
+                                {
+                                    "description": "x" * (span + 500),
+                                    "default": saved_login,
+                                }
+                            ],
+                        },
                     },
                 },
             },
@@ -4337,6 +4353,9 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     expected_function["parameters"]["properties"]["request"]["default"] = (
         "[redacted:credential]"
     )
+    expected_function["parameters"]["properties"]["object_items"]["items"][
+        "default"
+    ] = "[redacted:credential]"
     expected_function["parameters"]["allOf"][0]["properties"]["filter"]["default"] = (
         "[redacted:credential]"
     )
@@ -4346,6 +4365,9 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     expected_document["agent"]["tool_definitions"][1]["parameters"]["properties"][
         "query"
     ]["default"] = "[redacted:credential]"
+    expected_document["agent"]["tool_definitions"][1]["parameters"]["properties"][
+        "array_items"
+    ]["items"][0]["default"] = "[redacted:credential]"
     expected_document["steps"][0]["tool_calls"][0]["extra"]["saved_login"] = (
         "[redacted:credential]"
     )
@@ -4365,6 +4387,150 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     )
 
     assert response.status_code == 200, response.text
+    assert response.json() == expected_document
+
+
+async def test_download_keeps_over_span_schema_value_arrays_and_masks_enum_objects(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A schema keeps long value arrays and masks credentials inside enum data."""
+    from jsonschema import Draft202012Validator
+
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    saved_login = {"refresh_token": "x", "account": "acct-1", "email": "s@x"}
+    span = len(json.dumps(saved_login, separators=(",", ":")))
+    credential = json.dumps(saved_login)
+    task = await _task(
+        session, name="long-schema-value-arrays", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [credential]
+    )
+    await session.commit()
+    trajectory = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
+    )
+    document = json.loads(trajectory.read_text())
+    schema = {
+        "type": ["null", "boolean", "object", "array", "number", "integer", "string"],
+        "required": [
+            "property_name_0001",
+            "property_name_0002",
+            "property_name_0003",
+            "property_name_0004",
+        ],
+        "enum": [
+            saved_login,
+            {
+                "properties": {"saved": {"default": saved_login}},
+                "padding": "x" * (span + 50),
+            },
+            "x" * (span + 50),
+        ],
+    }
+    document["agent"]["tool_definitions"] = [
+        {"type": "function", "name": "direct", "parameters": schema},
+        {
+            "type": "function",
+            "function": {"name": "wrapped", "parameters": schema},
+        },
+    ]
+    trajectory.write_text(json.dumps(document))
+    expected_document = json.loads(trajectory.read_text())
+    for definition in expected_document["agent"]["tool_definitions"]:
+        parameters = (
+            definition.get("parameters") or definition["function"]["parameters"]
+        )
+        parameters["enum"] = [
+            "[redacted:credential]",
+            "[redacted:credential]",
+            "x" * (span + 50),
+        ]
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result == expected_document
+    for definition in result["agent"]["tool_definitions"]:
+        parameters = (
+            definition.get("parameters") or definition["function"]["parameters"]
+        )
+        Draft202012Validator.check_schema(parameters)
+
+
+async def test_download_masks_credentials_in_over_span_property_schemas(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Over-span property schemas fail closed without exposing saved credentials."""
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+
+    saved_login = {"refresh_token": "x", "account": "acct-1", "email": "s@x"}
+    span = len(json.dumps(saved_login, separators=(",", ":")))
+    credential = json.dumps(saved_login)
+    task = await _task(
+        session,
+        name="over-span-property-schema-credential",
+        visibility=TaskVisibility.PRIVATE,
+    )
+    trial = await _run(session, tmp_path, task=task)
+    await record_job_log_redaction_context(
+        session, api_app.state.services.secrets, trial.job_id, [credential]
+    )
+    await session.commit()
+    trajectory = (
+        Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
+    )
+    document = json.loads(trajectory.read_text())
+    document["agent"]["tool_definitions"] = [
+        {
+            "type": "function",
+            "function": {
+                "name": "read_file",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "early_credential_schema": {
+                            **saved_login,
+                            "padding": "x" * (span + 50),
+                        },
+                        "late_credential_schema": {
+                            "description": "x" * (span + 50),
+                            **saved_login,
+                        },
+                    },
+                },
+            },
+        }
+    ]
+    trajectory.write_text(json.dumps(document))
+    expected_document = json.loads(trajectory.read_text())
+    parameters = expected_document["agent"]["tool_definitions"][0]["function"][
+        "parameters"
+    ]
+    parameters["properties"] = {
+        "early_credential_schema": "[redacted:credential]",
+        "late_credential_schema": {
+            "description": "x" * (span + 50),
+            "refresh_token": "[redacted:credential]",
+            "account": "[redacted:credential]",
+            "email": "[redacted:credential]",
+        },
+    }
+
+    response = await client.get(
+        f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",
+        headers=as_user(RUNNER),
+    )
+
+    assert response.status_code == 200, response.text
+    assert "acct-1" not in response.text
+    assert "s@x" not in response.text
     assert response.json() == expected_document
 
 
