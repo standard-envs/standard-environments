@@ -424,7 +424,7 @@ describe("fetchRuns", () => {
     );
   });
 
-  it("shows a validation refusal's messages, as the Delete run menu did before the move", async () => {
+  it("shows a validation refusal's messages, as the Delete run menu did before the move", /** A 422 keeps every validation message in the thrown error. */ async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
       detail: [{ msg: "job_ids must not be empty" }, { msg: "job_ids[0] is not a UUID" }],
     }, 422)));
@@ -436,7 +436,7 @@ describe("fetchRuns", () => {
     });
   });
 
-  it("previews the selected runs, then deletes them by the returned token", async () => {
+  it("previews the selected runs, then deletes them by the returned token", /** Both calls hit their route with the body the API expects. */ async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(json({ preview_token: "tok", job_ids: [JOB_ID], expires_at: "2099-01-01T00:00:00Z" }))
       .mockResolvedValueOnce(json({ purge_id: TRIAL_ID, deleted_job_ids: [JOB_ID], failed_job_ids: [] }));
@@ -457,7 +457,7 @@ describe("fetchRuns", () => {
     expect(JSON.parse(remove[1].body)).toEqual({ preview_token: "tok" });
   });
 
-  it("refuses a deletion answer missing its per-run outcome", async () => {
+  it("refuses a deletion answer missing its per-run outcome", /** An answer without `failed_job_ids` fails to parse. */ async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({ purge_id: TRIAL_ID, deleted_job_ids: [JOB_ID] })));
 
     await expect(deleteOwnerRuns("tok")).rejects.toThrow();

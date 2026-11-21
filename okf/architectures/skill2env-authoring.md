@@ -988,8 +988,11 @@ Until then an owner cancels a running conversion with `POST /skill2env/generatio
 and withdraws a sharing request with `POST /skill2env/sharing-requests/{id}/withdraw`.
 Run admission still refuses an edited generated version until it is revalidated
 (`_require_generated_validation` in `services/sandbox.py`), on every lane. Revalidation
-answers 409 unless `skill2env.enabled`, which no deployment sets, so an owner cannot clear
-that refusal; this was already true before the web pages were removed.
+(`revalidate_task` in `routers/skill2env.py`) answers 409 unless a deployment sets
+`skill2env.enabled` and configures Skill2Env. `deployment_switches.py` records that switch
+as off on every deployment, so no owner can clear that refusal there. A deployment that set
+it and configured Skill2Env could still revalidate through the API. This was already true
+before the web pages were removed.
 
 ## Hosted runner operations
 

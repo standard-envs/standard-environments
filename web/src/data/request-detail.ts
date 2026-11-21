@@ -5,7 +5,7 @@ export function detailMessage(payload: unknown): string | undefined {
   const { detail } = payload;
   if (typeof detail === "string") return detail;
   if (!Array.isArray(detail)) return undefined;
-  const messages = detail.flatMap((entry) => {
+  const messages = detail.flatMap(/** Keep a validation entry's message when it has one. */ (entry) => {
     if (!entry || typeof entry !== "object" || !("msg" in entry)) return [];
     return typeof entry.msg === "string" ? [entry.msg] : [];
   });
