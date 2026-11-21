@@ -1369,7 +1369,7 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
 
 @pytest.mark.parametrize("name", ["web", "plugin-run"])
 def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
-    name: str, tmp_path: Path, monkeypatch
+    name: str, tmp_path: Path, monkeypatch, capsys
 ) -> None:
     """A hit retags without buildx, and a new ABI or uncertain package plan builds."""
     mod = _load()
@@ -1449,6 +1449,20 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
     assert mod.main(args) == 0
     fourth = builds[-1][builds[-1].index("--tag") + 1]
     assert fourth not in (first, second, third)
+
+    def refuse_content_tag(tag: str) -> str | None:
+        """Simulate a registry failure after the package plan was resolved."""
+        if tag == fourth:
+            raise SystemExit("registry unavailable during content lookup")
+        return registry.get(tag)
+
+    monkeypatch.setattr(mod, "pushed_reference", refuse_content_tag)
+    capsys.readouterr()
+    assert mod.main(args) == 0
+    assert builds[-1][builds[-1].index("--tag") + 1] == f"r/ge/{name}:sha-abc"
+    assert "registry unavailable during content lookup" in capsys.readouterr().err
+    assert f"GE_APT_PLAN_SHA256={apt[0]}" in builds[-1]
+
     apt[0] = ""
     assert mod.main(args) == 0
     assert builds[-1][builds[-1].index("--tag") + 1] == f"r/ge/{name}:sha-abc"

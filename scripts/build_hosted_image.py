@@ -740,7 +740,6 @@ def main(argv: list[str] | None = None) -> int:
                         f"{image.repository}: missing fingerprint; building ({exc})",
                         file=sys.stderr,
                     )
-                    apt_digest = None
 
         release = commit_tag if tag != commit_tag and uses_commit_tag else None
         if args.reuse and (
@@ -748,11 +747,15 @@ def main(argv: list[str] | None = None) -> int:
         ):
             try:
                 pushed = pushed_reference(tag)
-            except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+            except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
                 if not image.apt_packages:
                     raise
+                print(
+                    f"{image.repository}: content lookup failed; building ({exc})",
+                    file=sys.stderr,
+                )
                 pushed = None
-                tag, release, apt_digest = commit_tag, None, None
+                tag, release = commit_tag, None
             if pushed is not None:
                 if runner_contract is None or trusted_runner_source(
                     pushed, runner_contract, source_commit
@@ -766,7 +769,7 @@ def main(argv: list[str] | None = None) -> int:
                     "control-plane: runner provenance could not be verified; building",
                     file=sys.stderr,
                 )
-                tag, release, apt_digest = commit_tag, None, None
+                tag, release = commit_tag, None
 
         if not staged:
             image.stage(context)
