@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the Terraform plugin-socket paragraph (about lines 507-517) after rewording which folder the Makefile makes; it matches Makefile (the ?= export and the tf-sockets recipe, which now makes PLUGIN_UNIX_SOCKET_DIR), cli/tests/test_contracts_terraform_socket.py (7 passed) and the real make contracts-terraform run. Did not re-read the review-receipt, lane or merge-check sections."
   details: "Review round 3: the note says the Makefile makes the folder in use, the caller's or the default."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/tfhook-plugin-socket"
+  at: "2026-11-21T22:50:34Z"
+  kind: reread
+  status: pass
+  method: "Reread the Terraform plugin-socket paragraph (about lines 507-517) after saying an empty caller value counts as unset; it matches Makefile (TF_SOCKETS takes a non-empty PLUGIN_UNIX_SOCKET_DIR else the default; tf-sockets makes it), cli/tests/test_contracts_terraform_socket.py (10 passed) and the real make contracts-terraform run. Did not re-read the review-receipt, lane or merge-check sections."
+  details: "Review round 4: the note says a non-empty caller folder is kept and an empty one counts as unset."

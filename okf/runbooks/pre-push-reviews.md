@@ -511,7 +511,7 @@ home) plus the worktree's folder name. Since #2526 that put
 and it failed with "Unrecognized remote plugin message" though the same tests pass in a
 shell. For `contracts-terraform`, `tf-plan` and `tf-apply` the Makefile sets
 `PLUGIN_UNIX_SOCKET_DIR` to `~/.cache/ge-gate-tmp/contracts` unless the caller already
-set one, makes the folder in use before Terraform runs, and
+set a non-empty one, makes the folder in use before Terraform runs, and
 `cli/tests/test_contracts_terraform_socket.py` tests it. The gate's temp names are
 unchanged: the worktree's folder name is the user's choice, so no name length is safe.
 

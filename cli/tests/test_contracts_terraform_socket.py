@@ -82,9 +82,12 @@ def test_a_plugin_socket_in_a_long_tmpdir_is_refused(
     assert "path too long" in result.stderr
 
 
+@pytest.mark.parametrize(
+    "caller", [{}, {"PLUGIN_UNIX_SOCKET_DIR": ""}], ids=["unset", "empty"]
+)
 @pytest.mark.parametrize("target", TERRAFORM_TARGETS)
 def test_terraform_plugins_open_their_socket_under_a_long_tmpdir(
-    target: str, plugin: Path, long_tmpdir: Path, home: Path
+    target: str, caller: dict[str, str], plugin: Path, long_tmpdir: Path, home: Path
 ) -> None:
     """Each Terraform the Makefile runs gets a folder short enough for the socket."""
     result = subprocess.run(
@@ -92,7 +95,7 @@ def test_terraform_plugins_open_their_socket_under_a_long_tmpdir(
         cwd=ROOT,
         capture_output=True,
         text=True,
-        env=caller_env(TMPDIR=str(long_tmpdir), HOME=str(home)),
+        env=caller_env(TMPDIR=str(long_tmpdir), HOME=str(home), **caller),
     )
 
     assert result.returncode == 0, result.stderr
@@ -102,9 +105,8 @@ def test_terraform_plugins_open_their_socket_under_a_long_tmpdir(
 def test_a_socket_folder_the_caller_names_is_kept(
     target: str, plugin: Path, long_tmpdir: Path, home: Path
 ) -> None:
-    """A PLUGIN_UNIX_SOCKET_DIR the caller set is used and the default is not made."""
+    """A folder the caller names is made and used, and the default is not made."""
     own = home / "own sockets"
-    own.mkdir()
 
     result = subprocess.run(
         ["make", "-s", target, f"TERRAFORM={sys.executable} {plugin}"],
@@ -118,4 +120,5 @@ def test_a_socket_folder_the_caller_names_is_kept(
 
     assert result.returncode == 0, result.stderr
     assert set(result.stdout.splitlines()) == {str(own)}
+    assert own.is_dir()
     assert not (home / ".cache").exists()
