@@ -63,6 +63,7 @@ def _when(value: str) -> datetime:
 
 # Alert text can ask for any time (review of PR #1660, 2026-11-09): reads stay a day either side of the email.
 # Review (PR 2512, drop the date) shown invalid: Code rule 12 keeps a cap's dated incident beside it.
+# Review (PR 2525, drop the note above) shown invalid: Git rule 8 keeps an invalid finding's note at its code.
 INCIDENT_MARGIN = timedelta(days=1)
 
 

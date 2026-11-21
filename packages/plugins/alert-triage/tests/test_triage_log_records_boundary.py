@@ -9,7 +9,7 @@ import httpx
 import pytest
 from alert_triage import triage_run
 from alert_triage.monitoring import MonitoringClient
-from alert_triage.monitoring.logs import LoggingClient, LoggingError
+from alert_triage.monitoring.logs import LoggingClient
 from alert_triage.triage import proof
 from alert_triage.triage.tools import _inside, incident_window
 from at_support import world_module
@@ -79,10 +79,7 @@ def test_a_filter_cannot_comment_out_the_window(tmp_path):
 
     client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
     start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
-    try:
-        found = client.entries(f'logName="{AUDIT}") --', start=start, end=end)
-    except LoggingError:
-        found = []
+    found = client.entries(f'logName="{AUDIT}") --', start=start, end=end)
     assert all(start <= entry.timestamp <= end for entry in found) and UNRELATED not in str(found)
     # The window leads the query, so a comment at the end of the model's filter cannot remove it.
     assert sent and sent[0]["filter"].startswith('timestamp>="2026-11-08T09:00:00')
@@ -340,19 +337,20 @@ def test_a_staged_alert_with_no_receipt_time_refuses_only_the_google_reads(tmp_p
 def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tmp_path, repo, monkeypatch):
     """A turn's calls run on threads at once; whichever writes the evidence last, the recurrence still counts."""
     mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
-    pages = [
-        [{"name": "alerts/again", "openTime": "2026-11-12T10:00:00Z", "policy": mine}],
-        [{"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine}],
-    ]
-
-    lock, met = threading.Lock(), threading.Barrier(2, timeout=5)
+    again = {"name": "alerts/again", "openTime": "2026-11-12T10:00:00Z", "policy": mine}
+    inside = {"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine}
+    asked, recurred = threading.Event(), threading.Event()
 
     def answer(request: httpx.Request) -> httpx.Response:
-        """Hold each call until both are in flight, so their evidence writes overlap as a turn's do."""
-        with lock:
-            page = pages.pop(0)
-        met.wait()
-        return httpx.Response(200, json={"alerts": page})
+        """Answer each call by its own start, holding the closed alert's until the recurrence call has written."""
+        if "10:00:00" in request.url.params["filter"]:
+            if not asked.wait(5):
+                raise TimeoutError("the closed alert's call never started")
+            return httpx.Response(200, json={"alerts": [again]})
+        asked.set()
+        if not recurred.wait(5):
+            raise TimeoutError("the recurrence call never finished")
+        return httpx.Response(200, json={"alerts": [inside]})
 
     class Racing:
         """A triage agent whose recurrence call lands before its call for the closed alert."""
@@ -364,9 +362,11 @@ def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tm
         async def ainvoke(self, input_value, config=None):
             """Call `gcp_alerts` from after the alert and from before it at once, as the tool node does."""
             tool = self.tools["gcp_alerts"]
-            starts = ["2026-11-08T10:00:00Z", "2026-11-08T09:00:00Z"]
             with ThreadPoolExecutor(max_workers=2) as pool:
-                list(pool.map(lambda start: tool.invoke({"opened_after": start}), starts))
+                later = pool.submit(tool.invoke, {"opened_after": "2026-11-08T10:00:00Z"})
+                later.add_done_callback(lambda _: recurred.set())
+                earlier = pool.submit(tool.invoke, {"opened_after": "2026-11-08T09:00:00Z"})
+                later.result(), earlier.result()
             return {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
     monkeypatch.setattr(
@@ -377,6 +377,11 @@ def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tm
     run = Run(tmp_path, repo, monkeypatch, None, None, "")
     monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Racing(kw["tools"]))
     run.invoke()
+    rows = json.loads((run.out / "evidence" / "gcp-alerts.json").read_text())
+    assert rows["alerts/inside"]["state"] == "CLOSED"
+    assert [row["state"] for key, row in rows.items() if key.startswith("after-window:")] == [
+        "FIRED_AGAIN_AFTER_WINDOW"
+    ]
     assert proof._alert_has_closed(run.out, "inside") is False
 
 
