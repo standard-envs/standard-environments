@@ -12,7 +12,8 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from test_cli_model_listing import _codex_auth, _jwt
+from sqlalchemy.ext.asyncio import AsyncSession
+from test_cli_model_listing import SALT, _codex_auth, _jwt
 from test_plugin_run_activities import (
     ADMIN,
     LAUNCHER,
@@ -30,18 +31,35 @@ from test_plugin_run_activities import (
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
+from ge_api.analysis_targets import PluginLaunch
 from ge_api.db.tables import (
     Analysis,
+    AnalysisRolePick,
     PluginRunGatewayRoute,
     PluginSettings,
     User,
     UserCredential,
 )
+from ge_api.db.tables.identity import Identity, IdentityDeletion
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
-from ge_api.services.credentials import CredentialUnusable
-from ge_core.models.credential import CredentialKind
+from ge_api.services import credentials as credentials_module
+from ge_api.services import identity_lifecycle
+from ge_api.services.credentials import (
+    CredentialUnusable,
+    preflight_probe,
+    register_credential,
+    revoke_credential,
+)
+from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity_lifecycle import DeletionEvent, IdentityLifecycle
+from ge_api.services.plugin_runs import PluginPick, save_settings
+from ge_api.services.user_roles import set_role
+from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.user import Role
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
-from ge_core.run_plugins import DEFAULT_ROLE
+from ge_core.run_plugins import DEFAULT_ROLE, plugins_root
+from ge_core.run_plugins import plugin as run_plugin
 from ge_worker import task_qa as task_qa_module
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.service import JobService
@@ -153,6 +171,347 @@ async def test_lost_access_marks_exactly_the_rows_their_polls_would_stop(
         assert (analysis.look_at is not None) is run_stops
         assert (row.look_at is not None) is session_stops
     assert await service.mark_revoked_runs() == ([], [])
+
+
+PROVIDER = "oidc:https://api.workos.com/:client_test"
+
+
+async def _tombstone(sessions, user_id: str) -> None:
+    """Drain the provider's deletion of *user_id*'s sign-in, as the webhook does."""
+    subject = "user_" + user_id.replace("-", "")
+    async with sessions() as db, db.begin():
+        db.add(Identity(provider=PROVIDER, subject=subject, user_id=user_id))
+    event = DeletionEvent.model_validate(
+        {
+            "id": "event_a",
+            "event": "user.deleted",
+            "created_at": "2026-09-05T00:00:00Z",
+            "data": {"id": subject},
+        }
+    )
+    await IdentityLifecycle(sessions, PROVIDER).drain(AsyncMock(return_value=[event]))
+
+
+async def _lose_access(sessions, store, write: str) -> None:
+    """Make the write that loses access, through the code that makes it."""
+    if write.startswith("tombstone-"):
+        await _tombstone(sessions, LAUNCHER if write.endswith("launcher") else ADMIN)
+        return
+    async with sessions() as db, db.begin():
+        if write == "revoke-credential":
+            credential_id = await db.scalar(sa.select(UserCredential.credential_id))
+            await revoke_credential(
+                db, store, credential_id=credential_id, user_id=ADMIN
+            )
+        elif write == "switch-off":
+            principal = await DatabasePrincipalRepository.read_principal(db, ADMIN)
+            assert principal is not None
+            await save_settings(
+                db,
+                principal,
+                "task-qa",
+                launch=PluginLaunch.OFF,
+                pick=PluginPick(None, None, None),
+            )
+        else:
+            await set_role(db, ADMIN, Role.DEV)
+
+
+@pytest.mark.parametrize(
+    ("write", "run_marked", "chat_marked"),
+    [
+        ("tombstone-launcher", True, False),
+        ("tombstone-admin", True, True),
+        # The revoke cancels the run, which marks it; only the chat needs the new mark.
+        ("revoke-credential", True, True),
+        ("switch-off", False, True),
+        ("demote-admin", False, True),
+    ],
+)
+async def test_the_write_that_loses_access_marks_the_rows_its_polls_would_stop(
+    sessions, store, write, run_marked, chat_marked
+) -> None:
+    """Each write that revokes access sets `look_at` in its own transaction, so a wake
+    reaches the poll without a sweep, on the same rows the sweep would pick."""
+    analysis_id, session_id, _service = await _running_pair(sessions, store)
+
+    await _lose_access(sessions, store, write)
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        row = await db.get(TaskQaSession, session_id)
+        assert (analysis.look_at is not None) is run_marked
+        assert (row.look_at is not None) is chat_marked
+
+
+async def test_a_dispatcher_pass_wakes_the_rows_a_write_marked(sessions, store) -> None:
+    """A mark is a plain look: one `wake_due` pass signals each workflow it names and
+    clears the look, with no sweep in between."""
+    analysis_id, session_id, _service = await _running_pair(sessions, store)
+    await _lose_access(sessions, store, "tombstone-admin")
+    signalled: list[str] = []
+
+    def handle(workflow_id: str) -> Any:
+        """A workflow handle that records the id it was asked to wake."""
+
+        async def signal(name: str) -> None:
+            """Record one wake."""
+            signalled.append(workflow_id)
+
+        return SimpleNamespace(signal=signal)
+
+    activities: Any = JobActivities.__new__(JobActivities)
+    activities._service = SimpleNamespace(sessionmaker=sessions, deployment="qa-test")
+    activities._client = SimpleNamespace(get_workflow_handle=handle)
+
+    await activities.wake_due()
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        row = await db.get(TaskQaSession, session_id)
+        assert analysis.look_at is None and row.look_at is None
+        generation = row.generation
+    assert sorted(signalled) == sorted(
+        [f"plugin-run/{analysis_id}", f"task-qa/{session_id}/{generation}"]
+    )
+
+
+async def test_a_tombstone_whose_marks_fail_is_not_written(
+    sessions, store, monkeypatch
+) -> None:
+    """The marks are written in the tombstone's transaction: both commit or neither."""
+    await _running_pair(sessions, store)
+    monkeypatch.setattr(
+        identity_lifecycle,
+        "mark_access_looks",
+        AsyncMock(side_effect=RuntimeError("no mark")),
+    )
+
+    with pytest.raises(RuntimeError, match="no mark"):
+        await _tombstone(sessions, ADMIN)
+
+    async with sessions() as db:
+        assert await db.scalar(sa.select(sa.func.count(IdentityDeletion.subject))) == 0
+
+
+PAYER = "plugin-payer"
+#: A shipped plugin with roles after the first, whose launch writes a pick and a route.
+MULTI_ROLE_PLUGIN, LATER_ROLE = "alert-triage", "executor"
+
+
+@pytest.mark.parametrize("paid", ["run-role", "chat"])
+async def test_a_tombstone_marks_what_the_deleted_account_only_pays_for(
+    sessions, store, paid
+) -> None:
+    """An account that neither submitted nor owns a row still stops it by paying for it:
+    through a later role's pick on a run, or through the credential of a chat."""
+    analysis_id, session_id, _service = await _running_pair(sessions, store)
+    async with sessions() as db, db.begin():
+        db.add(User(user_id=PAYER, role=Role.DEV, is_active=True))
+        await db.flush()
+        credential = await register_credential(
+            db,
+            store,
+            user_id=PAYER,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            secret="sk-proj-" + "Mn9Wv3K" * 7,
+            salt=SALT,
+        )
+        if paid == "run-role":
+            root = plugins_root()
+            assert root is not None
+            version = run_plugin(MULTI_ROLE_PLUGIN, root).version
+            analysis = await db.get(Analysis, analysis_id)
+            analysis.producer = f"{MULTI_ROLE_PLUGIN}@{version}"
+            db.add(
+                AnalysisRolePick(
+                    analysis_id=analysis_id,
+                    role=LATER_ROLE,
+                    agent="codex",
+                    model="openai/gpt-6-luna",
+                    credential_id=credential.credential_id,
+                )
+            )
+            db.add(_route_row(analysis_id, credential, FakeGateway(), LATER_ROLE))
+        else:
+            row = await db.get(TaskQaSession, session_id)
+            row.credential_id = credential.credential_id
+            await db.execute(
+                sa.delete(PluginRunGatewayRoute).where(
+                    PluginRunGatewayRoute.run_id == session_id
+                )
+            )
+            db.add(_route_row(session_id, credential, FakeGateway()))
+    async with sessions() as db, db.begin():
+        for model in (Analysis, TaskQaSession):
+            await db.execute(sa.update(model).values(look_at=None))
+
+    await _tombstone(sessions, PAYER)
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        row = await db.get(TaskQaSession, session_id)
+        assert (analysis.look_at is not None) is (paid == "run-role")
+        assert (row.look_at is not None) is (paid == "chat")
+
+
+def _provider_rejects(monkeypatch) -> None:  # noqa: ANN001
+    """Make the live probe report every credential's secret as rejected."""
+
+    async def reject(provider, kind, secret, *, http):  # noqa: ANN001
+        """The provider turns the credential's secret down."""
+        return ProbeResult(ProbeVerdict.REJECTED, "401 authentication_error")
+
+    monkeypatch.setattr(credentials_module, "probe_credential", reject)
+
+
+async def _probe_rejects_chat_credential(
+    sessions, store, monkeypatch, session_id: UUID
+) -> tuple[datetime | None, datetime | None]:
+    """Run the preflight probe on the chat's credential while the provider rejects it,
+    and read back the credential's `revoked_at` and the chat's `look_at`."""
+    _provider_rejects(monkeypatch)
+    async with sessions() as db:
+        row = await db.get(TaskQaSession, session_id)
+        credential = await db.get(UserCredential, row.credential_id)
+        with pytest.raises(CredentialUnusable, match="was rejected by"):
+            await preflight_probe(
+                db,
+                store,
+                user_id=credential.user_id,
+                credential_ids=[credential.credential_id],
+            )
+    async with sessions() as db:
+        row = await db.get(TaskQaSession, session_id)
+        credential = await db.get(UserCredential, row.credential_id)
+        return credential.revoked_at, row.look_at
+
+
+async def test_a_probe_rejection_marks_the_chats_spending_the_credential(
+    sessions, store, monkeypatch
+) -> None:
+    """The preflight probe revokes on its own connection, and a chat on that credential
+    stops at its next look, so the same write marks it."""
+    _, session_id, _service = await _running_pair(sessions, store)
+
+    revoked_at, look_at = await _probe_rejects_chat_credential(
+        sessions, store, monkeypatch, session_id
+    )
+
+    assert revoked_at is not None
+    assert look_at is not None
+
+
+async def test_a_locked_chat_row_does_not_cost_the_revocation_its_commit(
+    sessions, store, monkeypatch
+) -> None:
+    """The mark sits in a savepoint of the revocation's transaction: a chat row another
+    transaction holds locked stays unmarked, and the revocation still commits."""
+    _, session_id, _service = await _running_pair(sessions, store)
+
+    async with sessions() as holder, holder.begin():
+        await holder.execute(
+            sa.select(TaskQaSession.session_id)
+            .where(TaskQaSession.session_id == session_id)
+            .with_for_update()
+        )
+        revoked_at, look_at = await _probe_rejects_chat_credential(
+            sessions, store, monkeypatch, session_id
+        )
+
+    assert revoked_at is not None
+    assert look_at is None
+
+
+async def test_a_caller_owned_probe_rejection_marks_the_chats_in_its_transaction(
+    sessions, store, monkeypatch
+) -> None:
+    """With no engine to commit on, the revocation stays in the caller's transaction
+    and the marks go with it."""
+    _, session_id, _service = await _running_pair(sessions, store)
+    _provider_rejects(monkeypatch)
+
+    async with (
+        sessions.kw["bind"].connect() as connection,
+        AsyncSession(bind=connection, expire_on_commit=False) as db,
+    ):
+        row = await db.get(TaskQaSession, session_id)
+        credential = await db.get(UserCredential, row.credential_id)
+        with pytest.raises(CredentialUnusable, match="was rejected by"):
+            await preflight_probe(
+                db,
+                store,
+                user_id=credential.user_id,
+                credential_ids=[credential.credential_id],
+            )
+        await db.refresh(row)
+        assert row.look_at is not None
+
+
+@pytest.mark.parametrize(
+    "write", ["tombstone-admin", "switch-off", "demote-admin", "probe-rejection"]
+)
+async def test_a_write_that_marks_a_chat_asks_for_a_dispatcher_pass(
+    sessions, store, monkeypatch, write
+) -> None:
+    """A mark is acted on at once only when its commit asks for a dispatcher pass, and
+    nothing else in these writes does."""
+    from ge_api.db.background import drain_beside
+    from ge_api.db.session import set_dispatcher_waker
+
+    _, session_id, _service = await _running_pair(sessions, store)
+    asked: list[int] = []
+
+    async def waker() -> None:
+        """Record one dispatcher pass."""
+        asked.append(1)
+
+    set_dispatcher_waker(waker)
+    try:
+        if write == "probe-rejection":
+            await _probe_rejects_chat_credential(
+                sessions, store, monkeypatch, session_id
+            )
+        else:
+            await _lose_access(sessions, store, write)
+        await drain_beside()
+    finally:
+        set_dispatcher_waker(None)
+
+    assert asked == [1]
+
+
+@pytest.fixture(autouse=True)
+def _this_stack(monkeypatch) -> None:  # noqa: ANN001
+    """Name this module's stack `qa-test`, the deployment its rows are stamped with."""
+    monkeypatch.setattr(
+        "ge_api.db.base.get_settings", lambda: SimpleNamespace(deployment="qa-test")
+    )
+
+
+@pytest.mark.parametrize(
+    "write", ["tombstone-admin", "switch-off", "demote-admin", "probe-rejection"]
+)
+async def test_a_write_leaves_another_stacks_rows_to_their_own_sweep(
+    sessions, store, monkeypatch, write
+) -> None:
+    """A mark on another stack's row would slow its revocation: only this stack's
+    dispatcher is signalled, and that stack's sweep skips a row with a look."""
+    analysis_id, session_id, _service = await _running_pair(sessions, store)
+    async with sessions() as db, db.begin():
+        for model in (Analysis, TaskQaSession):
+            await db.execute(sa.update(model).values(deployment="another-stack"))
+            await db.execute(sa.update(model).values(look_at=None))
+
+    if write == "probe-rejection":
+        await _probe_rejects_chat_credential(sessions, store, monkeypatch, session_id)
+    else:
+        await _lose_access(sessions, store, write)
+
+    async with sessions() as db:
+        assert (await db.get(Analysis, analysis_id)).look_at is None
+        assert (await db.get(TaskQaSession, session_id)).look_at is None
 
 
 async def test_the_cloud_run_listing_holds_no_database_transaction(

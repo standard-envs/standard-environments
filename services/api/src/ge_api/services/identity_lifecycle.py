@@ -19,6 +19,11 @@ from ge_api.db.tables.identity import (
     IdentityEventCursor,
     User,
 )
+from ge_api.services.access_looks import (
+    chat_parties,
+    mark_access_looks,
+    run_parties,
+)
 
 #: Events one Events API page holds; a shorter page means the feed has run out.
 PAGE_SIZE = 100
@@ -164,6 +169,15 @@ class IdentityLifecycle:
                         deleted_at=row.created_at,
                     )
                     .on_conflict_do_nothing()
+                )
+            if rows:
+                # A tombstone sends no event to the runs and chats its account is on.
+                deleted = sa.select(Identity.user_id).where(
+                    Identity.provider == self._provider,
+                    Identity.subject.in_([row.data.id for row in rows]),
+                )
+                await mark_access_looks(
+                    session, runs=run_parties(deleted), chats=chat_parties(deleted)
                 )
             if cursor is None:
                 cursor = IdentityEventCursor(provider=self._provider)

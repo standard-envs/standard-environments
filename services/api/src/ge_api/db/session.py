@@ -58,6 +58,12 @@ def wake_dispatcher_on_commit(session: Session) -> None:
     session.info[_WAKE_KEY] = True
 
 
+def wake_dispatcher() -> None:
+    """Ask for a dispatcher pass now, after a commit made outside a session."""
+    if _waker is not None:
+        run_beside(_waker, "job dispatcher wake")
+
+
 #: The jobs of runs a cancel may end in this transaction; its commit asks.
 SETTLED_KEY = "ge_watched_settled_jobs"
 
@@ -221,8 +227,8 @@ def _wake_after_commit(session: Session) -> None:
     # A released savepoint also fires after_commit: the wake waits for the outermost.
     if session.get_nested_transaction() is not None:
         return
-    if session.info.pop(_WAKE_KEY, False) and _waker is not None:
-        run_beside(_waker, "job dispatcher wake")
+    if session.info.pop(_WAKE_KEY, False):
+        wake_dispatcher()
 
 
 @event.listens_for(Session, "after_commit")

@@ -35,7 +35,12 @@ from weakref import WeakSet
 import httpx
 import sqlalchemy as sa
 from pydantic import SecretStr
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
+    AsyncEngine,
+    AsyncSession,
+    async_sessionmaker,
+)
 from sqlalchemy.orm.attributes import set_committed_value
 
 from ge_api.adapters.harbor_roster import (
@@ -44,6 +49,7 @@ from ge_api.adapters.harbor_roster import (
     native_agent_definitions,
 )
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.session import wake_dispatcher
 from ge_api.db.tables import (
     Analysis,
     AnalysisRolePick,
@@ -55,6 +61,8 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.access_looks import live_chats, mark_access_looks
 from ge_api.services.gateway_cleanup import (
     request_gateway_cleanup,
     start_gateway_cleanup,
@@ -981,13 +989,36 @@ async def preflight_probe(
     return probed
 
 
+async def _mark_chats_on(connection: AsyncConnection, credential_id: UUID) -> bool:
+    """Set `look_at` on the live Task QA chats spending *credential_id*, in a savepoint
+    so a locked chat row cannot stop the revocation; True when a chat was marked."""
+    try:
+        async with connection.begin_nested():
+            result = await connection.execute(
+                sa.update(TaskQaSession)
+                .where(*live_chats(), TaskQaSession.credential_id == credential_id)
+                .values(look_at=sa.func.now())
+            )
+        return result.rowcount > 0
+    except sa.exc.DBAPIError as exc:
+        logger.warning(
+            "chats on revoked credential %s not marked: %s",
+            credential_id,
+            type(exc).__name__,
+        )
+        return False
+
+
 async def _persist_revocation(
     session: AsyncSession, credential_id: UUID, moment: datetime
 ) -> None:
     """Commit the revocation on its own connection so the refusal's rollback keeps
-    it, then ask its cleanup; a caller-owned transaction (tests) keeps the row."""
+    it, then ask its cleanup; a caller-owned transaction (tests) keeps row and marks."""
     bind = session.bind
     if not isinstance(bind, AsyncEngine):
+        await mark_access_looks(
+            session, chats=TaskQaSession.credential_id == credential_id
+        )
         return
     async with bind.connect() as connection:
         try:
@@ -1000,8 +1031,11 @@ async def _persist_revocation(
                 )
                 .values(revoked_at=moment)
             )
+            marked = await _mark_chats_on(connection, credential_id)
             await connection.commit()
             start_gateway_cleanup()
+            if marked:
+                wake_dispatcher()
         except sa.exc.DBAPIError as exc:
             await connection.rollback()
             logger.warning(
@@ -1898,6 +1932,8 @@ async def revoke_credential(
         )
         .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
     )
+    # A Task QA chat spending it stops at its next look, which no status change sets.
+    await mark_access_looks(session, chats=TaskQaSession.credential_id == credential_id)
     # The pass drops the login's entries no run holds, and its log contexts.
     request_gateway_cleanup(session)
     # Flushed first, so `forget_sign_in`'s count of live sign-ins leaves it out.

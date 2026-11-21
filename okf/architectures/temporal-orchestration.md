@@ -226,8 +226,8 @@ running dispatcher histories replay) starts one per queued analysis its own depl
 (`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, then
 looks at the execution once per `wake` signal with no timer of its own (`plugin-run-timerless-v1`, now a deprecated
 patch marker; the 30 s pause of older histories was deleted): the execution's `/Jobs.RunJob` audit entry on `ge-run-events`, the reconcile's
-execution listing, a status change on its `analyses` row or the batch status sweep finding its launcher or payer gone
-sets `look_at`, and the dispatcher's wake pass or the sweep signals it. It then retries finish with its secret intact until hand-back and filing
+execution listing, a status change on its `analyses` row, a tombstone of its launcher or payer, or the batch status sweep finding
+them gone sets `look_at`, and the dispatcher's wake pass or the sweep signals it. It then retries finish with its secret intact until hand-back and filing
 succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
 heartbeats across both database transactions and its recording of inputs, with a one-minute
 heartbeat timeout and a one-hour deadline per attempt. Since 2026-10-31 (#1320) it opens no
@@ -679,6 +679,21 @@ oldest placement-held row of each run group (`held_heads`; a head that places wa
 one). The first three come before Batch so an outage there cannot delay them. The sweep lists
 only live Batch states, and lists nothing when no Batch row is running.
 
+Four writes that end a person's or credential's access set `look_at` on the live rows each
+reaches that this stack owns (`deployment`), in the write's own transaction
+(`access_looks.mark_access_looks`, which asks for a dispatcher pass at commit). A row of
+another stack keeps no mark, because only this stack's dispatcher is signalled and that
+stack's sweep skips a row that has a look. The four writes: a tombstone page marks the plugin runs and Task QA chats its
+deleted accounts submitted, own or pay for; a credential revoke marks the chats on that
+credential; a plugin settings save marks the chats on that plugin; a role change marks the
+chats that user owns. The preflight probe's rejection of a credential marks its chats in a
+savepoint of its own connection and asks for the dispatcher pass after that connection
+commits (the refusal rolls its session back), so a chat row another transaction holds
+locked stays unmarked and the revocation still commits. A running plugin run stops only
+on access of its people (`parties_active`); it reads a credential's health once, at launch,
+and has no expiry deadline. The sweep's access lap stays as the backstop for an edit made
+by hand in the database, which no write sees.
+
 A plugin run or Task QA generation only waits while its row is live: `queued`, or `starting` and
 `running`. Events and the Cloud Run reconcile match only those rows, so a poll that finds a row
 past them, or gone, cancels the execution and ends the wait, and `finish` raises until Cloud Run
@@ -871,7 +886,8 @@ and is never refreshed (a `SUBSCRIPTION_REFRESH` sign-in, which each launch refr
 (re-armed only if `expires_at` changes, evaluating `credential_health` at
 `max(datetime.now(UTC), workflow_now)`, and woken once at control-worker startup by
 `wake_expiring_sessions_beside` so open pre-deploy runs adopt the deadline). The execution's audit entry on `ge-run-events`,
-the reconcile's execution listing, a status or generation change on the session row, or the batch status
+the reconcile's execution listing, a status or generation change on the session row, a write that ends its access (tombstone, credential revoke or
+probe rejection, plugin settings save, role change) or the batch status
 sweep finding its access gone (`session_revoked`: owner, credential or plugin settings) sets `look_at`. It stops revoked runtimes and cleans its secret;
 late generations cannot update their replacement. Native checkpoints allow a new
 generation after the ten-minute idle timeout. See [Task QA](task-qa.md).
