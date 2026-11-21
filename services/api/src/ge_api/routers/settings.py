@@ -904,7 +904,7 @@ async def delete_user_credential(
 @router.post(
     "/credentials/catalogs/refresh",
     response_model=CatalogRefreshRead,
-    summary="Refresh a live provider model catalog now, ahead of its TTL",
+    summary="Refresh a provider's stored model list now",
     responses={
         409: {"description": "The named provider has no refreshable catalog."},
         502: {"description": "A stored public list could not be fetched."},
@@ -917,16 +917,17 @@ async def refresh_credential_catalog(
     services: CoreServices,
     provider: str | None = Query(
         None,
-        description="A live-enumerated provider id, e.g. `claude-code`, "
-        "`openai`, `google`; omitted clears every cached catalog.",
+        description="A provider id with a stored list or a gateway listing, e.g. "
+        "`openai`, `google`; omitted refreshes every one.",
     ),
 ) -> CatalogRefreshRead:
-    """Clear the platform cache (191) and store each public list and gateway listing
-    now; admin only: it clears a shared cache and a public list spends shared quota."""
+    """Drop each gateway's cached listing (191) and store each public list and gateway
+    listing now; admin only: a public list spends shared quota."""
     del principal
     if provider is not None and provider not in catalogs.providers:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
-    cleared = catalogs.clear_cache(provider)
+    stored = (pid for pid in catalogs.stored_provider_ids() if provider in (None, pid))
+    cleared = tuple(dict.fromkeys((*catalogs.clear_cache(provider), *stored)))
     # Review (a gateway provider answers 200 with `cleared=[]` when no proxy is wired)
     # does not hold: each gateway row keeps a clearable cache, so `cleared` names it;
     # with no proxy wired the refresh below answers 502 naming the missing gateway.

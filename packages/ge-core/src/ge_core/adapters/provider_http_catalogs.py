@@ -6,14 +6,12 @@ from __future__ import annotations
 import asyncio
 import copy
 import json
-import time
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
-from weakref import WeakValueDictionary
 
 import httpx
 
@@ -62,7 +60,6 @@ __all__ = [
 
 #: The shared model-list window; `GE_API_CATALOG_REFRESH_SECONDS` overrides it.
 DEFAULT_REFRESH_SECONDS = MODEL_LIST_REFRESH_SECONDS
-_FAILURE_TTL_SECONDS = 15
 _TIMEOUT_SECONDS = 10.0
 #: Total deadline per request; httpx's timeout is per-chunk inactivity only.
 _DEADLINE_SECONDS = 30.0
@@ -72,7 +69,6 @@ _SAFETY_CEILING = 4096
 #: at each listing: a vendor's list price is re-read monthly (the principal's knob).
 STATIC_PRICE_MAX_AGE = timedelta(days=30)
 _MAX_PAGES = 20
-_MAX_CREDENTIAL_CACHE_ENTRIES = 256
 
 
 def normalize_context_windows(raw: object) -> tuple[int, ...]:
@@ -109,12 +105,6 @@ class _Failure(Exception):
         super().__init__(reason.value)
 
 
-@dataclass
-class _Cached:
-    at: float
-    catalog: ModelCatalog
-
-
 def _status_failure(status_code: int) -> _Failure:
     if status_code in (401, 403):
         return _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE)
@@ -139,12 +129,11 @@ def _parse_catalog(body: bytes, secret: str) -> Any:
     return document
 
 
-class _CachedHttpCatalog:
-    """One provider's HTTP catalog, single-flight and TTL-cached: the operator's
-    platform key enumerates once for all callers; a caller's own key is the fallback."""
+class _HttpCatalog:
+    """One provider's HTTP catalog, listed live and held nowhere: the operator's
+    platform key lists it, a caller's own key is the fallback."""
 
     ENDPOINT: str
-    _PLATFORM_CACHE_KEY = "platform"
     _PREFER_SUPPLIED_CREDENTIAL = False
 
     def __init__(
@@ -164,9 +153,6 @@ class _CachedHttpCatalog:
         self._platform_key = platform_key
         self._stored = stored
         self._stored_account: StoredAccountCatalog | None = None
-        self._cache: dict[str, _Cached] = {}
-        self._flights: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
-        self._generation = 0
 
     @property
     def has_platform_key(self) -> bool:
@@ -177,20 +163,15 @@ class _CachedHttpCatalog:
         """Whether the platform key's list is a stored row a sync keeps."""
         return self._platform_key is not None and self._stored is not None
 
-    def reading(self, stored_account: StoredAccountCatalog) -> _CachedHttpCatalog:
-        """A view of this adapter whose page reads of a credential's list take
-        *stored_account*; the view shares this adapter's cache and key."""
+    def reading(self, stored_account: StoredAccountCatalog) -> _HttpCatalog:
+        """A copy of this adapter whose page reads of a credential's list take
+        *stored_account*."""
         view = copy.copy(self)
         view._stored_account = stored_account
         return view
 
-    def clear_cache(self) -> None:
-        """ "Refresh now" (191): drop the cache and outdate any fetch in flight."""
-        self._generation += 1
-        self._cache.clear()
-
-    def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
-        """Whether a successful cached listing still proves paid admission safety."""
+    def _admission_prices_are_fresh(self, catalog: ModelCatalog) -> bool:
+        """Whether a listing's prices still prove paid admission safety."""
         del catalog
         return True
 
@@ -248,7 +229,7 @@ class _CachedHttpCatalog:
         )
         if stored is not None:
             return stored
-        return await self._list(credential, freshness, prefer_credential=prefer)
+        return await self._list(credential, prefer_credential=prefer)
 
     async def list_account_models(
         self,
@@ -267,10 +248,10 @@ class _CachedHttpCatalog:
         )
         if stored is not None:
             return stored
-        catalog = await self._list(credential, freshness, prefer_credential=True)
+        catalog = await self._list(credential, prefer_credential=True)
         if (
             catalog.freshness is CatalogFreshness.FRESH
-            and not self._admission_cache_is_fresh(catalog)
+            and not self._admission_prices_are_fresh(catalog)
         ):
             return replace(
                 catalog,
@@ -280,24 +261,13 @@ class _CachedHttpCatalog:
         return catalog
 
     async def _list(
-        self,
-        credential: ModelCredentialRef | None,
-        freshness: FreshnessRequirement,
-        *,
-        prefer_credential: bool,
+        self, credential: ModelCredentialRef | None, *, prefer_credential: bool
     ) -> ModelCatalog:
+        """A live listing with the credential's key or the platform key."""
         # The provider row says which credential kinds may enumerate (192).
-        use_credential = self._uses_credential(
-            credential, prefer_credential=prefer_credential
-        )
-        if use_credential:
+        if self._uses_credential(credential, prefer_credential=prefer_credential):
             assert credential is not None
-            # The ref, not just the id: an edited credential keeps its id.
-            key, credential_id, kind = (
-                f"{credential.credential_id}:{credential.secret_ref}",
-                credential.credential_id,
-                credential.kind,
-            )
+            credential_id, kind = credential.credential_id, credential.kind
             try:
                 secret = await self._store.get(credential.secret_ref)
             except SecretNotFound:
@@ -305,40 +275,14 @@ class _CachedHttpCatalog:
                     CatalogUnavailableReason.CREDENTIAL_UNUSABLE, credential_id
                 )
         elif self._platform_key is not None:
-            key, secret, credential_id, kind = (
-                self._PLATFORM_CACHE_KEY,
+            secret, credential_id, kind = (
                 self._platform_key,
                 None,
                 CredentialKind.API_KEY,
             )
         else:
             return self._unavailable(CatalogUnavailableReason.PLATFORM_KEY_MISSING)
-        flight = self._flights.setdefault(key, asyncio.Lock())
-        async with flight:
-            cached = self._cache.get(key)
-            if cached is not None:
-                ttl = (
-                    self._refresh_seconds
-                    if cached.catalog.freshness is CatalogFreshness.FRESH
-                    else _FAILURE_TTL_SECONDS
-                )
-                admission_cache_is_fresh = (
-                    cached.catalog.freshness is CatalogFreshness.UNAVAILABLE
-                    or freshness is not FreshnessRequirement.ADMISSION_FRESH
-                    or self._admission_cache_is_fresh(cached.catalog)
-                )
-                if time.monotonic() - cached.at < ttl and admission_cache_is_fresh:
-                    self._cache.pop(key)
-                    self._cache[key] = cached
-                    return cached.catalog
-            generation = self._generation
-            catalog = await self._enumerate(secret, credential_id, kind)
-            if generation == self._generation:
-                self._cache.pop(key, None)
-                self._cache[key] = _Cached(at=time.monotonic(), catalog=catalog)
-                while len(self._cache) > _MAX_CREDENTIAL_CACHE_ENTRIES:
-                    self._cache.pop(next(iter(self._cache)))
-            return catalog
+        return await self._enumerate(secret, credential_id, kind)
 
     async def _enumerate(
         self, secret: str, credential_id: UUID | None, kind: CredentialKind
@@ -464,7 +408,7 @@ class _CachedHttpCatalog:
         )
 
 
-class _UpstreamListingCatalog(_CachedHttpCatalog):
+class _UpstreamListingCatalog(_HttpCatalog):
     """An adapter whose endpoint is its provider's upstream listing, stated once in
     `PROVIDER_UPSTREAMS` (2026-10-22)."""
 
@@ -548,7 +492,7 @@ def openai_shaped_model_ids(document: object) -> list[str]:
     return ids
 
 
-class GrokModelsCatalog(_CachedHttpCatalog):
+class GrokModelsCatalog(_HttpCatalog):
     """The chat proxy's `GET /v1/models` with a `grok login` session's access token:
     the list `grok models` prints, with reasoning efforts and `context_windows`."""
 
@@ -673,7 +617,7 @@ class OpenAICompatibleModelsCatalog(_UpstreamListingCatalog):
 
     _PREFER_SUPPLIED_CREDENTIAL = True
 
-    def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
+    def _admission_prices_are_fresh(self, catalog: ModelCatalog) -> bool:
         return all(
             model.price is None
             or cheaperinference_price_is_fresh(model.price.observed_at)
@@ -722,7 +666,7 @@ class OpenAICompatibleModelsCatalog(_UpstreamListingCatalog):
         return tuple(models)
 
 
-class GoogleModelsCatalog(_CachedHttpCatalog):
+class GoogleModelsCatalog(_HttpCatalog):
     """`GET /v1beta/models` -- key in the `x-goog-api-key` header (never the URL),
     filtered to `generateContent`-capable models."""
 
@@ -771,7 +715,7 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
 class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
     _PREFER_SUPPLIED_CREDENTIAL = True
 
-    def _admission_cache_is_fresh(self, catalog: ModelCatalog) -> bool:
+    def _admission_prices_are_fresh(self, catalog: ModelCatalog) -> bool:
         return bool(catalog.models) and all(
             model.price is not None
             and cheaperinference_price_is_fresh(model.price.observed_at)
@@ -793,7 +737,7 @@ class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
 
 
 #: Rows with their own listing adapter (191); a new direct-key provider adds one.
-_OWN_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
+_OWN_ADAPTERS: Mapping[str, type[_HttpCatalog]] = MappingProxyType(
     {
         "claude-code": AnthropicModelsCatalog,
         "anthropic": AnthropicModelsCatalog,
@@ -805,7 +749,7 @@ _OWN_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
 )
 
 
-def http_catalog_adapter(provider: ModelProvider) -> type[_CachedHttpCatalog] | None:
+def http_catalog_adapter(provider: ModelProvider) -> type[_HttpCatalog] | None:
     """A row's own adapter, else the OpenAI-compatible one for a ``LITELLM_BYOK``
     row whose upstream names a catalog path (460)."""
     own = _OWN_ADAPTERS.get(provider.id)
@@ -822,7 +766,7 @@ def http_catalog_adapter(provider: ModelProvider) -> type[_CachedHttpCatalog] | 
 
 
 #: Provider id -> HTTP catalog class, derived from the provider table.
-HTTP_CATALOG_ADAPTERS: Mapping[str, type[_CachedHttpCatalog]] = MappingProxyType(
+HTTP_CATALOG_ADAPTERS: Mapping[str, type[_HttpCatalog]] = MappingProxyType(
     {
         provider.id: adapter
         for provider in MODEL_PROVIDERS.values()

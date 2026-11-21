@@ -1,0 +1,42 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:09:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited harbor-harness-matrix paragraph and the platform-gateway secret-ref, failure-cache, paid-admission and platform_catalogs paragraphs against provider_http_catalogs.py, model_catalogs.py (stored_provider_ids, has_stored_list) and the settings Refresh route (409/502 branches); other sections of both notes were not re-read."
+  details: "Provider catalog cache removed (2026-11-21): provider_http_catalogs.py lists live and holds no list; page reads take stored platform_catalogs rows (openai, claude-code, google) or the group list in user_cli_models; the Refresh route stores and names those providers in cleared."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:09:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited harbor-harness-matrix paragraph and the platform-gateway secret-ref, failure-cache, paid-admission and platform_catalogs paragraphs against provider_http_catalogs.py, model_catalogs.py (stored_provider_ids, has_stored_list) and the settings Refresh route (409/502 branches); other sections of both notes were not re-read."
+  details: "Provider catalog cache removed (2026-11-21): provider_http_catalogs.py lists live and holds no list; page reads take stored platform_catalogs rows (openai, claude-code, google) or the group list in user_cli_models; the Refresh route stores and names those providers in cleared."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:09:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored-list and catalog refresh paragraph against the settings Refresh route and CatalogRefreshRead (cleared names stored providers); the rest of the note was not re-read."
+  details: "The Refresh catalog sentence now says the call also stores the OpenAI, Claude Code and Google lists that have a platform key (2026-11-21)."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:09:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for settings-credentials, catalogs/refresh, Refresh catalog, clear_cache, provider_http_catalogs, model_catalogs, test_credentials and test_jobs_api. docs-authoring.md only names a different paragraph (expiry-stops-conversations); the ADR and the WorkOS runbook name no catalog code. Nothing else was read."
+  details: "Named only because settings-credentials.json, test_credentials.py and test_jobs_api.py changed; the note's own text did not change."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:09:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for settings-credentials, catalogs/refresh, Refresh catalog, clear_cache, provider_http_catalogs, model_catalogs, test_credentials and test_jobs_api. docs-authoring.md only names a different paragraph (expiry-stops-conversations); the ADR and the WorkOS runbook name no catalog code. Nothing else was read."
+  details: "Named only because settings-credentials.json, test_credentials.py and test_jobs_api.py changed; the note's own text did not change."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T15:09:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for settings-credentials, catalogs/refresh, Refresh catalog, clear_cache, provider_http_catalogs, model_catalogs, test_credentials and test_jobs_api. docs-authoring.md only names a different paragraph (expiry-stops-conversations); the ADR and the WorkOS runbook name no catalog code. Nothing else was read."
+  details: "Named only because settings-credentials.json, test_credentials.py and test_jobs_api.py changed; the note's own text did not change."

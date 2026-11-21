@@ -61,7 +61,7 @@ class StoredCatalog(Protocol):
 
 
 class StoredAccountCatalog(Protocol):
-    """A credential's own account list a database row owns: a display read takes it."""
+    """A credential's own account list, kept in a database row; page reads take it."""
 
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef

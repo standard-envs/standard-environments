@@ -639,7 +639,7 @@ async def test_an_admission_read_lists_live_and_reads_old_prices_stale(
 ) -> None:
     """Codex r1 P1 (PR 423): CheaperInference prices are valid for 24 hours, so an
     admission read never serves a week-old listing as fresh. The picker no longer
-    makes that read (T14: it takes the stored list), so this one asks the service."""
+    makes that read (it takes the stored list), so this one asks the service."""
     from ge_api.db.tables import UserCredential
     from ge_api.services.model_catalogs import credential_ref
     from ge_core.ports.model_gateway import CatalogFreshness, FreshnessRequirement
@@ -1040,7 +1040,7 @@ async def test_a_new_stored_list_reaches_the_picker_with_no_provider_call(
     client, api_app, session, monkeypatch, users
 ) -> None:
     """The picker reads the group's stored list, so a sweep's new list shows at once
-    and a page read never asks the provider (T14; main served `gpt-5.4` after it)."""
+    and a page read never asks the provider."""
     from ge_api import deps
 
     asked: list[str] = []

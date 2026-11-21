@@ -427,21 +427,26 @@ credential answers `listing_unsupported`, not `provider_unavailable`, so the lau
 tell "cannot list" from "provider down".
 
 A credential's cached listing is keyed on its secret reference as well as its
-id, in both `provider_http_catalogs.py` and `direct_openrouter_gateway.py`. The
+id in `direct_openrouter_gateway.py`; `provider_http_catalogs.py` holds no
+listing since 2026-11-21, so it lists on a replaced key at once. The
 settings Edit replaces a key under the same credential id, so a replaced key
 misses the old key's listing and any failure cached for it. A listing
 already in flight when an edit lands is kept only if the key held still across
 the fetch (`credential_models_catalog`, `single_provider_catalog`); otherwise it
 lists again on the new key, up to three times. Because each edit
 is a new key, the OpenRouter gateway drops lapsed 429 retry deadlines whenever
-it sets one, and the provider cache stays capped at 256 entries.
+it sets one.
 A user-funded route also records the key it was admitted on
 (`job_gateway_routes.credential_secret_ref`, migration 466). The worker's
 `resolve_gateway_api_key` refuses to launch once an edit has replaced that key.
 
 The public OpenRouter list is one stored row, not a list each API process holds.
 `platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,
-`models` JSONB, `observed_at`; migration `20261119_platform_catalogs`). A display
+`models` JSONB, `observed_at`; migration `20261119_platform_catalogs`) and, since
+2026-11-21, one per direct provider the operator gave a platform key (`openai`,
+`claude-code`, `google`; `stored_provider_ids`), which the same two writers fill and
+which that provider's page reads take (a gateway provider's `platform-gateway` row
+is its own). A display
 read (`DISPLAY_ALLOW_STALE`) of that provider takes the row through
 `StoredPlatformCatalog` and serves it as fresh at any age, stamped with the row's
 `observed_at`; before the first write it answers `provider_unavailable`. Admission
@@ -538,8 +543,9 @@ judges like every other own-key provider (Own-key judges, below).
 the row does not price.
 
 Locally invalid short keys are rejected by the scrubber shape rule before any
-provider request. Provider failures retain the bounded failure-cache TTL even for
-paid-admission callers, preventing a serialized retry storm during an outage.
+provider request. A direct provider's failed listing is held nowhere since 2026-11-21, so
+the next read asks again; the 15-second failure cache and the single flight went
+with the list cache. The OpenRouter gateway's own cache is unchanged.
 Registration checks an existing credential fingerprint before provider I/O,
 coalesces repeated validation per tenant and key for 15 seconds, permits only one
 validation at a time per tenant, and caps process-wide provider validation at four
@@ -551,10 +557,9 @@ The login's gateway entry carries every available cache-read and
 cache-creation token rate. Admission budgets the conservative highest applicable
 normal/cache input rate plus the output rate; cache prices remain optional because
 not every provider model publishes them.
-Paid admission bypasses the normal display cache (`MODEL_LIST_REFRESH_SECONDS`,
-five minutes since 2026-09-30) once any retained
-CheaperInference price exceeds its 24-hour proof window and refreshes the
-credential-scoped catalog before deciding whether to accept the job.
+Paid admission lists the credential's catalog live on every read and decides on
+that listing; a refresh whose CheaperInference price is past its 24-hour proof
+window reads stale (`cache_expired`), never fresh.
 Provider price timestamps without an explicit timezone are rejected rather than
 reinterpreted as UTC. Submission and revocation share a credential-scoped
 transaction lock: submission revalidates health while holding it, and revocation

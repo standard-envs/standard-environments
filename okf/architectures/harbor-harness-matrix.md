@@ -233,13 +233,16 @@ A provider row opts in through `catalog_credential_kinds` (`model_providers.py`)
 `google` are new `access_mode=API_KEY` rows with no `harness`, so the roster's
 credential-path fallback (previously `settings.credential_model_catalogs`,
 now empty by default) resolves them by `(credential_provider, kind)` instead.
-Each source is TTL-cached for `MODEL_LIST_REFRESH_SECONDS` (300 s,
-`GE_API_CATALOG_REFRESH_SECONDS`; the CLI lists and, since 37, the public OpenRouter
-list are stored rows, not cached) in
-`ge_core.adapters.provider_http_catalogs`, with a `POST
-/settings/credentials/catalogs/refresh` action to clear the cache early (for a
-provider whose list is a stored row, a public list or a gateway provider's listing, it also
-fetches that list and stores it, answering 502 when the provider does not answer). Since
+No API process holds a source's list across requests (2026-11-21, Code rule 13): in
+`ge_core.adapters.provider_http_catalogs` a page read takes a stored row at any age,
+the platform key's `platform_catalogs` row or the caller's group list in
+`user_cli_models`, and only paid admission lists live, on every read. The platform
+rows are filled at worker start and by the `POST
+/settings/credentials/catalogs/refresh` action, which for a provider whose list is a stored
+row, a public list or a gateway provider's listing fetches that list and stores it,
+answering 502 when the provider does not answer, and names each provider it stored or
+cleared in `cleared`. `GE_API_CATALOG_REFRESH_SECONDS` (300 s) only sets the
+`fresh_until` stamped on a listing. Since
 2026-10-07 the same router serves the caller's own profile (`GET`/`PUT
 /settings/profile`), which touches no harness or catalog rule; its `/settings/spend-limit`
 routes were removed on 2026-11-06. A

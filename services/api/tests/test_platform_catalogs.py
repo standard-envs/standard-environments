@@ -1014,8 +1014,8 @@ def _openai_row(*ids: str) -> ModelCatalog:
 async def test_a_platform_key_page_read_takes_the_stored_row_and_asks_no_one(
     session,
 ) -> None:
-    """T14: a platform-keyed provider's page read is its stored row, so a list a sync
-    replaced shows at once and the provider is not asked (main kept the first fetch)."""
+    """A platform-keyed provider's page read is its stored row, so a list a sync
+    replaced shows at once and the provider is not asked."""
     sessions = worker_sessions(session)
     asked: list[str] = []
     service = _openai_service(sessions, asked, listed="gpt-5.4")
@@ -1031,7 +1031,7 @@ async def test_a_platform_key_page_read_takes_the_stored_row_and_asks_no_one(
 async def test_a_refresh_stores_a_platform_keyed_providers_live_list(
     session, wakes
 ) -> None:
-    """T14: a sync fetches a platform-keyed provider live and stores it, so an admin's
+    """A sync fetches a platform-keyed provider live and stores it, so an admin's
     Refresh reaches every page read."""
     sessions = worker_sessions(session)
     asked: list[str] = []
@@ -1048,3 +1048,32 @@ async def test_a_refresh_stores_a_platform_keyed_providers_live_list(
         ["gpt-5.5"],
         1,
     )
+
+
+async def test_the_admins_refresh_now_names_a_platform_keyed_provider_it_stored(
+    client, api_app, session, users, wakes
+) -> None:
+    """The HTTP adapters keep no cache to clear, so Refresh acknowledges the
+    stored list it replaced, and 409 stays for a provider with neither."""
+    from ge_api.deps import get_model_catalogs
+    from ge_api.testing import as_user
+
+    sessions = worker_sessions(session)
+    service = _openai_service(sessions, [], listed="gpt-5.5")
+    await store_platform_catalog(session, "openai", _openai_row("gpt-5.4"))
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        response = await client.post(
+            "/settings/credentials/catalogs/refresh",
+            params={"provider": "openai"},
+            headers=as_user(users["admin"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    stored = await StoredPlatformCatalog(sessions, "openai").read()
+    assert response.status_code == 200, response.text
+    assert response.json() == {"cleared": ["openai"]}
+    assert stored is not None
+    assert [m.provider_model_id for m in stored.models] == ["gpt-5.5"]
+    assert wakes == ["platform_models"]
