@@ -50,19 +50,7 @@ export interface Identity {
  * unavailable rather than inventing an `unknown` credential provider.
  */
 /** The providers this client ships descriptors for. */
-export type KnownCredentialProvider =
-  | "anthropic"
-  | "openai"
-  | "google"
-  | "openrouter"
-  | "antigravity"
-  | "xai"
-  | "cheaperinference"
-  | "deepseek"
-  | "huggingface"
-  | "cursor";
-
-export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
+export const KNOWN_CREDENTIAL_PROVIDERS = [
   "anthropic",
   "openai",
   "google",
@@ -73,7 +61,11 @@ export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "deepseek",
   "huggingface",
   "cursor",
-];
+  "meta",
+] as const;
+
+/** One of `KNOWN_CREDENTIAL_PROVIDERS`, so the list is written once. */
+export type KnownCredentialProvider = (typeof KNOWN_CREDENTIAL_PROVIDERS)[number];
 
 /**
  * Any provider the server names, known to this client or not.

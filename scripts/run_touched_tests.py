@@ -232,6 +232,45 @@ def existing(paths: list[str]) -> list[str]:
     return [path for path in paths if Path(path).is_file()]
 
 
+@functools.cache
+def _web_test_texts(tree: str) -> tuple[tuple[str, str], ...]:
+    """Read every web test under *tree*, as `test_kind` defines one."""
+    tests = (
+        (str(test.relative_to(tree)), test)
+        for root in ("web/src", "web/scripts")
+        for test in sorted(Path(tree, root).rglob("*.test.*"))
+    )
+    return tuple(
+        (name, test.read_text(errors="ignore"))
+        for name, test in tests
+        if test_kind(name) == "web"
+    )
+
+
+def web_readers(paths: list[str]) -> list[str]:
+    """Web tests naming a changed file outside `web/` by its path or its import path,
+    which drops a script's extension and an index's name."""
+    scripts = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
+    names: set[str] = set()
+    for path in paths:
+        if not path.startswith("web/"):
+            suffix = Path(path).suffix
+            stem = path.removesuffix(suffix) if suffix in scripts else path
+            names.update({stem, stem.removesuffix("/index")})
+    if not names:
+        return []
+    # Review finding shown invalid: a dot after the stem still matches, so `queries.ts`
+    # also selects a test naming `queries.test.ts`. Over-selection is the accepted
+    # direction: an extra test costs seconds, a missed one hides a regression, and
+    # the same dot lets a test name the file with its extension.
+    named = re.compile(
+        "|".join(re.escape(name) + r"(?![\w/-])" for name in sorted(names))
+    )
+    return [
+        test for test, text in _web_test_texts(str(Path.cwd())) if named.search(text)
+    ]
+
+
 def run(command: list[str], **options: Any) -> None:
     """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`."""
     subprocess.run(command, check=True, **options)
@@ -1483,7 +1522,8 @@ def execute(
     python_files = [path for path in paths if test_kind(path) == "python"]
     python_paths = existing(python_files)
     web_paths = existing([path for path in paths if test_kind(path) == "web"])
-    if web_paths or full_web:
+    readers = [] if full_web else [t for t in web_readers(paths) if t not in web_paths]
+    if web_paths or readers or full_web:
         ensure_web_dependencies()
     if python_paths and lint_python:
         run(["uv", "run", "ruff", "check", "--", *python_paths])
@@ -1557,11 +1597,28 @@ def execute(
         )
     if full_web:
         run(["pnpm", "--dir", "web", "exec", "vitest", "run"])
-    elif web_paths:
+    elif web_paths or readers:
         relative_web_paths = [path.removeprefix("web/") for path in web_paths]
-        if lint_web:
+        if readers:
+            print(
+                f"pre-push: web tests naming a changed file: {', '.join(readers)}",
+                flush=True,
+            )
+        if lint_web and relative_web_paths:
             run(["pnpm", "--dir", "web", "exec", "eslint", "--", *relative_web_paths])
-        run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
+        reader_paths = [path.removeprefix("web/") for path in readers]
+        run(
+            [
+                "pnpm",
+                "--dir",
+                "web",
+                "exec",
+                "vitest",
+                "run",
+                *relative_web_paths,
+                *reader_paths,
+            ]
+        )
 
 
 def execute_gate(

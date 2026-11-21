@@ -1,10 +1,13 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
-import type { AgentRosterEntry } from "@/contracts";
+import { KNOWN_CREDENTIAL_PROVIDERS, type AgentRosterEntry } from "@/contracts";
 
 import {
   CREDENTIAL_SOURCE_LABEL,
   KIND_LABEL,
+  PROVIDER_DESCRIPTORS,
   expiryNote,
   healthPresentation,
   providerGlyph,
@@ -121,6 +124,29 @@ describe("descriptors", () => {
     expect(providerGlyph("novaprov")).toBe("NO");
     expect(providerGlyph("openrouter")).toBe("OR");
     expect(providerGlyph("cheaperinference")).toBe("CI");
+  });
+
+  it("describes every provider the API can hold a credential for", () => {
+    // The generated contract names the providers; self_hosted is never a vault row, so
+    // it has no secret to describe. Review finding shown invalid: vitest runs from web/,
+    // as run-groups-client.test.ts and human-reviews-client.test.ts read this same path.
+    const contract = JSON.parse(readFileSync("../services/api/openapi.json", "utf8")) as {
+      components: { schemas: { CredentialProvider: { enum: string[] } } };
+    };
+    const vaulted = contract.components.schemas.CredentialProvider.enum
+      .filter((provider) => provider !== "self_hosted")
+      .sort();
+    expect([...KNOWN_CREDENTIAL_PROVIDERS].sort()).toEqual(vaulted);
+    expect(Object.keys(PROVIDER_DESCRIPTORS).sort()).toEqual(vaulted);
+  });
+
+  it("names Meta and asks for its API key, the one kind it takes", () => {
+    expect(providerLabel("meta")).toBe("Meta");
+    expect(secretDescriptor("meta", "api_key")).toMatchObject({
+      entry: "paste",
+      hint: expect.stringContaining("Meta"),
+    });
+    expect(Object.keys(PROVIDER_DESCRIPTORS.meta.secrets)).toEqual(["api_key"]);
   });
 
   it("names both kinds", () => {
