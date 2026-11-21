@@ -1,0 +1,28 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/agent6"
+  at: "2026-11-21T21:49:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed trajectory-download sections against trial_artifacts.py and read-a-trial.json; verified one source pass, staged direct parameter schemas, both Draft 3 URI spellings, and strict handling of missing, ambiguous, and other dialects."
+  details: "Trajectory JSON downloads now discover schema dialects during the source pass; the guides document the one-pass stream and exact Draft 3 exception."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-11-21T21:49:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed trajectory-download sections against trial_artifacts.py and read-a-trial.json; verified one source pass, staged direct parameter schemas, both Draft 3 URI spellings, and strict handling of missing, ambiguous, and other dialects."
+  details: "Trajectory JSON downloads now discover schema dialects during the source pass; the guides document the one-pass stream and exact Draft 3 exception."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/agent6"
+  at: "2026-11-21T21:49:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed trajectory-download sections against trial_artifacts.py and read-a-trial.json; verified one source pass, staged direct parameter schemas, both Draft 3 URI spellings, and strict handling of missing, ambiguous, and other dialects."
+  details: "Trajectory JSON downloads now discover schema dialects during the source pass; the guides document the one-pass stream and exact Draft 3 exception."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent6"
+  at: "2026-11-21T21:49:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only search: searched for trajectory, artifact, scrub, and dataset-loading-pipeline references in this note; did not read the full note or re-audit workflow and schedule sections."
+  details: "The changed dataset-loading-pipeline section describes local trajectory-download streaming and does not add temporal workflow or schedule behavior."

@@ -533,7 +533,11 @@ a miss), so the rest of the listing still answers; a store fault while reading o
 `LaneOutputUnavailable`, which the app answers 503. A tail preview is one ranged read of
 the last `MAX_ARTIFACT_BYTES` (`ObjectStorage.read_range`, unverified like the sniffing
 `head`), so no JSON read holds a whole file; a download streams the whole object through
-the verifying reader, and the web reads a cut agent trace whole from it.
+the verifying reader, and the web reads a cut agent trace whole from it. A trajectory
+JSON download reads its source once, staging each direct tool-parameter schema until
+its unique `$schema` selects a dialect. Only Draft 3's URI spellings, with or without
+a trailing #, preserve dependency property names. Missing, ambiguous and other
+dialects keep strict scalar scrubbing.
 `run_outputs.py` gained a sibling selector, `trial_subtree`
 (457): the same job/trial prefix match with no size cap, for the worker to rebuild
 one trial's *full* evidence into a local-lane regrade wrapper

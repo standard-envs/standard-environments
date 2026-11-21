@@ -163,9 +163,12 @@ rewritten steps, then enforces the 64 MiB encoded-document limit. Oversized
 combined aliases are unavailable; individual step artifacts remain downloadable.
 All trajectory downloads, including direct step and original-root paths, scrub
 complete JSON values before serialization, preserving
-credential and sensitive-key context across output chunks. A direct step or
-original-root download streams the file token by token (`_scrubbed_json_file_chunks`),
-holding one value at a time, with no size limit and no download slot. A trace artifact
+credential and sensitive-key context across output chunks. Each reads its source once
+and streams token by token (`_scrubbed_json_file_chunks`), holding one value in memory
+at a time. A direct tool-parameter schema is staged in a private temporary file until
+its unique `$schema` dialect is known, so a tool-free transcript begins streaming
+before EOF. The existing source-size limit remains in force, and downloads take no
+slot. A trace artifact
 (`GET /trials/{id}/artifacts/{name}`) is scrubbed on both local and stored-artifact
 lanes and returns at most its last 4 MiB with `truncated` set, so no request holds a whole
 file; `fetchTrialTrace` then reads an agent transcript or trajectory whole from the

@@ -43,6 +43,7 @@ import os
 import re
 import stat
 import tarfile
+import tempfile
 import threading
 import zlib
 from collections import deque
@@ -2949,21 +2950,21 @@ def _scrubbed_json_file_chunks(
     *,
     preserve_atif_structure: bool = False,
 ) -> Generator[str, None, None]:
-    """Stream one JSON file through the structured scrub, holding one value at a time.
+    """Stream one JSON file through the structured scrub, staging parameter schemas.
 
     Blocking; a malformed document ends the stream with ``ValueError``."""
     try:
         pending: list[str] = []
         size = 0
         lengths_of = getattr(scrubber, "composite_lengths", None)
-        schema_drafts = (
-            _draft3_schema_flags(opened)
-            if preserve_atif_structure and callable(lengths_of) and lengths_of()
-            else None
-        )
         tokens = _JsonTokens(_decoded_chunks(opened))
-        for piece in _scrubbed_json_tokens(
-            tokens,
+        events = _json_events(tokens)
+        schema_drafts: list[bool] | None = None
+        if preserve_atif_structure and callable(lengths_of) and lengths_of():
+            schema_drafts = []
+            events = _draft3_schema_events(events, schema_drafts)
+        for piece in _scrubbed_json_events(
+            events,
             scrubber,
             preserve_atif_structure=preserve_atif_structure,
             schema_drafts=schema_drafts,
@@ -3255,59 +3256,129 @@ _ATIF_ARRAY_PATHS = frozenset(
 # 2026-11-21: full paths used about 257 MB for an 8,000-level,
 # 16,001-byte stream; only the known ATIF path depth is retained.
 _MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
-_ATIF_DRAFT_3_SCHEMA_URIS = frozenset({"http://json-schema.org/draft-03/schema#"})
+_ATIF_DRAFT_3_SCHEMA_URIS = frozenset(
+    {
+        "http://json-schema.org/draft-03/schema#",
+        "http://json-schema.org/draft-03/schema",
+    }
+)
 
 
-def _draft3_schema_flags(opened: _Opened) -> list[bool]:
-    """Read declared Draft 3 versions at direct ATIF tool-parameter schema roots."""
+_STAGED_EVENT_CODES = {
+    "open": b"o",
+    "close": b"c",
+    "key": b"k",
+    "value": b"v",
+    ",": b",",
+    ":": b":",
+}
+_STAGED_EVENT_ROLES = {code: role for role, code in _STAGED_EVENT_CODES.items()}
+
+
+def _draft3_schema_events(
+    events: Iterable[tuple[str, str, Any]], schema_drafts: list[bool]
+) -> Iterator[tuple[str, str, Any]]:
+    """Stage parameter schemas locally until their direct-root dialect is known."""
     paths: list[tuple[str, ...] | None] = []
     objects: list[bool] = []
     keys: list[str | None] = []
-    schema_roots: list[bool] = []
-    draft3: list[bool] = []
-    schema_seen: list[bool] = []
-    schema_ambiguous: list[bool] = []
-    flags: list[bool] = []
-    events = _json_events(_JsonTokens(_decoded_chunks(opened)))
-    for role, token, value in events:
-        if role == "open":
-            path: tuple[str, ...] | None
-            if not paths:
-                path = ()
-            else:
-                parent = paths[-1]
-                if parent is None or len(parent) >= _MAX_ATIF_PATH_DEPTH:
-                    path = None
-                elif objects[-1]:
-                    path = (*parent, keys[-1] if keys[-1] is not None else "")
+    spool: IO[bytes] | None = None
+    staged: IO[bytes] | None = None
+    schema_depth: int | None = None
+    schema_count = 0
+    schema_uri: str | None = None
+    schema_value_pending = False
+    with ExitStack() as stack:
+        for role, token, value in events:
+            open_path: tuple[str, ...] | None = None
+            if role == "open":
+                if not paths:
+                    open_path = ()
                 else:
-                    path = (*parent, "[]")
-            paths.append(path)
-            objects.append(token == "{")
-            keys.append(None)
-            schema_roots.append(token == "{" and path in _ATIF_SCHEMA_ROOT_PATHS)
-            draft3.append(False)
-            schema_seen.append(False)
-            schema_ambiguous.append(False)
-        elif role == "key" and keys:
-            keys[-1] = value
-            if schema_roots[-1] and value == "$schema":
-                if schema_seen[-1]:
-                    schema_ambiguous[-1] = True
-                schema_seen[-1] = True
-                draft3[-1] = False
-        elif role == "value" and keys and schema_roots[-1] and keys[-1] == "$schema":
-            draft3[-1] = not schema_ambiguous[-1] and value in _ATIF_DRAFT_3_SCHEMA_URIS
-        elif role == "close" and keys:
-            if schema_roots.pop():
-                flags.append(draft3[-1])
-            paths.pop()
-            objects.pop()
-            keys.pop()
-            draft3.pop()
-            schema_seen.pop()
-            schema_ambiguous.pop()
-    return flags
+                    parent = paths[-1]
+                    if parent is not None and len(parent) < _MAX_ATIF_PATH_DEPTH:
+                        open_path = (
+                            (*parent, keys[-1] if keys[-1] is not None else "")
+                            if objects[-1]
+                            else (*parent, "[]")
+                        )
+                if (
+                    schema_depth is None
+                    and token == "{"
+                    and open_path in _ATIF_SCHEMA_ROOT_PATHS
+                ):
+                    if spool is None:
+                        spool = stack.enter_context(tempfile.TemporaryFile(mode="w+b"))
+                    else:
+                        spool.seek(0)
+                        spool.truncate(0)
+                    staged = spool
+                    schema_depth = len(paths) + 1
+                    schema_count = 0
+                    schema_uri = None
+                    schema_value_pending = False
+            if staged is not None:
+                staged.write(_STAGED_EVENT_CODES[role])
+                encoded = token.encode("utf-8")
+                staged.write(len(encoded).to_bytes(8, "big"))
+                staged.write(encoded)
+                if role == "key" and len(paths) == schema_depth:
+                    schema_value_pending = value == "$schema"
+                    if schema_value_pending:
+                        schema_count += 1
+                        if schema_count > 1:
+                            schema_uri = None
+                elif (
+                    role in ("open", "value")
+                    and len(paths) == schema_depth
+                    and schema_value_pending
+                ):
+                    schema_uri = (
+                        value
+                        if schema_count == 1
+                        and role == "value"
+                        and isinstance(value, str)
+                        else None
+                    )
+                    schema_value_pending = False
+            closes_schema = role == "close" and len(paths) == schema_depth
+            if role == "open":
+                paths.append(open_path)
+                objects.append(token == "{")
+                keys.append(None)
+            elif role == "key" and keys:
+                keys[-1] = value
+            elif role == "close" and keys:
+                paths.pop()
+                objects.pop()
+                keys.pop()
+            if staged is not None and closes_schema:
+                schema_drafts.append(
+                    schema_count == 1 and schema_uri in _ATIF_DRAFT_3_SCHEMA_URIS
+                )
+                staged.seek(0)
+                while code := staged.read(1):
+                    size_bytes = staged.read(8)
+                    if len(size_bytes) != 8:
+                        raise OSError("incomplete staged schema event")
+                    size = int.from_bytes(size_bytes, "big")
+                    token_bytes = staged.read(size)
+                    if len(token_bytes) != size:
+                        raise OSError("incomplete staged schema token")
+                    staged_role = _STAGED_EVENT_ROLES[code]
+                    staged_token = token_bytes.decode("utf-8")
+                    staged_value = (
+                        json.loads(staged_token)
+                        if staged_role in ("key", "value")
+                        else None
+                    )
+                    yield staged_role, staged_token, staged_value
+                staged.seek(0)
+                staged.truncate(0)
+                staged = None
+                schema_depth = None
+            elif staged is None:
+                yield role, token, value
 
 
 # This single-use matcher shares `_JsonTokens` and `_json_events` with artifact readers.
@@ -3727,16 +3798,16 @@ def _held_value(held: list[tuple[str, str, Any]]) -> Any:
     return closed
 
 
-def _scrubbed_json_tokens(
-    tokens: Iterable[str],
+def _scrubbed_json_events(
+    events: Iterable[tuple[str, str, Any]],
     scrubber: Callable[[str], str],
     *,
     preserve_atif_structure: bool = False,
     schema_drafts: list[bool] | None = None,
 ) -> Iterator[str]:
-    """Re-emit JSON tokens under `scrub_structure`'s key context, a scalar at a time.
+    """Re-emit parsed JSON events under `scrub_structure`'s key context.
 
-    A token out of JSON grammar raises ``ValueError``; no value is read as a key."""
+    Invalid JSON still raises ``ValueError``; no value is read as a key."""
     stack: list[_ScrubFrame] = []
 
     def context() -> str | None:
@@ -3751,7 +3822,7 @@ def _scrubbed_json_tokens(
         return frame.key
 
     for role, token, value in _composite_events(
-        _json_events(tokens),
+        iter(events),
         scrubber,
         preserve_atif_structure=preserve_atif_structure,
         schema_drafts=schema_drafts,
