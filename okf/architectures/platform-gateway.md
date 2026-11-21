@@ -867,6 +867,19 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   CheaperInference's platform-billed row opens to a non-owner who holds a key of their own only
   while own-key routing is on. With routing off, that key has no route to grade on, so the row
   keeps the owner-only reason.
+  Every route that names a judge credential (submit, regrade, run groups and campaigns, the
+  gate, Harbor checks) asks `assert_usable_for_run` in the judge role, which refuses a
+  credential whose provider and kind no judge row takes (`serves_judge`). Cursor, Meta and
+  xAI credentials run agents only, so each of those routes refuses them as a judge credential.
+  A run-group retry of an agent attempt or of a grader-stage failure is the one exception: it
+  replays the original job's credentials after the ownership and health check only
+  (`reresolve_for_retry`), so a run-only judge binding saved before this refusal is replayed
+  as it was. A run-group regrade of a retained trial calls `retry_grading_job` and is refused
+  like any regrade. A Google
+  API key is refused beside any `REWARDKIT_JUDGE` selector and accepted when the job names
+  none: the `google` row serves `ModelSurface.TASK_JUDGE`, the judge a task's own rubric
+  names, whose LiteLLM judge reads `GEMINI_API_KEY`. Cursor, Meta and xAI with no selector
+  are unverified against LiteLLM (2026-11-21, issue 2493).
 - **Fields a provider refuses (2026-11-09).** `ProviderUpstream.gateway_drop_params` names
   request fields the gateway removes from every call on that provider's entries, sent as the
   entry's `additional_drop_params` and recorded on `gateway_login_models.drop_params`, so an

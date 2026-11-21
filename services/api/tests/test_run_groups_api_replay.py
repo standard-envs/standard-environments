@@ -13,12 +13,15 @@ import sqlalchemy as sa
 from run_groups_api_support import (
     USER,
     _benchmark,
+    _children,
+    _comparison,
     _digest,
     _listed_codex,
     _model_route,
     _request,
     _request_with_retry,
     _retry_policy,
+    _versioned_codex_launch,
     create_run_group_attempt_replacement,
 )
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -2675,6 +2678,123 @@ async def test_run_group_target_read_projects_judge_selectors(
         "model": None,
         "effort": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("selector", "code"),
+    [(None, 202), ("codex", 409)],
+    ids=["no_selector", "named_selector"],
+)
+async def test_a_run_group_takes_a_google_judge_key_only_with_no_judge_selector(
+    client, session, users, fake_catalogs, selector, code
+) -> None:
+    """A group launch reads its env for the judge key's check, so a Google key judges
+    the task's own judge and is refused beside a selector the launch names."""
+    del fake_catalogs  # codex lists are seeded rows
+    dataset_id, tasks = await _benchmark(session, count=1)
+    agent_credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "google_judge_agent",
+            "secret": "sk-proj-" + "J2xLp9q" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert agent_credential.status_code == 201, agent_credential.text
+    await _listed_codex(
+        session,
+        agent_credential.json()["credential_id"],
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high"])],
+    )
+    google = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "google",
+            "kind": "api_key",
+            "label": "gemini",
+            "secret": "key-" + "Zq7Wm2p" * 6,
+        },
+        headers=as_user(USER),
+    )
+    assert google.status_code == 201, google.text
+    run = {
+        "agents": ["codex"],
+        "models": ["openai/gpt-5.4-mini"],
+        "agent_options": {"reasoning_effort": "high"},
+        "sandbox": {"provider": "docker"},
+        "judge_credential_id": google.json()["credential_id"],
+    }
+    if selector:
+        run["env"] = {"REWARDKIT_JUDGE": selector}
+
+    created = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]},
+            "idempotency_key": f"google-judge-{code}",
+            "run": run,
+        },
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == code, created.text
+    if code == 409:
+        assert (
+            "can judge only when the job names no judge selector"
+            in (created.json()["detail"])
+        )
+    else:
+        (child, *_) = await _children(session, created)
+        assert child.credential_for(CredentialRole.JUDGE) == UUID(
+            run["judge_credential_id"]
+        )
+
+
+async def test_a_comparison_refuses_a_google_judge_key_beside_a_sibling_selector(
+    client, session, users, fake_catalogs
+) -> None:
+    """Siblings share one admission but each reads its own env, so a no-selector
+    sibling's Google selection is not reused for a later one naming a selector."""
+    request = await _versioned_codex_launch(
+        client, session, fake_catalogs, enabled=True, count=1
+    )
+    google = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "google",
+            "kind": "api_key",
+            "label": "gemini",
+            "secret": "key-" + "Zq7Wm2p" * 6,
+        },
+        headers=as_user(USER),
+    )
+    assert google.status_code == 201, google.text
+    judge = {"judge_credential_id": google.json()["credential_id"]}
+
+    created = await client.post(
+        "/run-groups/comparisons",
+        json=_comparison(
+            request,
+            "google-judge-compare",
+            {"harness_versions": {"codex": "0.156.1"}, **judge},
+            {
+                "harness_versions": {"codex": "0.154.0"},
+                "env": {"REWARDKIT_JUDGE": "codex"},
+                **judge,
+            },
+        ),
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == 409, created.text
+    assert created.json()["detail"] == (
+        "compared version 2: google credentials can judge only when the job names "
+        "no judge selector; pick a judge-capable credential or start a new run "
+        "without REWARDKIT_JUDGE"
+    )
 
 
 async def test_agent_options_separate_fingerprints_and_alias_the_effort(

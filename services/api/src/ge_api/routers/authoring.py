@@ -140,6 +140,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import GateCredentialPolicy
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
+from ge_core.task_judge import names_no_judge_selector
 
 router = APIRouter(tags=["authoring"])
 
@@ -1171,6 +1172,7 @@ async def create_draft_gate_run(
             user_id=principal.user_id,
             credential_id=body.credential_id,
             judge_credential_id=body.judge_credential_id,
+            task_default_judge=names_no_judge_selector(body.env.as_mapping()),
         )
         seeded = await seed_draft_gate_projection(
             session,

@@ -108,6 +108,7 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
     litellm_byok_provider,
     own_key_gateway_providers,
+    serves_judge,
 )
 from ge_core.models.saved_key_routes import saved_key_name
 from ge_core.models.task_secrets import provider_for_env
@@ -484,21 +485,15 @@ async def _assert_live(
 
 
 async def assert_usable_for_run(
-    session: AsyncSession, *, credential_id: UUID, user_id: str
+    session: AsyncSession,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    role: CredentialRole = CredentialRole.AGENT,
+    task_default_judge: bool = False,
 ) -> UserCredential:
-    """Ownership and health, checked while the caller is still holding the wire.
-
-    Deliberately does **not** touch the `SecretStore`. The two things worth
-    refusing at submission time -- "that is not yours" and "that is dead" --
-    are both answerable from the row, and requiring a store here would push a
-    port into every submission signature for a check that does not use it.
-
-    What it therefore does not catch is material missing behind a live row,
-    which is rare, unfixable by the caller, and caught at launch by
-    `resolve_for_run` anyway. Refusing early on the two common cases and late
-    on the rare one is the right split; refusing late on all three is what
-    makes a contributor discover a typo twenty minutes into a run.
-    """
+    """Ownership, health, not a compute credential and, as judge, a pairing a judge row
+    takes, read from the row alone; `task_default_judge` means no judge selector."""
     credential = await _assert_live(
         session, credential_id=credential_id, user_id=user_id
     )
@@ -506,6 +501,19 @@ async def assert_usable_for_run(
         raise CredentialUnusable(
             f"credential {credential.label!r} is a compute credential: it starts "
             "a run's machines and cannot run an agent or judge"
+        )
+    if role is CredentialRole.JUDGE and not serves_judge(
+        credential.provider, credential.kind, task_default=task_default_judge
+    ):
+        if serves_judge(credential.provider, credential.kind, task_default=True):
+            raise CredentialUnusable(
+                f"{credential.provider.value} credentials can judge only when the "
+                "job names no judge selector; pick a judge-capable credential or "
+                "start a new run without REWARDKIT_JUDGE"
+            )
+        raise CredentialUnusable(
+            f"{credential.provider.value} credentials cannot judge this run; "
+            "pick a judge-capable credential"
         )
     return credential
 
@@ -1111,6 +1119,7 @@ async def select_credentials_for_job(
     agents: Sequence[str],
     agent_credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
+    task_default_judge: bool = False,
 ) -> dict[CredentialRole, UserCredential]:
     """Which stored credentials this run should use, by role.
 
@@ -1155,7 +1164,11 @@ async def select_credentials_for_job(
 
     if judge_credential_id is not None:
         selected[CredentialRole.JUDGE] = await assert_usable_for_run(
-            session, credential_id=judge_credential_id, user_id=user_id
+            session,
+            credential_id=judge_credential_id,
+            user_id=user_id,
+            role=CredentialRole.JUDGE,
+            task_default_judge=task_default_judge,
         )
     if agent_credential_id is not None:
         explicit = await assert_usable_for_run(

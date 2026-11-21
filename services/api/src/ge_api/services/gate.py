@@ -122,6 +122,7 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.meter import CostMeter, SpendRefused, enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.task_judge import names_no_judge_selector
 from ge_core.task_tree import TaskPath
 
 logger = logging.getLogger(__name__)
@@ -211,6 +212,7 @@ async def quality_check_credential_id(
     user_id: str,
     credential_id: UUID | None,
     judge_credential_id: UUID | None,
+    task_default_judge: bool = False,
 ) -> UUID:
     """Require the exact Claude credential the future quality child will use.
 
@@ -225,6 +227,7 @@ async def quality_check_credential_id(
         agents=[QUALITY_AGENT],
         agent_credential_id=credential_id,
         judge_credential_id=judge_credential_id,
+        task_default_judge=task_default_judge,
     )
     quality_credential = selected.get(CredentialRole.AGENT)
     if quality_credential is None:
@@ -278,6 +281,7 @@ async def enqueue_draft_gate_run_idempotent(
         user_id=principal.user_id,
         credential_id=kwargs.get("credential_id"),
         judge_credential_id=kwargs.get("judge_credential_id"),
+        task_default_judge=names_no_judge_selector(kwargs.get("env")),
     )
     kwargs["credential_id"] = None
     kwargs["quality_credential_id"] = quality_credential_id
@@ -471,6 +475,7 @@ async def enqueue_gate_run_idempotent(
         raise GateRunRefused(
             "a gate run naming a credential must name a submitter to scope it to"
         )
+    task_default_judge = names_no_judge_selector(env)
     if submitted_by is not None:
         if credential_id is not None:
             await assert_usable_for_run(
@@ -482,10 +487,15 @@ async def enqueue_gate_run_idempotent(
                 user_id=submitted_by,
                 credential_id=quality_credential_id,
                 judge_credential_id=judge_credential_id,
+                task_default_judge=task_default_judge,
             )
         if judge_credential_id is not None:
             judge = await assert_usable_for_run(
-                session, credential_id=judge_credential_id, user_id=submitted_by
+                session,
+                credential_id=judge_credential_id,
+                user_id=submitted_by,
+                role=CredentialRole.JUDGE,
+                task_default_judge=task_default_judge,
             )
             bindings[CredentialRole.JUDGE] = judge.credential_id
 

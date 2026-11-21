@@ -105,7 +105,12 @@ from ge_core.ports.meter import CostMeter, enforce_ceiling
 from ge_core.ports.model_gateway import CatalogFreshness
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub as shape_scrub
-from ge_core.task_judge import JUDGE_SELECTOR, harness_judges, pick_judge_env
+from ge_core.task_judge import (
+    JUDGE_SELECTOR,
+    harness_judges,
+    names_no_judge_selector,
+    pick_judge_env,
+)
 from ge_core.task_tree import ManifestPath
 
 HarborChecksState = Literal["none", "running", "failed_lines", "passed"]
@@ -522,6 +527,7 @@ async def enqueue_harbor_checks(
         # (2026-11-12).
         if judge_env is not None:
             env, judge_credential_id = {**(env or {}), **judge_env}, credential_id
+    task_default_judge = names_no_judge_selector(env)
     try:
         if through_gateway:
             if gateway_lifecycle is None or registry is None or catalogs is None:
@@ -552,6 +558,7 @@ async def enqueue_harbor_checks(
                 agents=[agent],
                 agent_credential_id=credential.credential_id,
                 judge_credential_id=judge_credential_id,
+                task_default_judge=task_default_judge,
             )
             checker = selected.get(CredentialRole.AGENT)
             if checker is None:
@@ -563,7 +570,11 @@ async def enqueue_harbor_checks(
     # An own-key judge's route is frozen by the worker at launch from this binding.
     if judge_credential_id is not None:
         judge = await assert_usable_for_run(
-            session, credential_id=judge_credential_id, user_id=submitted_by
+            session,
+            credential_id=judge_credential_id,
+            user_id=submitted_by,
+            role=CredentialRole.JUDGE,
+            task_default_judge=task_default_judge,
         )
         bindings[CredentialRole.JUDGE] = judge.credential_id
     try:

@@ -1,0 +1,124 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:35Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) against assert_usable_for_run, serves_judge, _named_judge_credential and select_credentials_for_job, and ran the judge-credential tests; did not re-read the rest of each note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): each note gained the one judge-role refusal that assert_usable_for_run now makes through serves_judge, covering submit, regrade, run groups, campaigns, the gate and Harbor checks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:35Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) against assert_usable_for_run, serves_judge, _named_judge_credential and select_credentials_for_job, and ran the judge-credential tests; did not re-read the rest of each note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): each note gained the one judge-role refusal that assert_usable_for_run now makes through serves_judge, covering submit, regrade, run groups, campaigns, the gate and Harbor checks."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:35Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) against assert_usable_for_run, serves_judge, _named_judge_credential and select_credentials_for_job, and ran the judge-credential tests; did not re-read the rest of each note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): each note gained the one judge-role refusal that assert_usable_for_run now makes through serves_judge, covering submit, regrade, run groups, campaigns, the gate and Harbor checks."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) after the 2026-11-21 narrowing, against assert_usable_for_run(task_default_judge), serves_judge(task_default), the google row's TASK_JUDGE surface and each caller (jobs.py submit, regrade, retry, gate.py, harbor_checks.py, routers tasks.py and authoring.py). Not read: the rest of each note."
+  details: "Cursor, Meta and xAI are refused as a judge credential always; Google beside a named judge selector only, accepted when the job names none (registry data: ModelSurface.TASK_JUDGE on the google row); Cursor, Meta and xAI with no selector are unverified against LiteLLM."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) after the 2026-11-21 narrowing, against assert_usable_for_run(task_default_judge), serves_judge(task_default), the google row's TASK_JUDGE surface and each caller (jobs.py submit, regrade, retry, gate.py, harbor_checks.py, routers tasks.py and authoring.py). Not read: the rest of each note."
+  details: "Cursor, Meta and xAI are refused as a judge credential always; Google beside a named judge selector only, accepted when the job names none (registry data: ModelSurface.TASK_JUDGE on the google row); Cursor, Meta and xAI with no selector are unverified against LiteLLM."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) after the 2026-11-21 narrowing, against assert_usable_for_run(task_default_judge), serves_judge(task_default), the google row's TASK_JUDGE surface and each caller (jobs.py submit, regrade, retry, gate.py, harbor_checks.py, routers tasks.py and authoring.py). Not read: the rest of each note."
+  details: "Cursor, Meta and xAI are refused as a judge credential always; Google beside a named judge selector only, accepted when the job names none (registry data: ModelSurface.TASK_JUDGE on the google row); Cursor, Meta and xAI with no selector are unverified against LiteLLM."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because routers/tasks.py changed (the gate-run request now tells the judge-credential check whether it names a judge selector). Searched both notes for judge credential, quality_check, gate run, assert_usable, serves_judge, REWARDKIT_JUDGE and task_default: the only judge statements are TB6 judge isolation and the Harbor checks pick (ui-lab-consoles lines 467-473), which a pick's own judge-capable CLI credential keeps unchanged. Not read: the remaining lines of each note."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because routers/tasks.py changed (the gate-run request now tells the judge-credential check whether it names a judge selector). Searched both notes for judge credential, quality_check, gate run, assert_usable, serves_judge, REWARDKIT_JUDGE and task_default: the only judge statements are TB6 judge isolation and the Harbor checks pick (ui-lab-consoles lines 467-473), which a pick's own judge-capable CLI credential keeps unchanged. Not read: the remaining lines of each note."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T06:22:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-group retry sentence added to the judge-refusal paragraph (platform-gateway.md) against reresolve_for_retry in services/credentials.py, which checks ownership and health only, and its use for run-group retries and grading regrades in run_group_retries.py; did not re-read the rest of the note."
+  details: "Run-group retries replay the stored judge binding with no judge-role refusal (2026-11-21, issue 2493 round 1): the paragraph now names that one exception instead of saying every job refuses a run-only judge credential."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T06:51:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because test_jobs_api.py changed. Searched the note for jobs, credential, judge, regrade, retry, fixture and sign-in: the hits are the sign-in and setup-retry steps and the line that users register provider credentials in Settings, Credentials; none describes judge-credential admission, regrade or retry behavior. Not read: the remaining lines of the note."
+  details: "Google judge key tests (2026-11-21, issue 2493 round 1): test_jobs_api.py gains a regrade test, two agent-retry tests and a key helper; no WorkOS setup step changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T07:02:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-group retry sentences of the judge-refusal paragraph (platform-gateway.md) against run_group_retries.py (the retained-trial regrade calls _trial_regrade_job then retry_grading_job, which applies the judge pairing check; the agent-retry and grader-stage branch replays bindings through reresolve_for_retry) and _is_grader_regrade; did not re-read the rest of the note."
+  details: "The run-group exception no longer covers a regrade of a retained trial: that path is refused like any regrade (2026-11-21, issue 2493 round 2, Devin)."

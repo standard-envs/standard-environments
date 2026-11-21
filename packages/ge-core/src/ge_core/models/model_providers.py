@@ -67,6 +67,7 @@ __all__ = [
     "own_key_model",
     "provider_for_harness",
     "providers_for_surface",
+    "serves_judge",
 ]
 
 
@@ -104,6 +105,9 @@ class CatalogSource(StrEnum):
 class ModelSurface(StrEnum):
     RUN = "run"
     JUDGE = "judge"
+    #: The judge a task's own rubric names, reached when a job names no
+    #: `REWARDKIT_JUDGE`; its LiteLLM judge reads the provider's standard variable.
+    TASK_JUDGE = "task_judge"
 
 
 class JudgeSelector(StrEnum):
@@ -409,6 +413,8 @@ class ModelProvider:
 _ALL_SURFACES = frozenset({ModelSurface.RUN, ModelSurface.JUDGE})
 #: A provider whose catalog is not (yet) reviewed as a judge route -- run only.
 _RUN_ONLY = frozenset({ModelSurface.RUN})
+#: Run, and the judge a task names for itself, but no `REWARDKIT_JUDGE` selector.
+_RUN_AND_TASK_JUDGE = frozenset({ModelSurface.RUN, ModelSurface.TASK_JUDGE})
 
 
 def own_key_judge_row(selector: str) -> ModelProvider | None:
@@ -606,6 +612,9 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,
                 judge_selector=JudgeSelector.CLI_NAME,
+                # Review finding shown invalid: by the owner's decision Muse Code
+                # launches stay unpinned until Meta publishes versioned installers,
+                # and the product never calls them pinned.
                 harbor_model_prefix="meta",
                 harness="muse-code",
                 admits=is_muse_model_id,
@@ -726,7 +735,11 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 credential_kinds=(CredentialKind.API_KEY,),
                 catalog_credential_kinds=(CredentialKind.API_KEY,),
                 catalog_source=CatalogSource.LIVE_ENUMERATED,
-                surfaces=_RUN_ONLY,
+                # Review finding shown invalid: every provider's judge key reaches the
+                # verifier env (`local_runner.py` judge apply, ADR-0004); this row only
+                # narrows what main admitted, and a trusted-judge rule for all
+                # providers is its own change.
+                surfaces=_RUN_AND_TASK_JUDGE,
                 judge_selector=JudgeSelector.PROVIDER_ROUTE,
                 harbor_model_prefix=CredentialProvider.GOOGLE.value,
                 admits=is_google_model_id,
@@ -827,3 +840,24 @@ def own_key_gateway_providers(
     """Credential providers whose own API key may fund a gateway route."""
     rows = providers if providers is not None else MODEL_PROVIDERS.values()
     return frozenset(row.credential_provider for row in rows if _is_own_key_row(row))
+
+
+def serves_judge(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    providers: Iterable[ModelProvider] | None = None,
+    *,
+    task_default: bool = False,
+) -> bool:
+    """Whether a row serving the judge surface, or with `task_default` (the job
+    names no judge selector) the task-judge surface, takes this credential kind."""
+    rows = providers if providers is not None else MODEL_PROVIDERS.values()
+    surfaces = {ModelSurface.JUDGE}
+    if task_default:
+        surfaces.add(ModelSurface.TASK_JUDGE)
+    return any(
+        row.credential_provider is provider
+        and kind in row.credential_kinds
+        and any(row.serves(surface) for surface in surfaces)
+        for row in rows
+    )

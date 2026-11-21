@@ -238,8 +238,11 @@ fallback that gives an agent that spends nothing (`nop`, `oracle`) the user's
 single credential, and a credential named by id for the agent or the judge, which
 `assert_usable_for_run` refuses with "is a compute credential" on every
 submission route (exact targets and gateway routes included, through
-`_named_judge_credential` in `services/jobs.py`). Making one the default of its
-path is allowed: that route checks ownership and health only.
+`_named_judge_credential` in `services/jobs.py`). In the judge role it also
+refuses a credential no judge row takes (`serves_judge`) with "cannot judge this
+run": Cursor, Meta and xAI always, Google beside a named judge selector only.
+Making one the default of its path is allowed: that route checks ownership and
+health only.
 
 The token is checked when it is saved and when its secret is replaced. The live
 probe registry builds one bearer read per row from its `identity_url`

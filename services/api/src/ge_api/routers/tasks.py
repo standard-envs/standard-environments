@@ -108,6 +108,7 @@ from ge_core.models.review import ReviewState
 from ge_core.models.task import GateCredentialPolicy, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import SpendRefused
+from ge_core.task_judge import names_no_judge_selector
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -640,6 +641,9 @@ async def create_gate_run(
             user_id=principal.user_id,
             credential_id=credential_id,
             judge_credential_id=judge_credential_id,
+            task_default_judge=names_no_judge_selector(
+                body.env.as_mapping() if body is not None else None
+            ),
         )
     except (
         CredentialUnusable,
