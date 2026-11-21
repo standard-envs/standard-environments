@@ -1206,8 +1206,13 @@ def _build_without_zero(
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     (bin_dir / "uv").write_text(
-        '#!/bin/bash\ncase " $* " in *" zero "*) exit 1 ;; esac\n'
-        'echo "$*" >> "$RUNNER_TEMP/built"\necho \'{"ref": "r"}\'\n'
+        '#!/bin/bash\ncase "$4" in\n'
+        f"  control-plane) digest={'a' * 64};;\n"
+        f"  web) digest={'b' * 64};;\n"
+        f"  plugin-run) digest={'c' * 64};;\n"
+        "  zero) exit 1;;\n  *) exit 2;;\nesac\n"
+        'echo "$*" >> "$RUNNER_TEMP/built"\n'
+        'printf \'{"ref":"r/ge/%s@sha256:%s"}\\n\' "$4" "$digest"\n'
     )
     (bin_dir / "uv").chmod(0o755)
     return subprocess.run(
@@ -1237,10 +1242,18 @@ def test_a_failed_zero_image_on_merge_leaves_it_to_deploy(tmp_path: Path) -> Non
     calls = (tmp_path / "built").read_text().splitlines()
     assert len(calls) == 3
     assert all("--reuse --build-record" in call for call in calls)
-    assert "plugin-run" in calls[-1] and "--base-ref r" in calls[-1]
+    plugin_args = calls[-1].split()
+    assert plugin_args[3] == "plugin-run"
+    assert plugin_args[plugin_args.index("--base-ref") + 1] == (
+        "r/ge/control-plane@sha256:" + "a" * 64
+    )
     assert json.loads((tmp_path / "hosted-image-build.json").read_text()) == {
         "run_attempt": 2,
-        "images": [{"ref": "r"}, {"ref": "r"}, {"ref": "r"}],
+        "images": [
+            {"ref": "r/ge/control-plane@sha256:" + "a" * 64},
+            {"ref": "r/ge/plugin-run@sha256:" + "c" * 64},
+            {"ref": "r/ge/web@sha256:" + "b" * 64},
+        ],
     }
 
 

@@ -34,7 +34,7 @@ def _record_build(
 def test_a_control_plane_hit_requires_the_baked_runner_contract(
     tmp_path, monkeypatch, capsys
 ) -> None:
-    """A runner-contract change renames the image, and a mismatched hit builds."""
+    """Contract and staged-file changes rename the image; a mismatched hit builds."""
     mod = _load()
     row = mod.IMAGES["control-plane"]
     _git(tmp_path, "init", "-q")
@@ -46,12 +46,14 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
     monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
     record = tmp_path / ".git" / "hosted-build.json"
     contract = ["old-contract"]
+    application = ["unchanged app"]
     registry: dict[str, str] = {}
     builds: list[str] = []
     aliases: list[tuple[str, str]] = []
 
     def stage(context: Path) -> None:
-        """Stage a runner contract while holding the rest of the build constant."""
+        """Stage the runner contract and ordinary application bytes independently."""
+        (context / "app.py").write_text(application[0])
         (context / "runner-code").mkdir()
         (context / "runner-code/runner-contract.json").write_text(
             json.dumps({"contract": contract[0], "source_commit": source})
@@ -108,7 +110,17 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
     _record_build(record, second, registry[second], parent, "old-contract")
     assert mod.main(args) == 0
     assert builds == [first, first, second, second] and len(aliases) == 1
-    capsys.readouterr()
+    _record_build(record, second, registry[second], parent, contract[0])
+    assert mod.main(args) == 0
+    assert builds == [first, first, second, second] and len(aliases) == 2
+    application[0] = "changed app"
+    assert mod.main(args) == 0
+    third = builds[-1]
+    assert ":content-" in third and third not in (first, second)
+    assert builds == [first, first, second, second, third] and len(aliases) == 2
+    emitted = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert emitted["runner_contract"] == "new-contract"
+    assert emitted["tag"] == third
 
 
 @pytest.mark.parametrize("name", ["web", "plugin-run"])
@@ -326,6 +338,14 @@ def test_deploy_reuses_an_existing_debian_release_without_probing(
 
     monkeypatch.setattr(mod, "_refuse_if_dirty", lambda **_: None)
     monkeypatch.setattr(mod, "pushed_reference", inspect)
+    monkeypatch.setitem(
+        mod.IMAGES,
+        image,
+        replace(
+            mod.IMAGES[image],
+            stage=lambda _: pytest.fail("Deploy staged build inputs"),
+        ),
+    )
     monkeypatch.setattr(
         mod, "apt_fingerprint", lambda *_: pytest.fail("Deploy probed Debian packages")
     )

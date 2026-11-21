@@ -10,6 +10,7 @@ import zipfile
 from pathlib import Path
 
 import pytest
+from hosted_image_test_support import _load as _load_builder
 
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts" / "hosted_build_record.py"
 
@@ -27,6 +28,7 @@ def _record():
     """Return the producer, artifact and uploaded envelope for attempt two."""
     run = {
         "id": 14,
+        "head_sha": "c" * 40,
         "run_attempt": 2,
         "path": ".github/workflows/build-images.yml",
         "event": "workflow_run",
@@ -34,7 +36,15 @@ def _record():
         "head_repository": {"full_name": "owner/ge"},
         "conclusion": "success",
     }
-    rows = [{"image": "web", "tag": "r/ge/web:content-a", "ref": "r/ge/web@sha256:b"}]
+    rows = [
+        {
+            "image": "web",
+            "tag": "us-east1-docker.pkg.dev/p/ge/web:content-" + "a" * 64,
+            "ref": "us-east1-docker.pkg.dev/p/ge/web@sha256:" + "b" * 64,
+            "commit": "c" * 40,
+            "build_source": "b" * 40,
+        }
+    ]
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as output:
         output.writestr(
@@ -53,6 +63,7 @@ def _record():
 
 
 def test_an_intervening_noop_build_keeps_the_preceding_image_record(
+    tmp_path: Path,
     monkeypatch,
 ) -> None:
     """A later successful hosted-only Build has no artifact and cannot hide a hit."""
@@ -79,7 +90,18 @@ def test_an_intervening_noop_build_keeps_the_preceding_image_record(
         )
 
     monkeypatch.setattr(module, "_api", api)
-    assert module.previous_build("owner/ge") == rows
+    selected = module.previous_build("owner/ge")
+    assert selected == rows
+    record = tmp_path / "verified-build.json"
+    record.write_text(json.dumps(selected))
+    builder = _load_builder()
+    assert builder.recorded_build(
+        record,
+        "us-east1-docker.pkg.dev/p/ge/web",
+        "us-east1-docker.pkg.dev/p/ge/web:content-" + "a" * 64,
+        "c" * 40,
+        None,
+    ) == ("us-east1-docker.pkg.dev/p/ge/web@sha256:" + "b" * 64, "b" * 40)
     assert called == [
         ("artifacts?name=hosted-image-build", {"paginate": True}),
         ("runs/14", {}),
@@ -233,7 +255,7 @@ def test_the_workflow_records_its_attempt_under_the_stable_artifact_name(tmp_pat
     assemble = build["run"][build["run"].index("jq -s ") :]
     rows = tmp_path / "rows"
     rows.mkdir()
-    row = {"image": "web", "tag": "release", "ref": "digest"}
+    row = _record()[3][0]
     (rows / "web.json").write_text(json.dumps(row))
     subprocess.run(
         ["bash", "-euc", 'rows="$RUNNER_TEMP/rows"\n' + assemble],
