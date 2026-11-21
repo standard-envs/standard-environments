@@ -7,8 +7,8 @@
   details: "Documented the trial_name to harbor_payload co-write and its ingest/wake regression; existing trigger behavior is unchanged."
 - note: "okf/architectures/in-app-docs.md"
   by: "codex/2507-retry-read-fixture"
-  at: "2026-11-21T05:49:21Z"
+  at: "2026-11-21T06:08:11Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Impact names this guide through its live-events source; the changed retry-state test notes do not change documentation features."
-  details: "Dependency only: no in-app guide behavior changed."
+  method: "Dependency-only: Searched its sources and covers frontmatter for live-events.md and the changed files; did not read the in-app-docs body."
+  details: "Only the live-events retry-state note changed; no guide behavior was checked."
