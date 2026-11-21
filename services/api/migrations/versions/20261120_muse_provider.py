@@ -1,5 +1,5 @@
 """Persist Meta as a credential provider: an API key that drives muse-code.
-Revision ID: e5c9d1f3b7a2. Revises: 1c7f0a59e8b4."""
+Revision ID: e5c9d1f3b7a2. Revises: 9a3c7e51d2f4."""
 
 from __future__ import annotations
 
