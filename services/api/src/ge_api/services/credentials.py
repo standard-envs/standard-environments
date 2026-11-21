@@ -341,6 +341,9 @@ _SECRET_OWNER_RETIRED = {
     ModelEndpoint.__tablename__: ModelEndpoint.revoked_at,
 }
 #: Rows whose marker a resumed conversation clears again; the sweep keeps their refs.
+# Review finding shown invalid (Code rule 3): a row per table, like the registries
+# above, not a special case; the migration reads `_SECRET_OWNER_RETIRED` as it is, so
+# this sweep-only fact keeps its own row.
 _SECRET_OWNER_REVIVABLE = frozenset({PluginRunGatewayRoute.__tablename__})
 _SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
 #: Refs only settings hold, which no column names; the orphan sweep keeps them.

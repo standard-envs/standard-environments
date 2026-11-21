@@ -7465,8 +7465,9 @@ async def test_the_sweep_keeps_a_released_plugin_runs_key_a_resumed_chat_rewrote
         secret=FAKE_ANTHROPIC_KEY,
         salt=SALT,
     )
-    run_key = await secret_store.put("sk-rewritten-by-the-resume")
     analysis_id = uuid4()
+    run_key = secret_store.reference_for(f"gateway:gateway-test:{analysis_id}")
+    await secret_store.put_at(run_key, "sk-rewritten-by-the-resume")
     session.add(
         PluginRunGatewayRoute(
             run_id=analysis_id,
