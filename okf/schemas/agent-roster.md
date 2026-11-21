@@ -96,7 +96,8 @@ likewise read from a stored row. CheaperInference rows keep ids such as
 `ModelProvider.catalog_public` is false (OpenRouter's public list is its own stored row)
 generically (`routers/agents.py`, `stored_gateway_models`) and never calls the gateway:
 the worker's start pass and the admin refresh store each provider's
-`/model/info` listing in `platform_catalogs`, and `LiteLlmProxyClient` holds none. A read
+`/model/info` listing in `gateway_platform_catalogs` under its gateway's management URL,
+and `LiteLlmProxyClient` holds none. A read
 returns the models as the last sync marked them (the sync marks a price older than 24
 hours `cache_expired`), so a model priced fresh at the sync stays listed after its price
 passes 24 hours, until the next start or admin refresh; a provider with no row yet adds

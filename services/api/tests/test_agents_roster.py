@@ -28,7 +28,11 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     select_credentials_for_job,
 )
-from ge_api.services.platform_catalogs import gateway_providers, store_platform_catalog
+from ge_api.services.platform_catalogs import (
+    gateway_providers,
+    store_gateway_catalog,
+    store_platform_catalog,
+)
 from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
@@ -476,7 +480,9 @@ def _goose_gateway_registry(observed: datetime):
     return registry
 
 
-async def _store_gateway_rows(session: AsyncSession, *aliases: str) -> None:
+async def _store_gateway_rows(
+    session: AsyncSession, *aliases: str, gateway_id: str = "http://127.0.0.1:4000"
+) -> None:
     """Store each `<provider>/<model>` alias as that provider's gateway listing, as
     the platform catalog sync does."""
     from ge_core.ports.model_gateway import (
@@ -493,8 +499,9 @@ async def _store_gateway_rows(session: AsyncSession, *aliases: str) -> None:
             provider=provider,
             display_name=alias,
         )
-        await store_platform_catalog(
+        await store_gateway_catalog(
             session,
+            gateway_id,
             provider,
             ModelCatalog(
                 provider=CredentialProvider(provider),
@@ -559,6 +566,47 @@ async def test_stored_gateway_rows_serve_the_roster_without_a_model_info_request
         assert "openai/deepseek/deepseek-chat" in choices
 
 
+async def test_roster_reads_only_the_configured_gateway_rows(
+    client: httpx.AsyncClient, api_app, session, monkeypatch: pytest.MonkeyPatch, users
+) -> None:
+    """Two gateway processes sharing a database see only their own model list."""
+    from ge_api.deps import get_harness_registry
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+
+    observed = datetime.now(UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+    first = "https://gateway-one.example"
+    second = "https://gateway-two.example"
+    await _store_gateway_rows(session, "deepseek/first", gateway_id=first)
+    await _store_gateway_rows(session, "deepseek/second", gateway_id=second)
+    api_app.dependency_overrides[get_harness_registry] = _goose_gateway_registry(
+        observed
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []}))
+    ) as http:
+        for gateway_id, expected, excluded in (
+            (first, "openai/deepseek/first", "openai/deepseek/second"),
+            (second, "openai/deepseek/second", "openai/deepseek/first"),
+        ):
+            api_app.state.services = dataclasses.replace(
+                api_app.state.services,
+                gateway_route_lifecycle=object(),
+                litellm_proxy=LiteLlmProxyClient(
+                    base_url=gateway_id, master_key="sk-master", http=http
+                ),
+            )
+            response = await client.get(
+                "/agents", headers=as_user(users["contributor"])
+            )
+            assert response.status_code == 200, response.text
+            goose = next(
+                row for row in response.json()["items"] if row["name"] == "goose"
+            )
+            choices = goose["model_catalog"]["choices"]
+            assert expected in choices and excluded not in choices
+
+
 @pytest.mark.parametrize(
     ("owner", "plugin_picks", "reads_rows"),
     [(False, False, False), (True, True, False), (True, False, True)],
@@ -584,10 +632,10 @@ async def test_the_roster_reads_stored_gateway_rows_only_for_the_owners_platform
     read: list[str] = []
     original = agents_router.stored_gateway_models
 
-    async def recording(session_, provider_id):
+    async def recording(session_, provider_id, *, gateway_id):
         """Record the provider asked for, then read its stored row."""
         read.append(provider_id)
-        return await original(session_, provider_id)
+        return await original(session_, provider_id, gateway_id=gateway_id)
 
     monkeypatch.setattr(agents_router, "stored_gateway_models", recording)
     monkeypatch.setattr(agents_router, "may_spend_owner_keys", lambda *_: owner)
@@ -692,7 +740,7 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
-        litellm_proxy=object(),
+        litellm_proxy=SimpleNamespace(base_url="http://127.0.0.1:4000"),
     )
     try:
         response = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -827,7 +875,7 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
-        litellm_proxy=object(),
+        litellm_proxy=SimpleNamespace(base_url="http://127.0.0.1:4000"),
     )
     try:
         response = await client.get(
@@ -947,7 +995,7 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
-        litellm_proxy=object(),
+        litellm_proxy=SimpleNamespace(base_url="http://127.0.0.1:4000"),
     )
     try:
         response = await client.get("/agents", headers=as_user(users["contributor"]))
@@ -1272,7 +1320,7 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
         gateway_route_lifecycle=object(),
-        litellm_proxy=object(),
+        litellm_proxy=SimpleNamespace(base_url="http://127.0.0.1:4000"),
     )
     try:
         # Neither key is the default, so the read names both lists (#1784).

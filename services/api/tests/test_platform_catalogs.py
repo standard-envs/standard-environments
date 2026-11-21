@@ -25,6 +25,7 @@ from ge_api.services.platform_catalogs import (
     PlatformCatalogUnavailable,
     StoredPlatformCatalog,
     refresh_platform_catalogs,
+    store_gateway_catalog,
     store_platform_catalog,
     stored_platform_catalogs,
 )
@@ -53,6 +54,7 @@ from ge_core.ports.model_gateway import (
 
 _T0 = datetime(2026, 11, 19, 9, tzinfo=UTC)
 _ENDPOINT = "https://openrouter.ai/api/v1"
+_GATEWAY_ID = "http://127.0.0.1:4000"
 
 
 def _catalog(at: datetime, *ids: str, price: str = "0.000002") -> ModelCatalog:
@@ -620,6 +622,7 @@ class _GatewayProxy:
 
     def __init__(self, listed: dict[str, tuple[CatalogModel, ...] | Exception]) -> None:
         """Hold each provider's answer, and note which providers are asked."""
+        self.base_url = _GATEWAY_ID
         self.listed = listed
         self.asked: list[str] = []
 
@@ -635,6 +638,117 @@ class _GatewayProxy:
 def _client(proxy: object) -> LiteLlmProxyClient:
     """*proxy* as the sync's LiteLLM client; it answers the one read the sync makes."""
     return cast(LiteLlmProxyClient, proxy)
+
+
+async def test_gateway_lists_are_isolated_by_gateway_identity(session, wakes) -> None:
+    """Two gateways sharing a database keep distinct lists for the same provider."""
+    sessions = worker_sessions(session)
+    service = _service(sessions, _Gateway(_catalog(_T0, "acme/alpha")))
+    first = _GatewayProxy({"deepseek": _gateway_models("deepseek", "first")})
+    second = _GatewayProxy({"deepseek": _gateway_models("deepseek", "second")})
+    first.base_url = "https://gateway-one.example"
+    second.base_url = "https://gateway-two.example"
+
+    legacy = replace(
+        _catalog(_T0, "legacy"),
+        models=_gateway_models("deepseek", "legacy"),
+        endpoint="platform-gateway",
+        provider=CredentialProvider.DEEPSEEK,
+    )
+    await store_platform_catalog(session, "deepseek", legacy)
+    await store_platform_catalog(session, "openrouter", _catalog(_T0, "public"))
+    assert (
+        await platform_catalogs.stored_gateway_models(
+            session, "deepseek", gateway_id=first.base_url
+        )
+        is None
+    )
+    await refresh_platform_catalogs(
+        sessions, service, ["deepseek"], proxy=_client(first)
+    )
+    await refresh_platform_catalogs(
+        sessions, service, ["deepseek"], proxy=_client(second)
+    )
+    assert (
+        await refresh_platform_catalogs(
+            sessions, service, ["deepseek"], proxy=_client(first)
+        )
+        == ()
+    )
+
+    listed_first = await platform_catalogs.stored_gateway_models(
+        session, "deepseek", gateway_id=first.base_url
+    )
+    listed_second = await platform_catalogs.stored_gateway_models(
+        session, "deepseek", gateway_id=second.base_url
+    )
+    assert listed_first is not None and listed_second is not None
+    assert [model.display_name for model in listed_first] == ["first"]
+    assert [model.display_name for model in listed_second] == ["second"]
+    assert wakes == ["platform_models", "platform_models"]
+    legacy_row = await session.get(PlatformCatalog, "deepseek")
+    public_row = await session.get(PlatformCatalog, "openrouter")
+    assert legacy_row is not None and legacy_row.endpoint == "platform-gateway"
+    assert public_row is not None and public_row.endpoint == _ENDPOINT
+    assert (
+        await platform_catalogs.stored_gateway_models(
+            session, "deepseek", gateway_id="https://unknown.example"
+        )
+        is None
+    )
+
+
+async def test_gateway_stale_write_is_checked_within_its_own_scope(session) -> None:
+    """Another gateway's newer observation cannot reject this gateway's write."""
+
+    def snapshot(at: datetime, name: str) -> ModelCatalog:
+        """A gateway answer with one named model."""
+        return replace(
+            _catalog(at, "unused"),
+            provider=CredentialProvider.DEEPSEEK,
+            endpoint="platform-gateway",
+            models=_gateway_models("deepseek", name),
+        )
+
+    first, second = "https://gateway-one.example", "https://gateway-two.example"
+    assert await store_gateway_catalog(
+        session, second, "deepseek", snapshot(_T0 + timedelta(hours=2), "second")
+    )
+    assert await store_gateway_catalog(
+        session, first, "deepseek", snapshot(_T0 + timedelta(hours=1), "first")
+    )
+    assert not await store_gateway_catalog(
+        session, first, "deepseek", snapshot(_T0, "stale")
+    )
+    listed = await platform_catalogs.stored_gateway_models(
+        session, "deepseek", gateway_id=first
+    )
+    assert listed is not None and [model.display_name for model in listed] == ["first"]
+
+
+async def test_gateway_writers_lock_only_their_own_scope(isolated_engine) -> None:
+    """Equal gateway/provider writes serialize while another gateway can write."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    catalog = replace(
+        _catalog(_T0, "unused"),
+        provider=CredentialProvider.DEEPSEEK,
+        endpoint="platform-gateway",
+        models=_gateway_models("deepseek", "first"),
+    )
+    async with factory() as first, factory() as other, factory() as same:
+        assert await store_gateway_catalog(first, "gateway-a", "deepseek", catalog)
+        assert await asyncio.wait_for(
+            store_gateway_catalog(other, "gateway-b", "deepseek", catalog), 5
+        )
+        await same.execute(sa.text("SET LOCAL lock_timeout = '250ms'"))
+        with pytest.raises(sa.exc.DBAPIError) as blocked:
+            await store_gateway_catalog(same, "gateway-a", "deepseek", catalog)
+        assert blocked.value.orig.sqlstate == "55P03"
+        await same.rollback()
+        await first.commit()
+        assert not await store_gateway_catalog(same, "gateway-a", "deepseek", catalog)
+        await other.commit()
+        await same.commit()
 
 
 async def test_a_refresh_stores_each_gateway_listing_and_wakes_once_per_change(
@@ -660,7 +774,9 @@ async def test_a_refresh_stores_each_gateway_listing_and_wakes_once_per_change(
     assert again == ()
     assert grown == ("deepseek",)
     assert wakes == ["platform_models"] * 4
-    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    stored = await platform_catalogs.stored_gateway_models(
+        session, "cheaperinference", gateway_id=_GATEWAY_ID
+    )
     assert stored is not None and [m.price and m.price.observed_at for m in stored] == [
         _PRICED
     ]
@@ -676,8 +792,9 @@ async def test_a_stored_gateway_price_older_than_a_day_is_still_listed(session) 
         for model in _gateway_models("cheaperinference", "nano")
         if model.price is not None
     )
-    await store_platform_catalog(
+    await store_gateway_catalog(
         session,
+        _GATEWAY_ID,
         "cheaperinference",
         ModelCatalog(
             provider=CredentialProvider.CHEAPERINFERENCE,
@@ -692,7 +809,9 @@ async def test_a_stored_gateway_price_older_than_a_day_is_still_listed(session) 
         ),
     )
 
-    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    stored = await platform_catalogs.stored_gateway_models(
+        session, "cheaperinference", gateway_id=_GATEWAY_ID
+    )
 
     assert stored is not None and [m.availability_reason for m in stored] == [None]
 
@@ -726,7 +845,9 @@ async def test_a_refresh_stores_a_gateway_listing_whose_model_is_unavailable(
     )
 
     assert changed == ("cheaperinference",)
-    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    stored = await platform_catalogs.stored_gateway_models(
+        session, "cheaperinference", gateway_id=_GATEWAY_ID
+    )
     assert stored is not None
     assert {m.provider_model_id: m.availability_reason for m in stored} == {
         "cheaperinference/stale": CatalogUnavailableReason.CACHE_EXPIRED,
@@ -741,6 +862,7 @@ class _SlowFirstProxy:
 
     def __init__(self, slow: tuple[CatalogModel, ...], later: tuple[CatalogModel, ...]):
         """Hold the slow first answer, the later one and the events that order them."""
+        self.base_url = _GATEWAY_ID
         self.slow, self.later = slow, later
         self.calls = 0
         self.sent = asyncio.Event()
@@ -785,7 +907,9 @@ async def test_a_gateway_read_sent_first_never_replaces_one_sent_after_it(
     proxy.release.set()
     await slow
 
-    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    stored = await platform_catalogs.stored_gateway_models(
+        session, "cheaperinference", gateway_id=_GATEWAY_ID
+    )
     assert stored is not None and [m.display_name for m in stored] == ["new"]
 
 
@@ -804,8 +928,9 @@ async def test_a_gateway_refresh_orders_by_the_database_clock_not_the_readers(
 ) -> None:
     """A reader whose own clock runs behind still replaces an earlier gateway row."""
     sessions = worker_sessions(session)
-    await store_platform_catalog(
+    await store_gateway_catalog(
         session,
+        _GATEWAY_ID,
         "cheaperinference",
         replace(
             _catalog(_T0 + timedelta(hours=1), "x"),
@@ -825,7 +950,9 @@ async def test_a_gateway_refresh_orders_by_the_database_clock_not_the_readers(
     )
 
     assert changed == ("cheaperinference",)
-    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    stored = await platform_catalogs.stored_gateway_models(
+        session, "cheaperinference", gateway_id=_GATEWAY_ID
+    )
     assert stored is not None and [m.display_name for m in stored] == ["new"]
 
 
@@ -837,8 +964,9 @@ async def test_a_failed_gateway_read_keeps_its_row_and_the_others_still_store(
     from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 
     sessions = worker_sessions(session)
-    await store_platform_catalog(
+    await store_gateway_catalog(
         session,
+        _GATEWAY_ID,
         "deepseek",
         replace(
             _catalog(_T0, "x"),
@@ -861,8 +989,12 @@ async def test_a_failed_gateway_read_keeps_its_row_and_the_others_still_store(
         await refresh_platform_catalogs(sessions, service, proxy=_client(proxy))
 
     assert failed.value.failed == ("deepseek",)
-    kept = await platform_catalogs.stored_gateway_models(session, "deepseek")
-    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    kept = await platform_catalogs.stored_gateway_models(
+        session, "deepseek", gateway_id=_GATEWAY_ID
+    )
+    stored = await platform_catalogs.stored_gateway_models(
+        session, "cheaperinference", gateway_id=_GATEWAY_ID
+    )
     assert kept is not None and [m.display_name for m in kept] == ["kept"]
     assert stored is not None and [m.display_name for m in stored] == ["nano"]
     assert wakes == ["platform_models", "platform_models"]
@@ -874,8 +1006,9 @@ async def test_a_gateway_that_lists_no_models_keeps_the_stored_row_and_fails(
     """36 review: a gateway with no models for a provider (a local one on the shared
     database) fails its read and leaves the hosted row, as an empty public list does."""
     sessions = worker_sessions(session)
-    await store_platform_catalog(
+    await store_gateway_catalog(
         session,
+        _GATEWAY_ID,
         "deepseek",
         replace(
             _catalog(_T0, "x"),
@@ -898,8 +1031,12 @@ async def test_a_gateway_that_lists_no_models_keeps_the_stored_row_and_fails(
         await refresh_platform_catalogs(sessions, service, proxy=_client(proxy))
 
     assert failed.value.failed == ("deepseek",)
-    kept = await platform_catalogs.stored_gateway_models(session, "deepseek")
-    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    kept = await platform_catalogs.stored_gateway_models(
+        session, "deepseek", gateway_id=_GATEWAY_ID
+    )
+    stored = await platform_catalogs.stored_gateway_models(
+        session, "cheaperinference", gateway_id=_GATEWAY_ID
+    )
     assert kept is not None and [m.display_name for m in kept] == ["kept"]
     assert stored is not None and [m.display_name for m in stored] == ["nano"]
     assert wakes == ["platform_models", "platform_models"]
@@ -936,7 +1073,9 @@ async def test_the_admins_refresh_now_stores_a_gateway_providers_listing(
     assert response.status_code == 200, response.text
     assert response.json() == {"cleared": ["cheaperinference"]}
     assert proxy.asked == ["cheaperinference"]
-    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    stored = await platform_catalogs.stored_gateway_models(
+        session, "cheaperinference", gateway_id=_GATEWAY_ID
+    )
     assert stored is not None and [m.display_name for m in stored] == ["nano"]
     assert wakes == ["platform_models"]
 
@@ -968,7 +1107,12 @@ async def test_the_admins_refresh_of_a_gateway_provider_with_no_gateway_answers_
 
     assert response.status_code == 502, response.text
     assert "deepseek: no LiteLLM gateway is configured" in response.text
-    assert await platform_catalogs.stored_gateway_models(session, "deepseek") is None
+    assert (
+        await platform_catalogs.stored_gateway_models(
+            session, "deepseek", gateway_id=_GATEWAY_ID
+        )
+        is None
+    )
     assert wakes == []
 
 

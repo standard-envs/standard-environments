@@ -109,7 +109,9 @@ async def list_agents(
         and services.litellm_proxy is not None
     ):
         for provider_id in gateway_providers():
-            stored = await stored_gateway_models(session, provider_id)
+            stored = await stored_gateway_models(
+                session, provider_id, gateway_id=services.litellm_proxy.base_url
+            )
             platform_gateway_models.extend(stored or ())
     try:
         roster = await list_agent_roster(

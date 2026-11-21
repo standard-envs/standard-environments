@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import PlatformCatalog
+from ge_api.db.tables import GatewayPlatformCatalog, PlatformCatalog
 from ge_api.testing import worker_sessions
 from ge_core.adapters.factory import Services, build_services
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
@@ -147,6 +147,7 @@ class _Proxy:
 
     def __init__(self, failures: int = 0, empty: int = 0) -> None:
         """Fail *failures* reads, list nothing for *empty* more, and note each ask."""
+        self.base_url = "http://127.0.0.1:4000"
         self.failures = failures
         self.empty = empty
         self.asked: list[str] = []
@@ -168,6 +169,13 @@ class _Proxy:
                 display_name="m",
             ),
         )
+
+
+async def _stored_providers(session) -> set[str]:
+    """Provider IDs written across the public and gateway-scoped tables."""
+    public = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    gateway = await session.scalars(sa.select(GatewayPlatformCatalog.provider_id))
+    return set(public) | set(gateway)
 
 
 def _services(
@@ -193,7 +201,7 @@ async def test_the_worker_pass_stores_the_gateway_listing_beside_the_public_list
 
     assert await service.sync_platform_catalogs() == 3
 
-    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    rows = await _stored_providers(session)
     assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
 
 
@@ -212,7 +220,7 @@ async def test_a_failed_gateway_read_at_start_is_asked_again_after_a_backoff(
 
     await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
 
-    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    rows = await _stored_providers(session)
     assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
     assert waits == [5]
 
@@ -234,7 +242,7 @@ async def test_a_start_retry_asks_again_for_only_the_provider_that_failed(
 
     await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
 
-    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    rows = await _stored_providers(session)
     assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
     assert waits == [5]
     assert len(gateway.asked) == 1
@@ -255,7 +263,7 @@ async def test_a_start_pass_with_no_gateway_stores_the_public_list_and_ends(
 
     await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
 
-    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    rows = await _stored_providers(session)
     assert set(rows) == {"openrouter"}
 
 
@@ -276,7 +284,7 @@ async def test_an_empty_gateway_listing_at_start_is_logged_and_asked_again(
     caplog.set_level(logging.INFO, logger="ge_worker")
     await asyncio.wait_for(main._sync_platform_catalogs_at_start(service, wait), 5)
 
-    rows = await session.scalars(sa.select(PlatformCatalog.provider_id))
+    rows = await _stored_providers(session)
     assert set(rows) == {"openrouter", "cheaperinference", "deepseek"}
     assert waits == [5]
     assert proxy.asked == ["cheaperinference", "deepseek", "cheaperinference"]

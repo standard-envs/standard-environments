@@ -130,7 +130,11 @@ async def _platform_judge_catalog(
     platform rows, so its picker lists those, never the caller's own account."""
     proxy = getattr(services, "litellm_proxy", None)
     listed = (
-        None if proxy is None else await stored_gateway_models(session, provider.id)
+        None
+        if proxy is None
+        else await stored_gateway_models(
+            session, provider.id, gateway_id=proxy.base_url
+        )
     )
     models: tuple = ()
     reason: CatalogUnavailableReason | None = None

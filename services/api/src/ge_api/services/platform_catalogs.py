@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.clock import database_now
-from ge_api.db.tables import PlatformCatalog
+from ge_api.db.tables import GatewayPlatformCatalog, PlatformCatalog
 from ge_api.services.live_changes import notify_platform_model_pages
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.adapters.model_catalogs import ModelCatalogService, StoredCatalog
@@ -159,16 +159,45 @@ async def store_platform_catalog(
     )
 
 
+async def store_gateway_catalog(
+    session: AsyncSession, gateway_id: str, provider_id: str, catalog: ModelCatalog
+) -> bool:
+    """Replace one gateway's provider list unless a newer observation exists."""
+    assert catalog.observed_at is not None
+    models = _dump(catalog.models, catalog.observed_at)
+    await session.execute(
+        sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+        {"scope": f"gateway-platform-catalog:{gateway_id}:{provider_id}"},
+    )
+    before = (
+        await session.execute(
+            sa.select(GatewayPlatformCatalog.models, GatewayPlatformCatalog.observed_at)
+            .where(GatewayPlatformCatalog.gateway_id == gateway_id)
+            .where(GatewayPlatformCatalog.provider_id == provider_id)
+        )
+    ).one_or_none()
+    if before is not None and before.observed_at > catalog.observed_at:
+        return False
+    values = {"models": models, "observed_at": catalog.observed_at}
+    await session.execute(
+        insert(GatewayPlatformCatalog)
+        .values(gateway_id=gateway_id, provider_id=provider_id, **values)
+        .on_conflict_do_update(
+            index_elements=["gateway_id", "provider_id"], set_=values
+        )
+    )
+    return before is None or before.models != models
+
+
 async def stored_gateway_models(
-    session: AsyncSession, provider_id: str
+    session: AsyncSession, provider_id: str, *, gateway_id: str
 ) -> tuple[CatalogModel, ...] | None:
-    """*provider_id*'s stored gateway models as the last sync marked them, or None
-    before a sync has stored its row."""
+    """One gateway's provider models as last synced, or None before its first sync."""
     row = (
         await session.execute(
-            sa.select(PlatformCatalog.models, PlatformCatalog.observed_at).where(
-                PlatformCatalog.provider_id == provider_id
-            )
+            sa.select(GatewayPlatformCatalog.models, GatewayPlatformCatalog.observed_at)
+            .where(GatewayPlatformCatalog.gateway_id == gateway_id)
+            .where(GatewayPlatformCatalog.provider_id == provider_id)
         )
     ).one_or_none()
     if row is None:
@@ -222,9 +251,8 @@ async def _gateway_catalog(
 
 def _refusal(catalog: ModelCatalog) -> str | None:
     """Why *catalog* may not replace a stored row (not fresh, or no models), or None."""
-    # Review (an empty gateway listing is a valid answer that replaces the row) does not
-    # hold: a gateway with no models for a provider has failed to list, not listed none,
-    # and deployments sharing a database would all lose the row (Code rule 9).
+    # Review (an empty listing replaces the row) does not hold: an empty gateway
+    # response fails the list and keeps that gateway's previous good row.
     if catalog.freshness is not CatalogFreshness.FRESH or not catalog.models:
         return f"{catalog.reason or 'no models listed'}"
     return None
@@ -236,6 +264,21 @@ async def _store_changed(
     """Store *catalog* in its own commit and send `platform_models` if it changed."""
     async with sessions() as session:
         changed = await store_platform_catalog(session, provider_id, catalog)
+        if changed:
+            await notify_platform_model_pages(session)
+        await session.commit()
+    return changed
+
+
+async def _store_gateway_changed(
+    sessions: async_sessionmaker[AsyncSession],
+    gateway_id: str,
+    provider_id: str,
+    catalog: ModelCatalog,
+) -> bool:
+    """Store one gateway's list and notify open model pickers if it changed."""
+    async with sessions() as session:
+        changed = await store_gateway_catalog(session, gateway_id, provider_id, catalog)
         if changed:
             await notify_platform_model_pages(session)
         await session.commit()
@@ -292,7 +335,7 @@ async def refresh_platform_catalogs(
         if (why := _refusal(listed)) is not None:
             failures[pid] = why
             continue
-        if await _store_changed(sessions, pid, listed):
+        if await _store_gateway_changed(sessions, proxy.base_url, pid, listed):
             changed.append(pid)
     if failures:
         raise PlatformCatalogUnavailable(
