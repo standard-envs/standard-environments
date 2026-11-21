@@ -641,10 +641,8 @@ When `main` moves mid-chain:
 - A Build that hosted admission finds stale records both SHAs and requests its own
   cancellation. If GitHub has not stopped it within 60 seconds of that request,
   the step fails. Migrate starts work only after a successful Build.
-- An older Build that already succeeded can still reach Migrate and Deploy.
-  Automatic Deploy admission skips an older commit when any of its four release
-  image tags is absent. A finished image set can proceed to Deploy's existing
-  ancestry guard. The newest migration decision covers changes since the last applied run.
+  A Build that already succeeded can proceed through Migrate and Deploy. The
+  newest migration decision covers changes since the last applied run.
 - A chain migrates and releases the commit CI tested, never `main`'s tip, which another
   actor may have moved: each run's own `head_sha` is the tip when it starts, so Build's
   and Migrate's run names carry the commit to Deploy. A dispatched Migrate uses `main`.

@@ -211,17 +211,6 @@ def build_admission(
     return True
 
 
-def release_images_ready(head: str) -> bool:
-    """Whether Deploy can reuse every release image at this commit's tag."""
-    from build_hosted_image import DEFAULT_REGISTRY, IMAGES, pushed_reference
-
-    return all(
-        pushed_reference(f"{DEFAULT_REGISTRY}/{image.repository}:sha-{head}")
-        is not None
-        for image in IMAGES.values()
-    )
-
-
 def release_refusal(
     target: dict[str, object], current: dict[str, object]
 ) -> str | None:
@@ -257,8 +246,6 @@ def main(argv: list[str] | None = None) -> int:
     build.add_argument("--repository", required=True)
     build.add_argument("--summary", required=True, type=Path)
     build.add_argument("--cancel-older", action="store_true")
-    images = commands.add_parser("release-images-ready", help="print true|false")
-    images.add_argument("--head", required=True)
     check_head = commands.add_parser(
         "check-head", help="exit 1 when the release needs another database head"
     )
@@ -266,9 +253,6 @@ def main(argv: list[str] | None = None) -> int:
     check_head.add_argument("--current", type=Path, required=True)
     args = parser.parse_args(argv)
 
-    if args.command == "release-images-ready":
-        print("true" if release_images_ready(args.head) else "false")
-        return 0
     if args.command == "build-admission":
         accepted = build_admission(
             args.head,

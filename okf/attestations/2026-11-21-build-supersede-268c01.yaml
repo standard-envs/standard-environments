@@ -1,7 +1,7 @@
 - note: "okf/runbooks/main-vm.md"
   by: "codex/agent4"
-  at: "2026-11-21T05:27:59Z"
+  at: "2026-11-21T05:51:57Z"
   kind: reread
   status: pass
-  method: "Read the automatic release and tracing sections against Build cancellation, Migrate and Deploy admission, and the release healer's current-tip CI check. The rest of the runbook was outside this re-read."
-  details: "Record queued Build supersession, stale Build self-cancellation, and the release pause when current tip CI fails."
+  method: "Read the automatic release and tracing sections against Build cancellation, the Migrate success condition, Deploy image fallback, and the release healer's current-tip CI check. The rest of the runbook was outside this re-read."
+  details: "Record queued Build supersession, stale Build self-cancellation, and the release pause when current tip CI fails. Deploy and Migrate match main."

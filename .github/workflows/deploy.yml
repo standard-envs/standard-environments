@@ -63,16 +63,6 @@ jobs:
           HEAD_SHA="${TITLE##* }"
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Migrate run names no commit: $TITLE" >&2; exit 1; }
           echo "commit=$HEAD_SHA" >> "$GITHUB_OUTPUT"
-          tip="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq .object.sha)"
-          [[ "$tip" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not resolve main's tip" >&2; exit 1; }
-          if [[ "$HEAD_SHA" != "$tip" ]]; then
-            images="$(env -u GH_TOKEN -u GITHUB_TOKEN uv run python scripts/deploy_decide.py release-images-ready --head "$HEAD_SHA")"
-            if [[ "$images" != true ]]; then
-              echo "::notice::Deploy $HEAD_SHA superseded by main $tip before its release images were built."
-              echo "deploy=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
           since="$(infra/main-vm/last-release.sh sha)"
           # A failed attempt (a rollback can change the VM, then fail on beast) is retried.
           retry=()
