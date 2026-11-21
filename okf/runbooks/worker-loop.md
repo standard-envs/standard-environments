@@ -1615,8 +1615,12 @@ went from 16.8 s to 7.3 s, and a 40-trial job's root ordering from 1,600 joined 
 (`enable_nestloop`, restored after): its lineage CTEs have no index, and when the
 statistics still say a table is near empty (a big new family before autovacuum analyzes)
 the planner nested those CTE scans and the 5,000-trial projection never finished. A
-lineage read keeps nested loops on, since it starts from a few indexed trials.
-`test_a_large_new_family_projects_under_stale_planner_statistics` covers the family read.
+lineage read keeps nested loops on, since it starts from a few indexed trials. No test
+checks the family read's `enable_nestloop` now. #1458 (2026-11-04) dropped the 5,000-trial
+test that did. A test database has no planner statistics by design (#2275), so
+`seed_board_evidence` runs `ANALYZE` on `EVIDENCE_TABLES`, the five tables the projection
+reads, before it drains the score queue (2026-11-19: seeding 14,850 runs with retry chains
+took 354 s without it and 109 s with it).
 
 The same pass writes `trial_metric_values` (2026-10-20, one row per trial and metric
 key: a float and a `complete` flag), from the registry in `ge_api/services/metric_registry.py`.

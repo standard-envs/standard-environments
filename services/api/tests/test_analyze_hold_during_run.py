@@ -405,9 +405,6 @@ async def test_a_147_task_run_starts_one_pass(session, users, monkeypatch):
         started.append((kind, owner_id, run_finished))
 
     monkeypatch.setattr(analyze_rebuild, "_starter", starter)
-    # Autovacuum counts this test's uncommitted rows as none, and nested loops then
-    # rescan whole tables per row (over 9 minutes); hash joins keep the test near 40 s.
-    await session.execute(sa.select(sa.func.set_config("enable_nestloop", "off", True)))
     benchmark, tasks, _ = await seed_board_evidence(session, 3, 147)
     await rebuild_all_marked(worker_sessions(session))
     run = await _launch(session, benchmark, tasks, tasks)
