@@ -33,3 +33,10 @@
   status: pass
   method: "Reread the Terraform plugin-socket paragraph (about lines 507-517) after dropping the date from 'Since #2526'; the paragraph still matches Makefile (the ?= export and tf-sockets target), cli/tests/test_contracts_terraform_socket.py and the real make contracts-terraform run (10 passed). Did not re-read the review-receipt, lane or merge-check sections."
   details: "Review round 2: removed the incident date from the Terraform socket paragraph; no behavior change."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/tfhook-plugin-socket"
+  at: "2026-11-21T22:43:22Z"
+  kind: reread
+  status: pass
+  method: "Reread the Terraform plugin-socket paragraph (about lines 507-517) after rewording which folder the Makefile makes; it matches Makefile (the ?= export and the tf-sockets recipe, which now makes PLUGIN_UNIX_SOCKET_DIR), cli/tests/test_contracts_terraform_socket.py (7 passed) and the real make contracts-terraform run. Did not re-read the review-receipt, lane or merge-check sections."
+  details: "Review round 3: the note says the Makefile makes the folder in use, the caller's or the default."

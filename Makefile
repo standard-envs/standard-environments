@@ -25,7 +25,7 @@ contracts-terraform tf-plan tf-apply: | tf-sockets
 
 .PHONY: tf-sockets
 tf-sockets:
-	mkdir -p "$(TF_SOCKETS)"
+	mkdir -p "$(PLUGIN_UNIX_SOCKET_DIR)"
 
 # The impact base is origin/main because origin is the one remote this repo pushes to.
 # The Terraform test moved here from the paused lint job; the pushing machine has

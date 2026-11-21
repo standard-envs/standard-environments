@@ -102,7 +102,7 @@ def test_terraform_plugins_open_their_socket_under_a_long_tmpdir(
 def test_a_socket_folder_the_caller_names_is_kept(
     target: str, plugin: Path, long_tmpdir: Path, home: Path
 ) -> None:
-    """A PLUGIN_UNIX_SOCKET_DIR the caller set is the one the plugins use."""
+    """A PLUGIN_UNIX_SOCKET_DIR the caller set is used and the default is not made."""
     own = home / "own sockets"
     own.mkdir()
 
@@ -118,3 +118,4 @@ def test_a_socket_folder_the_caller_names_is_kept(
 
     assert result.returncode == 0, result.stderr
     assert set(result.stdout.splitlines()) == {str(own)}
+    assert not (home / ".cache").exists()
