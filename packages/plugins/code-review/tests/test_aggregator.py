@@ -113,8 +113,8 @@ def test_a_finding_filed_under_another_reviewers_category_is_dropped() -> None:
 
 
 def test_the_schemas_hold_that_a_findings_category_is_its_own_reviewer() -> None:
-    """The run's schema rejects a finding filed under another reviewer's category, as its loader
-    does; the reviewer's, a Codex output schema, can only say so (Review, DAT PR 41)."""
+    """For every reviewer, the run's schema rejects a finding filed under another's category, as its
+    loader does; the reviewer's own schema, a Codex output schema, can only say so."""
     import jsonschema
 
     contracts = PACKAGE / "src/review_core/contracts"
@@ -123,9 +123,11 @@ def test_the_schemas_hold_that_a_findings_category_is_its_own_reviewer() -> None
     assert "the finding's own reviewer" in category["description"]
     run = json.loads((contracts / "run_envelope.schema.json").read_text())
     check = jsonschema.Draft7Validator(run["properties"]["findings"]["items"])
-    finding = _finding(fingerprint="f", also_raised_by=[])
-    assert not list(check.iter_errors(finding))
-    assert list(check.iter_errors({**finding, "category": "tests"}))
+    for name in REVIEWERS:
+        finding = _finding(category=name, reviewer=name, fingerprint="f", also_raised_by=[])
+        assert not list(check.iter_errors(finding)), name
+        for other in set(REVIEWERS) - {name}:
+            assert list(check.iter_errors({**finding, "category": other})), (name, other)
 
 
 def test_no_reviewer_skill_asks_for_a_field_the_findings_contract_lacks() -> None:
@@ -138,9 +140,9 @@ def test_no_reviewer_skill_asks_for_a_field_the_findings_contract_lacks() -> Non
 
 def test_no_reviewer_reference_tells_the_reviewer_to_edit_test_or_commit() -> None:
     """A reviewer writes only its findings file, so a reference it reads has it recommend a change,
-    never make, test, commit or revert one (Review, macmanage PR 3)."""
-    edits = re.compile(r"make the change|run the test suite|apply refinements|→ (commit|revert)\b",
-                       re.IGNORECASE)  # fmt: skip
+    never make, test, commit or revert one."""
+    edits = re.compile(r"make the change|\brun (the )?tests?\b|apply refinements"
+                       r"|→ (commit|revert)\b", re.IGNORECASE)  # fmt: skip
     for ref in sorted((PACKAGE / "src/plugin/skills").glob("review-*/references/*.md")):
         lines = ref.read_text(encoding="utf-8").splitlines()
         found = [line for line in lines if edits.search(line)]
