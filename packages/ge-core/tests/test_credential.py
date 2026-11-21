@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
 from ge_core.models.credential import (
@@ -527,7 +529,7 @@ def test_a_meta_sign_in_expires_when_its_file_says() -> None:
 _TOO_DEEP = "[" * 100_000
 
 
-def _refusing_sign_in_checks() -> list[object]:
+def _refusing_sign_in_checks() -> list[Callable[[str], None]]:
     """The save-time checks that refuse a sign-in file they cannot read."""
     from ge_core.models.credential import (
         reject_wrong_cursor_login,
@@ -545,9 +547,10 @@ def _refusing_sign_in_checks() -> list[object]:
 @pytest.mark.parametrize(
     "check", _refusing_sign_in_checks(), ids=lambda check: check.__name__
 )
-def test_a_sign_in_nested_too_deep_is_refused_as_a_bad_file(check: object) -> None:
+def test_a_sign_in_nested_too_deep_is_refused_as_a_bad_file(
+    check: Callable[[str], None],
+) -> None:
     """Save answers JSON nested past the parser's limit with the check's 422 refusal."""
-    assert callable(check)
     with pytest.raises(CredentialShapeRejected):
         check(_TOO_DEEP)
 
@@ -561,6 +564,28 @@ def test_json_nested_too_deep_reads_as_no_token_scope_and_no_expiry() -> None:
     reject_wrong_antigravity_token(_TOO_DEEP)
     readers = [row.expiry for row in SUBSCRIPTION_REFRESH.values()]
     readers += list(SIGN_IN_EXPIRY.values())
-    assert len(readers) >= 3
+    assert SUBSCRIPTION_REFRESH and SIGN_IN_EXPIRY
     for reader in readers:
         assert reader(_TOO_DEEP) is None, reader.__name__
+
+
+def test_a_codex_file_nested_too_deep_reads_as_no_refresh_token_or_client() -> None:
+    """The Codex refresh path reads JSON nested past the parser's limit, in the file
+    or in a token's JWT payload, as unreadable rather than raising."""
+    import base64
+
+    from ge_core.credentials.oauth_refresh import (
+        codex_client_id,
+        codex_refresh_token,
+        jwt_expiry,
+    )
+
+    payload = base64.urlsafe_b64encode(_TOO_DEEP.encode()).decode().rstrip("=")
+    deep_jwt = f"e30.{payload}.sig"
+    deep_tokens = (
+        f'{{"tokens": {{"access_token": "{deep_jwt}", "id_token": "{deep_jwt}"}}}}'
+    )
+    assert codex_refresh_token(_TOO_DEEP) is None
+    assert codex_client_id(_TOO_DEEP) is None
+    assert codex_client_id(deep_tokens) is None
+    assert jwt_expiry(deep_jwt) is None

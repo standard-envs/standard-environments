@@ -752,6 +752,9 @@ def reject_wrong_muse_login(secret: str) -> None:
             "this Muse Code sign-in has no access_token; sign in again with "
             "`muse login` and upload its auth.json"
         )
+    # Review (require `expires_at` at save) does not hold: Meta's launcher reads it as
+    # optional (`muse-launcher.sh` line 506), so requiring it would refuse a file the
+    # CLI accepts; a file without one is stored with an unknown expiry.
 
 
 def muse_login_expiry(secret: str) -> datetime | None:
@@ -775,6 +778,9 @@ def muse_login_expiry(secret: str) -> datetime | None:
 
 #: The expiry reader of each sign-in the platform cannot refresh but whose file states
 #: an expiry; refreshable pairs read theirs from `SUBSCRIPTION_REFRESH`.
+#: Review (refuse a sign-in with too little life left for the run) does not hold: a
+#: run's length is unknown at launch and no incident sets a floor (Code rule 12), so a
+#: sign-in is refused once its expiry passes, as the Settings guide says.
 SIGN_IN_EXPIRY: Mapping[
     tuple[CredentialProvider, CredentialKind], Callable[[str], datetime | None]
 ] = MappingProxyType(

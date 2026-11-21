@@ -62,7 +62,7 @@ def jwt_expiry(token: str) -> datetime | None:
     payload = parts[1] + "=" * (-len(parts[1]) % 4)
     try:
         claims = json.loads(base64.urlsafe_b64decode(payload))
-    except (ValueError, TypeError, binascii.Error):
+    except (ValueError, TypeError, binascii.Error, RecursionError):
         return None
     exp = claims.get("exp") if isinstance(claims, dict) else None
     if isinstance(exp, bool) or not isinstance(exp, (int, float)):
@@ -77,7 +77,7 @@ def jwt_expiry(token: str) -> datetime | None:
 def codex_refresh_token(blob: str) -> str | None:
     try:
         parsed = json.loads(blob)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     tokens = parsed.get("tokens") if isinstance(parsed, dict) else None
     token = tokens.get("refresh_token") if isinstance(tokens, dict) else None
@@ -93,7 +93,7 @@ def _jwt_claims(token: object) -> dict[str, Any]:
         claims = json.loads(
             base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4))
         )
-    except (ValueError, TypeError, binascii.Error):
+    except (ValueError, TypeError, binascii.Error, RecursionError):
         return {}
     return claims if isinstance(claims, dict) else {}
 
@@ -103,7 +103,7 @@ def codex_client_id(blob: str) -> str | None:
     `client_id`, else the id token's `aud` (OIDC puts the client id there)."""
     try:
         tokens = json.loads(blob).get("tokens")
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, RecursionError):
         return None
     if not isinstance(tokens, dict):
         return None
