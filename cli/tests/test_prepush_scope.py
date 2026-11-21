@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from cli.tests.test_pnpm_modules_purge import _workspaces
 from scripts import run_touched_tests as gate
 
 
@@ -2208,13 +2209,7 @@ def test_a_pnpm_workspace_edit_selects_the_purge_test(
     root = Path(__file__).resolve().parents[2]
     monkeypatch.chdir(root)
     purge = "cli/tests/test_pnpm_modules_purge.py"
-    listed = subprocess.run(
-        ["git", "ls-files", "*pnpm-workspace.yaml"],
-        cwd=root,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.split()
+    listed = [str(p) for p in _workspaces() or []]
 
     assert listed
     for workspace in [*listed, "new-root/pnpm-workspace.yaml"]:

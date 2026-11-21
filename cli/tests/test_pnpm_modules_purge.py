@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from ge_core.runner_contract import _REPOSITORY_ENV
+
 ROOT = Path(__file__).resolve().parents[2]
 LAYOUT = re.compile(r'("?layoutVersion"?:\s*)(\d+)')
 
@@ -34,16 +36,21 @@ def _pnpm(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _workspaces() -> list[Path]:
-    """Every pnpm root git tracks, so a new root is held to the same install."""
+def _workspaces() -> list[Path] | None:
+    """Every pnpm root this checkout's git tracks, so a new root is held to the same
+    install, read past a hook's GIT_INDEX_FILE or GIT_DIR; None when git cannot list."""
     listed = subprocess.run(
         ["git", "ls-files", "*pnpm-workspace.yaml"],
         cwd=ROOT,
+        env={k: v for k, v in os.environ.items() if k not in _REPOSITORY_ENV},
         check=False,
         capture_output=True,
         text=True,
-    ).stdout.split()
-    return sorted(Path(p) for p in listed if Path(p).name == "pnpm-workspace.yaml")
+    )
+    if listed.returncode:
+        return None
+    paths = (Path(p) for p in listed.stdout.split())
+    return sorted(p for p in paths if p.name == "pnpm-workspace.yaml")
 
 
 def _scratch_project(scratch: Path, workspace: Path) -> tuple[Path, str]:
@@ -104,8 +111,9 @@ def test_a_stale_node_modules_is_recreated_without_a_tty(tmp_path: Path) -> None
     if shutil.which("pnpm") is None:
         pytest.skip("pnpm is not installed")
     workspaces = _workspaces()
-    if not workspaces:
-        pytest.skip("git lists no pnpm-workspace.yaml here")
+    if workspaces is None:
+        pytest.skip("git cannot list this checkout's files")
+    assert workspaces, "git lists no pnpm-workspace.yaml"
 
     failures: dict[str, str] = {}
     unchecked: dict[str, str] = {}
@@ -122,3 +130,16 @@ def test_a_stale_node_modules_is_recreated_without_a_tty(tmp_path: Path) -> None
     assert failures == {}
     if unchecked:
         pytest.skip(f"the pinned pnpm cannot run here: {unchecked}")
+
+
+def test_root_discovery_ignores_an_inherited_git_index(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A GIT_INDEX_FILE naming another, empty index, as a hook can export, still leaves
+    discovery reading this checkout's own index and its tracked roots."""
+    index = tmp_path / "index"
+    empty = os.environ | {"GIT_INDEX_FILE": str(index)}
+    subprocess.run(["git", "read-tree", "--empty"], cwd=ROOT, env=empty, check=True)
+    monkeypatch.setenv("GIT_INDEX_FILE", str(index))
+
+    assert Path("web/pnpm-workspace.yaml") in (_workspaces() or [])

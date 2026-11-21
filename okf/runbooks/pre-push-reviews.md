@@ -327,8 +327,11 @@ recreates a `node_modules` whose recorded settings no longer match instead of ab
 `ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`, as the Makefile's `web/node_modules` rule did in three gate runs
 (#2498; `cli/tests/test_pnpm_modules_purge.py` runs each root's pinned pnpm against a stale `node_modules`).
 That test reads the roots from git, so no test names a workspace file. Its `SHARED_GUARD_INPUTS` row
-selects it for a change to any `pnpm-workspace.yaml`, a new root's included. It fails on a root whose
-workspace file pnpm cannot read, and skips only when the pinned pnpm cannot run at all.
+selects it for a change to any `pnpm-workspace.yaml`, a new root's included. Its `git ls-files` drops
+git's repository-location variables (`GIT_INDEX_FILE`, `GIT_DIR` and the rest of ge-core's `_REPOSITORY_ENV`),
+so a hook's exported index cannot hide the roots. It fails when git lists no workspace file, and on a root
+whose workspace file pnpm cannot read. It skips only when git cannot list the checkout's files, or when the
+pinned pnpm cannot run at all.
 A developer's own `pnpm install` in a terminal no longer asks before recreating `node_modules` either.
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
