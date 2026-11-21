@@ -233,6 +233,11 @@ def test_the_gate_temp_folder_is_private_even_when_it_already_exists(
         os.umask(old_umask)
 
 
+#: The proxy tests' instance, and libpq's own limit on a Unix socket path.
+PROXY_INSTANCE = "general-envs-poc-20260824:us-east1:ge-dev-postgres"
+LIBPQ_SOCKET_BYTES = 103
+
+
 def _proxy_task(tmp_path: Path, socket_root: Path) -> subprocess.CompletedProcess[str]:
     """Run the `control-plane:db:proxy` task's script against a fake proxy binary."""
     root = Path(__file__).parents[2]
@@ -242,10 +247,7 @@ def _proxy_task(tmp_path: Path, socket_root: Path) -> subprocess.CompletedProces
     work = tmp_path / "dev"
     (work / ".terraform").mkdir(parents=True)
     target = work / ".terraform" / "ge-cloud-sql-target.env"
-    target.write_text(
-        "GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME="
-        "general-envs-poc-20260824:us-east1:ge-dev-postgres\n"
-    )
+    target.write_text(f"GE_CLOUD_SQL_INSTANCE_CONNECTION_NAME={PROXY_INSTANCE}\n")
     target.chmod(0o600)
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
@@ -268,19 +270,24 @@ def _proxy_task(tmp_path: Path, socket_root: Path) -> subprocess.CompletedProces
 def test_the_proxy_refuses_a_socket_path_libpq_cannot_use(tmp_path: Path) -> None:
     """The default root follows `HOME`; past libpq's 103 bytes the proxy would start
     and every connection fail, so the task stops first and names the setting."""
-    too_long = tmp_path / ("s" * 80)
-    cache = Path.home() / ".cache"
-    cache.mkdir(parents=True, exist_ok=True)
-    short = Path(tempfile.mkdtemp(prefix="ge-s", dir=cache))
-    try:
-        refused = _proxy_task(tmp_path / "long", too_long)
-        started = _proxy_task(tmp_path / "short", short)
-    finally:
-        shutil.rmtree(short, ignore_errors=True)
-
+    refused = _proxy_task(tmp_path / "long", tmp_path / ("s" * 80))
     assert refused.returncode == 2, refused.stdout
     assert "GE_CLOUD_SQL_PROXY_SOCKET_ROOT" in refused.stderr
     assert "started" not in refused.stdout
+
+    cache = Path.home() / ".cache"
+    cache.mkdir(parents=True, exist_ok=True)
+    # The started case needs root + "/<instance>/.s.PGSQL.5432" within libpq's limit.
+    short = Path(tempfile.mkdtemp(prefix="", dir=cache))
+    try:
+        socket = f"{short.resolve()}/{PROXY_INSTANCE}/.s.PGSQL.5432"
+        if len(socket.encode()) > LIBPQ_SOCKET_BYTES:
+            pytest.skip(
+                f"$HOME/.cache is too long for a {LIBPQ_SOCKET_BYTES}-byte socket"
+            )
+        started = _proxy_task(tmp_path / "short", short)
+    finally:
+        shutil.rmtree(short, ignore_errors=True)
     assert started.returncode == 0, started.stderr
     assert "started --unix-socket" in started.stdout
 
