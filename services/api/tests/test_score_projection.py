@@ -517,8 +517,8 @@ def _deadlocked_family_locks(monkeypatch, times: int) -> list[int]:
 async def test_a_family_lock_that_keeps_failing_keeps_the_write_and_queues_the_rows(
     session, users, monkeypatch
 ):
-    """Review (Greptile P1): a deadlock on the drain's family lock leaves its rows
-    queued and stamped, as the per-family savepoint did; the caller's write commits."""
+    """A deadlock on the drain's family lock leaves its rows queued and stamped, as the
+    per-family savepoint did; the caller's write commits."""
     _benchmark_row, task, group = await _family(session)
     _job, trial = await _trial(session, group, task, reward=0.5)
     calls = _deadlocked_family_locks(monkeypatch, score_projection.TRANSIENT_ATTEMPTS)
@@ -557,8 +557,8 @@ async def test_a_family_lock_that_fails_once_is_retried_and_the_family_projects(
 async def test_a_family_whose_lock_failed_is_not_locked_again_at_commit(
     session, users, monkeypatch
 ):
-    """Review (Codex P2): rows a pre-lock projection failed on their family lock wait
-    for the next change; the commit does not lock the family after the marks began."""
+    """Rows a pre-lock projection failed on their family lock wait for the next change;
+    the commit does not lock the family after the marks began."""
     _benchmark_row, task, group = await _family(session)
     _job, trial = await _trial(session, group, task, reward=0.5)
     calls = _deadlocked_family_locks(monkeypatch, score_projection.TRANSIENT_ATTEMPTS)

@@ -2727,6 +2727,9 @@ async def lock_family_owners(session: AsyncSession, families: Iterable[Family]) 
     parent, which is the set `mark_family_boards` marks, before any mark."""
     changed = await _with_returned_parents(session, families)
     held = {owner for _, owner in await family_owners(session, changed)}
+    # Review (Codex P2, #2492) does not hold: a pass repeats only when a benchmark
+    # committed between its lock and re-read, and `held` only grows, so a bound on
+    # passes would be a cap with no incident behind it (CLAUDE.md Code rule 12).
     while True:
         async with session.begin_nested() as attempt:
             await lock_owners(session, held)

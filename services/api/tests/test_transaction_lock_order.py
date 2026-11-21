@@ -518,8 +518,8 @@ async def test_marks_then_a_drain_in_one_transaction_raises_naming_both(
 async def test_an_owner_that_lands_while_owners_are_locked_is_locked_before_any_mark(
     session, users, monkeypatch
 ):
-    """Review (Codex P2): a benchmark that holds the family only after the first owner
-    read is locked by the re-read, so no mark asks for a new owner lock."""
+    """A benchmark that holds the family only after the first owner read is locked by
+    the re-read, so no mark asks for a new owner lock."""
     _first, [task] = await _benchmark(session, 1)
     family = {(task.org, task.name)}
     real = analyze_stats.lock_owners
@@ -573,8 +573,8 @@ async def _held(engine, key: str) -> bool:
 async def test_a_lower_owner_found_by_the_reread_is_locked_in_order_with_the_first(
     isolated_engine, monkeypatch
 ):
-    """Review (Greptile P1, Devin, Codex P2): an owner the re-read finds below one
-    already locked restarts the locks, so nothing holds the higher while it waits."""
+    """An owner the re-read finds below one already locked restarts the locks, so
+    nothing holds the higher while it waits."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
@@ -633,17 +633,19 @@ async def test_a_lower_owner_found_by_the_reread_is_locked_in_order_with_the_fir
                 analyze_stats.lock_family_owners(holder, {(task.org, task.name)}), 30
             )
             assert not deadlocks, deadlocks
+            # The writer finishes only once the restart freed the higher lock, so after
+            # it only the holder can still hold either.
+            await asyncio.wait_for(landed[0], 30)
             for owner in (low, high.benchmark_id):
                 assert await _held(isolated_engine, f"analyze-judge:{owner}")
             await holder.rollback()
-        await asyncio.wait_for(landed[0], 30)
 
 
 async def test_a_planned_owner_is_locked_when_no_board_holds_the_family(
     isolated_engine,
 ):
-    """Review (Devin): a family nobody holds still takes the owners a path planned,
-    as a removal plans the owners it just dropped from the family."""
+    """A family nobody holds still takes the owners a path planned, as a removal plans
+    the owners it just dropped from the family."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )

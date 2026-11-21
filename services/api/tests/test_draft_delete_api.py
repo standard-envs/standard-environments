@@ -657,8 +657,8 @@ async def _holding(session, task: Task) -> CustomBenchmark:
 async def test_a_delete_marks_the_benchmarks_of_every_published_version_once(
     client, session, users, bundle_storage
 ) -> None:
-    """Review: the confirm removes both versions, then marks once, so the second one's
-    queued row never asks for its family lock after the first's marks."""
+    """The confirm removes both versions, then marks once, so the second one's queued
+    row never asks for its family lock after the first's marks."""
     _, revision = await _draft(session, bundle_storage)
     first = await _published_private(session, revision)
     second = await _published_private(session, await _later_revision(session, revision))
