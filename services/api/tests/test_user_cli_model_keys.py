@@ -699,3 +699,102 @@ def test_every_catalog_unavailability_reason_declares_transience():
         type(vars(reason).get("_transient")) is bool
         for reason in CatalogUnavailableReason
     )
+
+
+@pytest.mark.parametrize("old_shape", ["named", "all", "per_sign_in"])
+async def test_refresh_does_not_duplicate_an_old_waiting_key(session, old_shape):
+    """Refresh joins a waiting old request and each covered key is listed once."""
+    user_id = await _user(session)
+    await _key(session, user_id, A)
+    await _key(session, user_id, B)
+    await _ask(session, user_id, A)
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    old = row.requested[0]
+    if old_shape == "per_sign_in":
+        old = {
+            "credential_id": str(A),
+            "version": "*",
+            "requested_at": old["requested_at"],
+            "claimed_until": None,
+            "attempts": 0,
+        }
+    else:
+        old = {key: value for key, value in old.items() if key != "sign_in"}
+        old["asked"] = [] if old_shape == "all" else [str(A), str(B)]
+    row.requested = [old]
+    await session.flush()
+    assert await _ask(session, user_id, A) is False
+    claimed = []
+    while claims := await claim_listings(session, lease=timedelta(minutes=5), limit=1):
+        [claim] = claims
+        claimed.append(claim.sign_in)
+        await record_listing(
+            session,
+            group=claim,
+            version="*",
+            models=MODELS,
+            reason=None,
+            reported_version=None,
+            listed_with=claim.sign_in,
+        )
+    assert claimed.count(A) == 1
+    assert claimed.count(B) == (0 if old_shape == "per_sign_in" else 1)
+
+
+@pytest.mark.parametrize("already_listed", [False, True])
+async def test_exhausted_direct_key_keeps_peer_and_is_not_requeued(
+    session, already_listed
+):
+    """An expired direct-key claim updates its key and leaves its peer untouched."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+    if already_listed:
+        await _list(session, user_id, A)
+    await _list(session, user_id, B, MODELS[:1])
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    peer = row.versions["*"][str(B)].copy()
+    await _ask(session, user_id, A)
+    for attempt in (1, 2):
+        [claim] = await claim_listings(session, lease=timedelta(seconds=-1), limit=1)
+        assert claim.sign_in == A and claim.attempts == attempt
+    assert await claim_listings(session, lease=timedelta(minutes=5), limit=1) == []
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert row.requested == []
+    assert row.versions["*"][str(B)] == peer
+    assert "api_key" not in row.versions["*"]
+    own = row.versions["*"][str(A)]
+    if already_listed:
+        assert own["models"] == MODELS and own["checked_at"]
+    else:
+        assert own["models"] == [] and own["reason"] == "listing_timed_out"
+    assert await request_unlisted_groups(session, baked={OPENAI: "*"}) == 0
+
+
+async def test_refresh_queues_key_not_covered_by_old_waiting_request(session):
+    """An old request for B does not swallow a new refresh for A."""
+    user_id = await _user(session)
+    await _key(session, user_id, A)
+    await _key(session, user_id, B)
+    await _ask(session, user_id, B)
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    row.requested = [
+        {key: value for key, value in row.requested[0].items() if key != "sign_in"}
+    ]
+    await session.flush()
+    assert await _ask(session, user_id, A) is True
+    claimed = []
+    while claims := await claim_listings(session, lease=timedelta(minutes=5), limit=1):
+        [claim] = claims
+        claimed.append(claim.sign_in)
+        await record_listing(
+            session,
+            group=claim,
+            version="*",
+            models=MODELS,
+            reason=None,
+            reported_version=None,
+            listed_with=claim.sign_in,
+        )
+    assert set(claimed) == {A, B}
+    assert len(claimed) == 2

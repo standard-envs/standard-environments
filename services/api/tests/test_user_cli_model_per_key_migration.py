@@ -15,6 +15,29 @@ KEY = "51d63db1-0000-4000-8000-0000000000a1"
 OTHER = "51d63db1-0000-4000-8000-0000000000a2"
 
 
+def _seed_migration_owner(conn, owner, versions):
+    """Write a live OpenAI key and its listing in the historical schema."""
+    conn.execute(
+        sa.text("INSERT INTO users (user_id, role) VALUES (:owner, 'contributor')"),
+        {"owner": owner},
+    )
+    conn.execute(
+        sa.text(
+            "INSERT INTO user_credentials (credential_id,user_id,provider,kind,"
+            "label,secret_ref,fingerprint,hint) VALUES (CAST(:id AS uuid),:owner,"
+            "'openai','api_key','key','file:key','fp','test')"
+        ),
+        {"id": KEY, "owner": owner},
+    )
+    conn.execute(
+        sa.text(
+            "INSERT INTO user_cli_models (user_id,harness,versions) "
+            "VALUES (:owner,'openai',CAST(:versions AS jsonb))"
+        ),
+        {"owner": owner, "versions": json.dumps(versions)},
+    )
+
+
 def test_direct_lists_move_only_to_their_live_lister_and_downgrade(database_url):
     """Five direct providers move their live lister's list; CLI groups stay shared."""
     entry = {
@@ -175,6 +198,8 @@ def test_direct_lists_move_only_to_their_live_lister_and_downgrade(database_url)
             engine.dispose()
 
 
+# Review (PR 2579): each case runs on a fresh migrated database and also checks
+# the other owners, so one case cannot hide another owner's migration failure.
 @pytest.mark.parametrize(
     "case",
     ["lister", "fields", "chronology", "chronology_refused", "downgrade_ambiguous"],
@@ -608,3 +633,277 @@ def test_per_key_status_decides_if_legacy_can_fill_it(database_url, reason, keep
             assert ("api_key" in versions["*"]) is keeps_own
         finally:
             engine.dispose()
+
+
+def test_a_timeout_after_refusal_does_not_erase_the_keys_verdict(database_url):
+    """A transient recheck cannot clear a key's recorded refusal across migration."""
+    import asyncio
+    from uuid import UUID
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from ge_api.services.user_cli_models import (
+        ListingGroup,
+        read_listing,
+        record_listing,
+    )
+    from ge_core.models.credential import CredentialKind
+
+    legacy = {
+        "models": [{"id": "legacy"}],
+        "listed_at": "2026-11-18T00:00:00+00:00",
+        "reason": None,
+        "reported_version": None,
+        "cause": None,
+        "listed_with": KEY,
+        "unusable": [],
+    }
+    with temporary_migrated_database(
+        database_url, purpose="per-key-carried-refusal"
+    ) as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as conn:
+                _seed_migration_owner(conn, "refusal-owner", {"*": {"api_key": legacy}})
+
+            async def record_results():
+                """Record the refusal and timeout through the production writer."""
+                async_engine = create_async_engine(url)
+                try:
+                    async with async_sessionmaker(async_engine)() as session:
+                        group = ListingGroup(
+                            user_id="refusal-owner",
+                            harness="openai",
+                            kind=CredentialKind.API_KEY,
+                            sign_in=UUID(KEY),
+                        )
+                        await record_listing(
+                            session,
+                            group=group,
+                            version="*",
+                            models=[],
+                            reason="credential_unusable",
+                            reported_version=None,
+                            refused=[UUID(KEY)],
+                        )
+                        await record_listing(
+                            session,
+                            group=group,
+                            version="*",
+                            models=[],
+                            reason="provider_timeout",
+                            reported_version=None,
+                        )
+                        row = await read_listing(
+                            session, user_id="refusal-owner", harness="openai"
+                        )
+                        own = row.versions["*"][KEY]
+                        assert own["reason"] == "provider_timeout" and own[
+                            "unusable"
+                        ] == [KEY]
+                        await session.commit()
+                        return own
+                finally:
+                    await async_engine.dispose()
+
+            before = asyncio.run(record_results())
+            command.upgrade(config, REVISION)
+            with engine.connect() as conn:
+                versions = conn.scalar(
+                    sa.text(
+                        "SELECT versions FROM user_cli_models "
+                        "WHERE user_id='refusal-owner'"
+                    )
+                )
+            assert versions["*"][KEY] == before
+
+            async def read_catalog():
+                """Read the migrated entry through the same reader used by the API."""
+                from ge_api.db.tables import UserCredential
+                from ge_api.services.model_catalogs import user_listed_catalog
+                from ge_core.models.model_providers import MODEL_PROVIDERS
+
+                async_engine = create_async_engine(url)
+                try:
+                    async with async_sessionmaker(async_engine)() as session:
+                        credential = await session.get(UserCredential, UUID(KEY))
+                        return await user_listed_catalog(
+                            session, MODEL_PROVIDERS["openai"], credential, version=None
+                        )
+                finally:
+                    await async_engine.dispose()
+
+            catalog = asyncio.run(read_catalog())
+            assert catalog.reason == "credential_unusable"
+            assert catalog.models == ()
+            command.downgrade(config, BEFORE)
+            with engine.connect() as conn:
+                versions = conn.scalar(
+                    sa.text(
+                        "SELECT versions FROM user_cli_models "
+                        "WHERE user_id='refusal-owner'"
+                    )
+                )
+            assert versions["*"]["api_key"]["unusable"] == [KEY]
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("reason", "unusable", "expected"),
+    [
+        ("provider_timeout", [KEY], True),
+        ("provider_timeout", [], False),
+        ("credential_unusable", [KEY], True),
+        (None, [], False),
+    ],
+)
+def test_migration_and_reader_agree_on_explicit_own_refusal(reason, unusable, expected):
+    """Migration and reader recognize the same key's persisted refusal."""
+    import importlib.util
+    from pathlib import Path
+
+    from ge_api.services.user_cli_models import unusable_sign_ins
+
+    path = (
+        Path(__file__).parents[1]
+        / "migrations/versions/20261121_user_cli_models_per_key.py"
+    )
+    spec = importlib.util.spec_from_file_location("per_key_migration", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    entry = {
+        "reason": reason,
+        "unusable": unusable,
+        "listed_at": "2026-11-18T00:00:00+00:00",
+    }
+    assert migration._own_refusal(entry, KEY) is expected
+    assert (KEY in unusable_sign_ins({"*": {KEY: entry}}, KEY)) is expected
+
+
+def test_upgrade_scope_survives_a_later_registry_removal(database_url, monkeypatch):
+    """A later provider-registry edit cannot change this historical migration."""
+    import ge_core.cli_listing as listings
+
+    legacy = {
+        "models": [{"id": "legacy"}],
+        "listed_at": "2026-11-18T00:00:00+00:00",
+        "reason": None,
+        "reported_version": None,
+        "cause": None,
+        "listed_with": KEY,
+        "unusable": [],
+    }
+    with temporary_migrated_database(database_url, purpose="per-key-registry") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as conn:
+                _seed_migration_owner(
+                    conn, "registry-owner", {"*": {"api_key": legacy}}
+                )
+
+            monkeypatch.setattr(
+                listings,
+                "LISTING_ROWS",
+                {
+                    name: row
+                    for name, row in listings.LISTING_ROWS.items()
+                    if name != "openai"
+                },
+            )
+            command.upgrade(config, REVISION)
+            with engine.connect() as conn:
+                versions = conn.scalar(
+                    sa.text(
+                        "SELECT versions FROM user_cli_models "
+                        "WHERE user_id='registry-owner'"
+                    )
+                )
+            assert versions["*"] == {KEY: legacy}
+        finally:
+            engine.dispose()
+
+
+def test_upgrade_scope_survives_a_later_status_removal(database_url, monkeypatch):
+    """The old migration recognizes its definite status after a runtime rename."""
+    from enum import StrEnum
+
+    import ge_core.ports.model_gateway as gateway
+
+    class LaterReason(StrEnum):
+        """A later runtime with no invalid_response member."""
+
+        PROVIDER_TIMEOUT = "provider_timeout"
+
+        @property
+        def transient(self):
+            """This later status is transient."""
+            return True
+
+    legacy = {
+        "models": [{"id": "legacy"}],
+        "listed_at": "2026-11-18T00:00:00+00:00",
+        "reason": None,
+        "reported_version": None,
+        "cause": None,
+        "listed_with": KEY,
+        "unusable": [],
+    }
+    own = {**legacy, "models": [], "reason": "invalid_response"}
+    with temporary_migrated_database(
+        database_url, purpose="per-key-status-registry"
+    ) as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as conn:
+                _seed_migration_owner(
+                    conn, "status-registry-owner", {"*": {KEY: own, "api_key": legacy}}
+                )
+
+            monkeypatch.setattr(gateway, "CatalogUnavailableReason", LaterReason)
+            command.upgrade(config, REVISION)
+            with engine.connect() as conn:
+                versions = conn.scalar(
+                    sa.text(
+                        "SELECT versions FROM user_cli_models "
+                        "WHERE user_id='status-registry-owner'"
+                    )
+                )
+            assert versions["*"][KEY] == own
+        finally:
+            engine.dispose()
+
+
+def test_migration_does_not_import_runtime_listing_or_status_registries():
+    """A historical data rewrite does not depend on mutable runtime registries."""
+    import ast
+    from pathlib import Path
+
+    path = (
+        Path(__file__).parents[1]
+        / "migrations/versions/20261121_user_cli_models_per_key.py"
+    )
+    imported = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            imported.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module)
+            imported.update(f"{node.module}.{alias.name}" for alias in node.names)
+    forbidden = (
+        "ge_core.cli_listing",
+        "ge_core.models.model_providers",
+        "ge_core.ports.model_gateway",
+    )
+    assert not any(
+        name == part or name.startswith(f"{part}.")
+        for name in imported
+        for part in forbidden
+    )

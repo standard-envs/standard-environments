@@ -117,3 +117,24 @@
   status: unknown
   method: "Dependency-only: Searched both notes for catalog, unavailability, timeout, rate limit and reason against the new CatalogUnavailableReason flag; did not reread the rest of either note."
   details: "The new per-reason transient flag is used for direct-key listing and migration verdicts; the provider-neutral gateway contracts are unchanged."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T22:36:47Z"
+  kind: reread
+  status: pass
+  method: "Read the migration verdict, listing refresh and Credentials guide passages against the updated migration, request coverage, listing reader, worker tests and docs seed; other sections were not reread."
+  details: "A key refusal survives a later transient timeout; old waiting requests cover Refresh and an oversized response keeps the old replacement list."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T22:36:47Z"
+  kind: reread
+  status: pass
+  method: "Read the migration verdict, listing refresh and Credentials guide passages against the updated migration, request coverage, listing reader, worker tests and docs seed; other sections were not reread."
+  details: "A key refusal survives a later transient timeout; old waiting requests cover Refresh and an oversized response keeps the old replacement list."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T22:36:47Z"
+  kind: reread
+  status: pass
+  method: "Read the migration verdict, listing refresh and Credentials guide passages against the updated migration, request coverage, listing reader, worker tests and docs seed; other sections were not reread."
+  details: "A key refusal survives a later transient timeout; old waiting requests cover Refresh and an oversized response keeps the old replacement list."

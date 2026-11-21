@@ -628,6 +628,8 @@ async def test_claude_lists_over_anthropics_models_api(
     assert row.requested == []
 
 
+# Review (PR 2579): direct-key sweeps share these worker fixtures and assertions;
+# the repository does not impose a test-file line limit.
 async def test_google_sweep_keeps_each_keys_result_separate(
     isolated_engine, sessions, store, tmp_path
 ) -> None:
@@ -680,11 +682,16 @@ async def test_google_sweep_keeps_each_keys_result_separate(
     assert sorted(asked) == sorted(keys)
     assert entries[str(ids[0])]["models"] == []
     assert entries[str(ids[0])]["reason"] == "credential_unusable"
+    assert entries[str(ids[0])]["unusable"] == [str(ids[0])]
     assert [model["id"] for model in entries[str(ids[1])]["models"]] == [
         "gemini-3.1-pro"
     ]
     assert entries[str(ids[1])]["reason"] is None
     assert row.requested == []
+    from ge_api.services.user_cli_models import request_unlisted_groups
+
+    async with sessions() as session, session.begin():
+        assert await request_unlisted_groups(session, baked={"google": "*"}) == 0
 
 
 async def test_google_reflected_key_never_reaches_stored_models(
@@ -1214,3 +1221,68 @@ async def test_an_old_keys_failed_listing_cannot_decide_its_replacement(
         "gemini-old"
     ]
     assert row.requested
+
+
+async def test_refresh_of_a_waiting_old_request_lists_each_key_once(
+    isolated_engine, sessions, store, tmp_path
+):
+    """A Refresh covered by an old request does not duplicate provider calls."""
+    secrets = ("google-old-ask-key-a", "google-old-ask-key-b")
+    ids = [
+        await _seed(
+            sessions,
+            store,
+            harness="google",
+            version="*",
+            provider=CredentialProvider.GOOGLE,
+            kind=CredentialKind.API_KEY,
+            secret=secret,
+            label=f"old ask {index}",
+            request=False,
+        )
+        for index, secret in enumerate(secrets)
+    ]
+    async with sessions() as session, session.begin():
+        row = await read_listing(session, user_id="lister", harness="google")
+        old = {
+            key: value for key, value in row.requested[0].items() if key != "sign_in"
+        }
+        old["asked"] = [str(key) for key in ids]
+        row.requested = [old]
+        await session.flush()
+        assert (
+            await request_listing(
+                session,
+                user_id="lister",
+                harness="google",
+                kind=CredentialKind.API_KEY,
+                version="*",
+                asked=ids[0],
+                sign_in=ids[0],
+            )
+            is False
+        )
+    calls = []
+
+    def respond(request):
+        """Count the exact key used by each real provider listing."""
+        calls.append(request.headers["x-goog-api-key"])
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-3.1-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        assert await run_listing_sweep(deps, limit=1) == 1
+        assert await run_listing_sweep(deps, limit=1) == 1
+        assert await run_listing_sweep(deps, limit=1) == 0
+    assert sorted(calls) == sorted(secrets)

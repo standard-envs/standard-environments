@@ -7,25 +7,26 @@ from typing import Any
 import sqlalchemy as sa
 from alembic import op
 
-from ge_core.cli_listing import LISTING_ROWS
-from ge_core.models.model_providers import MODEL_PROVIDERS
-from ge_core.ports.model_gateway import CatalogUnavailableReason
-
 revision: str = "f2a4b6c8d031"
 down_revision: str | None = "b4e7a20c9d31"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+# These are the provider and verdict facts at this revision, not the live registry:
+# a historical upgrade or downgrade must not change when the application evolves.
+_DIRECT_PROVIDERS = {
+    "anthropic": "anthropic",
+    "cheaperinference": "cheaperinference",
+    "deepseek": "deepseek",
+    "google": "google",
+    "openai": "openai",
+}
+_DEFINITE_REASONS = frozenset({"credential_unusable", "invalid_response"})
+
 
 def _rows() -> list[Any]:
     """Read the direct-list rows under lock with their live provider keys."""
-    providers = {
-        row.harness: MODEL_PROVIDERS[row.provider_id].credential_provider.value
-        for row in LISTING_ROWS.values()
-        if row.per_credential
-    }
-    if not providers:
-        return []
+    providers = _DIRECT_PROVIDERS
     bind = op.get_bind()
     rows = bind.execute(
         sa.text(
@@ -81,12 +82,17 @@ def _refusal(entry: dict[str, Any], key: str) -> dict[str, Any]:
     }
 
 
-def _has_verdict(entry: dict[str, Any] | None) -> bool:
-    """Whether this key has its own model list or definite result."""
+def _own_refusal(entry: dict[str, Any] | None, key: str | None) -> bool:
+    """Whether the key's entry explicitly records its refusal."""
+    return entry is not None and key in entry.get("unusable", ())
+
+
+def _has_verdict(entry: dict[str, Any] | None, key: str | None) -> bool:
+    """Whether this key has its own refusal or definite listing result."""
     if entry is None:
         return False
     reason = entry.get("reason")
-    return reason is None or not CatalogUnavailableReason(reason).transient
+    return _own_refusal(entry, key) or reason is None or reason in _DEFINITE_REASONS
 
 
 def upgrade() -> None:
@@ -98,7 +104,7 @@ def upgrade() -> None:
             entry = groups.get("api_key")
             if entry:
                 own_verdicts = {
-                    key for key in live_keys if _has_verdict(kept.get(key))
+                    key for key in live_keys if _has_verdict(kept.get(key), key)
                 }
                 if own_verdicts:
                     kept["api_key"] = entry
@@ -135,13 +141,13 @@ def downgrade() -> None:
             ]
             if legacy is not None and legacy.get("models"):
                 lister = legacy.get("listed_with")
-                if not _has_verdict(groups.get(lister)):
+                if not _has_verdict(groups.get(lister), lister):
                     candidates.append(legacy)
             refused = []
             for key in live_keys:
                 current = groups.get(key)
-                verdict = current if _has_verdict(current) else legacy
-                if verdict is not None and key in verdict.get("unusable", ()):
+                verdict = current if _has_verdict(current, key) else legacy
+                if _own_refusal(verdict, key):
                     refused.append(key)
             if candidates:
                 kept["api_key"] = {

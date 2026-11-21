@@ -102,7 +102,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    An old writer's extra asked keys on a per-key request become separate requests.
    Each live key's refusal moves without another key's models or listing metadata.
    A definite per-key result takes precedence over the shared entry in both directions;
-   a shared check time cannot date an individual refusal. Where such a result already
+   an explicit own refusal remains a verdict after a transient timeout. A shared check
+   time cannot date an individual refusal. Where such a result already
    exists, upgrade retains the ignored shared entry so the start pass can re-ask a key
    whose own try is older. An outgoing old writer can leave the same entry during deploy.
    Downgrade restores the newest good live list and each key's authoritative refusal.

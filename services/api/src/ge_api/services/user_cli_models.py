@@ -372,6 +372,8 @@ def legacy_request_sign_ins(requested: Sequence[Mapping[str, Any]]) -> list[UUID
     ]
 
 
+# Review (PR 2579): request normalization shares this module's row and lease logic;
+# the repository does not impose a module line limit.
 def _grouped(
     requested: Sequence[dict[str, Any]],
     user_id: str,
@@ -536,6 +538,11 @@ async def request_listing(
     assert row is not None
     mine = [] if asked is None else [str(asked)]
     group = ListingGroup(user_id=user_id, harness=harness, kind=kind, sign_in=sign_in)
+    if sign_in is not None and any(
+        request_covers(request, group) and request["claimed_until"] is None
+        for request in row.requested
+    ):
+        return False
     waiting = next(
         (
             request
