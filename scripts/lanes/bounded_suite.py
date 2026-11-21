@@ -689,9 +689,9 @@ def run(
             end_lanes(pids)
 
     suite_root = _suite_root(environment)
-    if not os.environ.get(GATE_ROOT_ENV):
-        # Outside a gate nothing else runs the start pass, so a killed run's folder in
-        # the caller's scratch is removed here.
+    if not os.environ.get(GATE_ROOT_ENV) and suite_root == gate_root():
+        # The checkout's own folder has no later start pass outside a gate, so a killed
+        # run's folder there is removed here; a caller's scratch is not ours to prune.
         prune_gate_temp_dirs(root=suite_root)
     with (
         gate_temp_dir("ge-bounded-suite-", root=suite_root, signals=False) as logs,
@@ -806,10 +806,12 @@ def run(
                 # list it was given, so no lane is left running.
                 end(remaining)
             finally:
-                for pid in remaining:
-                    for vouched_folder in markers.get(pid, []):
-                        forget_lane(vouched_folder, pid)
                 stops.restore()
+            # Only an end that returned proved the groups exited; an interrupted one
+            # leaves the markers for the next prune.
+            for pid in remaining:
+                for vouched_folder in markers.get(pid, []):
+                    forget_lane(vouched_folder, pid)
     skipped += [row for rows in held.values() for row in rows]
     if skipped:
         print(*skip_recap(skipped), sep="\n", flush=True)

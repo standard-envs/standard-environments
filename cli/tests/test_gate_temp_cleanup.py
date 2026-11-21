@@ -7,6 +7,7 @@ import contextlib
 import json
 import os
 import pwd
+import select
 import shutil
 import signal
 import subprocess
@@ -33,6 +34,20 @@ from scripts.gate_temp import (  # noqa: E402
     prune_gate_temp_dirs,
     record_child,
     record_lane,
+)
+
+#: A gate in its own session that runs one sleeping command through the gate's `run()`.
+GATE_WITH_A_COMMAND = (
+    "import os, sys\n"
+    "sys.path.insert(0, os.getcwd())\n"
+    "from scripts import gate_temp, run_touched_tests\n"
+    "with gate_temp.gate_temp_dir('ge-prepush-tree-', root=sys.argv[1]):\n"
+    "    run_touched_tests.run(\n"
+    "        [sys.executable, '-c',\n"
+    "         'import os, sys, time; os.write(int(sys.argv[1]), b\\'g\\');"
+    " time.sleep(60)', sys.argv[2]],\n"
+    "        pass_fds=(int(sys.argv[2]), int(sys.argv[3])),\n"
+    "    )\n"
 )
 
 
@@ -590,9 +605,9 @@ def test_a_command_the_gate_started_keeps_its_folder_until_it_ends(
     written = threading.Event()
     real_record = run_touched_tests.record_child_in_scopes
 
-    def record(pid: int) -> None:
+    def record(pid: int, group: int | None = None) -> None:
         """Record the child, then tell the test its marker is in place."""
-        real_record(pid)
+        real_record(pid, group)
         recorded.append(pid)
         written.set()
 
@@ -632,6 +647,114 @@ def test_a_command_the_gate_started_keeps_its_folder_until_it_ends(
             raise AssertionError("the gate's command never ended")
 
 
+def test_an_interrupt_ends_the_commands_own_tree(tmp_path, monkeypatch) -> None:
+    """A stop that reaches the gate alone ends the recipes make started with it: the
+    command leads its own group and that whole group takes the kill."""
+    from scripts import run_touched_tests
+
+    root = _gate_root(tmp_path)
+    ready_r, ready_w = os.pipe()
+    gone_r, gone_w = os.pipe()
+    grandchild = tmp_path / "grandchild"
+    real_popen = run_touched_tests.subprocess.Popen
+    interrupted: list[bool] = []
+
+    class Interrupting:
+        """The real command, whose first wait is the interrupt this test sends."""
+
+        def __init__(self, real: subprocess.Popen) -> None:
+            self.real = real
+
+        def __getattr__(self, name: str) -> object:
+            return getattr(self.real, name)
+
+        def wait(self, *args: object, **kwargs: object) -> int:
+            if not interrupted:
+                interrupted.append(True)
+                assert os.read(ready_r, 1) == b"g", "the command never started"
+                raise KeyboardInterrupt
+            return self.real.wait(*args, **kwargs)
+
+    def started(command: list[str], **options: object) -> Interrupting:
+        """Start the real child and hand back the interrupting view of it."""
+        return Interrupting(real_popen(command, **options))
+
+    script = (
+        "import os, subprocess, sys, time\n"
+        "recipe = subprocess.Popen(\n"
+        "    [sys.executable, '-c', 'import time; time.sleep(60)'],\n"
+        "    pass_fds=(int(sys.argv[3]),),\n"
+        ")\n"
+        "open(sys.argv[1], 'w').write(str(recipe.pid))\n"
+        "os.write(int(sys.argv[2]), b'g')\n"
+        "time.sleep(60)\n"
+    )
+    monkeypatch.setattr(run_touched_tests.subprocess, "Popen", started)
+    try:
+        with (
+            pytest.raises(KeyboardInterrupt),
+            gate_temp_dir("ge-prepush-contracts-", root=root),
+        ):
+            run_touched_tests.run(
+                [
+                    sys.executable,
+                    "-c",
+                    script,
+                    str(grandchild),
+                    str(ready_w),
+                    str(gone_w),
+                ],
+                pass_fds=(ready_w, gone_w),
+            )
+        os.close(ready_w)
+        os.close(gone_w)
+        # Both writers hold the pipe: EOF means the command and its recipe are gone.
+        assert select.select([gone_r], [], [], 10)[0], "the recipe outlived the command"
+        assert os.read(gone_r, 1) == b""
+        assert int(grandchild.read_text()) > 0
+    finally:
+        for descriptor in (ready_r, ready_w, gone_r, gone_w):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+
+
+def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
+    """The command leads its own group, so a stop for the gate must be forwarded to it;
+    otherwise the recipe outlives the gate it was started for."""
+    root = _gate_root(tmp_path)
+    ready_r, ready_w = os.pipe()
+    gone_r, gone_w = os.pipe()
+    gate = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            GATE_WITH_A_COMMAND,
+            str(root),
+            str(ready_w),
+            str(gone_w),
+        ],
+        cwd=str(REPO),
+        start_new_session=True,
+        pass_fds=(ready_w, gone_w),
+    )
+    try:
+        assert os.read(ready_r, 1) == b"g", "the gate's command never started"
+        os.close(ready_w)
+        os.close(gone_w)
+        os.killpg(gate.pid, signal.SIGTERM)
+
+        assert select.select([gone_r], [], [], 10)[0], "the command outlived the gate"
+        assert os.read(gone_r, 1) == b""
+        assert gate.wait(10) == -signal.SIGTERM
+    finally:
+        for descriptor in (ready_r, ready_w, gone_r, gone_w):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+        if gate.poll() is None:  # pragma: no cover - the gate failed to stop
+            gate.kill()
+            gate.wait()
+
+
 def test_a_marker_whose_identity_probe_failed_still_reads_alive(
     tmp_path, monkeypatch
 ) -> None:
@@ -650,6 +773,33 @@ def test_a_marker_whose_identity_probe_failed_still_reads_alive(
 
     assert removed == [dead], removed
     assert live.is_dir()
+
+
+def test_a_zombie_still_reads_dead_when_the_probe_fails(tmp_path, monkeypatch) -> None:
+    """An unread identity leaves a pid alive, but an exited one is still a zombie: the
+    state alone tells the prune that nothing writes there."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-unreaped"
+    folder.mkdir()
+    exited = threading.Event()
+    previous_handler = signal.signal(signal.SIGCHLD, lambda *_: exited.set())
+    previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGCHLD})
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - the child ends at once
+        os._exit(0)
+    try:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+        assert exited.wait(10), "the child never exited"
+        (folder / OWNER_FILE).write_text(f"{pid} 0f0f0f0f0f0f0f0f\n")
+        monkeypatch.setattr(gate_temp, "_identity", lambda _pid: None)
+
+        removed = prune_gate_temp_dirs(root=root)
+
+        assert folder in removed, "an unreaped owner kept its folder alive"
+    finally:
+        signal.signal(signal.SIGCHLD, previous_handler)
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
+        os.waitpid(pid, 0)
 
 
 def test_a_reused_group_id_does_not_keep_a_folder_alive(tmp_path) -> None:
@@ -875,8 +1025,8 @@ def test_a_scope_keeps_its_folder_while_a_child_it_started_runs(tmp_path) -> Non
 
 
 def test_a_second_stop_ends_every_lane(tmp_path, monkeypatch) -> None:
-    """A stop during cleanup must not leave the other lanes running: the cleanup hands
-    every remaining lane to the one end that kills them before it re-raises."""
+    """A stop during cleanup must not leave the other lanes running: the real
+    `end_lanes` stop path KILLs every group the cleanup handed it, not only one."""
     from scripts.lanes import bounded_suite
 
     root = _gate_root(tmp_path)
@@ -884,22 +1034,31 @@ def test_a_second_stop_ends_every_lane(tmp_path, monkeypatch) -> None:
     script = tmp_path / "lane-sleeper"
     script.write_text("#!/usr/bin/env python3\nimport time\n\ntime.sleep(60)\n")
     script.chmod(0o755)
-    ended: list[list[int]] = []
+    started: list[int] = []
+    real_popen = bounded_suite.subprocess.Popen
+
+    def watched(command, **options):
+        """Note the lane's own start alone: the runner's ps probes are not lanes."""
+        child = real_popen(command, **options)
+        if options.get("start_new_session"):
+            started.append(child.pid)
+        return child
 
     def interrupted(_exits: object, _timeout: float | None = None) -> list[int]:
-        """The stop arrives once both lanes run, so cleanup is what comes next."""
+        """The stop arrives once both lanes run, so cleanup is what comes next; its own
+        grace wait raises again, which is the second stop `end_lanes` must survive."""
         raise KeyboardInterrupt
 
-    def kill_every_group(pids: list[int]) -> None:
-        """What `end_lanes` does on an interrupt: KILL each group it was given."""
-        ended.append(list(pids))
-        for pid in pids:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(pid, signal.SIGKILL)
-        raise KeyboardInterrupt
+    def ended(pid: int) -> bool:
+        """Whether the lane has exited: reaped here, by its Popen, or a zombie."""
+        try:
+            reaped, _ = os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return True
+        return reaped == pid
 
+    monkeypatch.setattr(bounded_suite.subprocess, "Popen", watched)
     monkeypatch.setattr(bounded_suite._Exits, "wait", interrupted)
-    monkeypatch.setattr(bounded_suite, "end_lanes", kill_every_group)
     try:
         with pytest.raises(KeyboardInterrupt):
             bounded_suite.run(
@@ -910,13 +1069,10 @@ def test_a_second_stop_ends_every_lane(tmp_path, monkeypatch) -> None:
                 python=str(script),
             )
 
-        assert len(ended) == 1 and len(ended[0]) == 2, ended
+        assert len(started) == 2, started
+        assert all(ended(pid) for pid in started), "a stop left a lane running"
     finally:
-        listed = subprocess.run(
-            ["pgrep", "-P", str(os.getpid())], capture_output=True, text=True
-        ).stdout.split()
-        for text in listed:
-            pid = int(text)
+        for pid in started:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(pid, signal.SIGKILL)
             with contextlib.suppress(ChildProcessError):
@@ -1015,20 +1171,52 @@ def test_a_callers_pytest_root_outside_the_gate_is_kept(tmp_path, monkeypatch) -
     assert os.environ["PYTEST_DEBUG_TEMPROOT"] == str(caller_pytest_root)
 
 
-def test_a_standalone_suite_removes_a_killed_runs_folder(tmp_path, monkeypatch) -> None:
-    """Outside a gate nothing else runs the start pass, so the suite prunes the root
-    it uses and a SIGKILLed run's folder does not sit in the caller's scratch."""
+def test_a_standalone_suite_prunes_the_checkouts_own_root(
+    tmp_path, monkeypatch
+) -> None:
+    """Outside a gate nothing else runs the start pass on the checkout's folder, so the
+    suite prunes that root and a killed run's folder there does not stay."""
     from scripts.lanes import bounded_suite
 
-    scratch = tmp_path / ".cache" / "caller"
-    scratch.mkdir(parents=True)
-    stale = scratch / "ge-bounded-suite-stale"
+    root = tmp_path / "checkout-root"
+    root.mkdir()
+    stale = root / "ge-bounded-suite-stale"
     stale.mkdir()
     (stale / OWNER_FILE).write_text("999999999\n")
     lane = tmp_path / "lane-sleeper"
     lane.write_text("#!/usr/bin/env python3\nimport sys\n\nsys.exit(0)\n")
     lane.chmod(0o755)
     monkeypatch.delenv("GATE_TEMP_ROOT", raising=False)
+    monkeypatch.setattr(bounded_suite, "gate_root", lambda *_: root)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "plain"))
+
+    code = bounded_suite.run(
+        [["test_a.py"]], bounded_suite.Budget("t", 1, 512, 1), [], python=str(lane)
+    )
+
+    assert code == 0
+    assert not stale.exists(), "a killed run's folder stayed in the checkout's root"
+
+
+def test_a_standalone_suite_leaves_the_callers_scratch_alone(
+    tmp_path, monkeypatch
+) -> None:
+    """A caller's own root is not the suite's to prune: a killed run's folder there
+    waits for its owner, while the suite's own folder still goes with the run."""
+    from scripts.lanes import bounded_suite
+
+    checkout = tmp_path / "checkout-root"
+    checkout.mkdir()
+    scratch = tmp_path / ".cache" / "caller"
+    scratch.mkdir(parents=True)
+    kept = scratch / "ge-bounded-suite-kept"
+    kept.mkdir()
+    (kept / OWNER_FILE).write_text("999999999\n")
+    lane = tmp_path / "lane-sleeper"
+    lane.write_text("#!/usr/bin/env python3\nimport sys\n\nsys.exit(0)\n")
+    lane.chmod(0o755)
+    monkeypatch.delenv("GATE_TEMP_ROOT", raising=False)
+    monkeypatch.setattr(bounded_suite, "gate_root", lambda *_: checkout)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("TMPDIR", str(scratch))
 
@@ -1037,7 +1225,8 @@ def test_a_standalone_suite_removes_a_killed_runs_folder(tmp_path, monkeypatch) 
     )
 
     assert code == 0
-    assert not stale.exists(), "a killed run's folder stayed in the caller's scratch"
+    assert kept.is_dir(), "a caller's scratch is not the suite's to prune"
+    assert [path.name for path in scratch.glob("ge-bounded-suite-*")] == [kept.name]
 
 
 def test_the_suite_takes_the_recorded_root_then_the_callers_own(

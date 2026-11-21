@@ -6,6 +6,7 @@ A killed gate never unwinds, so the owner file names it instead: a marker, not a
 from __future__ import annotations
 
 import atexit
+import contextlib
 import hashlib
 import os
 import re
@@ -136,6 +137,18 @@ def _clean_all() -> None:
             owned.clean()
 
 
+def _signal_children(number: int) -> None:
+    """Forward *number* to every child group this process recorded, so a wrapper such
+    as make passes it to the recipes that write into its folder."""
+    for folder_text, pids in list(_CHILDREN.items()):
+        for pid in list(pids):
+            marker = Path(folder_text) / CHILDREN_DIR / str(pid)
+            if not _marker_alive(marker):
+                continue
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, number)
+
+
 def _remove(path: Path) -> None:
     """Take *path*'s worktree registration, then the folder; never raise."""
     _forget_worktree(path)
@@ -193,7 +206,9 @@ class _Owned:
             # Its stop path unwinds this scope, whose `finally` cleans after writers.
             earlier(number, frame)
             return
-        # Nothing unwinds from here, so every scope no lane still uses is reaped first.
+        # Nothing unwinds from here, so the children take the stop first, then every
+        # scope no lane still uses is reaped.
+        _signal_children(number)
         _clean_all()
         self.restore()
         os.kill(os.getpid(), number)
@@ -355,8 +370,9 @@ def _alive(pid_text: str, identity_text: str | None = None) -> bool:
         return False
     current = _identity(pid)
     if current is None:
-        # No identity to compare: a pid that still answers is not ours to call dead.
-        return _reachable(pid)
+        # No identity to compare: a pid that still answers is not ours to call dead,
+        # but a zombie still reads as dead from its state alone.
+        return _reachable(pid) and not _zombie(pid)
     if identity_text is not None and identity_text != current:
         return False
     return not _zombie(pid)
@@ -453,22 +469,27 @@ def _group_alive(group_text: str, identity_text: str | None) -> bool:
         # that hashes differently is a different group reusing the id.
         current = _identity(group)
         return current is None or current == identity_text
+    # Review finding shown invalid: a group id cannot be reused while its leader is
+    # unreaped, so members behind a zombie leader are still the recorded group's.
     return True
 
 
-def record_child(folder: Path, pid: int) -> None:
-    """Record child *pid* under *folder*, in memory and on disk, so any prune leaves
-    the folder while it runs."""
+def record_child(folder: Path, pid: int, group: int | None = None) -> None:
+    """Record child *pid*, and the group it leads, under *folder*, in memory and on
+    disk, so any prune leaves the folder while it or its recipes run."""
     _CHILDREN.setdefault(str(folder), set()).add(pid)
+    text = _marker_text(pid)
+    if group is not None:
+        text = f"{text} {group}"
     children = folder / CHILDREN_DIR
     children.mkdir(mode=0o700, exist_ok=True)
-    _write_marker(children / str(pid), f"{_marker_text(pid)}\n")
+    _write_marker(children / str(pid), f"{text}\n")
 
 
-def record_child_in_scopes(pid: int) -> None:
-    """Record *pid* under every open scope, which its command may read or write."""
-    for owned in _ACTIVE:
-        record_child(owned.path, pid)
+def record_child_in_scopes(pid: int, group: int | None = None) -> None:
+    """Record *pid* and *group* under every open scope the command may read or write."""
+    for owned in list(_ACTIVE):
+        record_child(owned.path, pid, group)
 
 
 def forget_child(folder: Path, pid: int) -> None:
@@ -480,7 +501,7 @@ def forget_child(folder: Path, pid: int) -> None:
 def forget_child_in_scopes(pid: int) -> None:
     """Drop *pid* from every scope still open; a closed scope keeps its marker, which
     reads dead once the child is gone."""
-    for owned in _ACTIVE:
+    for owned in list(_ACTIVE):
         forget_child(owned.path, pid)
 
 

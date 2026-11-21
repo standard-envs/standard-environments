@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import subprocess
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -40,7 +41,7 @@ from pathlib import Path
 
 scripts = (Path.cwd() / "scripts").resolve()
 sys.path.insert(0, str(scripts))
-request = json.load(sys.stdin)
+request = json.loads(Path(sys.argv[1]).read_text())
 launcher = Path(request["launcher_scripts"])
 os.environ["TMPDIR"] = request["gate_tmpdir"]
 tempfile.tempdir = request["gate_tmpdir"]
@@ -222,9 +223,13 @@ def check(pr: int, remote: str) -> int:
     ):
         if code := _tier_one():
             return code
-        done = subprocess.run(
-            [*PYTHON, "-c", GATE_RUNNER],
-            input=json.dumps(
+        # The gate runner records this child and its group, so a stopped check leaves
+        # the tree it is testing until the merged gate and its recipes end.
+        request = Path(
+            tempfile.mkstemp(prefix="merge-check-request-", dir=gate_tmpdir)[1]
+        )
+        request.write_text(
+            json.dumps(
                 {
                     "paths": paths,
                     "base": tip,
@@ -232,17 +237,22 @@ def check(pr: int, remote: str) -> int:
                     "launcher_scripts": str(launcher_scripts),
                     "gate_tmpdir": gate_tmpdir,
                 }
-            ),
-            text=True,
-            # The merged gate keeps its folders under the root this check recorded,
-            # so a later gate's cleanup finds them.
-            env={**caller_env, **bound, gate.GATE_ROOT_ENV: gate_tmpdir},
+            )
         )
-        if done.returncode == 2:
-            return 2
-        if done.returncode:
+        try:
+            gate.run(
+                [*PYTHON, "-c", GATE_RUNNER, str(request)],
+                # The merged gate keeps its folders under the root this check recorded,
+                # so a later gate's cleanup finds them.
+                env={**caller_env, **bound, gate.GATE_ROOT_ENV: gate_tmpdir},
+            )
+        except subprocess.CalledProcessError as failed:
+            if failed.returncode == 2:
+                return 2
             print("merge-check: the gate failed on the merge result", flush=True)
             return 1
+        finally:
+            request.unlink(missing_ok=True)
     # `--match-head-commit` pins the head only, so a retarget meanwhile also exits 3.
     if (target := _base_branch(pr)) != branch:
         print(f"merge-check: PR {pr} now merges into {target}, not {branch}; rerun")

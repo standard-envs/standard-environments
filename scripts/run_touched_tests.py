@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import functools
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import tomllib
 from collections.abc import Callable, Iterator
@@ -288,15 +290,19 @@ def web_readers(paths: list[str]) -> list[str]:
 
 def run(command: list[str], **options: Any) -> None:
     """Run *command* through `Popen` with *options*, raising on a non-zero exit; the
-    open scopes record the child, so their folders wait until it ends."""
+    open scopes record it and its group, so their folders wait while either runs."""
+    if not options.get("start_new_session"):
+        # Its own group, so a stop reaches the recipes make started as well.
+        options.setdefault("process_group", 0)
     child = subprocess.Popen(command, **options)
     try:
-        record_child_in_scopes(child.pid)
+        record_child_in_scopes(child.pid, child.pid)
         code = child.wait()
     except BaseException:
-        # As `subprocess.run` did: a stop ends the child before the scope unwinds.
+        # As `subprocess.run` did, over the whole tree: the recipes end with it.
         if child.returncode is None:
-            child.kill()
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(child.pid, signal.SIGKILL)
             child.wait()
         raise
     finally:
