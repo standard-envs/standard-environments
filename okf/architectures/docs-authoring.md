@@ -88,7 +88,8 @@ moving it to another row turns it red (#1952).
 Run setup's Who pays section (issue #1658, second slice) is a cost table (model calls on the user's own
 credential, on the owner's keys and on a self-hosted server, GCP Batch and Local Docker compute, plugin runs and
 Task QA chats), a table of who pays for an attempt, and The owner's keys with the words each surface shows for
-them. The attempt table follows `OUTCOME_PAYERS`, `PAYER_ROWS` and `PLATFORM_FAILURE_REASONS`
+them. The owner's keys paragraph says a provider list taken from the gateway reflects
+the models configured there. The attempt table follows `OUTCOME_PAYERS`, `PAYER_ROWS` and `PLATFORM_FAILURE_REASONS`
 (`ge_core/metering/payer.py`). The section also says nothing is charged for compute yet and only the owner reads amounts. Run setup's Harness
 options section (under Agent, #2361) says the controls come from the pinned harness, that a gateway route offers only
 reasoning effort, and that Grok Build's `context window` takes a whole number of tokens and needs a picked model. Its table
@@ -110,7 +111,8 @@ shows (Invoice, Difference, Credits difference), the three amounts and the five 
 launches only inside a Task QA chat, so Task QA's switch (Admins only until saved) comes before Skill refinement's
 own (Everyone until saved). The Plugins guide's outside-the-app list names the Open Code Review traces artifact, its 14 days and the credential words `keep_traces.py` matches (2026-11-19), and says a file is left out when a credential still shows once marks are removed, JSON escapes read first, and `test_docs_seed_content.py` holds the name, days and words equal to the workflow's upload and the script's. The Credentials guide's lead links Who pays instead of saying compute is metered,
 and its model-list section explains that a key awaiting its first check stays pending
-if a different key was refused. Its `settings-credentials-expiry-stops-conversations` paragraph says a
+if a different key was refused. Its catalog refresh description says the public list serves all pickers,
+while each gateway list serves pickers using that gateway. Its `settings-credentials-expiry-stops-conversations` paragraph says a
 conversation on a key or sign-in that is never refreshed stops when its expiry passes, and a Codex or
 Grok sign-in sets no such stop (`task-qa.md`). The CLI guide's Set up says `se` is not published and
 runs from a checkout with the Python `cli/pyproject.toml` declares.

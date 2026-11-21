@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import NoReturn
 
 import httpx
@@ -224,16 +225,19 @@ async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
     assert [m["slug"] for m in claude(selected)["models"]] == ["claude-sonnet-5"]
 
 
-async def _store_cheaperinference(session, *models) -> None:
+async def _store_cheaperinference(
+    session, *models, gateway_id: str = "http://127.0.0.1:4000"
+) -> None:
     """Store *models* as cheaperinference's gateway listing, as the sync does."""
     from datetime import UTC, datetime
 
-    from ge_api.services.platform_catalogs import store_platform_catalog
+    from ge_api.services.platform_catalogs import store_gateway_catalog
     from ge_core.models.credential import CredentialProvider
     from ge_core.ports.model_gateway import CatalogFreshness, ModelCatalog
 
-    await store_platform_catalog(
+    await store_gateway_catalog(
         session,
+        gateway_id,
         "cheaperinference",
         ModelCatalog(
             provider=CredentialProvider("cheaperinference"),
@@ -297,7 +301,8 @@ async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
     )
     await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
     api_app.state.services = dataclasses.replace(
-        api_app.state.services, litellm_proxy=object()
+        api_app.state.services,
+        litellm_proxy=SimpleNamespace(base_url="http://127.0.0.1:4000"),
     )
     api_app.dependency_overrides[get_model_catalogs] = lambda: (
         _service_with_real_cheaperinference(respond)
@@ -323,6 +328,44 @@ async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
     ]
 
 
+async def test_judge_picker_reads_only_the_configured_gateway_rows(
+    client: httpx.AsyncClient, api_app, session, monkeypatch: pytest.MonkeyPatch, users
+) -> None:
+    """A judge picker never borrows another gateway's stored models."""
+    import dataclasses
+
+    from ge_api.deps import get_model_catalogs
+
+    first = "https://gateway-one.example"
+    second = "https://gateway-two.example"
+    await _store_cheaperinference(session, _platform_model("first"), gateway_id=first)
+    await _store_cheaperinference(session, _platform_model("second"), gateway_id=second)
+    await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_real_cheaperinference(
+            lambda request: httpx.Response(200, json=_recorded_catalog_now())
+        )
+    )
+    try:
+        for gateway_id, expected in ((first, "first"), (second, "second")):
+            api_app.state.services = dataclasses.replace(
+                api_app.state.services,
+                litellm_proxy=SimpleNamespace(base_url=gateway_id),
+            )
+            response = await client.get(
+                "/judges/models", headers=as_user(users["contributor"])
+            )
+            assert response.status_code == 200, response.text
+            source = next(
+                row
+                for row in response.json()["sources"]
+                if row["id"] == "cheaperinference"
+            )
+            assert [model["slug"] for model in source["models"]] == [expected]
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+
 async def test_a_platform_billed_judge_is_the_owners_when_identities_are_real(
     client: httpx.AsyncClient,
     api_app,
@@ -335,7 +378,7 @@ async def test_a_platform_billed_judge_is_the_owners_when_identities_are_real(
     await _store_cheaperinference(session, _platform_model("glm-5.3-flash"))
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
-        litellm_proxy=object(),
+        litellm_proxy=SimpleNamespace(base_url="http://127.0.0.1:4000"),
         settings=api_app.state.services.settings.model_copy(
             update={"environment_name": "dev-hosted"}
         ),
@@ -373,7 +416,8 @@ async def test_judge_picker_makes_no_cheaperinference_account_request(
     await _store_cheaperinference(session, _platform_model("glm-5.3-flash"))
     await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
     api_app.state.services = dataclasses.replace(
-        api_app.state.services, litellm_proxy=object()
+        api_app.state.services,
+        litellm_proxy=SimpleNamespace(base_url="http://127.0.0.1:4000"),
     )
     api_app.dependency_overrides[get_model_catalogs] = lambda: (
         _service_with_real_cheaperinference(respond)
@@ -398,6 +442,7 @@ class _UntouchedGateway:
 
     def __init__(self) -> None:
         """Start with nothing reached for."""
+        self.base_url = "http://127.0.0.1:4000"
         self.reached: list[str] = []
 
     def __getattr__(self, name: str) -> NoReturn:
@@ -581,7 +626,8 @@ async def test_a_non_owner_with_their_own_key_can_pick_the_platform_billed_row(
         client, users, monkeypatch, api_app, user_key="dev"
     )
     api_app.state.services = dataclasses.replace(
-        api_app.state.services, litellm_proxy=object()
+        api_app.state.services,
+        litellm_proxy=SimpleNamespace(base_url="http://127.0.0.1:4000"),
     )
     _with_gateway(api_app, on=True, environment_name="dev-hosted")
 

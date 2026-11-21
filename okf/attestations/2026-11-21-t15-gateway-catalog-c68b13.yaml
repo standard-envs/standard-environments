@@ -1,0 +1,77 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:13:47Z"
+  kind: reread
+  status: pass
+  method: "Read the stored public and gateway catalog passages against the migration, scoped store and refresh; other sections not reverified."
+  details: "Gateway lists now use a management-URL and provider key; unscoped legacy rows are not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:13:48Z"
+  kind: reread
+  status: pass
+  method: "Read the stored gateway roster passage against the agent and judge readers and isolation tests; other sections not reverified."
+  details: "The configured gateway supplies the roster and judge provider lists."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:13:49Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog refresh passage against refresh_platform_catalogs and settings refresh; other sections not reverified."
+  details: "Gateway refresh stores the configured gateway listing."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:13:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Run setup Who pays section against the edited guide; other sections not reverified."
+  details: "The guide explains that a gateway-sourced list reflects its gateway."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:13:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched GatewayPlatformCatalog, platform_catalogs and the table registry in each note; the export adds no claim to those notes. Their other sections were not reverified."
+  details: "The database table registry exports the gateway-scoped catalog row."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:13:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched GatewayPlatformCatalog, platform_catalogs and the table registry in each note; the export adds no claim to those notes. Their other sections were not reverified."
+  details: "The database table registry exports the gateway-scoped catalog row."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:13:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched GatewayPlatformCatalog, platform_catalogs and the table registry in each note; the export adds no claim to those notes. Their other sections were not reverified."
+  details: "The database table registry exports the gateway-scoped catalog row."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:13:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched GatewayPlatformCatalog, platform_catalogs and the table registry in each note; the export adds no claim to those notes. Their other sections were not reverified."
+  details: "The database table registry exports the gateway-scoped catalog row."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:57:29Z"
+  kind: reread
+  status: pass
+  method: "Read the platform_models event row against both catalog write paths and their notification transaction; other event rows were not reverified."
+  details: "Gateway refresh events accompany gateway_platform_catalogs writes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T15:57:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Credentials guide description against the edited guide and gateway-scoped refresh; other guide sections were not reverified."
+  details: "The public list is shared while each gateway list serves that gateway."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/agent5-t15"
+  at: "2026-11-21T17:54:03Z"
+  kind: reread
+  status: pass
+  method: "Read the stored catalog and refresh passage against the merged T14 readers and configured-gateway refresh; other sections were not reverified."
+  details: "The public list and configured gateway provider lists refresh into their respective stored rows."

@@ -243,7 +243,7 @@ store, T14b),
 and only paid admission lists live, on every read. The platform
 rows are filled at worker start and by the `POST
 /settings/credentials/catalogs/refresh` action, which for a provider whose list is a stored
-row, a public list or a gateway provider's listing fetches that list and stores it,
+row, a public list or the configured gateway's provider listing fetches that list and stores it,
 answering 502 when the provider does not answer, and names each provider it stored or
 cleared in `cleared`, a gateway provider included once its proxy is wired. `GE_API_CATALOG_REFRESH_SECONDS` (300 s) only sets the
 `fresh_until` stamped on a listing. Since

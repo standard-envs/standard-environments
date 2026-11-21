@@ -474,12 +474,17 @@ writes gateway rows, the worker writes the app row. A
 credential's own cached list stays in the gateway until ticket 38. The CLI's one-shot
 `build_model_catalog_service` sites in `cli.py` pass no stored reader and fetch live.
 
-The gateway's own model listing (LiteLLM `/model/info`) is stored the same way: one
-`platform_catalogs` row per `PLATFORM_GATEWAY_PROVIDERS` entry (`cheaperinference`,
-`deepseek`), `endpoint` `platform-gateway`, written by the same `refresh_platform_catalogs`
+The gateway's own model listing (LiteLLM `/model/info`) is stored separately: one
+`gateway_platform_catalogs` row per management URL and `PLATFORM_GATEWAY_PROVIDERS`
+entry (`cheaperinference`, `deepseek`), written by the same `refresh_platform_catalogs`
 pass from the worker's start pass and the admin refresh, which accepts
 a gateway provider id; each read is stamped by the same database clock, read just
-before it is sent. `GET /agents` and `GET /judges/models` read the row through
+before it is sent. The URL is the existing route lifecycle's `gateway_id`, so two
+processes configured with the same URL share its row; unattributable legacy gateway
+rows remain in `platform_catalogs` but are not read as gateway lists. Until the new
+start pass or an admin refresh fills the scoped row, its picker is unavailable.
+The separate table leaves the old provider-only writer working during migration.
+`GET /agents` and `GET /judges/models` read the configured gateway's row through
 `stored_gateway_models` and never call the gateway (`GET /agents` loads them only for a
 caller who may spend owner keys and not on a `plugin_picks` read); `LiteLlmProxyClient`
 holds no listing and sends no event. A price keeps the time the sync priced it (stored in the row only
@@ -496,13 +501,10 @@ provider that answers with no models has failed rather than listed none; the sta
 pass names the provider in its warning and asks again after its failure backoff, and
 Refresh answers 502 with it. Refresh of a gateway provider named on a server with no
 LiteLLM gateway answers 502 too (`no LiteLLM gateway is configured`), while the pass
-over every provider skips the gateway providers there. A failed `/model/info` read leaves that provider's row,
-names it in `PlatformCatalogUnavailable`, and does not stop the other providers' rows
-from storing. The row keeps no gateway identity (`endpoint` is the literal
-`platform-gateway`), so deployments sharing a database share each provider's row, and
-the last non-empty list stored is the one every deployment serves; a gateway with no
-models for a provider therefore cannot replace the hosted row, but one with a different
-non-empty list does.
+over every provider skips the gateway providers there. A failed `/model/info` read leaves
+that gateway's provider row, names it in `PlatformCatalogUnavailable`, and does not
+stop the other providers' rows from storing. A different gateway's fetch cannot replace
+the row, whether its list is empty or non-empty.
 
 A duplicate submission after the edit re-admits the new key and refuses a job
 whose route has not activated as `gateway_key`-incompatible, rather than returning

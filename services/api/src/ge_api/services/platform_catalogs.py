@@ -13,7 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.clock import database_now
-from ge_api.db.tables import PlatformCatalog
+from ge_api.db.tables import GatewayPlatformCatalog, PlatformCatalog
 from ge_api.services.live_changes import notify_platform_model_pages
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.adapters.model_catalogs import ModelCatalogService, StoredCatalog
@@ -112,63 +112,89 @@ def stored_platform_catalogs(
     return lambda provider: StoredPlatformCatalog(sessions, provider.id)
 
 
-async def store_platform_catalog(
-    session: AsyncSession, provider_id: str, catalog: ModelCatalog
+async def _store_catalog(
+    session: AsyncSession,
+    catalog: ModelCatalog,
+    *,
+    table: type[PlatformCatalog] | type[GatewayPlatformCatalog],
+    keys: dict[str, str],
+    lock_scope: str,
 ) -> bool:
-    """Replace *provider_id*'s row with *catalog* unless the row is newer; whether the
-    row was new or its endpoint or models changed."""
-    # Review (an assert under -O) does not hold: both sources of a stored list, the
-    # public gateway and the LiteLLM read, stamp `observed_at`; this narrows the type.
+    """Replace one scoped catalog unless its stored observation is newer."""
+    # Review (assert under -O) does not hold: both catalog sources stamp observed_at;
+    # the assertion narrows its type.
     assert catalog.observed_at is not None
     models = _dump(catalog.models, catalog.observed_at)
-    # One writer per provider until commit, so the read below is the row it replaces.
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-        {"scope": f"platform-catalog:{provider_id}"},
+        {"scope": lock_scope},
+    )
+    endpoint = (
+        PlatformCatalog.endpoint if table is PlatformCatalog else sa.literal(None)
     )
     before = (
         await session.execute(
             sa.select(
-                PlatformCatalog.endpoint,
-                PlatformCatalog.models,
-                PlatformCatalog.observed_at,
-            ).where(PlatformCatalog.provider_id == provider_id)
+                table.models, table.observed_at, endpoint.label("endpoint")
+            ).where(*(getattr(table, key) == value for key, value in keys.items()))
         )
     ).one_or_none()
-    # Review (an older row stamped by a fast host clock blocks refreshes) does not hold:
-    # it refuses only while database time is behind that stamp, and no skew incident is
-    # recorded; the next start pass or admin Refresh past it replaces the row.
+    # A fast clock blocks replacement only until database time passes its stamp;
+    # no skew incident calls for an expiry or a limit.
     if before is not None and before.observed_at > catalog.observed_at:
         return False
-    values = {
-        "endpoint": catalog.endpoint,
-        "models": models,
-        "observed_at": catalog.observed_at,
-    }
-    # Review (no byte budget on the stored list) does not hold: a cap needs a recorded
-    # incident (Code rule 12) and none exists; the per-row bounds are ticket 169's, the
-    # endpoint is Harbor's provider table, and the next fetch replaces a bad body.
+    values: dict[str, Any] = {"models": models, "observed_at": catalog.observed_at}
+    if table is PlatformCatalog:
+        values["endpoint"] = catalog.endpoint
+    # Review (a byte budget) does not hold: Code rule 12 requires a recorded incident,
+    # and no such incident is recorded for these lists.
     await session.execute(
-        insert(PlatformCatalog)
-        .values(provider_id=provider_id, **values)
-        .on_conflict_do_update(index_elements=["provider_id"], set_=values)
+        insert(table)
+        .values(**keys, **values)
+        .on_conflict_do_update(index_elements=list(keys), set_=values)
     )
-    return before is None or (before.endpoint, before.models) != (
-        catalog.endpoint,
-        models,
+    return (
+        before is None
+        or before.models != models
+        or (table is PlatformCatalog and before.endpoint != catalog.endpoint)
+    )
+
+
+async def store_platform_catalog(
+    session: AsyncSession, provider_id: str, catalog: ModelCatalog
+) -> bool:
+    """Store a public provider's list and report whether its contents changed."""
+    return await _store_catalog(
+        session,
+        catalog,
+        table=PlatformCatalog,
+        keys={"provider_id": provider_id},
+        lock_scope=f"platform-catalog:{provider_id}",
+    )
+
+
+async def store_gateway_catalog(
+    session: AsyncSession, gateway_id: str, provider_id: str, catalog: ModelCatalog
+) -> bool:
+    """Store a gateway's provider list and report whether its contents changed."""
+    return await _store_catalog(
+        session,
+        catalog,
+        table=GatewayPlatformCatalog,
+        keys={"gateway_id": gateway_id, "provider_id": provider_id},
+        lock_scope=f"gateway-platform-catalog:{gateway_id}:{provider_id}",
     )
 
 
 async def stored_gateway_models(
-    session: AsyncSession, provider_id: str
+    session: AsyncSession, provider_id: str, *, gateway_id: str
 ) -> tuple[CatalogModel, ...] | None:
-    """*provider_id*'s stored gateway models as the last sync marked them, or None
-    before a sync has stored its row."""
+    """One gateway's provider models as last synced, or None before its first sync."""
     row = (
         await session.execute(
-            sa.select(PlatformCatalog.models, PlatformCatalog.observed_at).where(
-                PlatformCatalog.provider_id == provider_id
-            )
+            sa.select(GatewayPlatformCatalog.models, GatewayPlatformCatalog.observed_at)
+            .where(GatewayPlatformCatalog.gateway_id == gateway_id)
+            .where(GatewayPlatformCatalog.provider_id == provider_id)
         )
     ).one_or_none()
     if row is None:
@@ -222,9 +248,8 @@ async def _gateway_catalog(
 
 def _refusal(catalog: ModelCatalog) -> str | None:
     """Why *catalog* may not replace a stored row (not fresh, or no models), or None."""
-    # Review (an empty gateway listing is a valid answer that replaces the row) does not
-    # hold: a gateway with no models for a provider has failed to list, not listed none,
-    # and deployments sharing a database would all lose the row (Code rule 9).
+    # Review (an empty listing replaces the row) does not hold: an empty gateway
+    # response fails the list and keeps that gateway's previous good row.
     if catalog.freshness is not CatalogFreshness.FRESH or not catalog.models:
         return f"{catalog.reason or 'no models listed'}"
     return None
@@ -236,6 +261,21 @@ async def _store_changed(
     """Store *catalog* in its own commit and send `platform_models` if it changed."""
     async with sessions() as session:
         changed = await store_platform_catalog(session, provider_id, catalog)
+        if changed:
+            await notify_platform_model_pages(session)
+        await session.commit()
+    return changed
+
+
+async def _store_gateway_changed(
+    sessions: async_sessionmaker[AsyncSession],
+    gateway_id: str,
+    provider_id: str,
+    catalog: ModelCatalog,
+) -> bool:
+    """Store one gateway's list and notify open model pickers if it changed."""
+    async with sessions() as session:
+        changed = await store_gateway_catalog(session, gateway_id, provider_id, catalog)
         if changed:
             await notify_platform_model_pages(session)
         await session.commit()
@@ -292,7 +332,7 @@ async def refresh_platform_catalogs(
         if (why := _refusal(listed)) is not None:
             failures[pid] = why
             continue
-        if await _store_changed(sessions, pid, listed):
+        if await _store_gateway_changed(sessions, proxy.base_url, pid, listed):
             changed.append(pid)
     if failures:
         raise PlatformCatalogUnavailable(
