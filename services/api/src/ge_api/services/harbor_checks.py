@@ -130,6 +130,11 @@ NO_PICK = (
     "Pick the CLI, model and key Harbor checks runs on in Settings, Plugins; "
     "it runs on your own key only"
 )
+#: What another admin's press naming a judge hears: the job runs as the pick's owner.
+OWNER_ONLY_OVERRIDES = (
+    "only the pick's owner may name a judge or its settings; press without them "
+    "to run on the saved pick"
+)
 
 
 def checker_clis() -> tuple[str, ...]:
@@ -499,6 +504,9 @@ async def enqueue_harbor_checks(
 
     if (complete := checker_of(pick)) is None:
         raise HarborChecksRefused(NO_PICK)
+    # The job runs as the pick's owner, so only the owner may pick its judge (SEC-1808).
+    if (pressed_by or submitted_by) != submitted_by and (judge_credential_id or env):
+        raise HarborChecksRefused(OWNER_ONLY_OVERRIDES)
     agent, saved_model, credential_id = complete
     credential = await read_credential(
         session, credential_id=credential_id, user_id=submitted_by

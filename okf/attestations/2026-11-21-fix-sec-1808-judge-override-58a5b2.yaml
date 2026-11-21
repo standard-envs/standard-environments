@@ -1,0 +1,14 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-sec-1808-judge-override"
+  at: "2026-11-21T03:22:36Z"
+  kind: reread
+  status: pass
+  method: "SEC-1808 (2026-11-21): read the Harbor checks access paragraph's Admins only press sentences against harbor_checks.press_pick and enqueue_harbor_checks (the new OWNER_ONLY_OVERRIDES refusal) and web/src/data/harbor-checks.ts's press body; the rest of the note was not re-read."
+  details: "Adds that a non-owner's press naming a judge credential or env selector is refused with 409."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-sec-1808-judge-override"
+  at: "2026-11-21T03:22:36Z"
+  kind: reread
+  status: pass
+  method: "SEC-1808 (2026-11-21): read the guide-content paragraph's new Workbench sentence against docs_seed/workbench.json's workbench-harbor-checks-judge-p block; test_docs_seed.py and test_docs_seed_content.py pass. The rest of the note was not re-read."
+  details: "Names the Workbench guide's new owner-only judge override sentence."

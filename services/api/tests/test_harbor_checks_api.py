@@ -1229,3 +1229,89 @@ async def test_save_refuses_when_launch_options_cannot_be_inspected(
 
     assert refused.status_code == 409, refused.text
     assert "launch options are unavailable for codex" in refused.json()["detail"]
+
+
+async def test_another_admins_press_cannot_bind_the_shared_gateway_key_as_its_judge(
+    client, api_app, session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A press naming the owner's gateway key as a codex judge keeps it at the gateway.
+    Before, it was bound as the job's judge and handed to the verifier (SEC-1808)."""
+    from test_jobs_api import _with_deepseek_byok, _with_gateway_registry
+
+    task = await _task(session, bundle_storage, tmp_path, users)
+    key = await _with_deepseek_byok(api_app, session, tmp_path)
+    key.user_id = users["admin"]
+    await session.flush()
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    deepseek = "deepseek/deepseek-flash"
+    await _set_switch(
+        client,
+        users,
+        "admins",
+        agent="codex",
+        model=deepseek,
+        picked_model=deepseek,
+        credential_id=str(key.credential_id),
+    )
+    allow_only_lanes(api_app, "docker")
+    _admit_on(monkeypatch, [], {})
+
+    pressed = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks",
+        json={
+            "judge_credential_id": str(key.credential_id),
+            "env": {"REWARDKIT_JUDGE": "codex"},
+        },
+        headers=as_user(users["dev"]),
+    )
+
+    if pressed.status_code == 202:
+        _, bound = await _job_facts(session, UUID(pressed.json()["run"]["job_id"]))
+        assert bound == {}
+    else:
+        assert pressed.status_code in (403, 409), pressed.text
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        pytest.param("unshared", id="the-owners-unshared-key"),
+        pytest.param({"env": {"REWARDKIT_JUDGE": "codex"}}, id="judge-settings-only"),
+    ],
+)
+async def test_only_the_shared_picks_owner_may_name_a_press_judge(
+    client, session, users, bundle_storage, tmp_path, body
+) -> None:
+    """Another admin's press runs as the owner, so naming its judge (any of the owner's
+    keys, or judge settings) is refused while the owner's own press still may."""
+    task = await _judged_task(session, bundle_storage, tmp_path, users)
+    shared = await _claude(session, users["admin"], pick=False)
+    unshared = UserCredential(
+        user_id=users["admin"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="never shared",
+        secret_ref=f"test:checks-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(unshared)
+    await session.flush()
+    await _set_switch(
+        client, users, "admins", **CLAUDE_PICK, credential_id=str(shared.credential_id)
+    )
+    if body == "unshared":
+        body = {
+            "judge_credential_id": str(unshared.credential_id),
+            "env": {"REWARDKIT_JUDGE": "codex"},
+        }
+    path = f"/tasks/{task.task_id}/harbor-checks"
+
+    refused = await client.post(path, json=body, headers=as_user(users["dev"]))
+    count = await session.scalar(sa.select(sa.func.count()).select_from(HarborCheckRun))
+    owned = await client.post(path, json=body, headers=as_user(users["admin"]))
+
+    assert refused.status_code == 409, refused.text
+    assert "only the pick's owner may name a judge" in refused.json()["detail"]
+    assert count == 0
+    assert owned.status_code == 202, owned.text

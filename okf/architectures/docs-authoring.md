@@ -107,6 +107,7 @@ own (Everyone until saved). The Plugins guide's outside-the-app list names the O
 and its model-list section explains that a key awaiting its first check stays pending
 if a different key was refused. The CLI guide's Set up says `se` is not published and
 runs from a checkout with the Python `cli/pyproject.toml` declares.
+The Workbench guide's Harbor checks AI judge paragraph says only a press on the presser's own pick may name a judge key or judge settings, as `harbor_checks.enqueue_harbor_checks` refuses another admin's (SEC-1808, 2026-11-21).
 `test_docs_seed_content.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
 payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
 reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
