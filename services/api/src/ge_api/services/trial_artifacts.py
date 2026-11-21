@@ -3095,10 +3095,9 @@ class _CompositeCandidate:
     key: str | None = None  # an object's current member key
 
 
-# Review note (PR 2449): `_composite_events` has one private caller,
-# `_scrubbed_json_tokens`. `_JsonTokens` and `_json_events` already serve
-# artifact readers; extraction would add a single-use boundary without a change
-# burden.
+# Review note: `_composite_events` has one private caller, `_scrubbed_json_tokens`.
+# `_JsonTokens` and `_json_events` already serve artifact readers.
+# Extracting it would add a single-use module boundary without a change burden.
 def _composite_events(
     events: Iterator[tuple[str, str, Any]], scrubber: Callable[[str], str]
 ) -> Iterator[tuple[str, str, Any]]:
