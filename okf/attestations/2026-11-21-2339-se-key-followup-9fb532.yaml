@@ -1,0 +1,28 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2339-se-key-followup"
+  at: "2026-11-21T01:37:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SE key paragraphs (the mint, minted_at and the stop during a mint) against grant_se_key, stop_se_key, drain_sync_asks and the 20261109_one_se_key stop-ask triggers; did not re-read the saved-key, plugin-route or record-switch sections."
+  details: "A stop that released an SE key's row during its mint now gets a fresh se_key ask from the grant and minted_at stays NULL; stop_se_key revokes a released row even while its key works, and a failed revoke keeps its ask for the next pass."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2339-se-key-followup"
+  at: "2026-11-21T02:00:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stop_se_key paragraph against stop_se_key, grant_se_key's re-check and drain_sync_asks' ask-id delete; did not re-read the saved-key, plugin-route or record-switch sections."
+  details: "stop_se_key now commits released_at before its alias lookup, so a mint confirmed during an empty lookup finds the row released and the grant asks for another stop; a failed revoke leaves the row released with its ask kept."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2339-se-key-followup"
+  at: "2026-11-21T02:23:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the grant re-check paragraph against grant_se_key's re-check order, _still_works and stop_se_key; did not re-read the saved-key, plugin-route or record-switch sections."
+  details: "grant_se_key's re-check now runs the works check before reading the row, so a stop that commits during that check is seen as a release and the grant asks for another stop."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2339-se-key-followup"
+  at: "2026-11-21T02:36:20Z"
+  kind: reread
+  status: pass
+  method: "reread the SE key grant/stop paragraph against grant_se_key and stop_se_key after the round-4 fix"
+  details: "grant_se_key no longer clears released_at on a failed re-check; stop_se_key revokes a released row on its ask; test_a_reactivation_after_the_grants_failed_check_keeps_the_release names the old reopen's live key"

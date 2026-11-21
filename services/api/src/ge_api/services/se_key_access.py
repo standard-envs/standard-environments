@@ -110,14 +110,14 @@ async def se_key_reaches_models(session: AsyncSession, prefix: str) -> bool:
     return bool(reaches)
 
 
-async def _still_works(session: AsyncSession, access: SeKeyAccess) -> bool:
+async def _still_works(session: AsyncSession, prefix: str) -> bool:
     """Whether this SE key's owner can sign in and the key is live and unexpired."""
     now = datetime.now(UTC)
     works = await session.scalar(
         sa.select(sa.literal(True))
         .select_from(ApiKey)
         .join(User, User.user_id == ApiKey.user_id)
-        .where(ApiKey.prefix == access.prefix, se_key_works_expr(now))
+        .where(ApiKey.prefix == prefix, se_key_works_expr(now))
     )
     return bool(works)
 
@@ -128,21 +128,23 @@ async def stop_se_key(
     prefix: str,
     gateway_id: str | None,
 ) -> None:
-    """Revoke an SE key's LiteLLM key by alias on every ask once it no longer works,
-    released or not, and commit; a deleted row stops on its ask's gateway."""
+    """Release an SE key's row, commit, then revoke its LiteLLM key by alias on every
+    ask once it stops working or was released; a deleted row uses its ask's gateway."""
     access = await session.get(SeKeyAccess, prefix, populate_existing=True)
     if access is not None:
-        # A mint can land after an earlier stop's lookup, so released_at proves nothing.
-        if await _still_works(session, access):
+        # A mint can land after the stop that released the row, and nothing mints a
+        # released key again, so only an unreleased key that still works is kept.
+        if access.released_at is None and await _still_works(session, prefix):
             return
         gateway_id = access.gateway_id
+        # Released before the lookup (review 2026-11-21), so a mint that lands during
+        # it finds the row released and the grant asks for another stop.
+        access.released_at = datetime.now(UTC)
+        await session.commit()
     # A gateway dropped from the retired list has no client here, so only shutting that
     # gateway down stops its keys; an unreleased row would retry an ask nothing serves.
     if gateway_id is not None and gateway_id in lifecycle.gateway_ids:
         await lifecycle.revoke_se_key(prefix, gateway_id=gateway_id)
-    if access is not None:
-        access.released_at = datetime.now(UTC)
-    await session.commit()
 
 
 async def grant_se_key(
@@ -184,12 +186,22 @@ async def grant_se_key(
         minted = False
     # A revoke during the mint may be settled before the key exists, so ask again.
     try:
+        # The row is read after the works check (review 2026-11-21), so a stop that
+        # commits while that check runs shows here as a release.
+        works = await _still_works(session, prefix)
         access = await session.get(SeKeyAccess, prefix, populate_existing=True)
-        still_works = access is not None and await _still_works(session, access)
+        still_works = access is not None and works
+        # The row committed unreleased, so a release now means a stop ran mid-mint and
+        # may have revoked before the key existed; the stop revokes a released row.
+        stopped_meanwhile = access is not None and access.released_at is not None
+        # Such a key stays unconfirmed and its owner issues another (review 2026-11-21);
+        # minting it again would undo the stop that released it.
         # A key deleted meanwhile took its row with it; its stop may predate the mint.
-        if not still_works:
-            if access is not None:
-                access.released_at = None
+        # The row stays released (review 2026-11-21): reopened, a stop after the owner's
+        # reactivation would keep the key a lost mint made.
+        # A failed mint may still have made the key (review 2026-11-21), so a stop is
+        # asked whether or not the mint answered.
+        if not still_works or stopped_meanwhile:
             session.add(
                 GatewaySyncAsk(
                     kind="se_key", subject=prefix, gateway_id=lifecycle.gateway_id

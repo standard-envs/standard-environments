@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime
@@ -891,6 +892,224 @@ async def test_a_mint_landing_inside_a_stops_revoke_is_still_revoked(
     assert await _asks(session) == []
 
 
+async def test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_key(
+    client, session, users, gateway, api_app
+):
+    """A stop whose empty lookup answers after the owner is reactivated and the grant's
+    re-check ran must still leave the key the mint made revoked and unconfirmed."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+    looked_up, go_on = asyncio.Event(), asyncio.Event()
+    stopping: list[asyncio.Task] = []
+
+    async def wait_inside_revoke() -> None:
+        """Hold the stop between its lookup and its delete until the grant is done."""
+        looked_up.set()
+        await go_on.wait()
+
+    async def deactivate_start_the_stop_and_reactivate() -> None:
+        """Run the stop to its lookup while the owner is inactive, then reactivate."""
+        for active in (False, True):
+            await session.execute(
+                sa.update(User).where(User.user_id == OWNER).values(is_active=active)
+            )
+            await session.commit()
+            if not active:
+                store.after_lookup = wait_inside_revoke
+                stopping.append(asyncio.create_task(_drain(session, store, api_app)))
+                await looked_up.wait()
+
+    store.before["mint"] = deactivate_start_the_stop_and_reactivate
+
+    made = await _se_key(client)
+    go_on.set()
+    await stopping[0]
+    await _drain(session, store, api_app)
+
+    prefix = made["api_key"]["prefix"]
+    assert ("mint", prefix) in [call[:2] for call in store.calls]
+    assert store.live == set()
+    assert await _asks(session) == []
+    assert await _minted_at(session, prefix) is None
+
+
+async def test_a_stop_landing_during_the_grants_recheck_is_still_seen(
+    client, session, users, gateway, api_app, monkeypatch
+):
+    """A stop that commits while the grant's works check runs is seen, so the key a
+    lost mint made after that stop's empty lookup is still revoked."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+    real_check = se_key_access._still_works
+    stopped: list[bool] = []
+
+    async def answer_lost() -> None:
+        """LiteLLM has not made the key yet, and its answer never arrives."""
+        raise LiteLlmProxyError("LiteLLM's answer timed out")
+
+    async def stop_then_check(*args) -> bool:
+        """On the grant's check, a worker's own session deactivates the owner, stops the
+        key and reactivates; then the lost mint's key lands."""
+        if not stopped:
+            stopped.append(True)
+            worker = async_sessionmaker(
+                bind=await session.connection(),
+                expire_on_commit=False,
+                join_transaction_mode="create_savepoint",
+            )()
+            async with worker:
+                for active in (False, True):
+                    await worker.execute(
+                        sa.update(User)
+                        .where(User.user_id == OWNER)
+                        .values(is_active=active)
+                    )
+                    await worker.commit()
+                    if not active:
+                        await _drain(worker, store, api_app)
+            store.live.add(store.named("mint")[0][1])
+        return await real_check(*args)
+
+    store.during["mint"] = answer_lost
+    monkeypatch.setattr(se_key_access, "_still_works", stop_then_check)
+
+    made = await _se_key(client)
+    await _drain(session, store, api_app)
+
+    prefix = made["api_key"]["prefix"]
+    assert stopped == [True]
+    assert made["reaches_models"] is False
+    assert store.live == set()
+    assert await _asks(session) == []
+    assert await _minted_at(session, prefix) is None
+
+
+async def test_a_reactivation_after_the_grants_failed_check_keeps_the_release(
+    client, session, users, gateway, api_app, monkeypatch
+):
+    """A grant whose works check failed before a reactivation keeps the stop's release,
+    so the key a lost mint made after that stop's empty lookup is still revoked."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+    real_check = se_key_access._still_works
+    stopped: list[bool] = []
+
+    async def answer_lost() -> None:
+        """LiteLLM has not made the key yet, and its answer never arrives."""
+        raise LiteLlmProxyError("LiteLLM's answer timed out")
+
+    async def stop_around_check(*args) -> bool:
+        """A worker deactivates the owner and stops the key, the grant's check fails,
+        the worker reactivates the owner, and then the lost mint's key lands."""
+        if stopped:
+            return await real_check(*args)
+        stopped.append(True)
+        worker = async_sessionmaker(
+            bind=await session.connection(),
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )()
+        owner = sa.update(User).where(User.user_id == OWNER)
+        async with worker:
+            await worker.execute(owner.values(is_active=False))
+            await worker.commit()
+            await _drain(worker, store, api_app)
+            works = await real_check(*args)
+            await worker.execute(owner.values(is_active=True))
+            await worker.commit()
+        store.live.add(store.named("mint")[0][1])
+        return works
+
+    store.during["mint"] = answer_lost
+    monkeypatch.setattr(se_key_access, "_still_works", stop_around_check)
+
+    made = await _se_key(client)
+    await _drain(session, store, api_app)
+
+    prefix = made["api_key"]["prefix"]
+    assert stopped == [True]
+    assert made["reaches_models"] is False
+    assert store.live == set()
+    assert await _asks(session) == []
+    assert await _minted_at(session, prefix) is None
+
+
+def _stop_an_owner_mid_mint(session, store: _KeyStore, api_app) -> None:
+    """Before the mint lands, deactivate the owner, run the stop, then reactivate."""
+
+    async def deactivate_stop_and_reactivate() -> None:
+        """Stop the new key before LiteLLM holds it, then reactivate its owner."""
+        for active in (False, True):
+            await session.execute(
+                sa.update(User).where(User.user_id == OWNER).values(is_active=active)
+            )
+            await session.commit()
+            if not active:
+                await _drain(session, store, api_app)
+
+    store.before["mint"] = deactivate_stop_and_reactivate
+
+
+async def _minted_at(session, prefix: str) -> datetime | None:
+    """The key's recorded gateway confirmation, read fresh."""
+    session.expire_all()
+    return await session.scalar(
+        sa.select(SeKeyAccess.minted_at).where(SeKeyAccess.prefix == prefix)
+    )
+
+
+async def test_an_owner_reactivated_during_the_mint_gets_no_live_key(
+    client, session, users, gateway, api_app
+):
+    """The stop revoked before the key existed, so the grant asks for another stop,
+    which revokes the key the mint made, and leaves it unconfirmed."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+    _stop_an_owner_mid_mint(session, store, api_app)
+
+    made = await _se_key(client)
+    prefix = made["api_key"]["prefix"]
+    await _drain(session, store, api_app)
+
+    assert ("mint", prefix) in [call[:2] for call in store.calls]
+    assert store.live == set()
+    assert made["reaches_models"] is False
+    assert await _minted_at(session, prefix) is None
+
+
+async def test_a_failed_revoke_after_a_stop_during_the_mint_is_logged_and_retried(
+    client, session, users, gateway, api_app, caplog
+):
+    """A failed revoke of that key is logged and its ask kept, so the next pass
+    revokes it even though the owner works and the row is released."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+    _stop_an_owner_mid_mint(session, store, api_app)
+
+    async def gateway_goes_down() -> None:
+        """Fail every revoke from the moment the key exists."""
+        store.failing.add("revoke_se_key")
+
+    store.during["mint"] = gateway_goes_down
+    with caplog.at_level(logging.WARNING, logger=se_key_access.__name__):
+        made = await _se_key(client)
+        prefix = made["api_key"]["prefix"]
+        assert await _drain(session, store, api_app) == (True, True)
+
+    assert store.live == {prefix}
+    assert await _asks(session) == [("se_key", prefix)]
+    assert any(
+        prefix in record.getMessage()
+        and "LiteLLM was unreachable" in record.getMessage()
+        for record in caplog.records
+    )
+    store.failing.discard("revoke_se_key")
+    await _drain(session, store, api_app)
+    assert store.live == set()
+    assert await _asks(session) == []
+    assert await _minted_at(session, prefix) is None
+
+
 async def test_a_mint_whose_answer_was_lost_is_still_stopped_on_revoke(
     client, session, users, gateway, api_app
 ):
@@ -1480,7 +1699,8 @@ async def test_revoke_or_deactivate_mid_mint_reports_reaches_models_false_before
     assert made["api_key"]["reaches_models"] is False
     assert await se_key_reaches_models(session, prefix) is False
     access = await session.get(SeKeyAccess, prefix, populate_existing=True)
-    assert access is not None and access.released_at is None
+    # The grant keeps the stop's release (review 2026-11-21); it used to reopen it.
+    assert access is not None and access.released_at is not None
     if not already_minted:
         assert access.minted_at is None
     listed_before = await list_own_keys_with_gateway_access(session, OWNER)

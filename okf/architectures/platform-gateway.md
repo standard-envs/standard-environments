@@ -1209,6 +1209,10 @@ after #1724's release on 2026-11-10 production answered every `/k/` path 404.
 model, alias `ge-se-<prefix>`, metadata `{ge_user_id, ge_se_key}`. Its `se_key_access` row commits
 before the mint with `minted_at` NULL, and a stop revokes by that alias (`revoke_se_key`), so a key LiteLLM made but never
 answered for is still revoked with the SE key; `grant_se_key` stamps `minted_at` only once `mint_se_key` succeeds and the key and owner still work (`_still_works`).
+The row commits unreleased, so a `released_at` the grant finds set means a stop ran during the mint (an owner deactivated and reactivated mid-mint, say).
+That stop may have revoked before LiteLLM held the key, so the grant leaves `minted_at` NULL and writes an `se_key` ask, whose stop revokes the alias (`test_an_owner_reactivated_during_the_mint_gets_no_live_key`).
+The key stays unconfirmed and its owner issues another one, since minting it again would undo that stop.
+Every stop-ask trigger skips a released row, so this ask is that key's only revoke: a failed one is logged and the ask kept for the next pass (`test_a_failed_revoke_after_a_stop_during_the_mint_is_logged_and_retried`).
 Migration `4b7d2e8f1c3a` backfills `minted_at` solely from `gateway_call_records` rows matching `(user_id, se_key_prefix)` with `key_kind = 'se'`; because pre-PR-#2396 call records carry no `se_key_prefix`, existing SE keys stay `minted_at` NULL and read `ApiKeyRead.reaches_models = false` on `GET /settings/api-keys` until their next recorded SE call through the gateway confirms them in one `minted_at IS NULL`-guarded batch `UPDATE` inside `store_call_records` (or until a new key is granted). `ApiKeyRead.reaches_models`
 on `GET` and `POST /settings/api-keys` shares one SQL predicate (`se_key_reaches_models_expr`): true only while `minted_at` is set, `released_at` is NULL, the key is unrevoked and unexpired, and its owner can still sign in (`can_sign_in`). For a call on such a key,
 `ServingProviderStamp.async_pre_call_hook` names the credential `ge-sk-cred-<sha256(user/name)[:32]>`
@@ -1252,11 +1256,26 @@ repeats; the next call then asks the API again. A lock was tried and dropped, as
 pool connections the holder needed.
 With own-key routing off only revokes reach the gateway. An SE key is revoked on LiteLLM only once
 the key no longer works; a revoke that lands while the key is being made may be settled before the
-key exists, so the grant's own re-check reopens the row and writes the ask; a key deleted meanwhile
-took its row with it, so the re-check writes the ask alone. `stop_se_key` revokes on every ask
-whose key no longer works, even when `released_at` is already set. A stop can look the alias up
-before the mint and commit `released_at` after the grant's re-check wrote its ask; until
-2026-11-15 that ask then found the row released, did nothing, and left the new LiteLLM key live
+key exists, so the grant's own re-check writes the ask and leaves a released row released; a key
+deleted meanwhile took its row with it, so the re-check writes the ask alone. Until 2026-11-21 the
+re-check reopened a released row, so after a reactivation that landed after its failed works check
+the ask's stop found an unreleased key that worked and kept the key a lost mint made
+(`test_a_reactivation_after_the_grants_failed_check_keeps_the_release`). `stop_se_key` revokes on every ask
+whose key no longer works, even when `released_at` is already set, and on every ask for a released
+row even while its key works, since nothing mints a released key again. It commits `released_at`
+before the alias lookup, so a grant whose re-check runs after that commit finds the row released
+and writes the ask, and one whose re-check ran first had already minted a key that lookup finds
+(`test_an_owner_reactivated_while_a_stop_looks_the_key_up_gets_no_live_key`); a failed revoke
+leaves the row released and its ask kept. The re-check reads the row after its works check, so a
+stop that commits while that check runs is seen as a release, and the key a lost mint made after
+that stop's empty lookup is revoked by the ask
+(`test_a_stop_landing_during_the_grants_recheck_is_still_seen`); before 2026-11-21 it read the row
+first, and a stop that landed during the check left that key live.
+Until 2026-11-21 the stop committed `released_at` after
+the revoke, so an empty lookup answered after the owner was reactivated and the mint confirmed left
+that key live with nothing to revoke it. Until 2026-11-15 a stop that looked the alias up before
+the mint and released the row after the grant's re-check wrote its ask left the key live too, as
+that ask found the row released and did nothing
 (`test_a_mint_landing_inside_a_stops_revoke_is_still_revoked`). A repeated revoke costs one
 `/key/list` call and logs no error.
 
