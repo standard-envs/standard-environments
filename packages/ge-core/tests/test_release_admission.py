@@ -32,13 +32,49 @@ def test_only_hosted_build_admission_checks_freshness_and_can_cancel() -> None:
     assert "environment" not in pending and "environment" not in build
 
     admit = next(s for s in pending["steps"] if s.get("id") == "admission")
+    decision = next(s for s in pending["steps"] if s.get("id") == "check")
     image_push = next(
         s for s in build["steps"] if "Build and push" in s.get("name", "")
     )
     assert "--cancel-older" in admit["run"]
+    assert decision["if"] == "steps.admission.outputs.current == 'true'"
     assert all("build-admission" not in step.get("run", "") for step in build["steps"])
     assert build["if"] == "needs.pending.outputs.build == 'true'"
     assert "if" not in image_push
+
+
+def test_current_build_cli_emits_the_admission_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The hosted job needs the exact output to reach the image decision."""
+    mod = _load()
+    tip = "a" * 40
+
+    def run(command: list[str], **_kwargs) -> subprocess.CompletedProcess[str]:
+        """Return a current tip and no older runs from the Actions API."""
+        if command[2] == "repos/example/ge/git/ref/heads/main":
+            return subprocess.CompletedProcess(command, 0, tip + "\n", "")
+        assert command[:2] == ["gh", "api"]
+        assert command[2].startswith(
+            "repos/example/ge/actions/workflows/build-images.yml/runs?"
+        )
+        return subprocess.CompletedProcess(command, 0, '[{"workflow_runs":[]}]', "")
+
+    monkeypatch.setattr(mod.subprocess, "run", run)
+    code = mod.main(
+        [
+            "build-admission",
+            "--head",
+            tip,
+            "--repository",
+            "example/ge",
+            "--summary",
+            str(tmp_path / "summary"),
+            "--cancel-older",
+        ]
+    )
+    assert code == 0
+    assert capsys.readouterr().out == "current=true\n"
 
 
 @pytest.mark.parametrize("cancel_returncode", [0, 1])

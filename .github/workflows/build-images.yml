@@ -16,6 +16,8 @@ permissions:
 
 jobs:
   pending:
+    # Build run 41229471997 concluded skipped with both jobs skipped.
+    # Migrate reads the workflow conclusion and requires success.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
       && github.event.workflow_run.event == 'push'
