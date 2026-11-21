@@ -3,6 +3,7 @@ when a lane kills the gate's process group with SIGTERM."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import pwd
@@ -11,7 +12,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 from pathlib import Path
 from uuid import uuid4
 
@@ -25,10 +26,12 @@ from scripts.gate_temp import (  # noqa: E402
     GATE_ROOT_ENV,
     OWNER_FILE,
     enclosing_gate_folder,
+    forget_child,
     forget_lane,
     gate_root,
     gate_temp_dir,
     prune_gate_temp_dirs,
+    record_child,
     record_lane,
 )
 
@@ -466,11 +469,10 @@ def test_a_lane_is_recorded_at_its_process_start(tmp_path) -> None:
     real_popen = bounded_suite.subprocess.Popen
 
     def watched(*args, **kwargs):
-        """Start the lane, then report the markers recorded by that point."""
-        process = real_popen(*args, **kwargs)
+        """Report the markers recorded before the *lane's* process starts."""
         lanes = folder / "lanes"
         seen.append(sorted(marker.name for marker in lanes.glob("*")))
-        return process
+        return real_popen(*args, **kwargs)
 
     bounded_suite.subprocess.Popen = watched
     try:
@@ -490,15 +492,32 @@ def test_a_lane_whose_leader_exited_is_live_while_its_group_runs(tmp_path) -> No
     folder = root / "ge-prepush-tree-group"
     folder.mkdir()
     (folder / OWNER_FILE).write_text("999999999\n")
+    # The launcher's shape: the leader forks a worker in its own session and exits, so
+    # the group outlives the pid the marker names.
     leader = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True
+        [
+            sys.executable,
+            "-c",
+            "import os, sys, time\n"
+            "pid = os.fork()\n"
+            "if pid == 0:\n"
+            "    print(os.getpid(), flush=True)\n"
+            "    time.sleep(60)\n"
+            "    os._exit(0)\n"
+            "sys.exit(0)\n",
+        ],
+        start_new_session=True,
+        stdout=subprocess.PIPE,
+        text=True,
     )
+    member_pid = int(leader.stdout.readline().strip()) if leader.stdout else 0
     try:
-        # A real leader: its own pid leads the group, as the launcher's does.
+        group = leader.pid
+        shares = os.getpgid(member_pid) == group
+        assert shares, "the worker must share its leader's group"
+        leader.wait()  # the leader is gone; its group still has the worker
         lanes = folder / "lanes"
         lanes.mkdir()
-        group = os.getpgid(leader.pid)
-        assert group == leader.pid, "the fixture's leader must lead its own group"
         (lanes / str(group)).write_text(f"{group} - {group}", encoding="utf-8")
 
         removed = prune_gate_temp_dirs(root=root)
@@ -508,6 +527,8 @@ def test_a_lane_whose_leader_exited_is_live_while_its_group_runs(tmp_path) -> No
     finally:
         leader.kill()
         leader.wait()
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(member_pid, 9)
 
 
 def test_a_lane_that_became_a_zombie_reads_as_dead(tmp_path) -> None:
@@ -523,17 +544,19 @@ def test_a_lane_that_became_a_zombie_reads_as_dead(tmp_path) -> None:
     if pid == 0:  # pragma: no cover - the child ends at once
         os._exit(0)
     try:
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline:
-            state = subprocess.run(
-                ["ps", "-o", "stat=", "-p", str(pid)],
-                capture_output=True,
-                text=True,
-                check=False,
-            ).stdout.strip()
-            if state.startswith("Z"):
-                break
-            time.sleep(0.02)
+        # The child's exit *is* the event: SIGCHLD sets it, so no poll is needed.
+        exited = threading.Event()
+        previous = signal.signal(signal.SIGCHLD, lambda *_: exited.set())
+        try:
+            assert exited.wait(10), "the child never exited"
+        finally:
+            signal.signal(signal.SIGCHLD, previous)
+        state = subprocess.run(
+            ["ps", "-o", "stat=", "-p", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout.strip()
         assert state.startswith("Z"), f"the child is not a zombie: {state!r}"
         (lanes / str(pid)).write_text(str(pid))
         removed = prune_gate_temp_dirs(root=root)
@@ -677,6 +700,30 @@ def test_an_unmarked_registration_is_left_alone(tmp_path, monkeypatch) -> None:
 
     assert prune_gate_temp_dirs(root=root) == []
     assert tree.is_dir()
+
+
+def test_a_scope_keeps_its_folder_while_a_child_it_started_runs(tmp_path) -> None:
+    """A signal to the gate alone must not take the folder its own child is using:
+    the scope records the children it starts, and the clean exits skip them."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-contracts-child"
+    folder.mkdir()
+    gate_temp._write_marker(folder / OWNER_FILE, f"{os.getpid()} -")
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    owned = gate_temp._Owned(folder)
+    gate_temp._ACTIVE.append(owned)
+    record_child(folder, child.pid)
+    try:
+        gate_temp._clean_all()
+
+        assert folder.is_dir(), "the folder went while its child still ran"
+    finally:
+        child.kill()
+        child.wait()
+        forget_child(folder, child.pid)
+        gate_temp._ACTIVE.remove(owned)
+        owned.clean()
+    assert not folder.exists()
 
 
 def test_a_dying_gate_keeps_a_folder_its_lane_still_uses(tmp_path) -> None:

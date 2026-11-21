@@ -517,7 +517,6 @@ class CredentialNotMaterialisable(Exception):
         #: fact about the provider and no amount of research changes it, so
         #: storing one only defers an inevitable failure to launch time.
         compute_kinds = _compute_kinds(provider)
-        compute_kinds = _compute_kinds(provider)
         # A compute provider's kinds are its registry row's: any other kind has no path.
         self.measured_absent = (provider.value, kind.value) in self._REASONS or (
             bool(compute_kinds) and kind not in compute_kinds

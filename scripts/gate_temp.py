@@ -1,7 +1,6 @@
 """Throwaway folders a gate owns, named for their process and removed on any exit.
 
-A killed gate never unwinds, so the owner file names its folder instead; it is a
-marker, never a mutex.
+A killed gate never unwinds, so the owner file names it instead: a marker, not a mutex.
 """
 
 from __future__ import annotations
@@ -19,9 +18,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
 
-# The hook's bare interpreter cannot see the workspace packages, so the checkout's own
-# ge-core joins the path; a revision older than `process_identity` keeps it in its
-# harbor_runtime, so both homes are read.
+# The hook's bare interpreter has no workspace packages: the checkout's ge-core joins
+# the path, and a revision older than `process_identity` keeps it in harbor_runtime.
 try:
     from ge_core.process_identity import process_start_identity
 except ModuleNotFoundError:  # pragma: no cover - the hook's bare interpreter
@@ -46,8 +44,10 @@ __all__ = [
     "LANES_DIR",
     "OWNER_FILE",
     "enclosing_gate_folder",
+    "forget_child",
     "forget_lane",
     "gate_root",
+    "record_child",
     "record_lane",
     "gate_temp_dir",
     "prune_gate_temp_dirs",
@@ -59,6 +59,9 @@ GATE_TEMP_PREFIXES = ("ge-prepush-", "ge-bounded-suite-")
 GATE_ROOT_ENV = "GATE_TEMP_ROOT"
 #: The marker naming the process that owns a folder; a dead pid means a dead run.
 OWNER_FILE = "owner.pid"
+#: Children a scope started, per folder, so its folder waits for them: every gate
+#: command runs in one scope, and a signal to the gate alone must not take it away.
+_CHILDREN: dict[str, set[int]] = {}
 #: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
 LANES_DIR = "lanes"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -124,7 +127,7 @@ def _clean_all() -> None:
     """Remove every scope this process holds and no lane still writes into; a folder a
     lane keeps is left for the next gate's prune, which skips live owners."""
     for owned in reversed(list(_ACTIVE)):
-        if not _lanes_alive(owned.path):
+        if not _children_alive(owned.path) and not _lanes_alive(owned.path):
             owned.clean()
 
 
@@ -138,18 +141,18 @@ class _Owned:
     """One gate folder: the marker naming this process, and its cleanup handlers."""
 
     def __init__(self, path: Path) -> None:
-        """Own *path*: hold its marker's lock until the scope ends."""
+        """Own *path*: its marker names this process until the scope ends."""
         self.path = path
         self.previous: dict[int, _Handler] = {}
         self.done = False
         self.installed = False
 
     def clean(self) -> None:
-        """Remove the folder once, whoever asks first, unless a lane still uses it."""
+        """Remove the folder once, whoever asks, unless a child or lane uses it."""
         if self.done:
             return
         self.done = True
-        if _lanes_alive(self.path):
+        if _children_alive(self.path) or _lanes_alive(self.path):
             # Its lanes outlived this scope: the next gate's prune finds it by marker.
             return
         _remove(self.path)
@@ -240,8 +243,8 @@ def _owner_alive(path: Path) -> bool:
 
 
 def _in_use(path: Path) -> bool:
-    """Whether *path* is still owned or still has a lane writing into it."""
-    return _owner_alive(path) or _lanes_alive(path)
+    """Whether *path* is still owned, or a lane or child still writes into it."""
+    return _owner_alive(path) or _lanes_alive(path) or _children_alive(path)
 
 
 def enclosing_gate_folder(path: Path | str) -> Path | None:
@@ -407,6 +410,21 @@ def _group_alive(group_text: str) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def record_child(folder: Path, pid: int) -> None:
+    """Record a child *folder* holds, so a prune leaves the folder while it runs."""
+    _CHILDREN.setdefault(str(folder), set()).add(pid)
+
+
+def forget_child(folder: Path, pid: int) -> None:
+    """Drop a child's record once it has ended."""
+    _CHILDREN.get(str(folder), set()).discard(pid)
+
+
+def _children_alive(folder: Path) -> bool:
+    """Whether a child this process started in *folder* still runs."""
+    return any(_alive(str(pid)) for pid in _CHILDREN.get(str(folder), set()))
 
 
 def _lanes_alive(folder: Path) -> bool:

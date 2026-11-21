@@ -23,7 +23,13 @@ from typing import Any
 try:
     import surface_map
     from compile_graph import compile_graph, reached, reads_graph
-    from gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
+    from gate_temp import (
+        GATE_ROOT_ENV,
+        forget_child,
+        gate_temp_dir,
+        prune_gate_temp_dirs,
+        record_child,
+    )
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from polling_parser_install import ensure_parser_installed
@@ -32,7 +38,13 @@ try:
 except ModuleNotFoundError:
     from scripts import surface_map
     from scripts.compile_graph import compile_graph, reached, reads_graph
-    from scripts.gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
+    from scripts.gate_temp import (
+        GATE_ROOT_ENV,
+        forget_child,
+        gate_temp_dir,
+        prune_gate_temp_dirs,
+        record_child,
+    )
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
     from scripts.polling_parser_install import ensure_parser_installed
@@ -275,8 +287,21 @@ def web_readers(paths: list[str]) -> list[str]:
 
 
 def run(command: list[str], **options: Any) -> None:
-    """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`."""
-    subprocess.run(command, check=True, **options)
+    """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`.
+
+    A scope that owns the gate's folders records the child, so a signal sent to this
+    process alone leaves those folders until the child ends.
+    """
+    child = subprocess.Popen(command, **options)
+    folder = Path(os.environ.get("GATE_TEMP_ROOT") or "")
+    if folder.is_dir():
+        record_child(folder, child.pid)
+    try:
+        if child.wait():
+            raise subprocess.CalledProcessError(child.returncode, command)
+    finally:
+        if folder.is_dir():
+            forget_child(folder, child.pid)
 
 
 def python_test_role(path: str) -> str | None:

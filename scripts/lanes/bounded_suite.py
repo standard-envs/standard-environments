@@ -690,12 +690,12 @@ def run(
         ) as logs,
         contextlib.closing(_Exits()) as exits,
     ):
-        # This folder owns TMPDIR now, so each chunk writes inside it and a killed run
-        # leaves neither a numbered basetemp nor a log behind.
+        # This folder owns TMPDIR, so each chunk writes inside it; a caught stop removes
+        # it, and a SIGKILLed one leaves it for the next gate's prune.
+        # The lane inherits no outer pytest root: its basetemps belong to this folder,
+        # which the gate removes with the rest of its scratch.
         environment["TMPDIR"] = str(logs)
-        inherited_root = os.environ.get("PYTEST_DEBUG_TEMPROOT")
-        if "PYTEST_DEBUG_TEMPROOT" not in environment and inherited_root:
-            environment["PYTEST_DEBUG_TEMPROOT"] = inherited_root
+        environment.pop("PYTEST_DEBUG_TEMPROOT", None)
         try:
             stops.take()
             while pending or running:
