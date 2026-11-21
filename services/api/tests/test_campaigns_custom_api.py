@@ -691,11 +691,11 @@ async def test_a_repeat_of_a_launching_one_task_press_answers_its_run(
     repeat = asyncio.create_task(
         _use_latest_task(client, started["group_id"], "tab-1", pushed)
     )
-    reached = asyncio.create_task(arrived.get())
-    await asyncio.wait({repeat, reached}, timeout=30, return_when="FIRST_COMPLETED")
+    # The repeat must reach the held launch: a replay of the finished run would
+    # pass the equality below without ever testing the in-flight window.
+    await asyncio.wait_for(arrived.get(), 30)
     release.set()
     landed, again = await asyncio.wait_for(asyncio.gather(first, repeat), 60)
-    reached.cancel()
 
     assert landed.status_code == 202, landed.text
     assert again.status_code == 202, again.text
