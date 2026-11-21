@@ -97,6 +97,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
    or a provider's models API is called for a list. The API builds no catalog source
    for the listed rows, and no laptop or `mise` task installs a vendor CLI.
+   An HTTP catalog response containing the credential sent to the provider is
+   rejected as `invalid_response` before any of its models can be stored.
    cursor-cli lists the same way (2026-11-16): `agent models` for that sign-in,
    stored once under `*` because the account decides the list, not the binary.
    A login is passed as `CURSOR_AUTH_TOKEN` from the file's `accessToken`

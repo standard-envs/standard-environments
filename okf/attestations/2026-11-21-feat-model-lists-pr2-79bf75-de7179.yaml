@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/agent5"
+  at: "2026-11-21T02:28:32Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 against _parse_json and each HTTP catalog fetch; other decisions not reread."
+  details: "Provider HTTP responses reflecting their sent credential are invalid before model storage."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/agent5"
+  at: "2026-11-21T02:44:03Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 against _parse_catalog and each HTTP catalog fetch; other decisions not reread."
+  details: "Provider HTTP responses reflecting their sent credential are invalid before model storage."

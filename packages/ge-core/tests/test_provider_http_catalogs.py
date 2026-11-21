@@ -554,6 +554,44 @@ async def test_google_catalog_filters_to_generate_content_and_strips_prefix() ->
     assert result.models[0].harbor_model_name == "google/gemini-3.1-pro"
 
 
+@pytest.mark.parametrize("provider", ["google", "claude-code", "grok"])
+async def test_catalog_rejects_a_response_reflecting_its_credential(
+    provider: str,
+) -> None:
+    """A provider response cannot turn its credential into a stored model name."""
+    token = "sensitive-provider-token"
+    if provider == "google":
+        adapter, secret, kind = GoogleModelsCatalog, token, CredentialKind.API_KEY
+        body = {
+            "models": [
+                {
+                    "name": "models/gemini-3.1-pro",
+                    "displayName": token,
+                    "supportedGenerationMethods": ["generateContent"],
+                }
+            ]
+        }
+    elif provider == "claude-code":
+        adapter, secret, kind = AnthropicModelsCatalog, token, CredentialKind.API_KEY
+        body = {"data": [{"id": "claude-sonnet-5", "display_name": token}]}
+    else:
+        adapter, secret, kind = (
+            GrokModelsCatalog,
+            _grok_session(token),
+            CredentialKind.OAUTH_SUBSCRIPTION,
+        )
+        body = {"data": [{"id": "grok-4.7", "name": token}]}
+    catalog = adapter(
+        MODEL_PROVIDERS[provider],
+        _SecretStore(secret),
+        transport=_client(lambda request: httpx.Response(200, json=body)),
+    )
+    result = await catalog.list_with_secret(secret, kind, credential_id=uuid4())
+    assert result.freshness is CatalogFreshness.UNAVAILABLE
+    assert result.reason is CatalogUnavailableReason.INVALID_RESPONSE
+    assert result.models == ()
+
+
 # --- PR 262 review findings (controller round). ------------------------------
 
 

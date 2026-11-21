@@ -120,10 +120,19 @@ def _status_failure(status_code: int) -> _Failure:
 
 
 def _parse_json(body: bytes) -> Any:
+    """Parse the provider's JSON, rejecting malformed responses."""
     try:
         return json.loads(body)
     except (ValueError, UnicodeDecodeError, RecursionError) as exc:
         raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE) from exc
+
+
+def _parse_catalog(body: bytes, secret: str) -> Any:
+    """Reject a catalog response containing the credential sent to its provider."""
+    document = _parse_json(body)
+    if secret and contains_secret(document, secret):
+        raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+    return document
 
 
 class _CachedHttpCatalog:
@@ -431,7 +440,7 @@ class AnthropicModelsCatalog(_UpstreamListingCatalog):
                 },
                 params=params,
             )
-            document = _parse_json(body)
+            document = _parse_catalog(body, secret)
             if not isinstance(document, dict):
                 raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
             data = document.get("data")
@@ -490,7 +499,9 @@ class GrokModelsCatalog(_CachedHttpCatalog):
         except GrokSessionInvalid:
             raise _Failure(CatalogUnavailableReason.CREDENTIAL_UNUSABLE) from None
         headers = {"Authorization": f"Bearer {bearer}"}
-        document = _parse_json(await self._get(self.ENDPOINT, headers=headers))
+        document = _parse_catalog(
+            await self._get(self.ENDPOINT, headers=headers), bearer
+        )
         data = document.get("data") if isinstance(document, dict) else None
         if not isinstance(data, list):
             raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
@@ -558,7 +569,7 @@ class OpenAIModelsCatalog(_UpstreamListingCatalog):
         body = await self._get(
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
-        document = _parse_json(body)
+        document = _parse_catalog(body, secret)
         models: list[CatalogModel] = []
         for model_id in openai_shaped_model_ids(document):
             if not model_id.startswith(self._CHAT_PREFIXES) or any(
@@ -611,9 +622,7 @@ class OpenAICompatibleModelsCatalog(_UpstreamListingCatalog):
         body = await self._get(
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
-        document = _parse_json(body)
-        if contains_secret(document, secret):
-            raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
+        document = _parse_catalog(body, secret)
         openai_shaped_model_ids(document)
         models: list[CatalogModel] = []
         for item in document["data"]:
@@ -665,7 +674,7 @@ class GoogleModelsCatalog(_CachedHttpCatalog):
             body = await self._get(
                 self.ENDPOINT, headers={"x-goog-api-key": secret}, params=params
             )
-            document = _parse_json(body)
+            document = _parse_catalog(body, secret)
             if not isinstance(document, dict):
                 raise _Failure(CatalogUnavailableReason.INVALID_RESPONSE)
             data = document.get("models")
@@ -711,7 +720,7 @@ class CheaperInferenceModelsCatalog(_UpstreamListingCatalog):
         body = await self._get(
             self.ENDPOINT, headers={"Authorization": f"Bearer {secret}"}
         )
-        document = _parse_json(body)
+        document = _parse_catalog(body, secret)
         try:
             return normalize_cheaperinference_catalog(document, secret=secret).models
         except ValueError:
