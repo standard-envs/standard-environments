@@ -1,5 +1,5 @@
 """Persist Meta as a credential provider: an API key that drives muse-code.
-Revision ID: e5c9d1f3b7a2. Revises: 4b7d2e8f1c3a."""
+Revision ID: e5c9d1f3b7a2. Revises: 9b4d2f7a1c36."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "e5c9d1f3b7a2"
-down_revision: str | None = "4b7d2e8f1c3a"
+down_revision: str | None = "9b4d2f7a1c36"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
