@@ -109,9 +109,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    Downgrade restores the newest good live list and each key's authoritative refusal.
    A retryable provider failure remains visible while the drain retries and after
    it gives up; a later Refresh can try again.
-2. **The main VM maintains stored lists.** Its CLI listing consumer, enabled by
+2. **The main VM maintains shared stored lists.** Its CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), runs vendor CLIs or calls a
-   provider's models API. Gateway-only keys get a mandatory provider check at save;
+   provider's models API. An isolated local `ge_test_dev_<user>` database runs its own
+   consumer; local stacks using a shared database do not. Gateway-only keys get a mandatory provider check at save;
    paid admission checks separately. Page reads use the key's stored direct-provider
    list without a page-time provider call.
    No laptop or `mise` task installs a vendor CLI.
@@ -215,7 +216,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    12; 2026-11-18). A SQL trigger on inserts, deletions and
    `requested` changes wakes `queue:cli-model-listing` on private
    `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
-   actual earliest expiry, and failed queue operations back off from one second,
+   actual earliest expiry. A retryable provider failure sets its own claim's retry
+   deadline, leaving the lane free to claim other users; failed queue operations back off from one second,
    doubling with no ceiling; the next request's notice ends a long wait (the
    `cli-listing-asks` reconcile row that woke it went with PR 35a, 2026-11-17). A refused NOWAIT
    row lock (SQLSTATE 55P03) logs at WARNING and backs off the same way; every other

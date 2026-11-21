@@ -54,3 +54,87 @@
   status: pass
   method: "Read the modified stored-list and Credentials guide passages against listed_catalog, agent routes and agent-selector; other sections were not reread."
   details: "A transient failure leaves existing models selectable and shows its reason; a key with no stored models shows only the failure."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:11:07Z"
+  kind: reread
+  status: pass
+  method: "Read the edited worker retry, local database, listing events and failure presentation passages against the worker and picker changes; other sections were not reread."
+  details: "Retries use claim deadlines, isolated local databases own their listing consumer, and the picker waits for listing events while showing failed keys."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:11:07Z"
+  kind: reread
+  status: pass
+  method: "Read the edited worker retry, local database, listing events and failure presentation passages against the worker and picker changes; other sections were not reread."
+  details: "Retries use claim deadlines, isolated local databases own their listing consumer, and the picker waits for listing events while showing failed keys."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:11:07Z"
+  kind: reread
+  status: pass
+  method: "Read the edited worker retry, local database, listing events and failure presentation passages against the worker and picker changes; other sections were not reread."
+  details: "Retries use claim deadlines, isolated local databases own their listing consumer, and the picker waits for listing events while showing failed keys."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:14:57Z"
+  kind: reread
+  status: pass
+  method: "Read the listing consumer and isolated database passages against worker main, settings and service; other sections were not reread."
+  details: "An isolated loopback development database runs its own consumer while shared databases require the existing switch."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:14:57Z"
+  kind: reread
+  status: pass
+  method: "Read the listing consumer and isolated database passages against worker main, settings and service; other sections were not reread."
+  details: "An isolated loopback development database runs its own consumer while shared databases require the existing switch."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:14:57Z"
+  kind: reread
+  status: pass
+  method: "Read the listing consumer and isolated database passages against worker main, settings and service; other sections were not reread."
+  details: "An isolated loopback development database runs its own consumer while shared databases require the existing switch."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."

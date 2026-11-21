@@ -200,7 +200,7 @@ def _checked(
         **entry,
         "checked_at": now.isoformat(),
         "checked_version": version,
-        "checked_reason": checked_reason,
+        "checked_reason": checked_reason or entry.get("checked_reason"),
         "unusable": sorted(set(unusable)),
         "tried_catalog_fields": sorted(
             {*entry.get("tried_catalog_fields", ()), *tried_catalog_fields}
@@ -249,7 +249,9 @@ def _tried(
     A refusal counts only if it covers every live sign-in."""
     return any(
         (listed == version or entry.get("checked_version") == version)
-        and not retryable_catalog_failure(entry.get("checked_reason", entry["reason"]))
+        and not retryable_catalog_failure(
+            entry.get("checked_reason") or entry["reason"]
+        )
         and (
             entry["reason"] != CatalogUnavailableReason.CREDENTIAL_UNUSABLE
             or live.issubset(entry["unusable"])

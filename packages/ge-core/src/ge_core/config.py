@@ -892,8 +892,8 @@ class Settings(BaseSettings):
     harness_versions_enabled: bool = False
     #: How many of a harness's newest live releases the picker lists.
     harness_version_window: int = Field(default=10, ge=1, le=100)
-    #: Hidden until switched on: the worker's listing sweep runs vendor CLIs for
-    #: users' model lists. On the main VM only; laptops read the same rows.
+    #: Enable listings on the main VM; isolated dev uses its own worker without
+    #: this switch, while other local workers read the shared rows.
     cli_model_listing_enabled: bool = False
 
     @field_validator("openrouter_base_url")

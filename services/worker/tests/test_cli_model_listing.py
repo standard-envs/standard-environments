@@ -1048,6 +1048,8 @@ async def test_the_worker_lists_only_where_its_switch_is_on(
         assert listed == 0 and len(row.requested) == 1
 
 
+# Review (PR 2594): retry cases share the listing worker's fixtures;
+# the repository has no test-file line limit.
 @pytest.mark.parametrize(
     ("responses", "expected_calls", "expected_reason", "expected_delays"),
     [
@@ -1114,7 +1116,16 @@ async def test_provider_failure_retries_without_a_refresh_click(
     monkeypatch.setattr(listing, "worker_wakes", wakes)
     stop = asyncio.Event()
     delays = []
+    lease_lengths = []
     original_wait = listing._wait_for_listing_change
+    original_renew = listing.renew_listing_lease
+
+    async def observe_renew(*args, **kwargs):
+        """Record the requested retry lease before the database sets its deadline."""
+        lease_lengths.append(kwargs["lease"].total_seconds())
+        return await original_renew(*args, **kwargs)
+
+    monkeypatch.setattr(listing, "renew_listing_lease", observe_renew)
 
     async def observe_wait(_changed, _stop, delay):
         """Inspect the persisted status before each retry; stop when idle."""
@@ -1157,7 +1168,12 @@ async def test_provider_failure_retries_without_a_refresh_click(
         row = await read_listing(session, user_id="lister", harness="google")
     entry = row.versions["*"][str(credential_id)]
     assert len(calls) == expected_calls
-    assert delays == expected_delays
+    assert lease_lengths == expected_delays
+    assert len(delays) == len(expected_delays)
+    assert all(
+        0 < actual <= requested
+        for actual, requested in zip(delays, expected_delays, strict=True)
+    )
     assert entry["reason"] == expected_reason
     assert row.requested == []
     if expected_reason is None:
@@ -1235,7 +1251,16 @@ async def test_retry_backoff_survives_the_workers_own_queue_notifications(
     )
     stop = asyncio.Event()
     delays = []
+    leases = []
     original_wait = listing._wait_for_listing_change
+    original_renew = listing.renew_listing_lease
+
+    async def observe_renew(*args, **kwargs):
+        """Capture the requested lease before it becomes a running deadline."""
+        leases.append(kwargs["lease"].total_seconds())
+        return await original_renew(*args, **kwargs)
+
+    monkeypatch.setattr(listing, "renew_listing_lease", observe_renew)
 
     async def observe_wait(changed, stop_event, delay):
         """Record actual waits and stop when the completed queue goes idle."""
@@ -1265,8 +1290,9 @@ async def test_retry_backoff_survives_the_workers_own_queue_notifications(
             )
         finally:
             await listener.close()
-    assert 1.0 in delays
-    assert 2.0 in delays
+    assert leases == [1.0, 2.0]
+    assert any(delay is not None and 0 < delay <= 1 for delay in delays)
+    assert any(delay is not None and 1 < delay <= 2 for delay in delays)
 
 
 async def test_refresh_during_retry_lease_is_not_lost(
@@ -1752,3 +1778,86 @@ async def test_rate_limited_refresh_keeps_stored_model_selectable(
     assert route.catalog.choices == ["google/gemini-old"]
     assert route.catalog.reason == "provider_rate_limited"
     assert row.requested[0]["last_failure"] == "provider_rate_limited"
+
+
+async def test_one_users_outage_does_not_delay_other_users(
+    isolated_engine, sessions, store, tmp_path, monkeypatch
+):
+    """Fresh requests are drained while failures wait on their own retry leases."""
+    from test_cli_listing_events import HANG_GUARD
+
+    from ge_api.services.worker_wakes import WorkerWakes
+    from ge_worker import cli_model_listing as listing
+
+    secrets = ("google-user-a", "google-user-b", "google-user-c")
+    for index, secret in enumerate(secrets):
+        await _seed(
+            sessions,
+            store,
+            harness="google",
+            version="*",
+            provider=CredentialProvider.GOOGLE,
+            kind=CredentialKind.API_KEY,
+            user_id=f"retry-user-{index}",
+            secret=secret,
+            request=False,
+        )
+    calls = []
+    attempts = {secret: 0 for secret in secrets}
+
+    def respond(request):
+        """Fail the first try for two users; the third always succeeds."""
+        secret = request.headers["x-goog-api-key"]
+        calls.append(secret)
+        attempts[secret] += 1
+        if secret != secrets[2] and attempts[secret] == 1:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(listing, "worker_wakes", wakes)
+    stop = asyncio.Event()
+    original_wait = listing._wait_for_listing_change
+    original_renew = listing.renew_listing_lease
+    retry_leases = {}
+
+    async def observe_renew(*args, **kwargs):
+        """Record the actual lease requested for each user's failed claim."""
+        retry_leases[kwargs["claim"].user_id] = kwargs["lease"].total_seconds()
+        return await original_renew(*args, **kwargs)
+
+    monkeypatch.setattr(listing, "renew_listing_lease", observe_renew)
+
+    async def observe_wait(changed, stop_event, delay):
+        """All three users must have had their first try before any sleep."""
+        if delay is None:
+            stop.set()
+            return
+        assert set(calls) == set(secrets)
+        await original_wait(changed, stop_event, delay)
+
+    monkeypatch.setattr(listing, "_wait_for_listing_change", observe_wait)
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+
+        async def drain():
+            """Use the real durable single-claim sweep."""
+            return await run_listing_sweep(deps, limit=1)
+
+        await asyncio.wait_for(
+            listing.run_listing_consumer(sessions, drain, stop), HANG_GUARD
+        )
+    assert attempts == {secrets[0]: 2, secrets[1]: 2, secrets[2]: 1}
+    assert retry_leases == {"retry-user-0": 1.0, "retry-user-1": 1.0}

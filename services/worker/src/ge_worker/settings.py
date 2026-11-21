@@ -12,15 +12,36 @@ from __future__ import annotations
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 from ge_core.config import default_mcp_catalog_root
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
 from ge_core.plugins.registry import task_creation_plugins
 from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling
+
+if TYPE_CHECKING:
+    from ge_api.settings import ApiSettings
+    from ge_core.config import Settings
+
+
+def cli_model_listing_enabled(settings: Settings, api: ApiSettings) -> bool:
+    """List on the opted-in VM or a direct loopback database created by `dev:db`."""
+    if settings.cli_model_listing_enabled:
+        return True
+    if api.cloud_sql_instance or not api.database_url:
+        return False
+    url = make_url(api.database_url)
+    return (
+        url.get_backend_name() == "postgresql"
+        and url.host in {"localhost", "127.0.0.1", "::1", "[::1]"}
+        and not url.query
+        and (url.database or "").startswith("ge_test_dev_")
+        and url.database != "ge_test_dev_"
+    )
 
 
 class WorkerSettings(BaseSettings):

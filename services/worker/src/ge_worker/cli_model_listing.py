@@ -194,20 +194,27 @@ async def _drain_lane(
                         continue
                     async with sessions() as session:
                         delay = await next_listing_delay(session)
-                    if delay is None:
+                    backoff = 1.0
+                except ListingProviderUnavailable as exc:
+                    try:
+                        async with sessions() as session, session.begin():
+                            for claim in exc.claims:
+                                # Review (PR 2594): the lease is the retry deadline;
+                                # any lane may claim it afterward under the row lock.
+                                await renew_listing_lease(
+                                    session,
+                                    claim=claim,
+                                    lease=timedelta(
+                                        seconds=2.0 ** (claim.attempts - 1)
+                                    ),
+                                )
+                    except Exception:  # noqa: BLE001 -- the original lease recovers
+                        logger.exception("cli listing retry lease unavailable")
+                        delay, backoff = backoff, backoff * 2
+                    else:
                         backoff = 1.0
+                        continue
                 except Exception as exc:  # noqa: BLE001 -- retry a failed queue operation
-                    if isinstance(exc, ListingProviderUnavailable):
-                        try:
-                            async with sessions() as session, session.begin():
-                                for claim in exc.claims:
-                                    await renew_listing_lease(
-                                        session,
-                                        claim=claim,
-                                        lease=timedelta(seconds=backoff),
-                                    )
-                        except Exception:  # noqa: BLE001 -- the original lease recovers
-                            logger.exception("cli listing retry lease unavailable")
                     if _lock_refused(exc):
                         logger.warning("cli listing queue row locked; retrying")
                     else:

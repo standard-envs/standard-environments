@@ -227,7 +227,17 @@ function harnessReason(
     // harness (ticket 135).
     return "gate probe — use Run gate on the task";
   }
-  if (agent.state !== "available") return agent.reason;
+  if (agent.state !== "available") {
+    const failed = row?.modelRoutes?.filter(
+      (route) => isByokRoute(route) && route.catalog.freshness === "unavailable",
+    ) ?? [];
+    if (failed.length) {
+      return failed.map((route) =>
+        `${byokRouteLabel(route)}: ${catalogUnavailableReasonLabel(route.catalog.reason, route.provider) ?? "catalog unavailable"}`,
+      ).join("; ");
+    }
+    return agent.reason;
+  }
   const own = targets.filter((target) => target.harness === agent.name);
   const cards = own.length;
   if (cards > 0) {
@@ -515,30 +525,12 @@ function routeCredentials(
   );
 }
 
-//: The API caches a transient listing failure for 15 s (`_FAILURE_TTL_SECONDS`).
+//: A failed HTTP read retries after this delay when no Retry-After is supplied.
 const LISTING_RETRY_MS = 15_000;
 //: A price is admissible for 24 h (`PRICE_MAX_AGE` in ge-core's CheaperInference
-//: catalog); a fresh listing is asked again once its earliest price ages out.
+//: catalog); a fresh listing is marked stale once its earliest price ages out.
 const PRICE_TTL_MS = 24 * 60 * 60 * 1000;
-//: The API caches every unavailable verdict for the failure window only; these
-//: name a broken credential or platform setup that stays until someone fixes it.
-const TERMINAL_LISTING_REASONS = new Set<string>([
-  "credential_unusable",
-  "platform_key_missing",
-  "platform_key_unusable",
-  "connector_replaced",
-]);
-
-function transientListing(listing: CredentialModelListing): boolean {
-  return (
-    listing.freshness === "unavailable" &&
-    (listing.reason === undefined || !TERMINAL_LISTING_REASONS.has(listing.reason))
-  );
-}
-
-/** When a record must be asked again: a rejected request, a transient
- *  unavailable verdict or a stale listing after the API's failure window; a
- *  fresh listing when its `freshUntil` passes (Codex r4); never otherwise. */
+/** A rejected read may retry; stored listings wait for an event or roster read. */
 interface ListingRecord {
   readonly listing?: CredentialModelListing;
   readonly loadedAt: number;
@@ -562,7 +554,7 @@ function publishedListing(record: ListingRecord, now: number): CredentialModelLi
 function listingExpiresAt(record: ListingRecord): number | undefined {
   const { listing, loadedAt } = record;
   const window = loadedAt + (record.retryAfterMs ?? LISTING_RETRY_MS);
-  if (!listing || transientListing(listing) || listing.freshness === "stale") return window;
+  if (!listing) return window;
   if (listing.freshness !== "fresh") return undefined;
   const deadlines = [
     listing.freshUntil ? Date.parse(listing.freshUntil) : Number.NaN,
@@ -576,7 +568,7 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
   // Review (PR 2552), shown invalid: it stays `fresh` as the API reports it; its
   // prices are the last sync's, and admission lists live.
   const earliest = Math.min(...deadlines);
-  return earliest <= loadedAt ? undefined : Math.max(earliest, window);
+  return earliest <= loadedAt ? undefined : earliest;
 }
 
 /** A locked target keeps its options: its fieldset blocks input, and this drops a default's effect. */
@@ -760,9 +752,8 @@ export function AgentSelector({
   useEffect(() => {
     onCredentialListingsChange?.(credentialListings);
   }, [credentialListings, onCredentialListingsChange]);
-  // Keyed by the joined ids, so a re-rendered `targets` array never aborts
-  // and restarts a fetch that is still in flight; `listingExpiresAt` says
-  // when a record is asked again.
+  // Re-renders do not restart a fetch in flight. A failed HTTP read may retry;
+  // a stored listing waits for a listing event or a newer roster read.
   useEffect(() => {
     if (!credentialFetcher || targetCredentialIds === "") return undefined;
     const now = Date.now();
@@ -775,6 +766,10 @@ export function AgentSelector({
       const expiresAt = listingExpiresAt(record);
       if (expiresAt === undefined) return false;
       const remaining = expiresAt - now;
+      if (record.listing) {
+        if (remaining > 0) nextRetryIn = Math.min(nextRetryIn, remaining);
+        return false;
+      }
       if (remaining <= 0) return true;
       nextRetryIn = Math.min(nextRetryIn, remaining);
       return false;
@@ -1617,10 +1612,6 @@ export function AgentSelector({
                             ? credentialListings.get(route.credentialId)
                             : undefined,
                         );
-                        if (
-                          (!route.catalog.freshness || route.catalog.freshness === "fresh") &&
-                          !offered(`byok:${route.credentialId}`, refusal)
-                        ) return null;
                         // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
                         const twin = byokRoutes.some(
                           (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),
@@ -1633,7 +1624,7 @@ export function AgentSelector({
                           >
                             {byokRouteLabel(route)}
                             {twin ? ` · ${route.credentialId?.slice(0, 8)}` : ""}
-                            {refusal ? ` (${route.catalog.freshness && route.catalog.freshness !== "fresh" ? (catalogUnavailableReasonLabel(refusal, route.provider) ?? refusal) : refusal})` : ""}
+                            {refusal ? ` (${catalogUnavailableReasonLabel(refusal, route.provider) ?? refusal})` : ""}
                           </option>
                         );
                       })}

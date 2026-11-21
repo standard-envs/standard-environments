@@ -67,6 +67,35 @@ function shownName(onListings: ReturnType<typeof vi.fn>): string | undefined {
 }
 
 describe("AgentSelector credential listings in flight", () => {
+  it("waits for a listing event instead of polling a stored failure", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    installFakeEventSource();
+    const { Wrapper } = liveWrapper();
+    const load = vi.fn()
+      .mockResolvedValueOnce({ items: [], total: 0, freshness: "unavailable", reason: "provider_timeout" })
+      .mockResolvedValue(listing("recovered"));
+    const onListings = vi.fn();
+    render(
+      <Wrapper>
+        <AgentSelector
+          {...selectorRoster([routedAt()])}
+          targets={[OWN_KEY_TARGET]}
+          onTargetsChange={vi.fn()}
+          devUserId="dev-contributor"
+          loadCredentialModels={load}
+          onCredentialListingsChange={onListings}
+        />
+      </Wrapper>,
+    );
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    await act(async () => markReady());
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(load).toHaveBeenCalledTimes(1);
+    await act(async () => emitChange(["listings:dev-contributor"]));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(shownName(onListings)).toBe("recovered"));
+  });
+
   /** A listings frame replaces the read in flight, whose late answer must not be shown. */
   it("shows the newer read when a listings frame replaces one that settles last (PR 2552)", async () => {
     installFakeEventSource();
@@ -111,9 +140,11 @@ describe("AgentSelector credential listings in flight", () => {
     expect(shownName(onListings)).toBe("newer");
   });
 
-  /** A roster read after the held listing replaces the read already asking again. */
-  it("shows the newer read when the roster is read while a listing is asked again (PR 2552)", async () => {
+  /** A newer roster read prompts another listing read after an event read settles. */
+  it("shows the newer read when a roster refresh lands during a live listing read (PR 2552)", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    installFakeEventSource();
+    const { Wrapper } = liveWrapper();
     const stale = deferred<ReturnType<typeof listing>>();
     const refreshed = deferred<ReturnType<typeof listing>>();
     const load = vi
@@ -134,23 +165,36 @@ describe("AgentSelector credential listings in flight", () => {
         {...selectorRoster([routedAt(observedAt)])}
         targets={[OWN_KEY_TARGET]}
         onTargetsChange={vi.fn()}
+        devUserId="dev-contributor"
         loadCredentialModels={load}
         onCredentialListingsChange={onListings}
       />
     );
 
-    const view = render(selector("2026-11-21T10:00:00Z"));
+    const view = render(<Wrapper>{selector("2026-11-21T10:00:00Z")}</Wrapper>);
     await waitFor(() => expect(load).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(shownName(onListings)).toBe("held"));
+    await act(async () => markReady());
 
-    // The held list reaches its freshness deadline and is asked again; that read stays open.
+    // The one-shot expiry marks the held listing stale without rereading it.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(62_000);
     });
+    expect(load).toHaveBeenCalledTimes(1);
+    const expired = onListings.mock.lastCall?.[0] as Map<string, { freshness: string }>;
+    expect(expired.get(OTHER_CREDENTIAL_ID)?.freshness).toBe("stale");
+
+    await act(async () => emitChange(["listings:dev-contributor"]));
     expect(load).toHaveBeenCalledTimes(2);
 
-    // A refresh reaches the roster: the open read began before it, so a new read replaces it.
-    view.rerender(selector("2026-11-21T12:00:00Z"));
+    // The roster refresh lands while the event-triggered read is still open.
+    view.rerender(<Wrapper>{selector("2026-11-21T12:00:00Z")}</Wrapper>);
+    expect(load).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      stale.settle(listing("stale", { observedAt: "2026-11-21T10:00:00Z" }));
+    });
+
+    // Its older answer triggers a read against the newer roster.
     await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
     // A newer roster snapshot cancels the older request.
     expect((load.mock.calls[1][1] as AbortSignal).aborted).toBe(true);
@@ -158,11 +202,6 @@ describe("AgentSelector credential listings in flight", () => {
       refreshed.settle(listing("refreshed", { observedAt: "2026-11-21T12:00:00Z" }));
     });
     await waitFor(() => expect(shownName(onListings)).toBe("refreshed"));
-
-    // The replaced read answers last and changes nothing.
-    await act(async () => {
-      stale.settle(listing("stale", { observedAt: "2026-11-21T10:00:00Z" }));
-    });
     expect(shownName(onListings)).toBe("refreshed");
   });
 });

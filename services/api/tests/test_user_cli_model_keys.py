@@ -982,3 +982,39 @@ async def test_status_controls_retry_and_restart_recovery(session, reason, retry
         assert await request_unlisted_groups(session, baked={OPENAI: "*"}) == 1
     else:
         assert await request_unlisted_groups(session, baked={OPENAI: "*"}) == 0
+
+
+async def test_a_crashed_retry_keeps_the_last_failure_with_its_saved_list(session):
+    """An expired second claim cannot erase the last returned failure status."""
+    from ge_api.services.user_cli_models import renew_listing_lease
+
+    user_id = await _user(session)
+    await _key(session, user_id, A)
+    await _list(session, user_id, A)
+    await _ask(session, user_id, A)
+    [first] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    await record_listing(
+        session,
+        group=first,
+        version="*",
+        models=[],
+        reason="provider_timeout",
+        reported_version=None,
+    )
+    await renew_listing_lease(session, claim=first, lease=timedelta(seconds=-1))
+    [second] = await claim_listings(session, lease=timedelta(seconds=-1), limit=1)
+    assert second.attempts == 2
+    assert await claim_listings(session, lease=timedelta(minutes=5), limit=1) == []
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert row.requested == []
+    entry = row.versions["*"][str(A)]
+    assert entry["models"] == MODELS
+    assert entry["checked_reason"] == "provider_timeout"
+    credential = await session.get(UserCredential, A)
+    catalog = await user_listed_catalog(
+        session, MODEL_PROVIDERS[OPENAI], credential, version=None
+    )
+    assert catalog.reason == "provider_timeout"
+    assert [model.provider_model_id for model in catalog.models] == [
+        model["id"] for model in MODELS
+    ]

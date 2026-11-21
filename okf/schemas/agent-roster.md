@@ -103,9 +103,9 @@ and `LiteLlmProxyClient` holds none. A read
 returns the models as the last sync marked them (the sync marks a price older than 24
 hours `cache_expired`), so a model priced fresh at the sync stays listed after its price
 passes 24 hours, until the next start or admin refresh; a provider with no row yet adds
-no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) reads the roster again
-at the earliest price deadline still ahead when it loaded, and for none already past,
-since a stored list read at any age returns the same row. It also drops a held
+no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) marks a held credential
+listing stale at its earliest future price or freshness deadline without reading it again;
+a listing event or a newer roster observation triggers the next read. It also drops a held
 credential listing and asks again once, per roster read, when a route of that credential
 was observed after the listing (`rosterObservedAt`), replacing a read already asking again
 that began before it, and `rosterWithListings` leaves such a route to the roster until
@@ -162,7 +162,9 @@ listings return, so a key revoked during the read is dropped, as a listed one is
 own stored entry in `user_cli_models` with no page-time provider call. A missing or
 failed key with no stored list remains a disabled route with its reason and no
 selectable models. A transient failure leaves stored models selectable and shows
-its reason. A successful empty list is omitted. A refusal belongs only to that key. OpenRouter uses its separate catalog path.
+its reason. Failed non-default keys remain visible with their own reason; when every
+plugin key fails, the harness shows those reasons. A successful empty list is omitted.
+A refusal belongs only to that key. OpenRouter uses its separate catalog path.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no
