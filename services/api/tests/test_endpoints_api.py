@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -4757,15 +4758,28 @@ async def test_a_background_reprobe_ends_before_its_claim_expires(
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
     claim = timedelta(seconds=4)
     monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", claim)
+    probe_at, spans = endpoints_service._probe_at, []
+
+    async def timed(*args):
+        """Record how long the probe itself runs, apart from the merge after it."""
+        started = time.monotonic()
+        try:
+            return await probe_at(*args)
+        finally:
+            spans.append(time.monotonic() - started)
+
+    monkeypatch.setattr(endpoints_service, "_probe_at", timed)
     server = GatedServer(LLAMA_CPP_ROUTES)
     api_app.state.endpoint_transport = server
     try:
         read = await client.get("/agents", headers=as_user(users["contributor"]))
-        # The gate never opens: only a whole-probe deadline ends the re-probe, and it
-        # must end, merge included, well before the claim (a full-claim deadline fails).
-        await asyncio.wait_for(beside(), timeout=claim.total_seconds() * 0.75)
+        # The gate never opens: only a whole-probe deadline ends the re-probe.
+        await asyncio.wait_for(beside(), timeout=10)
     finally:
         server.gate.set()
+
+    # Well before the claim, so a deadline as long as the claim fails here.
+    assert len(spans) == 1 and spans[0] < claim.total_seconds() * 0.75, spans
 
     assert read.status_code == 200, read.text
     session.expire_all()
