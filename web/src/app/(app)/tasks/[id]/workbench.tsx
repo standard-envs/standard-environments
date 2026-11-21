@@ -521,6 +521,9 @@ export function Workbench({
           </div>
           <div ref={definitionPane} data-testid="task-definition-scroll" data-docs-scroll-root className="min-h-0 flex-1 overflow-y-auto">
             <TaskPageSection id="instruction" label="Instruction" root={definitionPane} focused={openView === "instruction"}>
+              {/* Review (PR 2565), shown invalid: the removed Skill2Env panel's revalidate button
+                  called an endpoint that answers 409 unless `skill2env.enabled`, which no deployment
+                  sets, so an edited generated version could not run before this removal either. */}
               {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} /> : null}
               <ModuleHost
                 layout={workbenchLayout}

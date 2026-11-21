@@ -986,6 +986,10 @@ calls `/runs/delete/preview` and `/runs/delete` through `runs-client.ts`. The AP
 routes, worker kind and tables in the sections above stay until a later removal PR takes them out.
 Until then an owner cancels a running conversion with `POST /skill2env/generations/{id}/cancel`
 and withdraws a sharing request with `POST /skill2env/sharing-requests/{id}/withdraw`.
+Run admission still refuses an edited generated version until it is revalidated
+(`_require_generated_validation` in `services/sandbox.py`), on every lane. Revalidation
+answers 409 unless `skill2env.enabled`, which no deployment sets, so an owner cannot clear
+that refusal; this was already true before the web pages were removed.
 
 ## Hosted runner operations
 
