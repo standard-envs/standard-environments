@@ -57,6 +57,7 @@ from ge_api.services.plugin_runs import PluginPick, save_settings
 from ge_api.services.user_roles import set_role
 from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.user import Role
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE, plugins_root
@@ -326,7 +327,7 @@ def _role_rows(run_id, role, agent, key):  # noqa: ANN001, ANN202
     route.provider, route.protocol = key.provider, "anthropic_compatible"
     route.model = route.upstream_model = model
     route.cli_model = cli_model
-    route.deployment_alias = f"ge-own-test-{cli_model}"
+    route.deployment_alias = login_deployment_alias(key.credential_id, model)
     return pick, route
 
 
@@ -348,7 +349,7 @@ async def _as_alert_triage_run(db, analysis_id, executor_key) -> None:  # noqa: 
             analysis_id=analysis_id,
             plugin=MULTI_ROLE_PLUGIN,
             event_key="m1",
-            verdict={},
+            verdict={"gmail_message_id": "m1"},
         )
     )
     first_key = await db.get(UserCredential, analysis.credential_id)
@@ -358,6 +359,9 @@ async def _as_alert_triage_run(db, analysis_id, executor_key) -> None:  # noqa: 
         )
     )
     for index, spec in enumerate(roles):
+        # Review finding shown invalid: a save writes one account's keys, but the run's
+        # poll reads each later role's payer separately (`extra_role_payers`), and only
+        # this mix makes the later-role branch of `run_parties` decide.
         key = executor_key if spec.name == LATER_ROLE else first_key
         pick, route = _role_rows(analysis_id, spec.name, spec.harnesses[0], key)
         db.add(route)
