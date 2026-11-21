@@ -2114,33 +2114,43 @@ def test_motion_sources_are_owned_by_their_node_package() -> None:
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_a_web_file_motion_imports_also_runs_the_motion_package(
+def _select_from_real_graph(
+    changed: list[str],
     monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Changing a web component Motion renders runs Motion's type check."""
+    capsys: pytest.CaptureFixture[str],
+) -> list[str]:
+    """Select *changed* from the repository's graph, read afresh, failing on a fallback
+    line so a broken graph cannot pass as a selection of motion (#2530 review)."""
     monkeypatch.setattr(gate, "compile_graph", REAL_COMPILE_GRAPH)
     monkeypatch.chdir(ROOT)
+    REAL_COMPILE_GRAPH.cache_clear()
+    selected = gate.node_packages(changed)
+    assert "no compile graph" not in capsys.readouterr().out
+    return selected
+
+
+def test_a_web_file_motion_imports_also_runs_the_motion_package(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Changing a web component Motion renders runs Motion's type check."""
     changed = ["web/src/components/campaign-board/campaign-setup.tsx"]
-    assert gate.node_packages(changed) == ["motion/"]
+    assert _select_from_real_graph(changed, monkeypatch, capsys) == ["motion/"]
 
 
 def test_a_web_file_motion_compiles_through_another_import_runs_motion(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A web file motion compiles only through another web file's import runs Motion's
     type check (#2518: #2410 changed `client.ts` and none ran)."""
-    monkeypatch.setattr(gate, "compile_graph", REAL_COMPILE_GRAPH)
-    monkeypatch.chdir(ROOT)
-    assert gate.node_packages(["web/src/data/client.ts"]) == ["motion/"]
+    changed = ["web/src/data/client.ts"]
+    assert _select_from_real_graph(changed, monkeypatch, capsys) == ["motion/"]
 
 
 def test_a_web_page_motion_does_not_compile_leaves_motion_out(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A web file outside motion's compile graph runs no Motion check."""
-    monkeypatch.setattr(gate, "compile_graph", REAL_COMPILE_GRAPH)
-    monkeypatch.chdir(ROOT)
-    assert gate.node_packages(["web/src/app/page.tsx"]) == []
+    assert _select_from_real_graph(["web/src/app/page.tsx"], monkeypatch, capsys) == []
 
 
 def test_motions_graph_holds_every_web_file_its_sources_import() -> None:
@@ -2286,7 +2296,14 @@ def test_a_missing_tsc_is_installed_and_its_graph_read(
     (root / "web/src/page.tsx").write_text("export {};\n")
     stub = _stub_tsc(root, [str(root / "web/src/used.ts")])
     bin_dir = "motion/node_modules/.bin"
-    install = ["sh", "-c", f"mkdir -p {bin_dir} && cp '{stub}' {bin_dir}/tsc"]
+    install = [
+        "sh",
+        "-c",
+        'mkdir -p "$2" && cp "$1" "$2/tsc"',
+        "sh",
+        str(stub),
+        bin_dir,
+    ]
     _use_graph(root, monkeypatch, install)
     assert gate.node_packages(["web/src/page.tsx"]) == []
     assert gate.node_packages(["web/src/used.ts"]) == ["motion/"]
