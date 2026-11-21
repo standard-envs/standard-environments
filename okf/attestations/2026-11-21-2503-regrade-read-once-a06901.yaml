@@ -12,3 +12,38 @@
   status: pass
   method: "Re-read the new operator-regrade sentences in the Batch-evidence paragraph of okf/architectures/run-submission.md. Did not read the rest of that note."
   details: "A source outside the pre-lock Batch read stays outside the replacement set when an earlier slot leaves before the lock."
+- note: "okf/architectures/campaigns.md"
+  by: "lane7/2503-regrade-read-once"
+  at: "2026-11-21T22:05:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/architectures/run-submission.md changed. Searched that check's required list. Did not read these notes."
+  details: "The run-submission edit is the operator regrade prefetch budget. These notes were not re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "lane7/2503-regrade-read-once"
+  at: "2026-11-21T22:05:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/architectures/run-submission.md changed. Searched that check's required list. Did not read these notes."
+  details: "The run-submission edit is the operator regrade prefetch budget. These notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "lane7/2503-regrade-read-once"
+  at: "2026-11-21T22:05:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/architectures/run-submission.md changed. Searched that check's required list. Did not read these notes."
+  details: "The run-submission edit is the operator regrade prefetch budget. These notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "lane7/2503-regrade-read-once"
+  at: "2026-11-21T22:05:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/architectures/run-submission.md changed. Searched that check's required list. Did not read these notes."
+  details: "The run-submission edit is the operator regrade prefetch budget. These notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "lane7/2503-regrade-read-once"
+  at: "2026-11-21T22:05:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because okf/architectures/run-submission.md changed. Searched that check's required list. Did not read these notes."
+  details: "The run-submission edit is the operator regrade prefetch budget. These notes were not re-read."
