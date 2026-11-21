@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 import pytest
 
 from ge_core.config import (
@@ -12,7 +15,27 @@ from ge_core.config import (
     Settings,
     TemporalSettings,
 )
-from ge_core.ports.gateway_route import GatewayUrlUserinfoError
+from ge_core.gateway_urls import GatewayUrlUserinfoError
+
+
+def test_gateway_settings_load_without_importing_the_gateway_port() -> None:
+    """Configuration can validate an address without depending on the port facade."""
+    program = """\
+import builtins
+real_import = builtins.__import__
+def without_gateway_port(name, globals=None, locals=None, fromlist=(), level=0):
+    if (name.startswith('ge_core.ports') and globals
+            and globals.get('__name__') == 'ge_core.config'):
+        raise ImportError('configuration imported a gateway port')
+    return real_import(name, globals, locals, fromlist, level)
+builtins.__import__ = without_gateway_port
+from ge_core.config import MeterSettings
+MeterSettings(litellm_public_base_url='https://gateway.example')
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", program], capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_runner_signing_queue_is_separate_from_catalog_queue():

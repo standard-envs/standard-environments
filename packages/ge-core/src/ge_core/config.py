@@ -38,6 +38,7 @@ from pydantic import (
 )
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from ge_core.gateway_urls import reject_gateway_url_userinfo
 from ge_core.gcp_batch.placement import (
     DEFAULT_US_ZONES,
     PlacementCandidate,
@@ -45,7 +46,6 @@ from ge_core.gcp_batch.placement import (
     machine_vcpus,
 )
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
-from ge_core.ports.gateway_route import reject_gateway_url_userinfo
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import (
     DEFAULT_UPLOAD_CONCURRENCY,
