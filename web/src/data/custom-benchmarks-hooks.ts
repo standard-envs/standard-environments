@@ -185,6 +185,9 @@ export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string)
     queryKey,
     queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
   });
+  // The open scores subject stays on while scores are settled. A rounds store
+  // that marks no board never sets scoresUpdating, and that commit is the event
+  // this tab waits on. A benchmark-scoped subject would be a new live kind.
   useLiveSubjects([liveSubject.userRuns(devUserId), liveSubject.scores], queryKey);
   return rounds;
 }

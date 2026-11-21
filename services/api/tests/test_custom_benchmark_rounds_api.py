@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from itertools import count
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -1817,3 +1818,80 @@ async def test_stored_offset_matches_the_live_page(
     assert live.status_code == 200, live.text
     assert _round_rows(live.json()) == _round_rows(stored.json())
     assert stored.json()["items"][0]["score"] == 0.0
+
+
+def _is_split_rounds_count(statement) -> bool:
+    """The rounds total alone: both stored tables, a count, and no page payload."""
+    text = str(statement.compile(compile_kwargs={"literal_binds": False})).lower()
+    return (
+        "count(" in text
+        and "stored_benchmark_round_rows" in text
+        and "stored_benchmark_rounds" in text
+        and "payload" not in text
+    )
+
+
+async def test_a_count_and_page_share_one_generation(
+    client, session, users, monkeypatch
+) -> None:
+    """A generation replaced after the rounds count is not a positive empty page."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await _store(session, benchmark)
+    session.info["score_projector"] = False
+    stored = await session.scalar(
+        sa.select(StoredBenchmarkRoundRow).where(
+            StoredBenchmarkRoundRow.benchmark_id == benchmark.benchmark_id
+        )
+    )
+    assert stored is not None
+    stored.score = 4.0
+    stored.payload = {**stored.payload, "score": 4.0}
+    await session.flush()
+    real_scalar = AsyncSession.scalar
+    moved = False
+
+    async def _move_after_split_count(self, statement, *args, **kwargs):
+        """After that split count returns, move the generation it counted."""
+        nonlocal moved
+        result = await real_scalar(self, statement, *args, **kwargs)
+        if moved or not _is_split_rounds_count(statement):
+            return result
+        moved = True
+        header = await session.get(StoredBenchmarkRounds, benchmark.benchmark_id)
+        assert header is not None
+        authorized_at = header.computed_at
+        async with worker_sessions(session)() as nested, nested.begin():
+            row = await nested.scalar(
+                sa.select(StoredBenchmarkRoundRow).where(
+                    StoredBenchmarkRoundRow.benchmark_id == benchmark.benchmark_id
+                )
+            )
+            assert row is not None
+            row.score = 9.9
+            row.payload = {**row.payload, "score": 9.9}
+            stamped = await nested.get(StoredBenchmarkRounds, benchmark.benchmark_id)
+            assert stamped is not None
+            stamped.computed_at = authorized_at + timedelta(seconds=5)
+        return result
+
+    monkeypatch.setattr(AsyncSession, "scalar", _move_after_split_count)
+    response = await _rounds(client, benchmark)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert not (body["total"] > 0 and body["items"] == [])
+    assert body["total"] == 1
+    assert [row["score"] for row in body["items"]] == [4.0]
+
+
+def test_run_scores_guide_names_the_coverage_fallback() -> None:
+    """The Run scores guide says a reader coverage excludes is served live."""
+    seed = (
+        Path(__file__).resolve().parents[1]
+        / "src"
+        / "ge_api"
+        / "docs_seed"
+        / "custom-benchmarks.json"
+    )
+    assert "when that coverage excludes the reader" in seed.read_text()

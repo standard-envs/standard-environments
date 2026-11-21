@@ -372,73 +372,117 @@ async def stored_rounds_page(
     authorized_at: datetime,
     group_id: UUID | None = None,
 ) -> CustomBenchmarkRounds | None:
-    """One page of the authorized generation, or None once that generation is gone."""
-    found = (
-        await session.execute(
-            sa.select(StoredBenchmarkRounds.unattributed_failures).where(
-                StoredBenchmarkRounds.benchmark_id == header.benchmark_id,
-                StoredBenchmarkRounds.computed_at == authorized_at,
-            )
-        )
-    ).one_or_none()
-    if found is None:
-        return None
-    filters = [
-        StoredBenchmarkRoundRow.benchmark_id == header.benchmark_id,
-        StoredBenchmarkRounds.computed_at == authorized_at,
-    ]
-    if group_id is not None:
-        filters.append(StoredBenchmarkRoundRow.group_id == group_id)
-    generation = (
+    """One page of the authorized generation, or None once that generation is gone.
+    Total and page are one statement, so a commit between them cannot empty the page."""
+    # A group filter in WHERE would drop the header when that group has no rows.
+    row_match = (
         StoredBenchmarkRounds.benchmark_id == StoredBenchmarkRoundRow.benchmark_id
     )
-    total = int(
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(StoredBenchmarkRoundRow)
-            .join(StoredBenchmarkRounds, generation)
-            .where(*filters)
+    if group_id is not None:
+        row_match = sa.and_(row_match, StoredBenchmarkRoundRow.group_id == group_id)
+    totals = (
+        sa.select(
+            StoredBenchmarkRounds.unattributed_failures.label("unattributed_failures"),
+            sa.func.count(StoredBenchmarkRoundRow.group_id).label("total"),
+            sa.func.array_agg(sa.distinct(StoredBenchmarkRoundRow.group_id))
+            .filter(StoredBenchmarkRoundRow.group_id.is_not(None))
+            .label("ranked_ids"),
         )
-        or 0
-    )
-    ranked = set(
-        await session.scalars(
-            sa.select(StoredBenchmarkRoundRow.group_id)
-            .join(StoredBenchmarkRounds, generation)
-            .where(*filters)
-            .distinct()
+        .select_from(StoredBenchmarkRounds)
+        .outerjoin(StoredBenchmarkRoundRow, row_match)
+        .where(
+            StoredBenchmarkRounds.benchmark_id == header.benchmark_id,
+            StoredBenchmarkRounds.computed_at == authorized_at,
         )
+        .group_by(StoredBenchmarkRounds.benchmark_id)
+        .subquery("stored_rounds_totals")
     )
-    page_rows = list(
-        await session.scalars(
-            sa.select(StoredBenchmarkRoundRow)
-            .join(StoredBenchmarkRounds, generation)
-            .where(*filters)
-            .order_by(
-                StoredBenchmarkRoundRow.complete.desc(),
-                StoredBenchmarkRoundRow.score.desc(),
-                StoredBenchmarkRoundRow.completed_at.desc(),
-                StoredBenchmarkRoundRow.group_id,
-                StoredBenchmarkRoundRow.config_digest,
-                StoredBenchmarkRoundRow.round_number,
+    page_order = (
+        StoredBenchmarkRoundRow.complete.desc(),
+        StoredBenchmarkRoundRow.score.desc(),
+        StoredBenchmarkRoundRow.completed_at.desc(),
+        StoredBenchmarkRoundRow.group_id,
+        StoredBenchmarkRoundRow.config_digest,
+        StoredBenchmarkRoundRow.round_number,
+    )
+    page = (
+        sa.select(
+            StoredBenchmarkRoundRow.group_id.label("group_id"),
+            StoredBenchmarkRoundRow.payload.label("payload"),
+            StoredBenchmarkRoundRow.complete.label("complete"),
+            StoredBenchmarkRoundRow.score.label("score"),
+            StoredBenchmarkRoundRow.completed_at.label("completed_at"),
+            StoredBenchmarkRoundRow.config_digest.label("config_digest"),
+            StoredBenchmarkRoundRow.round_number.label("round_number"),
+        )
+        .join(
+            StoredBenchmarkRounds,
+            sa.and_(
+                StoredBenchmarkRounds.benchmark_id
+                == StoredBenchmarkRoundRow.benchmark_id,
+                StoredBenchmarkRounds.computed_at == authorized_at,
+            ),
+        )
+        .where(
+            StoredBenchmarkRoundRow.benchmark_id == header.benchmark_id,
+            *(
+                [StoredBenchmarkRoundRow.group_id == group_id]
+                if group_id is not None
+                else []
+            ),
+        )
+        .order_by(*page_order)
+        .limit(limit)
+        .offset(offset)
+        .correlate(totals)
+        .lateral("stored_rounds_page")
+    )
+    found = (
+        await session.execute(
+            sa.select(
+                totals.c.unattributed_failures,
+                totals.c.total,
+                totals.c.ranked_ids,
+                page.c.group_id,
+                page.c.payload,
+                page.c.complete,
+                page.c.score,
+                page.c.completed_at,
+                page.c.config_digest,
+                page.c.round_number,
             )
-            .limit(limit)
-            .offset(offset)
+            .select_from(totals)
+            .outerjoin(page, sa.true())
+            .order_by(
+                page.c.complete.desc(),
+                page.c.score.desc(),
+                page.c.completed_at.desc(),
+                page.c.group_id,
+                page.c.config_digest,
+                page.c.round_number,
+            )
         )
-    )
+    ).all()
+    if not found:
+        return None
+    header_row = found[0]
+    ranked = set(header_row.ranked_ids or [])
+    page_rows = [row for row in found if row.payload is not None]
     shown = {row.group_id for row in page_rows}
     failures = [
         item
         for item in (
             CustomBenchmarkUnattributedFailuresRead.model_validate(raw)
-            for raw in found.unattributed_failures
+            for raw in header_row.unattributed_failures
         )
         if group_id in (None, item.group_id)
         and (item.group_id in shown or (offset == 0 and item.group_id not in ranked))
     ]
     updating, stale = await _stored_rounds_flags(session, header, principal, group_id)
     rows = [CustomBenchmarkRoundRead.model_validate(row.payload) for row in page_rows]
-    return CustomBenchmarkRounds(rows, total, failures, updating, stale)
+    return CustomBenchmarkRounds(
+        rows, int(header_row.total or 0), failures, updating, stale
+    )
 
 
 def _comparison_covers(group: LeaderboardComparisonGroup, run_id: UUID) -> bool:
