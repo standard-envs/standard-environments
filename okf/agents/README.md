@@ -72,6 +72,8 @@ ships it, so production's roster reads the same proofs as a checkout.
 Operators must select a task matching each policy's requirements: most MCP
 policies require task-provided stdio servers; Singleshot and Responses do not
 execute task tools.
+Singleshot records the provider that served a streamed OpenRouter reply when
+OpenRouter names one. [Serving provider](../architectures/platform-gateway.md#serving-provider-2026-11-07)
 
 Two policies send a built-in temperature of 0.1 from their source:
 `enterprisebench-react` and `apex-swe-integration`. Since 2026-10-04 their

@@ -60,7 +60,7 @@ def test_g2_manifest_binds_exact_source_lock_and_dependencies() -> None:
     # The capture remains immutable evidence from its recorded 0.21 source tree;
     # the current runtime is independently pinned and must not rewrite history.
     assert importlib.metadata.version("harbor") == HARBOR_PINNED_VERSION
-    assert importlib.metadata.version("litellm") == "1.100.4"
+    assert importlib.metadata.version("litellm") == "1.109.0"
     # harbor-rewardkit ships from the same fork commit as harbor, so it moves with it:
     # the runtime install must be the commit ge-core pins, whatever its version reads.
     installed = json.loads(

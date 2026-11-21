@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import importlib.util
 import json
@@ -18,6 +19,7 @@ import litellm
 import pytest
 from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
+from litellm.llms.custom_httpx.http_handler import AsyncHTTPHandler
 from litellm.proxy._types import UserAPIKeyAuth
 from litellm.types.utils import CredentialItem
 
@@ -164,10 +166,14 @@ def _logging_payload():
             get_logging_payload,
         )
     try:
-        from litellm.proxy.proxy_server import general_settings  # noqa: F401, PLC0415
+        from litellm.proxy.proxy_server import (  # noqa: PLC0415
+            general_settings,  # noqa: F401
+            general_settings_view,  # noqa: F401
+        )
     except ImportError:
         proxy_server = types.ModuleType("litellm.proxy.proxy_server")
         proxy_server.general_settings = {}  # type: ignore[attr-defined]
+        proxy_server.general_settings_view = dict  # type: ignore[attr-defined]
         sys.modules["litellm.proxy.proxy_server"] = proxy_server
     return get_logging_payload
 
@@ -229,6 +235,68 @@ async def test_stamped_row_built_by_get_logging_payload_carries_served_by_on_bot
     assert row.get("prompt_tokens") == 5000
     assert metadata["spend_logs_metadata"]["served_by"] == "Wafer"
     assert metadata["spend_logs_metadata"]["route"] == call_type
+
+
+@pytest.mark.parametrize("observed", [None, "Wafer"])
+async def test_litellm_spend_row_takes_upstream_provider_from_the_reply(
+    observed: str | None,
+) -> None:
+    """Only the upstream reply supplies the provider for the spend row."""
+    reply = {
+        "id": "gen-1",
+        "created": 1,
+        "model": "deepseek/deepseek-v4-flash",
+        "object": "chat.completion",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": "ok"},
+                "finish_reason": "stop",
+            }
+        ],
+        "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+    }
+    if observed is not None:
+        reply["provider"] = observed
+    logged = asyncio.get_running_loop().create_future()
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Return an OpenRouter reply through the normal HTTP client."""
+        assert request.url.path == "/api/v1/chat/completions"
+        return httpx.Response(200, json=reply)
+
+    async def capture(kwargs, response_obj, start_time, end_time) -> None:
+        """Collect the payload sent to success callbacks by LiteLLM."""
+        logged.set_result((kwargs, response_obj, start_time, end_time))
+
+    client = AsyncHTTPHandler(transport=httpx.MockTransport(respond))
+    try:
+        await litellm.acompletion(
+            model="openrouter/deepseek/deepseek-v4-flash",
+            messages=[{"role": "user", "content": "x"}],
+            api_base="https://openrouter.invalid/api/v1",
+            api_key="sk-test",
+            client=client,
+            litellm_metadata={"upstream_provider": "Forged"},
+            success_callback=[capture],
+            num_retries=0,
+        )
+        kwargs, response_obj, start_time, end_time = await asyncio.wait_for(logged, 5)
+    finally:
+        await client.close()
+
+    assert kwargs["litellm_params"]["litellm_metadata"]["upstream_provider"] == "Forged"
+    row = _logging_payload()(
+        kwargs=kwargs,
+        response_obj=response_obj,
+        start_time=start_time,
+        end_time=end_time,
+    )
+    metadata = row["metadata"]
+    if isinstance(metadata, str):
+        metadata = json.loads(metadata)
+
+    assert metadata.get("upstream_provider") == observed
 
 
 async def test_guard_refuses_a_named_credential_holding_no_key(monkeypatch) -> None:

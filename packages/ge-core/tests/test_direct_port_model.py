@@ -82,7 +82,10 @@ def test_tally_counts_calls_per_serving_provider() -> None:
     usage = Usage()
     for provider in ("Wafer", "DeepInfra", "Wafer", None):
         usage.begin_call()
-        usage.record(_completion(provider))
+        response = _completion(provider)
+        if provider:
+            response._hidden_params["upstream_provider"] = "Alternative"
+        usage.record(response)
 
     assert usage.as_dict()["served_by_calls"] == {"DeepInfra": 1, "Wafer": 2}
     assert usage.as_dict()["model_calls"] == 4

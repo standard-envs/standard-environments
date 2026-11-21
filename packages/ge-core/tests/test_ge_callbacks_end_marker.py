@@ -10,12 +10,24 @@ from litellm.integrations.anthropic_cache_control_hook import (
     AnthropicCacheControlHook,
 )
 from litellm.llms.anthropic.chat.transformation import AnthropicConfig
+from litellm.llms.anthropic.messages.adapters.handler import (
+    LiteLLMMessagesToCompletionTransformationHandler,
+)
+from litellm.llms.anthropic.messages.native.transformation import (
+    AnthropicMessagesConfig,
+)
+from litellm.llms.anthropic.messages.native.utils import (
+    AnthropicMessagesRequestUtils,
+    prepare_native_messages,
+)
 from litellm.llms.bedrock.chat.converse_transformation import AmazonConverseConfig
 from litellm.llms.openrouter.chat.transformation import OpenrouterConfig
 from litellm.llms.vertex_ai.vertex_ai_partner_models.anthropic.transformation import (
     VertexAIAnthropicConfig,
 )
+from litellm.types.router import GenericLiteLLMParams
 from litellm.types.utils import CallTypes
+from litellm.utils import get_optional_params
 from test_ge_callbacks import _callbacks
 
 MARK = {"type": "ephemeral"}
@@ -94,9 +106,9 @@ def _sent_markers(kwargs: dict) -> int:
     from a copy of *kwargs* (the transform edits the list it is given), no network."""
     model, messages = kwargs["model"], copy.deepcopy(kwargs["messages"])
     params = {
-        "cache_control_injection_points": copy.deepcopy(
-            kwargs["cache_control_injection_points"]
-        )
+        key: copy.deepcopy(value)
+        for key, value in kwargs.items()
+        if key not in {"model", "messages"}
     }
     AnthropicCacheControlHook.maybe_seed_default_injection_points(
         params, messages, model, "anthropic", kwargs.get("tools")
@@ -132,22 +144,37 @@ def _convo(*, system_marked: bool, string_end: bool) -> list[dict]:
     return [_msg("system", marked=system_marked), _msg("user"), _msg("assistant"), end]
 
 
-def _on_the_wire(config, route: dict, messages: list) -> list[str]:
-    """Marker paths in the body LiteLLM's chat pass and *config*'s transform build from
-    a copy of *messages* on *route* (model and host), no network."""
-    model = route["model"]
-    params = {
-        **{key: value for key, value in route.items() if key != "model"},
-        "cache_control_injection_points": copy.deepcopy(SYSTEM_AND_END),
+def _on_the_wire(config, kwargs: dict) -> list[str]:
+    """Marker paths LiteLLM's chat pass and *config* build from *kwargs*."""
+    params = copy.deepcopy(kwargs)
+    model = params.pop("model")
+    messages = params.pop("messages")
+    deployment = {
+        key: params[key] for key in ("custom_llm_provider", "api_base") if key in params
     }
-    messages = copy.deepcopy(messages)
     AnthropicCacheControlHook.maybe_seed_default_injection_points(
-        params, messages, model, None, None, None, route.get("api_base")
+        params,
+        messages,
+        model,
+        deployment.get("custom_llm_provider"),
+        api_base=deployment.get("api_base"),
     )
-    _, messages, _ = AnthropicCacheControlHook().get_chat_completion_prompt(
+    _, messages, params = AnthropicCacheControlHook().get_chat_completion_prompt(
         model, messages, params, None, None, {}
     )
-    body = config().transform_request(model, messages, {"max_tokens": 16}, {}, {})
+    optional = {
+        "max_tokens": 16,
+        **{key: value for key, value in params.items() if key not in deployment},
+    }
+    if deployment.get("custom_llm_provider") == "openrouter":
+        optional = get_optional_params(
+            model=model,
+            messages=messages,
+            custom_llm_provider="openrouter",
+            drop_params=True,
+            **optional,
+        )
+    body = config().transform_request(model, messages, optional, deployment, {})
     return _marker_paths(body)
 
 
@@ -174,19 +201,31 @@ def _on_the_wire(config, route: dict, messages: list) -> list[str]:
             id="Bedrock Converse",
         ),
         pytest.param(
-            {"model": "anthropic/claude-haiku-5-5", "api_base": OPENROUTER_BASE},
+            {
+                "model": "anthropic/claude-haiku-5-5",
+                "api_base": OPENROUTER_BASE,
+                "custom_llm_provider": "openrouter",
+            },
             OpenrouterConfig,
             True,
             id="OpenRouter Claude",
         ),
         pytest.param(
-            {"model": "openai/gpt-6.2-sol", "api_base": OPENROUTER_BASE},
+            {
+                "model": "openai/gpt-6.2-sol",
+                "api_base": OPENROUTER_BASE,
+                "custom_llm_provider": "openrouter",
+            },
             OpenrouterConfig,
             False,
             id="OpenRouter OpenAI model with a write price",
         ),
         pytest.param(
-            {"model": "deepseek/deepseek-chat", "api_base": OPENROUTER_BASE},
+            {
+                "model": "deepseek/deepseek-chat",
+                "api_base": OPENROUTER_BASE,
+                "custom_llm_provider": "openrouter",
+            },
             OpenrouterConfig,
             False,
             id="OpenRouter DeepSeek",
@@ -200,21 +239,29 @@ async def test_the_fill_puts_what_litellm_itself_puts_on_each_providers_wire(
     transform; OpenRouter drops an OpenAI model's markers, so both are empty there."""
     kwargs = _chat(*_convo(system_marked=True, string_end=string_end), **route)
     wanted = _on_the_wire(
-        config, route, _convo(system_marked=False, string_end=string_end)
+        config, _chat(*_convo(system_marked=False, string_end=string_end), **route)
     )
 
     sent = await _filled(kwargs)
 
     assert bool(wanted) is keeps
-    assert (_on_the_wire(config, route, kwargs["messages"]) != wanted) is keeps
-    assert _on_the_wire(config, route, sent["messages"]) == wanted
+    assert _on_the_wire(config, sent) == wanted
+
+
+async def test_a_client_marked_first_turn_keeps_only_its_system_marker() -> None:
+    """A first turn with a client marker keeps the deployment's points inactive."""
+    kwargs = _chat(_msg("system", marked=True), _msg("user"))
+
+    sent = await _filled(kwargs)
+
+    assert _sent_markers(sent) == 1
 
 
 async def test_a_call_marked_short_of_its_end_gets_the_end_marker() -> None:
-    """LiteLLM stands its end marker down for a client-marked system prompt, so the hook
-    adds it: Anthropic then gets the system marker and the end marker."""
+    """The hook supplies the end marker after disabling configured injection."""
     kwargs = _short_of_its_end()
-    assert _sent_markers(kwargs) == 1
+    # LiteLLM 1.109.0 applies the configured end point beside the client's marker.
+    assert _sent_markers(kwargs) == 2
 
     sent = await _filled(kwargs)
 
@@ -339,7 +386,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    ("kwargs", "keeps_injection_points"),
     [
         pytest.param(
             _chat(
@@ -348,6 +395,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("assistant"),
                 {"role": "user", "content": [{**_text("x"), "cache_control": HOUR}]},
             ),
+            False,
             id="the end block is already marked, as the client chose",
         ),
         pytest.param(
@@ -357,6 +405,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("assistant"),
                 {"role": "user", "content": "x", "cache_control": HOUR},
             ),
+            False,
             id="the end message is marked itself",
         ),
         pytest.param(
@@ -367,6 +416,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 tools=[{"name": "f", "cache_control": MARK}],
             ),
+            False,
             id="four markers, a tool among them",
         ),
         pytest.param(
@@ -377,6 +427,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 tools=[{"type": "function", "function": {"cache_control": MARK}}],
             ),
+            False,
             id="four markers, a tool marked under function",
         ),
         pytest.param(
@@ -387,6 +438,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 tools=[{"name": "f", "prompt_cache_breakpoint": {"mode": "explicit"}}],
             ),
+            False,
             id="four markers, a tool holding a prompt_cache_breakpoint",
         ),
         pytest.param(
@@ -405,6 +457,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                     ],
                 },
             ),
+            False,
             id="the end block holds a marker nested in its own content",
         ),
         pytest.param(
@@ -417,10 +470,12 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                     "content": [{**_text("a"), "cache_control": HOUR}, _text("b")],
                 },
             ),
+            False,
             id="the end message's first block holds a 1h marker, its last none",
         ),
         pytest.param(
             _chat(_msg("system"), _msg("user"), _msg("assistant"), _msg("user")),
+            True,
             id="the client marked nothing",
         ),
         pytest.param(
@@ -431,6 +486,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 points=[{"location": "message", "role": "system"}],
             ),
+            False,
             id="the deployment marks the system prompt only",
         ),
         pytest.param(
@@ -441,18 +497,22 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 points=[],
             ),
+            True,
             id="the deployment names no points",
         ),
         pytest.param(
             _chat(_msg("system", marked=True), _msg("user")),
+            False,
             id="a one-shot request holds no assistant turn",
         ),
         pytest.param(
             _chat(_msg("system", marked=True), _msg("user"), _msg("assistant")),
+            False,
             id="the only assistant turn is the end, a prefill",
         ),
         pytest.param(
             _short_of_its_end() | {"model": "openai/gpt-6", "api_base": OPENAI_BASE},
+            False,
             id="OpenAI's own API with a model that takes its breakpoint",
         ),
         pytest.param(
@@ -462,20 +522,24 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 "api_base": CHEAPER_BASE,
                 "prompt_cache_options": {"mode": "explicit"},
             },
+            False,
             id="the call opts in to OpenAI's explicit prompt cache on another host",
         ),
     ],
 )
 async def test_a_call_the_rule_does_not_reach_goes_as_the_client_sent_it(
     kwargs: dict,
+    keeps_injection_points: bool,
 ) -> None:
     """The fill needs one to three client markers, an unmarked end, an assistant turn,
     the deployment's own last-message point and a `cache_control` provider."""
-    before = copy.deepcopy(kwargs)
+    expected = copy.deepcopy(kwargs)
+    if not keeps_injection_points:
+        del expected["cache_control_injection_points"]
 
     sent = await _filled(kwargs)
 
-    assert sent == before
+    assert sent == expected
 
 
 @pytest.mark.parametrize(
@@ -523,7 +587,107 @@ async def test_a_marker_inside_a_tool_result_counts_toward_the_four() -> None:
 
     sent = await _filled(kwargs, "anthropic_messages")
 
-    assert sent == before
+    assert sent == {
+        key: value
+        for key, value in before.items()
+        if key != "cache_control_injection_points"
+    }
+
+
+REQUEST_CACHE_FIELDS = [
+    pytest.param({"cache_control": MARK}, id="request field"),
+    pytest.param({"extra_body": {"cache_control": MARK}}, id="extra body"),
+]
+OPENROUTER_CLAUDE = {
+    "model": "anthropic/claude-haiku-5-5",
+    "custom_llm_provider": "openrouter",
+    "api_base": OPENROUTER_BASE,
+}
+CHAT_CACHE_PATHS = [
+    "",
+    ".messages[0].content[0]",
+    ".messages[1].content[0]",
+    ".messages[2].content[0]",
+]
+
+
+@pytest.mark.parametrize("fields", REQUEST_CACHE_FIELDS)
+async def test_request_level_cache_control_uses_the_fourth_chat_slot(
+    fields: dict,
+) -> None:
+    """OpenRouter receives three marked messages and the request-level marker."""
+    kwargs = _chat(
+        _msg("system", marked=True),
+        _msg("user", marked=True),
+        _msg("assistant", marked=True),
+        _msg("user"),
+        **OPENROUTER_CLAUDE,
+        **fields,
+    )
+    expected = copy.deepcopy(kwargs)
+    del expected["cache_control_injection_points"]
+
+    sent = await _filled(kwargs)
+
+    assert sent == expected
+    assert sorted(_on_the_wire(OpenrouterConfig, sent)) == CHAT_CACHE_PATHS
+
+
+@pytest.mark.parametrize("fields", REQUEST_CACHE_FIELDS)
+async def test_request_level_cache_control_reserves_a_messages_slot(
+    fields: dict,
+) -> None:
+    """Native Messages drops the envelope while its chat bridge sends the marker."""
+    kwargs = _chat(
+        _msg("user", marked=True),
+        _msg("assistant", marked=True),
+        _msg("user"),
+        system=[_text("rules", marked=True)],
+        **fields,
+    )
+    expected = copy.deepcopy(kwargs)
+    del expected["cache_control_injection_points"]
+
+    sent = await _filled(kwargs, "anthropic_messages")
+
+    assert sent == expected
+    options = copy.deepcopy(sent)
+    model = options.pop("model")
+    messages = options.pop("messages")
+    system = options.pop("system")
+    messages, system = prepare_native_messages(
+        messages, system, options, model=model, custom_llm_provider="anthropic"
+    )
+    native_options = (
+        AnthropicMessagesRequestUtils.get_requested_anthropic_messages_optional_param(
+            {**options, "system": system, "max_tokens": 16},
+            model=model,
+            custom_llm_provider="anthropic",
+        )
+    )
+    native = AnthropicMessagesConfig().transform_anthropic_messages_request(
+        model, messages, native_options, GenericLiteLLMParams(), {}
+    )
+    native_paths = [".messages[0].content[0]", ".messages[1].content[0]", ".system[0]"]
+    if "cache_control" in fields:
+        native_paths.insert(0, "")
+    assert "extra_body" not in native
+    assert sorted(_marker_paths(native)) == native_paths
+
+    bridge, _ = (
+        LiteLLMMessagesToCompletionTransformationHandler._prepare_completion_kwargs(
+            max_tokens=16,
+            messages=messages,
+            system=system,
+            model=OPENROUTER_CLAUDE["model"],
+            extra_kwargs={
+                **options,
+                "custom_llm_provider": "openrouter",
+                "api_base": OPENROUTER_BASE,
+            },
+        )
+    )
+    assert sorted(_on_the_wire(OpenrouterConfig, bridge)) == CHAT_CACHE_PATHS
 
 
 async def test_a_call_with_no_client_marker_is_left_to_litellms_own_markers() -> None:
@@ -607,6 +771,7 @@ async def test_a_blank_string_end_is_left_as_the_client_sent_it(
     )
     before = copy.deepcopy(kwargs)
 
+    before.pop("cache_control_injection_points")
     assert await _filled(kwargs) == before
 
 

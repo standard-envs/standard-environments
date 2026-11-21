@@ -11,11 +11,14 @@ dependencies = [
     "ge-api",
     "sqlalchemy[asyncio]==2.0.52",
     "asyncpg==0.31.0",
-    "pydantic==2.13.4",
+    "pydantic==2.13.4; python_version < '3.15'",
+    "pydantic==2.14.0; python_version >= '3.15'",
     "pydantic-settings==2.15.0",
     # Price running previews from the same pinned catalog Harbor uses. The
     # completed trajectory remains authoritative.
-    "litellm==1.100.4",
+
+    # Dave waived the 14-day rule for LiteLLM 1.109.0 on 2026-11-20 at 23:30 UTC.
+    "litellm==1.109.0",
     "temporalio==1.31.0",
     # Pulls the Batch and Cloud Run job events each deployment's subscription holds.
     "google-cloud-pubsub==2.42.0",

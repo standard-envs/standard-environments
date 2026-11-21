@@ -10,11 +10,11 @@ variable "environment_name" {
   default = "poc"
 }
 
-# Mirrored from ghcr.io/berriai/litellm-database:v1.100.4; Cloud Run pulls only
+# Mirrored from ghcr.io/berriai/litellm-database:v1.109.0; Cloud Run pulls only
 # from Artifact Registry, and the digest keeps it exactly what was reviewed.
 variable "litellm_image" {
   type    = string
-  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/litellm-database@sha256:f26600d9dd1ddb524e4a2c3960a91e75e0efc8d66b6f6b9231d2d495728748c2"
+  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/litellm-database@sha256:ff314575cdd283ad8385b383c69036ca498cd569a5c3e5c30c29f3fdfb46dee7"
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.litellm_image))
     error_message = "litellm_image must be digest-pinned."
@@ -31,15 +31,15 @@ variable "catalog_sync_image" {
   }
 }
 
-# Built from facade source sha256:6df5786f2222ebb23be18537032ec5c1016cc9713bf79180a6e4c1d23aa7d94b
-# by scripts/build_gateway_runtime_image.py on beast; cli/tests/test_gateway_runtime_pin.py fails when they differ.
+# Built from facade source sha256:cf13bab73fafd9f0c9f0f133a334e4e4bdae5e572c996811f0e7a946acc2e2e7
+# Built by scripts/build_gateway_runtime_image.py; verified by cli/tests/test_gateway_runtime_pin.py.
 variable "runtime_proxy_image" {
   description = "Digest-pinned public inference facade image."
   type        = string
   # Review 2026-11-17: the pin test checks only the source sha above, because builds are not
   # reproducible. A re-pin checks the digest by hand: both values come from one build run,
   # and `gcloud artifacts docker images describe` must find the digest in the registry.
-  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:3448f855246be0a3ab39965489adf745eaf54de8ba0947737401532ead85b2f6"
+  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:170994f4100e37e780f4d5d37f88c4248f9693960836010c3b7509b8278e7e7f"
   validation {
     condition     = can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/.+@sha256:[0-9a-f]{64}$", var.runtime_proxy_image))
     error_message = "runtime_proxy_image must be an Artifact Registry digest."

@@ -245,7 +245,7 @@ and gateway route without passing through submit.
                                          v
   API and worker      +-------------------------------+
   (IAM token +        |  Cloud Run  ge-litellm-<env>  |   Cloud SQL Postgres 16
-  master key)         |  litellm-database v1.100.4    |-->  keys, budgets, spend,
+  master key)         |  litellm-database v1.109.0    |-->  keys, budgets, spend,
   ------------------->|  min 1 instance, 2 GiB        |   registered models
                       |  /config/config.yaml (secret) |
                       |  LITELLM_MASTER_KEY, DATABASE_URL, provider API keys
@@ -1017,13 +1017,13 @@ has no upstream row, so an unmarked run's environment is unchanged. `scoped_mode
 is the one reader: a model that is a key gets `cache_control_injection_points` on the SDK
 call. An empty string is absent and leaves the call unmarked. Any other value that is not a JSON object fails that call and names `GE_PROMPT_CACHE_MODELS`.
 Every direct port uses that function, including `archipelago_responses`. Atlas LHAW
-still adds its own Claude breakpoints. LiteLLM 1.100.4 stands down when the request
-already carries any `cache_control`, including one on a tool, so those marks are not
-doubled. The name is not a user job-env selector.
+still adds its own Claude breakpoints. LiteLLM 1.109.0 can add configured points to
+partly marked direct SDK requests up to its provider breakpoint limit. The name is
+not a user job-env selector.
 
-LiteLLM 1.100.4 adds the markers only to a chat or `/v1/messages` request that carries
-none. A harness that marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit
-Claude judge) is passed through as sent, apart from the end marker filled below.
+On the gateway, `fill_end_marker` removes configured points for client-marked chat
+and `/v1/messages` calls before LiteLLM 1.109.0 can apply them. A harness that marks
+its own keeps its points, with an end marker added in the case below.
 `gateway_login_models.cache_markers` records whether an entry holds markers, so an
 entry written before this change is rewritten on its login's next run. After a merge,
 the CheaperInference catalog sync puts the rule's markers on existing database rows.
@@ -1039,7 +1039,7 @@ of these hold:
 - The call's points (the deployment's own, or the SE rewrite's from `cache_points`)
   include the last-message point.
 - An assistant message comes before the last message.
-- LiteLLM's own judgment, `_targets_openai_prompt_cache_breakpoint` (given the model,
+- LiteLLM's own judgment, `targets_openai_prompt_cache_breakpoint` (given the model,
   `custom_llm_provider`, `api_base` and `prompt_cache_options`), says `cache_control`
   and not OpenAI's `prompt_cache_breakpoint`. It says the latter only for an OpenAI
   model that takes the breakpoint, on OpenAI's own API or with `prompt_cache_options`
@@ -1058,8 +1058,10 @@ of these hold:
 The fill sets `cache_control: {"type": "ephemeral"}` on the last block of that message
 and turns a string `content` into one text part. It returns a new kwargs holding a new
 message list and a new last message, because the call record logs the client's own body.
-LiteLLM then stands down as before, so the provider gets the client's markers plus one,
-4 at most.
+The hook removes the call's configured points from the same copy. LiteLLM's automatic
+points stand down on the marked request, so the provider gets the client's markers
+plus one, 4 at most. Request-level automatic caching uses one slot. The hook
+uses LiteLLM's external count for that slot and the tool markers.
 The trigger is the deployment's last-message point and no model list, so a `google/*`
 route (system point only) and a model its rule leaves unmarked get no fill. A tool
 message's string becomes one text part, which Anthropic's transform nests inside
@@ -1147,10 +1149,11 @@ characters, is not stamped. The module is mounted at `/callbacks` and named on
 `mise run litellm` task puts `infra/litellm/callbacks` on `PYTHONPATH` for the
 same reason: LiteLLM only loads a callback from beside the config file otherwise.
 
-`LiteLlmProxyClient.key_usage` groups stamped rows by model and `served_by`
-into `GatewayUsage.providers`: calls, prompt tokens, cache-read tokens and
-cache-write tokens. A row with no `served_by` still counts in the job totals
-and is not given a provider. A cache count is null unless every row in the
+`LiteLlmProxyClient.key_usage` groups spend rows by model and serving provider
+into `GatewayUsage.providers`. It reads the GE `served_by` stamp first, then
+LiteLLM's `upstream_provider` from the spend row metadata. A row without either
+still counts in the job totals. Each provider group records calls, prompt
+tokens, cache-read tokens and cache-write tokens. A cache count is null unless every row in the
 group reports it. `projection()` is unchanged, so the stamp is not copied into
 trial payloads.
 
@@ -1164,13 +1167,15 @@ tokens and cache-read share. There is no UI, no backfill and no
 Direct-lane ports (2026-11-14, #1610) call LiteLLM from the runner, so their
 calls skip the gateway. Atlas, APEX-SWE, the Archipelago family, EnterpriseBench
 and EnterpriseOps all share one tally, `Usage` in `benchmark_agents/model.py`.
-It counts each reply's `provider` and writes `{provider: calls}` into the
-trial's `agent_result.metadata.served_by_calls`. A reply that names no provider
-is not counted, the same as a spend row with no `served_by`. Archipelago
-Singleshot is the one port that streams, and LiteLLM's stream wrapper drops
-OpenRouter's `provider` from every chunk and from `stream_chunk_builder`'s reply,
-so its trials record no providers (#1894). `test_litellm_openrouter_provider.py`
-checks the non-streamed path against an OpenRouter-shaped local server. Every ingest
+It counts each reply's explicit `provider`, falling back to LiteLLM's
+`upstream_provider` response metadata, and writes `{provider: calls}` into
+`agent_result.metadata.served_by_calls`. Replies without a provider leave the
+counts as they were. Archipelago Singleshot passes the assembled response's
+provider metadata and original reported usage for completed and retained partial
+streams. Singleshot also reads LiteLLM 1.109.0's stream provider when OpenRouter
+names it only on a usage chunk that LiteLLM retains internally (#1894).
+`test_litellm_openrouter_provider.py` exercises both reply formats against a local
+OpenRouter-shaped server. Every ingest
 (`ingest_job_result`, which the worker, corpus import and CLI import all call)
 then runs `record_trial_serving_providers`. It sums the job's stored trials into
 calls-only rows, which hold calls and no tokens, through the same upsert as the

@@ -259,11 +259,12 @@ def _object(value: object) -> Mapping[str, Any]:
 
 
 def _served_by(metadata: Mapping[str, Any]) -> str | None:
-    """The stamped serving provider, or None when the row names none."""
+    """Read the GE stamp first, then LiteLLM's provider from the spend row."""
     provider = _object(metadata.get("spend_logs_metadata")).get("served_by")
     if isinstance(provider, str) and provider:
         return provider
-    return None
+    upstream = metadata.get("upstream_provider")
+    return upstream if isinstance(upstream, str) and upstream else None
 
 
 def _detail_token(metadata: Mapping[str, Any], key: str) -> int | None:
@@ -287,7 +288,7 @@ def _sum_if_complete(values: list[int | None]) -> int | None:
 
 
 def _provider_usage(rows: Sequence[Mapping[str, Any]]) -> tuple[ProviderUsage, ...]:
-    """Group stamped rows by model and serving provider."""
+    """Group spend rows by model and observed serving provider."""
     grouped: dict[tuple[str, str], list[tuple[int, int | None, int | None]]] = {}
     for row in rows:
         metadata = _object(row.get("metadata"))
