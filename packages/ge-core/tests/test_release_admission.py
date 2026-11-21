@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from test_deploy_workflow_script import (
+    ROOT,
     WORKFLOWS,
     _commit,
     _git,
@@ -43,38 +46,44 @@ def test_only_hosted_build_admission_checks_freshness_and_can_cancel() -> None:
     assert "if" not in image_push
 
 
-def test_current_build_cli_emits_the_admission_output(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The hosted job needs the exact output to reach the image decision."""
-    mod = _load()
+def test_current_build_step_writes_the_admission_output(tmp_path: Path) -> None:
+    """Run the hosted admission step and read the output used by its next step."""
     tip = "a" * 40
-
-    def run(command: list[str], **_kwargs) -> subprocess.CompletedProcess[str]:
-        """Return a current tip and no older runs from the Actions API."""
-        if command[2] == "repos/example/ge/git/ref/heads/main":
-            return subprocess.CompletedProcess(command, 0, tip + "\n", "")
-        assert command[:2] == ["gh", "api"]
-        assert command[2].startswith(
-            "repos/example/ge/actions/workflows/build-images.yml/runs?"
-        )
-        return subprocess.CompletedProcess(command, 0, '[{"workflow_runs":[]}]', "")
-
-    monkeypatch.setattr(mod.subprocess, "run", run)
-    code = mod.main(
-        [
-            "build-admission",
-            "--head",
-            tip,
-            "--repository",
-            "example/ge",
-            "--summary",
-            str(tmp_path / "summary"),
-            "--cancel-older",
-        ]
+    tools = tmp_path / "bin"
+    tools.mkdir()
+    (tools / "python3").symlink_to(sys.executable)
+    gh = tools / "gh"
+    gh.write_text(
+        '#!/bin/bash\ncase "$2" in\n'
+        '  repos/example/ge/git/ref/heads/main) echo "$HEAD_SHA";;\n'
+        "  repos/example/ge/actions/workflows/build-images.yml/runs*) "
+        "echo '[{\"workflow_runs\":[]}]';;\n"
+        "  *) exit 2;;\nesac\n"
     )
-    assert code == 0
-    assert capsys.readouterr().out == "current=true\n"
+    gh.chmod(0o755)
+    (tmp_path / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
+    output = tmp_path / "output"
+    output.touch()
+    workflow = _workflow(WORKFLOWS / "build-images.yml")
+    steps = workflow["jobs"]["pending"]["steps"]
+    admission = next(step for step in steps if step.get("id") == "admission")
+
+    result = subprocess.run(
+        ["bash", "-c", admission["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{tools}:{os.environ['PATH']}",
+            "HEAD_SHA": tip,
+            "GITHUB_REPOSITORY": "example/ge",
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            "GITHUB_OUTPUT": str(output),
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert output.read_text() == "current=true\n"
 
 
 @pytest.mark.parametrize("cancel_returncode", [0, 1])

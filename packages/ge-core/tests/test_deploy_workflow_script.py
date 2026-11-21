@@ -1155,7 +1155,7 @@ def test_both_workflows_build_the_zero_image(filename: str) -> None:
 
 
 def test_build_avoids_an_arrival_ordered_concurrency_group() -> None:
-    """The older #1097 Build arrived late and cancelled #1099 on 2026-10-19."""
+    """Arrival-ordered concurrency can cancel a newer queued Build."""
     build = _workflow(WORKFLOWS / "build-images.yml")
     assert "concurrency" not in build
     assert all("concurrency" not in job for job in build["jobs"].values())
