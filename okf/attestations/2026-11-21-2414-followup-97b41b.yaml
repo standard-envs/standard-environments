@@ -1,0 +1,7 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/2414-followup (agent12)"
+  at: "2026-11-21T04:31:47Z"
+  kind: reread
+  status: pass
+  method: "reread against routers/agents.py and services/agents.py"
+  details: "Reworded the stored-gateway-rows paragraph. routers/agents.py loads stored_gateway_models only when owner_keys_routes is true and plugin_picks is false (lines 101-113), and list_agent_roster in services/agents.py checks the retained gateway proof per harness afterwards (about lines 698-732), so a read can load rows without listing a platform route. Read only those two spans, not the rest of either file."

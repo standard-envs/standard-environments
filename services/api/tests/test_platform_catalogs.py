@@ -701,16 +701,20 @@ async def test_a_refresh_stores_a_gateway_listing_whose_model_is_unavailable(
     so the roster marks it unavailable and the sync neither refuses nor retries it."""
     sessions = worker_sessions(session)
     service = _service(sessions, _Gateway(_catalog(_T0, "acme/alpha")))
-    listed = tuple(
-        replace(model, price=None, availability_reason=reason)
-        for model, reason in zip(
-            _gateway_models("cheaperinference", "stale", "garbled"),
-            (
-                CatalogUnavailableReason.CACHE_EXPIRED,
-                CatalogUnavailableReason.INVALID_RESPONSE,
-            ),
-            strict=True,
-        )
+    stale, garbled = _gateway_models("cheaperinference", "stale", "garbled")
+    assert stale.price is not None
+    aged = _PRICED - timedelta(hours=25)
+    listed = (
+        replace(
+            stale,
+            price=replace(stale.price, observed_at=aged),
+            availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+        ),
+        replace(
+            garbled,
+            price=None,
+            availability_reason=CatalogUnavailableReason.INVALID_RESPONSE,
+        ),
     )
     proxy = _GatewayProxy({"cheaperinference": listed})
 
@@ -725,6 +729,8 @@ async def test_a_refresh_stores_a_gateway_listing_whose_model_is_unavailable(
         "cheaperinference/stale": CatalogUnavailableReason.CACHE_EXPIRED,
         "cheaperinference/garbled": CatalogUnavailableReason.INVALID_RESPONSE,
     }
+    kept = {m.provider_model_id: m for m in stored}
+    assert kept["cheaperinference/stale"].price == listed[0].price
 
 
 class _SlowFirstProxy:
