@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: Searched each body for backfill, credentials import, wake_expiring, mark_expiring, expiring sessions, expiry deadline, task-qa-credential-expiry and expires_at; no hits. Not read beyond the search."
   details: "Attestation only: task-qa.md, which these notes depend on, gained one clause on a re-import's expiry backfill marking live Task QA sessions; neither note describes credential expiry."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:04:28Z"
+  kind: reread
+  status: pass
+  method: "re-read item 14 against poll and session_revoked in ge_worker/task_qa.py and replace_credential_secret in credentials.py"
+  details: "Item 14 now also says the CLI's wake comes within one nudge period, and that a replace can only clear an expiry, after which an earlier deadline's poll finds none and keeps the conversation."

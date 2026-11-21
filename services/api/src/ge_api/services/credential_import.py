@@ -349,8 +349,8 @@ async def _backfill_expiry(
         return False
     existing.expires_at = candidate.expires_at
     await session.flush()
-    # A live conversation on this sign-in waits with no deadline, so a wake has it
-    # read this expiry.
+    # A live conversation on this sign-in waits with no deadline, so a wake has it read
+    # this expiry; the CLI sets no waker, so there the reconcile's nudge brings it.
     if await mark_expiring_sessions(session, credential_id=existing.credential_id):
         wake_dispatcher_on_commit(session.sync_session)
     return True

@@ -1679,6 +1679,8 @@ async def replace_credential_secret(
     credential.secret_ref = ref
     credential.fingerprint = printed
     credential.hint = hint(secret)
+    # Review: clearing an expiry here needs no wake. A live conversation's earlier
+    # deadline polls this row, `session_revoked` finds no expiry, and it waits again.
     credential.expires_at = _row_expiry(credential.provider, credential.kind, secret)
     # The login's gateway entries now name a replaced key; the cleanup pass drops them.
     request_gateway_cleanup(session)

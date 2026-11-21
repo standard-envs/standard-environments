@@ -929,9 +929,11 @@ authorization and durable evidence rules.
     the live sessions with `ge_api.services.task_qa.mark_expiring_sessions`. The import then
     asks a dispatcher wake on commit, and `wake_due` signals each marked session. In
     `ge credentials import`, which has no dispatcher waker, the reconcile's dispatcher nudge
-    runs that pass. A secret replace (`replace_credential_secret`) marks nothing, because it
-    stores `_row_expiry`, which is None for every sign-in that is never refreshed. The `_legacy_pause` branches and the `job_poll`,
-    `job_prepare` and `job_prepare_once` activity loops were deleted once no open execution
+    runs that pass, within one nudge period. A secret replace (`replace_credential_secret`)
+    marks nothing: it stores `_row_expiry`, which is None for every sign-in that is never
+    refreshed, so it can only clear an expiry, and a deadline armed before that clear polls,
+    finds no expiry and keeps the conversation. The `_legacy_pause` branches and the
+    `job_poll`, `job_prepare` and `job_prepare_once` activity loops were deleted once no open execution
     predated those markers, and the dispatcher's three older patches are deprecated the
     same way. A history recorded before a marker no longer replays. The `deprecate_patch`
     calls go in a later change once no execution carrying them is open. The dispatcher's
