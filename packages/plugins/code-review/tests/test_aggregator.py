@@ -112,13 +112,20 @@ def test_a_finding_filed_under_another_reviewers_category_is_dropped() -> None:
         load_findings({"schema_version": 1, "reviewer": "security", "findings": [wrong]})
 
 
-def test_each_schema_says_a_findings_category_is_its_own_reviewer() -> None:
-    """The loader drops a finding filed under another reviewer's category; a Codex output schema
-    cannot compare two fields, so each schema says so (Review, deep-alert-triage PR 41)."""
-    for name in ("findings", "run_envelope"):
-        schema = json.loads((PACKAGE / f"src/review_core/contracts/{name}.schema.json").read_text())
-        category = schema["properties"]["findings"]["items"]["properties"]["category"]
-        assert "the finding's own reviewer" in category["description"], name
+def test_the_schemas_hold_that_a_findings_category_is_its_own_reviewer() -> None:
+    """The run's schema rejects a finding filed under another reviewer's category, as its loader
+    does; the reviewer's, a Codex output schema, can only say so (Review, DAT PR 41)."""
+    import jsonschema
+
+    contracts = PACKAGE / "src/review_core/contracts"
+    findings = json.loads((contracts / "findings.schema.json").read_text())
+    category = findings["properties"]["findings"]["items"]["properties"]["category"]
+    assert "the finding's own reviewer" in category["description"]
+    run = json.loads((contracts / "run_envelope.schema.json").read_text())
+    check = jsonschema.Draft7Validator(run["properties"]["findings"]["items"])
+    finding = _finding(fingerprint="f", also_raised_by=[])
+    assert not list(check.iter_errors(finding))
+    assert list(check.iter_errors({**finding, "category": "tests"}))
 
 
 def test_no_reviewer_skill_asks_for_a_field_the_findings_contract_lacks() -> None:
