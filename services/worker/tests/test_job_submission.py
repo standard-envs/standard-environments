@@ -2684,20 +2684,17 @@ async def _task_with_rubric(
     tmp_path,
     judge: str | None,
     script: str | None = None,
-    forwards: bool = True,
     vendored_bytes: int = 0,
 ):
-    """One ingested task whose rubric TOML names *judge* (or no judge), whose
-    `tests/grade.py` holds *script*, and whose verifier env forwards the judge
-    selector unless *forwards* is off; *vendored_bytes* adds a `tests/vendor.js`."""
+    """One ingested task whose rubric TOML names *judge* (or no judge) and whose
+    `tests/grade.py` holds *script*; *vendored_bytes* adds a `tests/vendor.js`.
+    Its verifier env never declares the judge selector, which the runner delivers."""
     root = write_bundle(tmp_path / f"rubric-{judge or 'none'}".replace("/", "-"))
     (root / "tests" / "rubric").mkdir(parents=True, exist_ok=True)
     (root / "tests" / "rubric" / "judge.toml").write_text(_rubric_toml(judge))
     with (root / "task.toml").open("a") as task_toml:
         # The standard template declares every provider key without reading it.
         task_toml.write("\n[verifier.env]\n")
-        if forwards:
-            task_toml.write('REWARDKIT_JUDGE = "${REWARDKIT_JUDGE:-}"\n')
         for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
             task_toml.write(f'{name} = "${{{name}:-}}"\n')
     if script is not None:
@@ -2717,7 +2714,6 @@ async def _launch_task_default_judge(
     judge: str | None,
     script: str | None = None,
     provider: CredentialProvider = CredentialProvider.ANTHROPIC,
-    forwards: bool = True,
     vendored_bytes: int = 0,
 ):
     """Submit a task with a saved *provider* key as judge and no selector; drive it."""
@@ -2725,7 +2721,7 @@ async def _launch_task_default_judge(
 
     _own_key_price(monkeypatch)
     task = await _task_with_rubric(
-        session, bundle_storage, tmp_path, judge, script, forwards, vendored_bytes
+        session, bundle_storage, tmp_path, judge, script, vendored_bytes
     )
     runner = FakeRunner(
         job_result([rung_trial("goose", 0.0, task_name=task.qualified_name)])
@@ -2834,31 +2830,11 @@ async def test_a_grader_script_reading_the_saved_key_refuses_the_launch_without_
     assert "REWARDKIT_JUDGE" not in (job.last_error or "")
 
 
-async def test_a_task_whose_verifier_never_forwards_the_judge_refuses_a_routed_rubric(
-    session, users, bundle_storage, tmp_path, monkeypatch
-) -> None:
-    """Without the forwarded selector the rubric's own model name is not the one the
-    job's gateway key serves, so the launch names that instead of failing grading."""
-    job, runner, _ = await _launch_task_default_judge(
-        session,
-        bundle_storage,
-        tmp_path,
-        monkeypatch,
-        "anthropic/claude-opus-5-5",
-        forwards=False,
-    )
-
-    await session.refresh(job)
-    assert runner.submissions == []
-    assert job.failure_reason == "credential_unusable"
-    assert "does not forward REWARDKIT_JUDGE" in (job.last_error or "")
-
-
 async def test_a_gateway_only_saved_key_is_refused_not_nacked_as_a_missing_bundle(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
-    """A key that lands in no env name has no variable to scan for, and its judge
-    still gets the same clear refusal rather than a retry loop."""
+    """A key that lands in no env name has no variable to scan for, and a judge on
+    another provider still gets the clear refusal rather than a retry loop."""
     job, runner, _ = await _launch_task_default_judge(
         session,
         bundle_storage,
@@ -2872,6 +2848,26 @@ async def test_a_gateway_only_saved_key_is_refused_not_nacked_as_a_missing_bundl
     assert runner.submissions == []
     assert job.status is RunStatus.FAILED
     assert job.failure_reason == "credential_unusable"
+    assert "grader script" not in (job.last_error or "")
+
+
+async def test_an_ordinary_grader_script_does_not_refuse_a_gateway_only_key(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """With no key variable to look for, a script naming no key is not a key read."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        None,
+        script="print('graded by rubric')\n",
+        provider=CredentialProvider.DEEPSEEK,
+    )
+
+    await session.refresh(job)
+    assert job.failure_reason != "credential_unusable"
+    assert len(runner.submissions) == 1
 
 
 async def test_a_bundle_file_too_large_to_check_refuses_the_launch_for_good(

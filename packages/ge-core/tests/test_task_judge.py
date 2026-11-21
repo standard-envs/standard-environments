@@ -291,6 +291,12 @@ def test_a_grader_script_naming_the_bound_keys_variable_is_found_by_path() -> No
     )
 
 
+def test_a_key_that_lands_in_no_env_name_has_no_script_read() -> None:
+    """A gateway-only key has no variable to find, so no script can read it."""
+    files = {"tests/grade.py": b"print('graded by rubric')"}
+    assert grader_script_key_read(files, set()) is None
+
+
 def test_a_toml_declaring_the_variable_is_not_a_read() -> None:
     """The standard template's `[verifier.env]` lists the name without reading it."""
     files = {"task.toml": b'[verifier.env]\nOPENAI_API_KEY = "${OPENAI_API_KEY:-}"\n'}

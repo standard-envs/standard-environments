@@ -329,7 +329,6 @@ from ge_core.task_judge import (
     GRADER_GLOBS,
     RUBRIC_GLOBS,
     UnroutableTaskJudge,
-    bundle_forwards_judge,
     grader_script_key_read,
     rubric_judge_names,
     task_default_judge_selector,
@@ -1136,17 +1135,12 @@ class JobService:
                     "saved key never reaches task code, so this task cannot be "
                     "graded on a saved judge key"
                 )
-            task_names = rubric_judge_names(files)
-            if any(task_names) and not bundle_forwards_judge(files):
-                raise UnroutableTaskJudge(
-                    f"{cannot}its verifier env does not forward REWARDKIT_JUDGE, so "
-                    "the job's gateway route cannot reach its rubric judge"
-                )
-            names.extend(task_names)
+            names.extend(rubric_judge_names(files))
         selector = task_default_judge_selector(names, credential.provider.value)
         if selector is None:
-            # Review (#2527): no rubric names a judge, so Reward Kit's NoJudgeError
-            # leaves the task unjudged on main too; the key is simply not handed over.
+            # Review (#2527): current Reward Kit raises NoJudgeError for a rubric naming
+            # no judge, so the key is not handed over; a vendored 0.1.8 defaulted to
+            # Claude Sonnet 4.6, and the platform cannot route a model no rubric names.
             del bindings[CredentialRole.JUDGE]
         return selector
 

@@ -74,6 +74,8 @@ def grader_script_key_read(
 ) -> tuple[str, str] | None:
     """The first (script, name) of a non-TOML file naming a variable of *key_names*."""
     names = "|".join(map(re.escape, sorted(key_names)))
+    if not names:
+        return None
     pattern = re.compile(rf"\b({names})\b")
     for path in sorted(files):
         if path.endswith(
@@ -83,14 +85,6 @@ def grader_script_key_read(
         if found := pattern.search(files[path].decode("utf-8", "replace")):
             return path, found.group(1)
     return None
-
-
-def bundle_forwards_judge(files: Mapping[str, bytes]) -> bool:
-    """Whether the bundle's `task.toml` forwards the launch's judge to a verifier."""
-    try:
-        return task_forwards_judge(tomllib.loads(files["task.toml"].decode("utf-8")))
-    except (KeyError, UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return False
 
 
 def rubric_judge_names(files: Mapping[str, bytes]) -> list[str | None]:
