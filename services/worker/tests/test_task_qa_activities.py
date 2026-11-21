@@ -417,6 +417,38 @@ async def test_a_write_that_marks_a_chat_asks_for_a_dispatcher_pass(
     assert asked == [1]
 
 
+@pytest.fixture(autouse=True)
+def _this_stack(monkeypatch) -> None:  # noqa: ANN001
+    """Name this module's stack `qa-test`, the deployment its rows are stamped with."""
+    monkeypatch.setattr(
+        "ge_api.db.base.get_settings", lambda: SimpleNamespace(deployment="qa-test")
+    )
+
+
+@pytest.mark.parametrize(
+    "write", ["tombstone-admin", "switch-off", "demote-admin", "probe-rejection"]
+)
+async def test_a_write_leaves_another_stacks_rows_to_their_own_sweep(
+    sessions, store, monkeypatch, write
+) -> None:
+    """A mark on another stack's row would slow its revocation: only this stack's
+    dispatcher is signalled, and that stack's sweep skips a row with a look."""
+    analysis_id, session_id, _service = await _running_pair(sessions, store)
+    async with sessions() as db, db.begin():
+        for model in (Analysis, TaskQaSession):
+            await db.execute(sa.update(model).values(deployment="another-stack"))
+            await db.execute(sa.update(model).values(look_at=None))
+
+    if write == "probe-rejection":
+        await _probe_rejects_chat_credential(sessions, store, monkeypatch, session_id)
+    else:
+        await _lose_access(sessions, store, write)
+
+    async with sessions() as db:
+        assert (await db.get(Analysis, analysis_id)).look_at is None
+        assert (await db.get(TaskQaSession, session_id)).look_at is None
+
+
 async def test_the_cloud_run_listing_holds_no_database_transaction(
     sessions, store
 ) -> None:

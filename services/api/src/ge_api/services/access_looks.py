@@ -10,19 +10,31 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.base import current_deployment
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import Analysis, AnalysisRolePick, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession
 
-#: A launched plugin run: the rows whose workflow polls access while its execution runs.
-LIVE_RUNS = (Analysis.status == AnalysisStatus.QUEUED, Analysis.execution.is_not(None))
-#: A started Task QA chat with an execution, which its workflow polls the same way.
-LIVE_CHATS = (
-    TaskQaSession.status.in_(("starting", "running")),
-    TaskQaSession.execution.is_not(None),
-)
-
 UserIds = Collection[str] | sa.Select[tuple[str]]
+
+
+def live_runs() -> tuple[sa.ColumnElement[bool], ...]:
+    """This stack's launched plugin runs, whose workflows poll access. Only its
+    dispatcher is signalled, and its sweep skips a row that already has a look."""
+    return (
+        Analysis.deployment == current_deployment(),
+        Analysis.status == AnalysisStatus.QUEUED,
+        Analysis.execution.is_not(None),
+    )
+
+
+def live_chats() -> tuple[sa.ColumnElement[bool], ...]:
+    """This stack's started Task QA chats, which their workflows poll the same way."""
+    return (
+        TaskQaSession.deployment == current_deployment(),
+        TaskQaSession.status.in_(("starting", "running")),
+        TaskQaSession.execution.is_not(None),
+    )
 
 
 def _credentials_of(user_ids: UserIds) -> sa.Select[tuple[Any]]:
@@ -61,13 +73,12 @@ async def mark_access_looks(
 ) -> None:
     """Set `look_at` on the live runs and chats matching *runs* and *chats*, in the
     caller's transaction, and ask for a dispatcher pass when it commits."""
-    # Review findings shown invalid: no lock timeout, as only short transactions lock a
-    # chat row and a bound would be a cap with no incident; no deployment filter, as the
-    # loss is global and each stack's dispatcher takes its own rows.
+    # Review finding shown invalid: no lock timeout, as only short transactions lock a
+    # chat row and a bound would be a cap with no incident.
     marked = 0
     for model, live, match in (
-        (Analysis, LIVE_RUNS, runs),
-        (TaskQaSession, LIVE_CHATS, chats),
+        (Analysis, live_runs(), runs),
+        (TaskQaSession, live_chats(), chats),
     ):
         if match is not None:
             result = await session.execute(

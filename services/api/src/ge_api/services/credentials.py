@@ -62,7 +62,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.task_qa import TaskQaSession
-from ge_api.services.access_looks import LIVE_CHATS, mark_access_looks
+from ge_api.services.access_looks import live_chats, mark_access_looks
 from ge_api.services.gateway_cleanup import (
     request_gateway_cleanup,
     start_gateway_cleanup,
@@ -996,7 +996,7 @@ async def _mark_chats_on(connection: AsyncConnection, credential_id: UUID) -> bo
         async with connection.begin_nested():
             result = await connection.execute(
                 sa.update(TaskQaSession)
-                .where(*LIVE_CHATS, TaskQaSession.credential_id == credential_id)
+                .where(*live_chats(), TaskQaSession.credential_id == credential_id)
                 .values(look_at=sa.func.now())
             )
         return result.rowcount > 0

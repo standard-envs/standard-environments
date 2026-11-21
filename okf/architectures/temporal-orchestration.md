@@ -680,8 +680,10 @@ one). The first three come before Batch so an outage there cannot delay them. Th
 only live Batch states, and lists nothing when no Batch row is running.
 
 Four writes that end a person's or credential's access set `look_at` on the live rows each
-reaches, in the write's own transaction (`access_looks.mark_access_looks`, which asks for a
-dispatcher pass at commit): a tombstone page marks the plugin runs and Task QA chats its
+reaches that this stack owns (`deployment`), in the write's own transaction
+(`access_looks.mark_access_looks`, which asks for a dispatcher pass at commit). A row of
+another stack keeps no mark, because only this stack's dispatcher is signalled and that
+stack's sweep skips a row that has a look. The four writes: a tombstone page marks the plugin runs and Task QA chats its
 deleted accounts submitted, own or pay for; a credential revoke marks the chats on that
 credential; a plugin settings save marks the chats on that plugin; a role change marks the
 chats that user owns. The preflight probe's rejection of a credential marks its chats in a

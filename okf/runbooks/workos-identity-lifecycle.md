@@ -81,8 +81,8 @@ together. `IdentityLifecycle.drain` repeats it until a page holds fewer than 100
 (`PAGE_SIZE`) or leaves the cursor where it was, so a backlog of any size applies in one
 run; each page is its own transaction, so a failure between pages keeps what committed.
 A page that stores tombstones also sets `look_at` on the live plugin runs and Task QA chats
-those accounts submitted, own or pay for, in the same transaction, so each stops at its next
-look instead of the sweep's next pass (`access_looks.mark_access_looks`).
+those accounts submitted, own or pay for, that this stack runs, in the same transaction, so
+each stops at its next look instead of the sweep's next pass (`access_looks.mark_access_looks`).
 Retries are safe. An empty successful pass updates `checked_at`; a failed fetch does not
 advance it.
 
