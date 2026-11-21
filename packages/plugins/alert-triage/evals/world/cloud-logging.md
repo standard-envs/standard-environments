@@ -15,7 +15,7 @@
 | --- | --- | --- | --- |
 | POST `/v2/entries:list` | JSON body: `resourceNames: ["projects/{project}"]`, `filter: "timestamp>=\"{start}\" AND timestamp<=\"{end}\" AND ({agent filter})"`, `orderBy: "timestamp asc"`, `pageSize: 1000`. Later pages add `pageToken`. Times are UTC RFC 3339 (`_time.py:13-16`), fraction only with microseconds. Header `Authorization: Bearer <token>`. | `entries[]`: `insertId`, `timestamp` (required), `logName`, `jsonPayload.message`, else `textPayload`, `jsonPayload.container.id`, `jsonPayload.container.metadata["com.docker.compose.service"]`. Also `nextPageToken`. A missing `entries` key means no entries. | `src/graph/alert_triage/monitoring/logs.py:98-122` (call at `:109`), `:32-43` (parse) |
 
-This is the only Logging call. Paging repeats it until a page has no `nextPageToken` (logs.py:120-122). There is no cap on pages or entries.
+This is the only Logging call. Paging repeats it until a page has no `nextPageToken`, or holds an entry past the window's end (entries come oldest first) (logs.py:120-122). There is no cap on pages or entries.
 
 Error handling (logs.py:115-116): status 400 or above raises `LoggingError` with `error.message`, or the raw text. The body is parsed as JSON before the status check, so a non-JSON error body raises a JSON error instead. Both reach the agent as tool error text (tools.py:24-38). The recorded error is `invalid-filter.json`: 400, `INVALID_ARGUMENT`, "Unparseable filter: syntax error at line 1, token '<EOF>'".
 

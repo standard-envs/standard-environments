@@ -310,9 +310,25 @@ def test_a_staged_alert_with_no_receipt_time_refuses_only_the_google_reads(tmp_p
         "LoggingClient",
         lambda p, token: LoggingClient(p, token=token, transport=httpx.MockTransport(lambda r: sent.append(r))),
     )
-    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Injected(kw["tools"], seen))
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(lambda r: sent.append(r))),
+    )
+    agents: list[Injected] = []
+    monkeypatch.setattr(
+        triage_run, "build_triage_agent", lambda **kw: agents.append(Injected(kw["tools"], seen)) or agents[-1]
+    )
     run.invoke()
     assert sent == [] and "no receipt time" in seen["out"]
+    # The two Monitoring reads refuse the same way, before any request.
+    tools = agents[0].tools
+    for name, args in (
+        ("gcp_alerts", {"opened_after": ALERT["received_at"]}),
+        ("metric_summary", {"filter": 'metric.type="x"', "start": ALERT["received_at"], "end": ALERT["received_at"]}),
+    ):
+        assert "no receipt time" in str(tools[name].invoke(args)), name
+    assert sent == []
 
 
 def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tmp_path, repo, monkeypatch):
