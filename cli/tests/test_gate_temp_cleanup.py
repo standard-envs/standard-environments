@@ -17,8 +17,10 @@ sys.path.insert(0, str(REPO))
 from scripts.gate_temp import (  # noqa: E402
     GATE_ROOT_ENV,
     OWNER_FILE,
+    forget_lane,
     gate_temp_dir,
     prune_gate_temp_dirs,
+    record_lane,
 )
 
 
@@ -228,6 +230,34 @@ def test_every_nested_scope_is_cleaned_before_a_signal_ends_the_gate(tmp_path) -
 
     assert not outer.exists(), "the outer scope survived"
     assert not inner.exists(), "the inner scope survived"
+
+
+def test_the_prune_leaves_a_folder_building_before_its_marker(tmp_path) -> None:
+    """Another gate may be between mkdtemp and writing its marker: a staging folder
+    without one is still in use, so the prune must not take it."""
+    root = _gate_root(tmp_path)
+    staging = root / ".ge-prepush-tree-building"
+    staging.mkdir()
+
+    assert prune_gate_temp_dirs(root=root) == []
+    assert staging.is_dir()
+
+
+def test_the_prune_keeps_a_dead_owners_folder_while_its_lane_runs(tmp_path) -> None:
+    """A SIGKILLed owner can leave a lane running in its own session; removing that
+    lane's scratch would fail a check that is still working."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-bounded-suite-orphan"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    record_lane(folder, os.getpid())
+
+    assert prune_gate_temp_dirs(root=root) == []
+    assert folder.is_dir()
+
+    forget_lane(folder, os.getpid())
+    assert prune_gate_temp_dirs(root=root) == [folder]
+    assert not folder.exists()
 
 
 def test_a_folder_is_never_visible_without_its_owner(tmp_path, monkeypatch) -> None:

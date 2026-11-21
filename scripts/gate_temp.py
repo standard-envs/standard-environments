@@ -32,7 +32,10 @@ except ModuleNotFoundError:  # pragma: no cover - the hook's script path
 __all__ = [
     "GATE_ROOT_ENV",
     "GATE_TEMP_PREFIXES",
+    "LANES_DIR",
     "OWNER_FILE",
+    "forget_lane",
+    "record_lane",
     "gate_temp_dir",
     "prune_gate_temp_dirs",
 ]
@@ -43,6 +46,9 @@ GATE_TEMP_PREFIXES = ("ge-prepush-", "ge-bounded-suite-")
 GATE_ROOT_ENV = "GATE_TEMP_ROOT"
 #: The marker naming the process that owns a folder; a dead pid means a dead run.
 OWNER_FILE = "owner.pid"
+#: Each lane a bounded suite starts records its pid here until it ends: a killed
+#: owner's folder is no leftover while one of its workers still runs.
+LANES_DIR = "lanes"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 #: Scopes open in this process, innermost last: the one signal reaps them all.
 _ACTIVE: list[_Owned] = []
@@ -218,13 +224,24 @@ def _owner_alive(path: Path) -> bool:
         pid = int((path / OWNER_FILE).read_text(encoding="utf-8").strip())
     except (OSError, ValueError):
         return False
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
+    return _pid_alive(pid)
+
+
+def _in_use(path: Path) -> bool:
+    """Whether *path* is still owned or still has a lane writing into it."""
+    return _owner_alive(path) or _lanes_alive(path)
+
+
+def record_lane(folder: Path, pid: int) -> None:
+    """Record lane *pid* under *folder* while it runs, so a prune leaves it alone."""
+    lanes = folder / LANES_DIR
+    lanes.mkdir(mode=0o700, exist_ok=True)
+    (lanes / str(pid)).write_text("", encoding="utf-8")
+
+
+def forget_lane(folder: Path, pid: int) -> None:
+    """Drop lane *pid*'s record once that lane ended."""
+    (folder / LANES_DIR / str(pid)).unlink(missing_ok=True)
 
 
 def _registrations() -> list[Path]:
@@ -245,11 +262,38 @@ def _registrations() -> list[Path]:
 
 
 def _is_gate_folder(path: Path) -> bool:
-    """Whether *path* is one of this module's own folders, by its name; a folder still
-    being built carries a leading dot and an owner marker."""
-    return path.name.startswith(GATE_TEMP_PREFIXES) or path.name.startswith(
-        tuple(f".{prefix}" for prefix in GATE_TEMP_PREFIXES)
-    )
+    """Whether *path* is one of this module's own finished folders, by its name."""
+    return path.name.startswith(GATE_TEMP_PREFIXES)
+
+
+def _is_staging(path: Path) -> bool:
+    """Whether *path* is a folder still being built: a leading dot, no prefix match."""
+    return path.name.startswith(tuple(f".{prefix}" for prefix in GATE_TEMP_PREFIXES))
+
+
+def _pid_alive(pid: int) -> bool:
+    """Whether *pid* still runs, from a marker or a lane file."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _lanes_alive(folder: Path) -> bool:
+    """Whether a lane this suite started still runs, so its scratch is in use."""
+    lanes = folder / LANES_DIR
+    if not lanes.is_dir():
+        return False
+    for marker in lanes.iterdir():
+        try:
+            if _pid_alive(int(marker.name)):
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def prune_gate_temp_dirs(
@@ -275,9 +319,13 @@ def prune_gate_temp_dirs(
         )
         removed.append(tree)
     for folder in sorted(root.iterdir()):
-        if not folder.is_dir() or not _is_gate_folder(folder):
+        # A folder still being built (a leading dot) has no prefix match; one that
+        # died mid-build carries a marker, and only then is it a leftover.
+        finished = _is_gate_folder(folder)
+        abandoned = _is_staging(folder) and (folder / OWNER_FILE).exists()
+        if not folder.is_dir() or not (finished or abandoned):
             continue
-        if _owner_alive(folder):
+        if _in_use(folder):
             continue
         _remove(folder)
         removed.append(folder)

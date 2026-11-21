@@ -26,7 +26,7 @@ from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.gate_temp import gate_temp_dir
+from scripts.gate_temp import forget_lane, gate_temp_dir, record_lane
 from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_FILE
 from scripts.suite_lock import (
     CloneLease,
@@ -706,6 +706,8 @@ def run(
                         if holders and (owner := holders.get(lane)) is not None:
                             note_holder(owner, process.pid)
                         running[process.pid] = (process, lane, chunk, log)
+                        # A killed owner's folder must not be pruned under this lane.
+                        record_lane(logs, process.pid)
                         if not exits.add(process.pid):
                             completed.append(process.pid)
                 if not running:
@@ -717,6 +719,7 @@ def run(
                 end([pid])  # the unreaped leader pins its process group
                 _, status = os.waitpid(pid, 0)
                 running.pop(pid)
+                forget_lane(logs, pid)
                 process.returncode = code = exit_code(pid, status, over)
                 free.append(lane)
                 codes.add(code)
