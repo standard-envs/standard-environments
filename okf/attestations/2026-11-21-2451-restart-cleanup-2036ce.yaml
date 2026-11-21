@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/lane3"
+  at: "2026-11-21T02:35:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lane-slot admission and helper paragraphs against scripts/suite_lock.py (_ReleaseWatch, _arm_kqueue, _arm_linux, _lock_waiter, _reap, acquire_slots) and the signal and helper-exit regressions in cli/tests/test_bounded_suite_lock.py. Did not re-read the rest of the runbook."
+  details: "A closed pipe wakes its lock waiter on macOS and Linux while preserving the caller\u2019s SIGCHLD handler."

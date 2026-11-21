@@ -135,7 +135,7 @@ class _ReleaseWatch:
         self.kqueue: select.kqueue | None = None
         self.inotify: int | None = None
         self.pidfds: list[int] = []
-        self.child_fd: int | None = None
+        self.helper_fds: tuple[int, ...] = ()
 
     def close(self) -> None:
         """Close whatever the arm opened."""
@@ -149,28 +149,35 @@ class _ReleaseWatch:
             os.close(fd)
         self.pidfds.clear()
 
-    def block(self) -> None:
-        """Wait until a release, a holder exit, or a helper child signal."""
+    def block(self) -> set[int]:
+        """Wait for a release or exit and return any closed helper pipes."""
         while True:
             try:
                 if self.kqueue is not None:
-                    self.kqueue.control(None, 1, None)
-                else:
-                    poller = select.poll()
-                    assert self.inotify is not None
-                    poller.register(self.inotify, select.POLLIN)
-                    for fd in self.pidfds:
-                        poller.register(fd, select.POLLIN)
-                    if self.child_fd is not None:
-                        poller.register(self.child_fd, select.POLLIN)
-                    poller.poll()
-                return
+                    return {
+                        event.ident
+                        for event in self.kqueue.control(None, 1, None)
+                        if event.filter == select.KQ_FILTER_READ
+                        and event.flags & select.KQ_EV_EOF
+                    }
+                poller = select.poll()
+                assert self.inotify is not None
+                poller.register(self.inotify, select.POLLIN)
+                for fd in self.pidfds:
+                    poller.register(fd, select.POLLIN)
+                for fd in self.helper_fds:
+                    poller.register(fd, select.POLLHUP)
+                return {
+                    fd
+                    for fd, events in poller.poll()
+                    if fd in self.helper_fds and events & select.POLLHUP
+                }
             except InterruptedError:
                 continue
 
 
 def _arm_kqueue(
-    wake: int, pids: list[int], child_fd: int | None = None
+    wake: int, pids: list[int], helper_fds: tuple[int, ...]
 ) -> _ReleaseWatch | None:
     """Watch the stamp and each holder. `None` means one holder is already gone."""
     watch = _ReleaseWatch()
@@ -183,12 +190,11 @@ def _arm_kqueue(
     )
     try:
         watch.kqueue.control([vnode], 0)
-        if child_fd is not None:
-            watch.child_fd = child_fd
+        for fd in helper_fds:
             watch.kqueue.control(
                 [
                     select.kevent(
-                        child_fd,
+                        fd,
                         filter=select.KQ_FILTER_READ,
                         flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE,
                     )
@@ -255,14 +261,12 @@ def _linux_inotify(path: str) -> int:
 def _arm_linux(
     path: str,
     pids: list[int],
-    child_fd: int | None = None,
-    own: set[int] | None = None,
+    helper_fds: tuple[int, ...] = (),
 ) -> _ReleaseWatch | None:
     """Watch the stamp, and each holder through a pidfd or `/proc`."""
     watch = _ReleaseWatch()
     watch.inotify = _linux_inotify(path)
-    watch.child_fd = child_fd
-    ours = own or set()
+    watch.helper_fds = helper_fds
     try:
         for pid in pids:
             try:
@@ -273,10 +277,6 @@ def _arm_linux(
             except OSError as exc:
                 if exc.errno != errno.ENOSYS:
                     raise
-                # Our helper stays a zombie until we reap it, so `/proc` never
-                # goes away. The child signal wakes us, and then we reap.
-                if pid in ours:
-                    continue
                 if not _inotify_add(watch.inotify, f"/proc/{pid}", _IN_DELETE_SELF):
                     watch.close()
                     return None
@@ -300,7 +300,8 @@ def _lock_waiter(fd: int) -> subprocess.Popen[bytes]:
                 str(held),
             ],
             pass_fds=(held,),
-            stdout=subprocess.DEVNULL,
+            # This helper writes nothing. Its pipe closes when it exits.
+            stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
         )
     finally:
@@ -312,40 +313,39 @@ def _stop_for_signal(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)
 
 
-def _reap(waiters: dict[int, subprocess.Popen[bytes]], keep: set[int]) -> None:
-    """Stop waiters for slots that are no longer dead, and reap exited ones."""
+def _reap(
+    waiters: dict[int, subprocess.Popen[bytes]],
+    keep: set[int],
+    closed_pipes: set[int] | None = None,
+) -> None:
+    """Reap exited helpers and stop any no longer needed."""
     for fd, proc in list(waiters.items()):
-        if fd in keep and proc.poll() is None:
-            continue
-        if proc.poll() is None:
+        exited = closed_pipes and _helper_exit_fd(proc) in closed_pipes
+        if not exited and proc.poll() is None:
+            if fd in keep:
+                continue
             proc.kill()
-        proc.wait()
+        with proc:
+            proc.wait()
         del waiters[fd]
 
 
-def _drain(fd: int) -> None:
-    """Read a nonblocking pipe until it is empty."""
-    while True:
-        try:
-            if not os.read(fd, 64):
-                return
-        except BlockingIOError:
-            return
-        except InterruptedError:
-            continue
+def _helper_exit_fd(proc: subprocess.Popen[bytes]) -> int:
+    """Return the pipe that closes on this lock helper's exit."""
+    assert proc.stdout is not None
+    return proc.stdout.fileno()
 
 
 def _arm_release(
     wake: int,
     path: str,
     pids: list[int],
-    child_fd: int | None = None,
-    own: set[int] | None = None,
+    helper_fds: tuple[int, ...] = (),
 ) -> _ReleaseWatch | None:
     """Arm a release watch. `None` means a holder already exited, so scan again."""
     if sys.platform == "linux":
-        return _arm_linux(path, pids, child_fd, own)
-    return _arm_kqueue(wake, pids, child_fd)
+        return _arm_linux(path, pids, helper_fds)
+    return _arm_kqueue(wake, pids, helper_fds)
 
 
 class HeldSlots:
@@ -435,17 +435,6 @@ def acquire_slots(count: int, *, up_to: int = 0) -> HeldSlots:
     previous_stops = {signum: signal.getsignal(signum) for signum in stops}
     for signum in stops:
         signal.signal(signum, _stop_for_signal)
-    child_read, child_write = os.pipe()
-    os.set_blocking(child_read, False)
-    os.set_blocking(child_write, False)
-    previous_child = signal.getsignal(signal.SIGCHLD)
-
-    def _helper_exited(_signum: int, _frame: object) -> None:
-        """Wake the scan when a lock helper exits, before it is reaped."""
-        with suppress(OSError):
-            os.write(child_write, b"x")
-
-    signal.signal(signal.SIGCHLD, _helper_exited)
     try:
         try:
             while True:
@@ -491,7 +480,6 @@ def acquire_slots(count: int, *, up_to: int = 0) -> HeldSlots:
                             waiters[fd] = _lock_waiter(fd)
                     # A helper that already exited took that slot and released it.
                     # It is not in the exit watch, so scan again.
-                    _drain(child_read)
                     if any(proc.poll() is not None for proc in waiters.values()):
                         watch = None
                         rescan = True
@@ -499,9 +487,8 @@ def acquire_slots(count: int, *, up_to: int = 0) -> HeldSlots:
                         watch = _arm_release(
                             wake,
                             wake_path,
-                            [*live, *(proc.pid for proc in waiters.values())],
-                            child_read,
-                            {proc.pid for proc in waiters.values()},
+                            live,
+                            tuple(_helper_exit_fd(proc) for proc in waiters.values()),
                         )
                         rescan = watch is None
                 finally:
@@ -520,9 +507,11 @@ def acquire_slots(count: int, *, up_to: int = 0) -> HeldSlots:
                     announced = True
                 assert watch is not None
                 try:
-                    watch.block()
+                    closed_pipes = watch.block()
                 finally:
                     watch.close()
+                if closed_pipes:
+                    _reap(waiters, set(waiters), closed_pipes)
         except BaseException:
             _reap(waiters, set())
             for fd in (*slot_fds, admit, wake, legacy):
@@ -532,9 +521,6 @@ def acquire_slots(count: int, *, up_to: int = 0) -> HeldSlots:
     finally:
         for signum, handler in previous_stops.items():
             signal.signal(signum, handler)
-        signal.signal(signal.SIGCHLD, previous_child)
-        os.close(child_read)
-        os.close(child_write)
 
 
 def _open(path: str) -> int:
