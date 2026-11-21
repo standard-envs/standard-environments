@@ -26,6 +26,7 @@ from ge_core.harbor_runtime import (
     recover_staged_publication_blocking,
     try_recover_staged_publication,
 )
+from ge_core.harbor_runtime import runtime_state as probe_runtime_state
 from ge_core.ports.runner import RunHandle, RuntimeState
 
 logger = logging.getLogger(__name__)
@@ -492,14 +493,18 @@ class LocalSupervisorWaiters:
                         runner, job_id, runtime_path, nonce
                     )
                 return state, None
-            # With no nonce the stage was gone or unreadable: the exit proof waits for a
-            # look that has one, and the checks below run as for a look that saw none.
-            if nonce is not None:
-                state = runner._runtime_state_sync(
-                    job_id, supervisor_exited=True, nonce=nonce
+            # No nonce: the stage was gone or unreadable. Re-read liveness without exit
+            # proof or owned-intent abandon, so a committed stage is watched as live.
+            state = (
+                runner._runtime_state_sync(job_id, supervisor_exited=True, nonce=nonce)
+                if nonce is not None
+                else probe_runtime_state(
+                    runtime_path,
+                    launch_intent_timeout_seconds=runner._launch_intent_timeout_seconds,
                 )
-                if state is RuntimeState.INACTIVE:
-                    return state, None
+            )
+            if state is RuntimeState.INACTIVE:
+                return state, None
         if state is RuntimeState.UNKNOWN:
             if any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp")):
                 return state, None

@@ -890,9 +890,11 @@ authorization and durable evidence rules.
    proof retires only the launch intent carrying the staged nonce observed, because a
    relaunch writes its own intent before its launch epoch exists. When the stage was
    gone or unreadable by the time its nonce was read, neither look uses that proof: the
-   waiter only wakes the job, and the no-wait path runs the checks a look that saw no
-   stage runs (a remaining stage waits for the next look and a launch intent gets its
-   deadline).
+   waiter only wakes the job, and the no-wait path re-reads runtime liveness without
+   that proof and without retiring a launch intent this worker wrote, so a stage that
+   committed in between is watched as a live runtime. That path then runs the checks a
+   look that saw no stage runs (a remaining stage waits for the next look and a launch
+   intent gets its deadline).
    In-group members with an unreadable start identity remain armed as wake-hint-only
    subscriptions (no `waitpid`, supervisor-exit proof or retirement authority), proven
    mismatches or lost membership close without permanently consuming the bare PID, and

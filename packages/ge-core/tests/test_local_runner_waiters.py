@@ -841,3 +841,97 @@ async def test_publication_waiter_without_a_stage_nonce_leaves_a_relaunchs_inten
 
     assert await asyncio.wait_for(wakes.get(), timeout=2.0) == job_id
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
+
+
+async def test_a_look_whose_stage_commits_before_its_nonce_read_watches_the_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A look that saw a stage which commits before the look reads its nonce finds
+    the published runtime live and arms the waiter that reports its exit."""
+    commit_script = (
+        "import os, pathlib, sys\n"
+        "from ge_core import harbor_runtime\n"
+        "ready_path = pathlib.Path(sys.argv[1])\n"
+        "real_replace = harbor_runtime.os.replace\n"
+        "real_execv = harbor_runtime.os.execv\n"
+        "def hooked_replace(src, dst):\n"
+        "    if '.tmp' in str(src):\n"
+        "        ready_path.write_text('staged\\n')\n"
+        "        sys.stdin.readline()\n"
+        "    return real_replace(src, dst)\n"
+        "def hooked_execv(path, argv):\n"
+        "    sys.stdout.write('committed\\n')\n"
+        "    sys.stdout.flush()\n"
+        "    return real_execv(path, argv)\n"
+        "harbor_runtime.os.replace = hooked_replace\n"
+        "harbor_runtime.os.execv = hooked_execv\n"
+        "sys.argv = ['harbor_runtime', *sys.argv[2:]]\n"
+        "raise SystemExit(harbor_runtime.main())\n"
+    )
+    runner = LocalHarborRunner(tmp_path / "runs")
+    wakes = _wakes(runner)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    runner._write_handle(
+        RunHandle(job_id=job_id, status=RunStatus.RUNNING, external_ref=str(gone.pid))
+    )
+    runtime_path = job_dir / "runtime.json"
+    run_id = str(uuid4())
+    write_launch_intent(runtime_path, run_id)
+    fifo = tmp_path / "stage.fifo"
+    os.mkfifo(fifo)
+    writer = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            commit_script,
+            str(fifo),
+            "--runtime-state",
+            str(runtime_path),
+            "--run-id",
+            run_id,
+            "--harbor-bin",
+            sys.executable,
+            "--",
+            "-c",
+            "import sys; sys.stdin.read()",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        start_new_session=True,
+    )
+    real_observe = local_runner_waiters.observed_stage_nonce
+
+    def committed_first(path: Path) -> str | None:
+        """The paused writer commits its stage, and releases the launch lock, before
+        this look reads the stage nonce, which is then gone."""
+        assert writer.stdin is not None and writer.stdout is not None
+        writer.stdin.write(b"proceed\n")
+        writer.stdin.flush()
+        assert writer.stdout.readline() == b"committed\n"
+        return real_observe(path)
+
+    monkeypatch.setattr(local_runner_waiters, "observed_stage_nonce", committed_first)
+    try:
+        assert (await read_fifo_line(fifo)).strip() == "staged"
+        watched = await asyncio.to_thread(
+            runner._watch_surviving_runtime, job_id, supervisor_exited=True
+        )
+        assert watched == (RuntimeState.ACTIVE, None)
+        assert wakes.empty()
+
+        assert writer.stdin is not None
+        writer.stdin.close()
+        await asyncio.to_thread(writer.wait, 5)
+        assert await asyncio.wait_for(wakes.get(), timeout=2.0) == job_id
+    finally:
+        if writer.stdin is not None and not writer.stdin.closed:
+            writer.stdin.close()
+        if writer.poll() is None:
+            writer.kill()
+            writer.wait(timeout=5)
+        if writer.stdout is not None:
+            writer.stdout.close()

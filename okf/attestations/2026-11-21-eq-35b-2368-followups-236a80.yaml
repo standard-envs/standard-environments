@@ -61,3 +61,16 @@
   status: pass
   method: "read item 9 against the code after watch_surviving_runtime's stage branch in local_runner_waiters.py"
   details: "Item 9 now says the no-wait path without a nonce runs the checks a look that saw no stage runs: a remaining stage waits for the next look and a launch intent gets its deadline, instead of saying it always reaches the intent's deadline."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35b-2368-followups"
+  at: "2026-11-21T04:27:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read item 9 against watch_surviving_runtime in local_runner_waiters.py, runtime_state in harbor_runtime.py and _runtime_state_sync in local_runner.py; the rest of the note was not re-read."
+  details: "Item 9: a look whose stage nonce was gone now re-reads runtime liveness with no exit proof or owned-intent abandon, so a stage that committed in between is watched as a live runtime."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-35b-2368-followups"
+  at: "2026-11-21T04:27:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md item 9 changed; searched in-app-docs.md for waiter, runtime, stage, launch intent and live-events and found nothing about local runtime waiters. The rest of the note was not read."
