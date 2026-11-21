@@ -1074,6 +1074,7 @@ async def test_a_page_edit_between_chunks_survives_the_last_one(
     tools, list_id = await _replied(session, bundle_storage, chat, parents)
     await tools.call("build_benchmark", {"list_id": list_id})
     await _renamed(session, chat.built_benchmark_id, tags=("from-the-page",))
+    forget_for_harness(session)
 
     built = await tools.call("build_benchmark", {"list_id": list_id})
 
@@ -1615,10 +1616,12 @@ async def test_a_long_list_takes_several_calls_and_lands_in_order(
         session, bundle_storage, chat, list(reversed(parents))
     )
 
-    remaining = [
-        (await tools.call("build_benchmark", {"list_id": list_id}))["remaining"]
-        for _ in range(3)
-    ]
+    remaining = []
+    for _ in range(3):
+        # Each tool call is its own request and commit, as this session stands in for.
+        forget_for_harness(session)
+        built = await tools.call("build_benchmark", {"list_id": list_id})
+        remaining.append(built["remaining"])
 
     assert remaining == [3, 1, 0]
     assert await _member_names(session, chat) == [

@@ -605,8 +605,10 @@ class BuilderTools:
             if listing.result.get("benchmark_id") or listing.experiment["keep"]:
                 return _refused("deleted")
             try:
+                # Marked by this call's forks and `set_member_order`, after the scores
+                # the forks queue project.
                 benchmark = await create_custom_benchmark(
-                    self.db, self.principal, details
+                    self.db, self.principal, details, mark=False
                 )
             except CustomBenchmarkConflict:
                 return _refused("name_taken", name=details.name)
@@ -703,7 +705,7 @@ class BuilderTools:
             return _refused("nothing_left", picks=statuses)
         details = await self._revised(lists, listing, benchmark_id)
         # This call's forks queued scores, which project before its marks take locks.
-        await project_before_locks(self.db)
+        await project_before_locks(self.db, [benchmark_id])
         try:
             await set_member_order(
                 self.db, self.principal, benchmark_id, order, list(live)

@@ -143,3 +143,31 @@
   status: pass
   method: "Read the Ending bullet against campaigns.py _end and test_campaigns_api.py test_an_end_that_a_join_overtakes_refuses_then_cancels_its_group; the rest of the note was not re-read."
   details: "An End that a concurrent join overtook answers 409 and the second End cancels the joined group."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-21T02:00:24Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order sentence in the builder write paragraph against forks.fork_for_user (project_before_locks before create_custom_benchmark and append_forks) and benchmark_builder_tools.py project_before_locks before set_member_order; the rest of the note was not re-read."
+  details: "A fork into a benchmark projects its queued scores before any board is marked, the new benchmark's own mark included."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-21T02:00:38Z"
+  kind: reread
+  status: pass
+  method: "Reread the Ending bullet against campaigns._end (principal recheck through _require_may_end, then the missed-group refusal) and test_transaction_lock_order.py test_an_end_waits_out_a_join_and_is_refused_once_the_join_filled_the_campaign (403) and test_campaigns_api.py test_an_end_that_a_join_overtakes_refuses_then_cancels_its_group (409); the rest of the note was not re-read."
+  details: "An End rechecks who may end before it refuses a join it missed, so a starter the join left no longer alone gets 403 and an admin gets the 409."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-21T02:04:04Z"
+  kind: reread
+  status: pass
+  method: "Reread the builder-write paragraph's lock-order sentences against forks.fork_for_user, custom_benchmarks.create_custom_benchmark (mark parameter) and benchmark_builder_tools._target and build_benchmark; the rest of the note was not re-read."
+  details: "The benchmark a fork or a build creates is marked after its forks, not at creation."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/32a-lockfree-prepare"
+  at: "2026-11-21T02:14:50Z"
+  kind: reread
+  status: pass
+  method: "Reread the builder-write paragraph against forks.fork_for_user (project_before_locks naming the benchmark as an owner), benchmark_builder_tools._finish and custom_benchmarks.create_custom_benchmark(mark=False); the rest of the note was not re-read."
+  details: "Fork and build project the forks' queued scores with the benchmark named as an owner, before append_forks and set_member_order mark; neither creation marks."

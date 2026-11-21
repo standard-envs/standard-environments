@@ -157,6 +157,8 @@ async def create_custom_benchmark(
     principal: Principal,
     fields: BenchmarkFields,
     references: Sequence[tuple[UUID, str]] = (),
+    *,
+    mark: bool = True,
 ) -> CustomBenchmark:
     """Validates the fields and adds a private benchmark owned by the caller, holding
     the caller's own exact versions in *references* order; a refusal adds nothing."""
@@ -180,8 +182,10 @@ async def create_custom_benchmark(
         await _flush_named(session)
         if tasks:
             await _append_members(session, benchmark, tasks)
-        # Even with no members: the legacy group exists, and its board says it is empty.
-        await _mark_member_boards(session, benchmark)
+        # Even with no members: the legacy group exists, and its board says it is empty;
+        # a caller that forks into it passes `mark=False` and marks after the forks.
+        if mark:
+            await _mark_member_boards(session, benchmark)
     return benchmark
 
 

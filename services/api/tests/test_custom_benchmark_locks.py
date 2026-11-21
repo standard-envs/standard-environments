@@ -37,9 +37,11 @@ from ge_api.services.custom_benchmarks import (
     set_member_order,
 )
 from ge_api.services.forks import ForkRefused, ForkSourceMissing, fork_for_user
+from ge_api.services.lock_order import forget_for_harness
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.review import _seal_draft_submission
 from ge_api.services.run_groups import _select_custom_tasks
+from ge_api.services.score_projection import project_before_locks
 from ge_api.services.visibility import grant_share, revoke_share
 from ge_api.testing import write_bundle
 from ge_core.models.review import ReviewState, SubmissionTarget
@@ -73,6 +75,7 @@ async def test_membership_cannot_change_under_a_comparison_being_prepared(
         ]
         seed.add_all(forks)
         await seed.flush()
+        await project_before_locks(seed)
         benchmark = await create_custom_benchmark(
             seed,
             OWNER,
@@ -350,6 +353,7 @@ async def test_a_reorder_takes_no_lock_on_its_member_tasks(isolated_engine) -> N
         ]
         seed.add_all(forks)
         await seed.flush()
+        await project_before_locks(seed)
         benchmark = await create_custom_benchmark(
             seed,
             OWNER,
@@ -525,6 +529,7 @@ async def test_a_repoint_locks_shared_benchmarks_in_id_order(isolated_engine) ->
         )
         seed.add_all([old, new])
         await seed.flush()
+        await project_before_locks(seed)
         # The higher id sorts first by name, the owner index's order, so a scan
         # that follows that index (or insertion order) meets it first.
         high, low = (
@@ -542,6 +547,8 @@ async def test_a_repoint_locks_shared_benchmarks_in_id_order(isolated_engine) ->
             seed.add(benchmark)
             await seed.flush()
             await append_forks(seed, benchmark, [old])
+            # One request and commit per benchmark, which this session stands in for.
+            forget_for_harness(seed)
         await seed.commit()
 
     async with factory() as holder, factory() as saving, factory() as observer:
@@ -587,6 +594,7 @@ async def test_a_reorder_binds_its_ids_as_one_array(isolated_engine) -> None:
         ]
         seed.add_all(forks)
         await seed.flush()
+        await project_before_locks(seed)
         benchmark = await create_custom_benchmark(
             seed,
             OWNER,

@@ -12,6 +12,8 @@ import sqlalchemy as sa
 from ge_api.db.tables import CustomBenchmark, Task
 from ge_api.services import custom_benchmarks
 from ge_api.services.custom_benchmarks import append_forks
+from ge_api.services.lock_order import forget_for_harness
+from ge_api.services.score_projection import project_before_locks
 from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
 
@@ -44,7 +46,9 @@ async def _create(client, body=None, user=OWNER):
 
 
 async def _forks(session, owner: str, count: int) -> list[Task]:
-    """Add `count` forks of one parent under `owner`, as the fork service does."""
+    """Add `count` forks of one parent under `owner`, as the fork service does; each
+    batch is its own request and commit, which this session stands in for."""
+    forget_for_harness(session)
     parent = Task(
         org="acme",
         name=f"parent-{uuid4().hex[:8]}",
@@ -73,8 +77,10 @@ async def _forks(session, owner: str, count: int) -> list[Task]:
 
 
 async def _appended(session, benchmark, forks) -> None:
-    """`append_forks` in a savepoint, as the fork batch calls it, so its marks precede
-    the commit's score projection."""
+    """`append_forks` as the fork batch calls it: the forks' queued scores project, the
+    benchmark's owners locked first, then it marks in a savepoint."""
+    await session.flush()
+    await project_before_locks(session, [benchmark.benchmark_id])
     async with session.begin_nested():
         await append_forks(session, benchmark, forks)
 
@@ -652,10 +658,10 @@ async def test_match_compares_only_the_newest_benchmarks_holding_the_first_versi
     older_id, forks = await _benchmark_with_forks(session, client, 2)
     newer_id = (await _create(client, {**BODY, "name": "Wider"}))["benchmark_id"]
     extra = await _forks(session, OWNER, 1)
+    _runnable([*forks, *extra])
     await _appended(
         session, await session.get(CustomBenchmark, newer_id), [*forks, *extra]
     )
-    _runnable([*forks, *extra])
     await session.execute(
         sa.update(CustomBenchmark)
         .where(CustomBenchmark.benchmark_id == older_id)

@@ -1383,6 +1383,13 @@ async def _end(
     # Every earlier lock stage is taken before the first campaign row.
     await project_before_locks(session)
     await lock_campaigns(session, ids, ending=True)
+    live = []
+    for campaign in campaigns:
+        await session.refresh(campaign)
+        if principal is not None:
+            await _require_may_end(session, campaign, principal)
+        if campaign.status in LIVE_STATUSES:
+            live.append(campaign)
     # A join that committed while this waited for its key share left a group the read
     # above missed; its cancel would project after the campaign lock, so end again.
     if await session.scalar(
@@ -1395,17 +1402,11 @@ async def _end(
     ):
         raise CampaignRefused("a join landed while this ended; end it again")
     now = datetime.now(UTC)
-    ended = []
-    for campaign in campaigns:
-        await session.refresh(campaign)
-        if principal is not None:
-            await _require_may_end(session, campaign, principal)
-        if campaign.status in LIVE_STATUSES:
-            campaign.status = "ended"
-            campaign.ended_at = now
-            campaign.updated_at = now
-            ended.append(campaign)
-    return ended
+    for campaign in live:
+        campaign.status = "ended"
+        campaign.ended_at = now
+        campaign.updated_at = now
+    return live
 
 
 async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> None:
