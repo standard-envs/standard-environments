@@ -12,3 +12,30 @@
   status: pass
   method: "Read the added Masking paragraph against redact._shapes and scrubber.linear_shape, and the added live-preview sentence against credential-patterns.mjs replaceShape and scrubber.LinearShape; test_scrubber_linear_shapes.py and credential-patterns-linear.test.ts fail on main's timing and pass here. The rest of both notes was not re-read."
   details: "JWT and PEM shapes are searched only from possible starts, in linear time, with unchanged matches."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/fix-scrub-linear-shapes"
+  at: "2026-11-21T20:08:59Z"
+  kind: reread
+  status: pass
+  method: "Read the adapter-closure sentences in line 39 against _COMMON_SOURCE_PATHS and custom_agent_source_paths in harbor/source_identity.py, which now list linear_shapes.py beside scrubber.py. The rest of the note was not re-read."
+  details: "The closure now names scrubber.py and linear_shapes.py, whose changes move custom-agent source hashes."
+- note: "okf/agents/README.md"
+  by: "claude/fix-scrub-linear-shapes"
+  at: "2026-11-21T20:09:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because harbor/source_identity.py changed; searched it for closure, source hash and scrubber wording, found only the generic source-closure sentence at lines 64-68, which still holds. Not re-read."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/fix-scrub-linear-shapes"
+  at: "2026-11-21T20:09:01Z"
+  kind: reread
+  status: pass
+  method: "Read the renamed references (ge_core.linear_shapes.linear_shape, linear_shapes.LinearShape) against linear_shapes.py, where both now live. The rest of both notes was not re-read."
+  details: "The linear search moved from scrubber.py to linear_shapes.py."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/fix-scrub-linear-shapes"
+  at: "2026-11-21T20:09:01Z"
+  kind: reread
+  status: pass
+  method: "Read the renamed references (ge_core.linear_shapes.linear_shape, linear_shapes.LinearShape) against linear_shapes.py, where both now live. The rest of both notes was not re-read."
+  details: "The linear search moved from scrubber.py to linear_shapes.py."
