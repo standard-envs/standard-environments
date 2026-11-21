@@ -625,8 +625,8 @@ def _has_shipped_phase_output() -> sa.Exists:
     )
 
 
-# Review note: Git rule 3 budgets the PR diff. The marker stays with the
-# selector and saver that share its projection revision contract.
+# The marker shares its projection revision contract with the selector and saver
+# in this file, so all three move together (#2535).
 async def _mark_missing_local_output(
     session: AsyncSession,
     trial: Trial,
