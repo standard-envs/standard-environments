@@ -252,13 +252,14 @@ def test_a_recurrence_found_by_a_later_call_still_counts(tmp_path, repo, monkeyp
     class Twice:
         """A triage agent listing alerts once from before the alert, then again from after it."""
 
-        def __init__(self, tools: list, seen: dict) -> None:
-            """Keep the tools by name."""
-            self.tools = {t.name: t for t in tools}
+        def __init__(self, tools: list, seen: dict, out) -> None:
+            """Keep the tools by name, the dict notes go into and the report folder."""
+            self.tools, self.seen, self.out = {t.name: t for t in tools}, seen, out
 
         async def ainvoke(self, input_value, config=None):
-            """Call `gcp_alerts` twice, as an agent re-checking the alert would."""
+            """Call `gcp_alerts` twice, as an agent re-checking the alert would, noting the proof in between."""
             self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"})
+            self.seen["closed_before"] = proof._alert_has_closed(self.out, "inside")
             self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T10:00:00Z"})
             return {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
@@ -267,9 +268,11 @@ def test_a_recurrence_found_by_a_later_call_still_counts(tmp_path, repo, monkeyp
         "MonitoringClient",
         lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
     )
-    run = Run(tmp_path, repo, monkeypatch, None, None, "")
-    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Twice(kw["tools"], {}))
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Twice(kw["tools"], seen, run.out))
     run.invoke()
+    # The first call recorded the closed alert, so only the later recurrence turns the proof.
+    assert seen["closed_before"] is True
     assert proof._alert_has_closed(run.out, "inside") is False
 
 
