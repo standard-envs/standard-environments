@@ -35,9 +35,10 @@ command=${GIT_SSH_COMMAND-$configured}
 case ${command:-ssh} in
   ssh | ssh\ * | */ssh | */ssh\ *) ask=${command:-ssh} given= ;;
   *)
-    # Review (#2506), shown invalid: a non-OpenSSH client such as plink that names no
-    # interval is judged by OpenSSH's config. No dev host runs one (mise.lock serves only
-    # linux-x64 and macos-arm64), and such a push still reaches the gate, as before #2496.
+    # Review (#2506), shown invalid: a wrapper is never run; its text and OpenSSH's config
+    # decide. So plink is refused when neither names an interval and passed when one does,
+    # whatever plink's own keepalive, and a wrapper that drops a named interval still passes.
+    # No dev host runs one: mise.lock serves only linux-x64 and macos-arm64.
     ask=ssh
     given=$(printf '%s\n' "$command" |
       grep -Eio "serveraliveinterval[[:space:]=]+[^[:space:]\"']+" |
