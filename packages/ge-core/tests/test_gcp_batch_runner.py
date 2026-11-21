@@ -1566,6 +1566,25 @@ async def test_every_phase_of_a_trial_is_launched_for_its_submitter(
     assert [request.user_id for request in h.batch.requests] == [USER, USER]
 
 
+async def test_a_handle_saved_before_1796_runs_its_later_phase_with_no_user(
+    tmp_path: Path,
+) -> None:
+    """#1796: a handle a deploy left in flight has no `submitted_by` key at all."""
+    h = Harness(tmp_path)
+    spec = h.spec().model_copy(update={"submitted_by": USER})
+    live = await h.launch(spec)
+    old = json.loads(live.external_ref or "{}")
+    del old["submitted_by"]
+    h.handles.rows[spec.job_id] = json.dumps(old)
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(
+        RunHandle(job_id=spec.job_id, external_ref=json.dumps(old))
+    )
+    assert _typed(handle).phase is BatchPhase.GRADER
+    assert [request.user_id for request in h.batch.requests] == [USER, None]
+
+
 async def test_a_regrade_is_launched_for_its_submitter(tmp_path: Path) -> None:
     """#1796: a regrade-only job starts in the grader phase with the submitter kept."""
     h = Harness(tmp_path)
