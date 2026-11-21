@@ -2775,6 +2775,71 @@ async def test_a_dripping_studio_unload_ends_within_the_studio_load_timeout(
     assert unload.status_code == 502, unload.text
 
 
+class _SlowServer(FakeServer):
+    """A Studio that answers `delays`' paths, but only after each one's delay."""
+
+    def __init__(self, routes, delays: dict[str, float]) -> None:
+        """Serve `routes`, holding each path in `delays` that many seconds first."""
+        super().__init__(routes)
+        self.delays = delays
+
+    async def request(self, method, url, **kwargs):
+        """Wait the path's delay, then answer as the base server does."""
+        for path, delay in self.delays.items():
+            if url.endswith(path):
+                await asyncio.sleep(delay)
+        return await super().request(method, url, **kwargs)
+
+
+async def test_a_slow_load_still_has_the_lease_left_for_its_post_load_steps(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A load that takes most of its own deadline still refreshes and checks its
+    settings: those steps get the rest of the lease, not what the load left."""
+    from ge_api.services import studio_control
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(_STUDIO_ROUTES)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    monkeypatch.setattr(studio_control, "STUDIO_LOAD_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(studio_control, "_SETTINGS_LEASE_SECONDS", 3.0)
+    status_after_load = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
+        "gguf_variant": "UD-IQ1_M",
+    }
+    routes = {
+        **_STUDIO_ROUTES,
+        ("GET", "/v1/status"): (200, status_after_load),
+        ("POST", "/v1/load"): (
+            200,
+            _load_response("v1_load_response_flashnext_64k.json"),
+        ),
+    }
+    # The load takes 0.4 of its 0.5 s and the refresh 0.3 more: past the load's
+    # deadline, well inside the lease.
+    api_app.state.endpoint_transport = _SlowServer(
+        routes, {"/v1/load": 0.4, "/v1/models": 0.3}
+    )
+    load = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert load.status_code == 202, load.text
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await asyncio.wait_for(asyncio.shield(job.task), timeout=10)
+    assert job.state == "loaded", job.error
+
+
 async def test_a_dripping_refresh_after_unload_ends_within_the_studio_load_timeout(
     client: httpx.AsyncClient,
     users: dict[str, str],
@@ -2804,6 +2869,8 @@ async def test_a_dripping_refresh_after_unload_ends_within_the_studio_load_timeo
     )
     assert any(call[2] == "/v1/unload" for call in server.calls)
     assert unload.status_code == 502, unload.text
+    # Studio did unload: the answer says so rather than reporting a failed unload.
+    assert "unloaded the model" in unload.text, unload.text
 
 
 async def test_a_dripping_post_load_status_ends_within_the_studio_load_timeout(
@@ -2814,7 +2881,7 @@ async def test_a_dripping_post_load_status_ends_within_the_studio_load_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A Studio that accepts the load and then never finishes `/v1/status` cannot hold
-    the load task past the same deadline; the load fails and its lease clears."""
+    the load task past its lease; the load fails and its lease clears."""
     from ge_api.services import studio_control
 
     headers = as_user(users["contributor"])
@@ -2822,6 +2889,7 @@ async def test_a_dripping_post_load_status_ends_within_the_studio_load_timeout(
     endpoint_id = await _create_studio_endpoint(client, headers)
     (model,) = (await _refresh(client, headers, endpoint_id))["models"]
     monkeypatch.setattr(studio_control, "STUDIO_LOAD_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(studio_control, "_SETTINGS_LEASE_SECONDS", 1.0)
     server = _DrippingServer(
         {
             **_STUDIO_ROUTES,
@@ -2872,6 +2940,7 @@ async def test_a_dripping_studio_progress_read_ends_within_the_studio_load_timeo
     endpoint_id = await _create_studio_endpoint(client, headers)
     (model,) = (await _refresh(client, headers, endpoint_id))["models"]
     monkeypatch.setattr(studio_control, "STUDIO_LOAD_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(studio_control, "PROBE_TIMEOUT_SECONDS", 0.5)
     api_app.state.endpoint_transport = _DrippingServer(
         _STUDIO_ROUTES, "/v1/load-progress"
     )
@@ -2893,7 +2962,7 @@ async def test_a_dripping_status_after_a_good_post_load_refresh_ends_the_load(
     session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The settings check after a passing post-load refresh shares the load deadline."""
+    """The settings check after a passing post-load refresh ends inside the lease."""
     # Failing means a Studio dripping `/v1/status` holds the load past its lease.
     from ge_api.services import studio_control
 
@@ -2902,6 +2971,7 @@ async def test_a_dripping_status_after_a_good_post_load_refresh_ends_the_load(
     endpoint_id = await _create_studio_endpoint(client, headers)
     (model,) = (await _refresh(client, headers, endpoint_id))["models"]
     monkeypatch.setattr(studio_control, "STUDIO_LOAD_TIMEOUT_SECONDS", 0.5)
+    monkeypatch.setattr(studio_control, "_SETTINGS_LEASE_SECONDS", 1.0)
     server = _DrippingServer(
         {
             **_STUDIO_ROUTES,

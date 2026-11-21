@@ -237,7 +237,12 @@ async def _refresh_lane_facts(
     deadline = asyncio.timeout(STUDIO_LANE_REFRESH_SECONDS)
     try:
         async with deadline:
-            for endpoint in endpoints:
+            # Least recently refreshed first, so one endpoint that holds the pass
+            # cannot keep the others behind it from ever being reached.
+            ordered = sorted(
+                endpoints, key=lambda e: refresh_cache.get(e.endpoint_id, float("-inf"))
+            )
+            for endpoint in ordered:
                 await _refresh_one(
                     endpoint,
                     now,

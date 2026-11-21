@@ -734,3 +734,43 @@ async def test_a_hanging_dns_lookup_does_not_hold_the_admission_tick(
     )
 
     assert pending.job_id in admission.reservations
+
+
+async def test_an_endpoint_that_holds_the_pass_does_not_keep_the_others_behind_it(
+    session, users, monkeypatch
+) -> None:
+    """The pass reaches the least recently refreshed endpoint first, so one that holds
+    the whole window each time it is due cannot keep a never-refreshed one waiting."""
+    from ge_worker import studio_admission
+
+    first, _ = await _endpoint(
+        session, users, label="studio-old", alias="sh-00000320-old", parallel_slots=4
+    )
+    second, _ = await _endpoint(
+        session, users, label="studio-new", alias="sh-00000321-new", parallel_slots=4
+    )
+    session.add_all(
+        [
+            _job(status=RunStatus.PENDING, alias="sh-00000320-old"),
+            _job(status=RunStatus.PENDING, alias="sh-00000321-new"),
+        ]
+    )
+    await session.flush()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
+    old = datetime.now(UTC).timestamp() - 3600
+    cache = {first.endpoint_id: old}
+
+    await asyncio.wait_for(
+        studio_admission_for_tick(
+            session,
+            store=_UnusedStore(),
+            settings=Settings(),
+            resolver=_FakeResolver(),
+            transport=_DrippingStatus(active_model=None, parallel_slots=None),
+            refresh_cache=cache,
+        ),
+        timeout=5,
+    )
+
+    # Only the endpoint reached first is stamped before the window runs out.
+    assert second.endpoint_id in cache and cache[first.endpoint_id] == old

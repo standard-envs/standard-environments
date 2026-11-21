@@ -322,11 +322,15 @@ rows are never rewritten.
    call has one total deadline of `STUDIO_LOAD_TIMEOUT_SECONDS` (600 s), DNS lookup and key
    read included, because httpx's timeout bounds each read only (2026-11-21, PR 2499 parity:
    a server sending a byte at a time held a load task past its lease): the load task's
-   deadline starts after its wait for running trials and also covers the post-load
-   `refresh_endpoint` and `/v1/status`, so the task ends inside its lease and the load
-   fails with "Studio did not finish answering within 600 seconds"; unload's covers the
-   endpoint read, `/v1/unload` and the refresh after it (run under the endpoint's lock),
-   and the progress route's its Studio reads, each answering 502 when it passes. `EndpointModelRead.load_options` prefills the
+   deadline starts after its wait for running trials and covers the DNS lookup, key read
+   and `/v1/load`, and the post-load `refresh_endpoint` and `/v1/status` then get the rest
+   of the lease (at least its 120 s margin), so a slow load still finishes and the task
+   ends inside its lease, failing with "Studio did not finish answering within 600
+   seconds" otherwise; unload's covers the endpoint read, `/v1/unload` and the refresh
+   after it (run under the endpoint's lock), a refresh past it answering that Studio
+   unloaded the model; and the progress route's reads, each bounded by the probe's
+   `PROBE_TIMEOUT_SECONDS` (10 s) since the page asks every 2 s, each answering 502 when
+   it passes. `EndpointModelRead.load_options` prefills the
    launcher from the model's own probed columns (`training_context_length`,
    `context_length`, `parallel_slots`, quantization, `speculative_decoding`,
    `server_build`); it is null for every other server kind. `load_options.requested`
@@ -394,7 +398,8 @@ rows are never rewritten.
    (2026-11-21, PR 2499 parity: the refresh runs under the admission lock, and a
    server dripping bytes under the 10 s per-read bound held every tenant's tick); an
    endpoint the pass did not finish keeps its stored facts, and one it never reached
-   is due again next tick. A RUNNING job with no
+   is due again next tick; the pass reaches the least recently refreshed endpoint first,
+   so one that holds the window cannot keep the others from being reached. A RUNNING job with no
    `n_concurrent_trials` stamp (a legacy row) is charged `min(trial_count,
    ceiling)`, not zero. A RUNNING row holding no execution slot -- a stray
    `terminal_status` (ingestion retry) or a GCP Batch quota-wait with no
