@@ -43,10 +43,12 @@ from ge_api.services.review import CONTRIBUTOR_COUNTERS
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.task_deletion import (
     DELETABLE,
+    Removed,
     _blockers,
     _others,
     jobs_with_other_tasks,
     lock_versions,
+    mark_removed,
     remove_version,
 )
 from ge_core.models.review import SEALED_STATES, ReviewState
@@ -428,8 +430,10 @@ async def _remove(
     # base; its own revision keys are deferred to the commit.
     await session.delete(draft)
     await session.flush()
+    removed: list[Removed] = []
     for task in published:
-        await remove_version(session, task)
+        await remove_version(session, task, removed)
+    await mark_removed(session, removed)
     # The versions go before the revisions they were published from, which they pin.
     await session.flush()
     await session.execute(

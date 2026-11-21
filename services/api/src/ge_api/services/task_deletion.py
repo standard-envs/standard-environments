@@ -3,7 +3,7 @@ then the version and the rows that only exist because of it."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from uuid import UUID
 
@@ -408,9 +408,11 @@ async def delete_task(
     return {"task_id": task_id, "deleted_job_ids": deleted}
 
 
-async def remove_version(session: AsyncSession, task: Task) -> None:
+async def remove_version(
+    session: AsyncSession, task: Task, removed: list[Removed] | None = None
+) -> None:
     """Delete one version and the rows that only exist because of it, without
-    committing; the caller has locked it and deleted its runs."""
+    committing; with *removed*, `mark_removed` marks its boards after the last."""
     task_id, family = task.task_id, (task.org, task.name)
     # A benchmark also holds a version one of its launches pinned; read it before
     # `_shrink_run_groups` deletes that pin, or nothing could find the benchmark again.
@@ -493,10 +495,29 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
     )
     # Its runs went in their own commit, while it was still listed or pinned; the boards
     # that held it now compare without it, as a member removal recalculates.
-    # The queued family rows project before the first mark, as a repoint's do.
-    await project_before_locks(session, [b.benchmark_id for b in listed])
-    for benchmark in listed:
-        await mark_member_boards(session, benchmark, {task_id: family})
+    if removed is None:
+        await mark_removed(session, [(listed, task_id, family)])
+    else:
+        removed.append((listed, task_id, family))
+
+
+#: A removed version's benchmarks, id and family, which its boards are marked from.
+Removed = tuple[list[CustomBenchmark], UUID, tuple[str, str]]
+
+
+async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> None:
+    """Project the queued family rows once, as a repoint's do before its first mark,
+    then mark each benchmark that held a removed version, in id order."""
+    held: dict[UUID, tuple[CustomBenchmark, dict[UUID, tuple[str, str]]]] = {}
+    for listed, task_id, family in removed:
+        for benchmark in listed:
+            held.setdefault(benchmark.benchmark_id, (benchmark, {}))[1][task_id] = (
+                family
+            )
+    await project_before_locks(session, sorted(held))
+    for benchmark_id in sorted(held):
+        benchmark, changed = held[benchmark_id]
+        await mark_member_boards(session, benchmark, changed)
 
 
 async def _shrink_run_groups(session: AsyncSession, task_id: UUID) -> None:

@@ -35,7 +35,7 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.services import draft_deletion, owned_run_deletion, review
-from ge_api.services.task_deletion import remove_version
+from ge_api.services.task_deletion import Removed, mark_removed, remove_version
 from ge_api.testing import as_user
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewDecision, ReviewState
@@ -728,6 +728,38 @@ async def test_deleting_middle_versions_keeps_the_surviving_chain(
             sa.select(Task.superseded_by_task_id).where(Task.task_id == v1_id)
         )
         == v4_id
+    )
+
+
+async def test_versions_of_one_family_in_a_benchmark_go_with_one_projection_first(
+    session, users
+) -> None:
+    """Review (Codex): the second version's queued row would ask for the family lock
+    after the first's board marks, so every removal runs before the marks."""
+    benchmark, (first,) = await rounds._benchmark(session, 1)
+    second = Task(
+        org=first.org,
+        name=first.name,
+        version=2,
+        digest=rounds._digest("second-version"),
+        archive_digest=rounds._digest("second-archive"),
+        contributor_id=OWNER,
+        title="second",
+    )
+    session.add(second)
+    await session.flush()
+    ids = [first.task_id, second.task_id]
+    removed: list[Removed] = []
+
+    await remove_version(session, first, removed)
+    await remove_version(session, second, removed)
+    await mark_removed(session, removed)
+
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(Task).where(Task.task_id.in_(ids))
+        )
+        == 0
     )
 
 
