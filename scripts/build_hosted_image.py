@@ -14,7 +14,7 @@ Prints the pushed `<repository>@sha256:...` reference for `compose.yaml`.
 """
 
 # Review note: this docstring is the CLI's `--help` text; `content_version` and
-# okf/runbooks/main-vm.md describe Zero's content tag and its reuse.
+# okf/runbooks/main-vm.md describe the content tags and their reuse.
 from __future__ import annotations
 
 import argparse
@@ -50,6 +50,8 @@ from ge_core.runner_contract import runner_contract_digest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
+_APT_PROGRAM = Path("scripts/hosted_image_apt.sh")
+_RUNNER_METADATA = Path("runner-code/runner-contract.json")
 #: The services the control-plane image runs; their workspace members come along.
 CONTROL_PLANE_PACKAGES = ("ge-api", "ge-worker", "ge-orchestrator")
 _EXPORT = ("export", "--frozen", "--no-hashes", "--no-dev", "--no-header")
@@ -205,18 +207,19 @@ def _stage_runner_code(context: Path) -> None:
 
 def _stage_web(context: Path) -> None:
     """The Next app, shared display sources and JSON, and pinned Node installer."""
-    _archive(
-        context,
-        "web",
-        "services/zero/src",
-        "packages/ge-core/src/ge_core/sensitive-key-policy.json",
-        "packages/plugins/run-analysis/tests/fixtures",
-        ".nvmrc",
-        "images/web/fetch_node.py",
-        "images/web/node-releases.json",
-        "images/web/reuse-port.cjs",
-    )
+    _archive(context, *_WEB_INPUTS)
 
+
+_WEB_INPUTS = (
+    "web",
+    "services/zero/src",
+    "packages/ge-core/src/ge_core/sensitive-key-policy.json",
+    "packages/plugins/run-analysis/tests/fixtures",
+    ".nvmrc",
+    "images/web/fetch_node.py",
+    "images/web/node-releases.json",
+    "images/web/reuse-port.cjs",
+)
 
 #: Zero's manifest, lockfile, sources and pinned Node installer. The stage archives
 #: these paths at HEAD and the tag hashes them there, so the tag covers every file.
@@ -239,13 +242,15 @@ def _stage_zero(context: Path) -> None:
 def _stage_plugin_run(context: Path) -> None:
     """Stage the pinned Node installer, so a Batch-lane role gets `.nvmrc`'s release for
     the pre-push gate as the web image does, and the gate's Postgres starter."""
-    _archive(
-        context,
-        ".nvmrc",
-        "images/web/fetch_node.py",
-        "images/web/node-releases.json",
-        "images/plugin-run/start-test-postgres.sh",
-    )
+    _archive(context, *_PLUGIN_INPUTS)
+
+
+_PLUGIN_INPUTS = (
+    ".nvmrc",
+    "images/web/fetch_node.py",
+    "images/web/node-releases.json",
+    "images/plugin-run/start-test-postgres.sh",
+)
 
 
 @dataclass(frozen=True)
@@ -258,9 +263,9 @@ class HostedImage:
     stage: Callable[[Path], None]
     base: str | None = None
     build_args: tuple[str, ...] = ()
-    #: The HEAD paths an image is built from, set only when its content does not
-    #: depend on the commit; its tag is then a hash of these files, not the commit.
+    #: Direct Git archive inputs. Control-plane fingerprints its generated context.
     inputs: tuple[str, ...] = ()
+    apt_packages: tuple[str, ...] = ()
 
 
 IMAGES: dict[str, HostedImage] = {
@@ -268,12 +273,15 @@ IMAGES: dict[str, HostedImage] = {
         "control-plane",
         REPO_ROOT / "images" / "control-plane" / "Dockerfile",
         _stage_control_plane,
+        apt_packages=("ca-certificates", "curl"),
     ),
     "web": HostedImage(
         "web",
         REPO_ROOT / "images" / "web" / "Dockerfile",
         _stage_web,
         build_args=("NEXT_PUBLIC_GE_ZERO_URL",),
+        inputs=_WEB_INPUTS,
+        apt_packages=("ca-certificates",),
     ),
     "zero": HostedImage(
         "zero",
@@ -286,6 +294,8 @@ IMAGES: dict[str, HostedImage] = {
         REPO_ROOT / "images" / "plugin-run" / "Dockerfile",
         _stage_plugin_run,
         base="control-plane",
+        inputs=_PLUGIN_INPUTS,
+        apt_packages=("git", "make", "postgresql", "postgresql-contrib"),
     ),
 }
 
@@ -343,16 +353,22 @@ def offered_files(image: HostedImage) -> dict[str, str]:
     return {package: alpine_package_digest(base, package) for package in packages}
 
 
-def content_version(image: HostedImage, offered: Mapping[str, str]) -> str:
-    """`content-` and a SHA-256 of what its build reads: inputs at HEAD, the checked-out
-    Dockerfile and ignore file, and the *offered* files `apk fetch` steps install."""
+def content_version(
+    image: HostedImage,
+    offered: Mapping[str, str],
+    *,
+    extra: Mapping[str, str] | None = None,
+) -> str:
+    """Hash the archived and checked-out files, resolved packages, and build inputs."""
     # `_archive` stages the inputs from HEAD, while buildx reads the Dockerfile and its
     # ignore file from the checkout, so an uncommitted edit to either names a new image.
-    listed = subprocess.run(
-        ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs],
-        check=True,
-        capture_output=True,
-    ).stdout
+    listed = b""
+    if image.inputs:
+        listed = subprocess.run(
+            ["git", "-C", str(REPO_ROOT), "ls-tree", "-r", "HEAD", "--", *image.inputs],
+            check=True,
+            capture_output=True,
+        ).stdout
     dockerfile = image.dockerfile
     ignore = dockerfile.with_name(f"{dockerfile.name}.dockerignore")
     read = [path for path in (dockerfile, ignore) if path.exists()]
@@ -368,7 +384,115 @@ def content_version(image: HostedImage, offered: Mapping[str, str]) -> str:
     )
     fetched = "".join(f"{p} {sha}\n" for p, sha in offered.items())
     digest = hashlib.sha256(listed + (checked_out + fetched).encode())
+    if extra:
+        digest.update(json.dumps(dict(extra), sort_keys=True).encode())
     return "content-" + digest.hexdigest()
+
+
+def apt_fingerprint(image: HostedImage, base: str | None, program: bytes) -> str:
+    """Resolve the package plan against the same pinned amd64 base as the build."""
+    if base is None:
+        base, _ = final_stage(image.dockerfile)
+        if base == "${BASE}":
+            match = re.search(r"^ARG BASE=(\S+)$", image.dockerfile.read_text(), re.M)
+            base = match[1] if match else ""
+    if not re.fullmatch(r"\S+@sha256:[0-9a-f]{64}", base):
+        raise ValueError("Debian base digest is unavailable")
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--platform",
+        "linux/amd64",
+        "--user",
+        "0",
+        "--entrypoint",
+        "/bin/sh",
+        base,
+        "-s",
+        "--",
+        "fingerprint",
+        *image.apt_packages,
+    ]
+    result = subprocess.run(command, input=program, capture_output=True, check=True)
+    digest = result.stdout.decode().strip()
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise ValueError("Debian package fingerprint is unavailable")
+    return digest
+
+
+def control_plane_context(context: Path, source: str) -> tuple[str, str]:
+    """Hash the staged files and the runner contract, excluding its source SHA."""
+    metadata = json.loads((context / _RUNNER_METADATA).read_text())
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid staged runner provenance")
+    contract = metadata.get("contract")
+    if (
+        not isinstance(contract, str)
+        or not contract
+        or metadata.get("source_commit") != source
+    ):
+        raise ValueError("staged runner provenance is unavailable")
+    digest = hashlib.sha256()
+    for path in sorted(context.rglob("*")):
+        relative = path.relative_to(context)
+        value = ""
+        if relative == _RUNNER_METADATA:
+            value = json.dumps(
+                {key: val for key, val in metadata.items() if key != "source_commit"},
+                sort_keys=True,
+            )
+        elif path.is_symlink():
+            value = os.readlink(path)
+        elif path.is_file():
+            with path.open("rb") as contents:
+                value = hashlib.file_digest(contents, "sha256").hexdigest()
+        digest.update(
+            json.dumps((relative.as_posix(), path.lstat().st_mode, value)).encode()
+        )
+    return digest.hexdigest(), contract
+
+
+def read_runner_metadata(ref: str) -> dict[str, str]:
+    """Read the contract baked into a pushed control-plane image."""
+    command = [
+        "docker",
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--platform",
+        "linux/amd64",
+        "--entrypoint",
+        "/bin/cat",
+        ref,
+        "/opt/ge/runner-code/runner-contract.json",
+    ]
+    output = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    metadata = json.loads(output)
+    if not isinstance(metadata, dict):
+        raise ValueError("invalid pushed runner metadata")
+    return metadata
+
+
+def trusted_runner_source(ref: str, contract: str, head: str) -> bool:
+    """Match the baked contract and require the release or one of its ancestors."""
+    try:
+        metadata = read_runner_metadata(ref)
+        source = metadata.get("source_commit") or ""
+        if metadata.get("contract") != contract or not re.fullmatch(
+            r"[0-9a-f]{40}", source
+        ):
+            return False
+        result = subprocess.run(
+            ["git", "merge-base", "--is-ancestor", source, head],
+            cwd=REPO_ROOT,
+            check=False,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        return False
 
 
 def build_command(
@@ -381,20 +505,22 @@ def build_command(
     build_environment: Mapping[str, str] | None = None,
     release: str | None = None,
     offered: Mapping[str, str] | None = None,
+    apt_digest: str | None = None,
+    base_ref: str | None = None,
 ) -> list[str]:
     """The buildx command for *image* at *tag*, and at *release* when given, pushing
     or loading it; each *offered* SHA-256 goes to the `apk fetch` step it names."""
-    # A content-named image gets its version as the build arg instead of the commit,
-    # so the layers after the ARG rerun when a new Alpine bundle changes the version.
-    if image.inputs:
+    # Layers after the version ARG rerun when the content tag changes.
+    if image.apt_packages or image.inputs:
         version = f"GE_CONTENT_VERSION={tag.rsplit(':', 1)[1]}"
+    else:
+        version = f"GE_SOURCE_COMMIT={source_commit}"
+    if image.inputs and not image.apt_packages:
         # Each `apk fetch` step refuses a build without its file's SHA-256, so a command
         # lacking one is refused here rather than inside buildx.
         missing = set(final_stage(image.dockerfile)[1]) - set(offered or {})
         if missing:
             raise ValueError(f"no SHA-256 for {', '.join(sorted(missing))}")
-    else:
-        version = f"GE_SOURCE_COMMIT={source_commit}"
     command = [
         "docker",
         "buildx",
@@ -409,11 +535,15 @@ def build_command(
         "--build-arg",
         version,
     ]
-    base = base_tag(image, tag)
+    base = base_ref or base_tag(image, tag)
     if base is not None:
         command += ["--build-arg", f"BASE={base}"]
     for package, sha in (offered or {}).items():
         command += ["--build-arg", f"{digest_arg(package)}={sha}"]
+    if image.apt_packages:
+        command += ["--build-arg", "GE_APT_PACKAGES=" + " ".join(image.apt_packages)]
+        if apt_digest:
+            command += ["--build-arg", f"GE_APT_PLAN_SHA256={apt_digest}"]
     environment = os.environ if build_environment is None else build_environment
     for name in image.build_args:
         if value := environment.get(name):
@@ -538,48 +668,112 @@ def main(argv: list[str] | None = None) -> int:
         text=True,
     ).stdout.strip()
     repository = f"{args.registry}/{image.repository}"
-    # The release's own tag goes on an image named by its content, so the prune's
-    # `sha-` holds keep the build a release reuses.
-    release = (
-        f"{repository}:{args.image_version}"
-        if image.inputs and args.image_version
-        else None
-    )
-    # Refusing first keeps a dirty build from reading the registry or Alpine's index.
+    commit_tag = f"{repository}:{args.image_version or source_commit[:12]}"
+    uses_commit_tag = bool(args.image_version or image.apt_packages)
+    # Refusing first keeps a dirty build from reading the registry or package indexes.
     if not args.print_only:
         try:
             _refuse_if_dirty(allow_dirty=args.allow_dirty)
         except DirtyCheckout as exc:
             raise SystemExit(str(exc)) from exc
-    # Once Build images has put that tag on, Deploy reuses it as it does a commit-named
-    # image, so it reads no Alpine index and writes no tag.
-    held: str | None = None
-    if release and args.reuse and not args.print_only:
-        held = pushed_reference(release)
+    if (
+        uses_commit_tag
+        and args.reuse
+        and not args.print_only
+        and (held := pushed_reference(commit_tag))
+    ):
+        print(f"reused {held}")
+        _print_record(args, commit_tag, held, source_commit)
+        return 0
+    tag = commit_tag
     offered: dict[str, str] = {}
-    if release and held is not None:
-        tag = release
-    elif image.inputs:
+    if image.inputs and not image.apt_packages:
         offered = offered_files(image)
         tag = f"{repository}:{content_version(image, offered)}"
-    else:
-        tag = f"{repository}:{args.image_version or source_commit[:12]}"
     if args.print_only:
         print(json.dumps({"tag": tag, "dockerfile": str(image.dockerfile)}, indent=2))
         return 0
 
-    pushed = held or (pushed_reference(tag) if args.reuse else None)
-    if pushed is not None:
-        if release is not None and held is None:
-            add_tag(pushed, release)
-        print(f"reused {pushed}")
-        _print_record(args, tag, pushed, source_commit)
-        return 0
-
     with tempfile.TemporaryDirectory(prefix=f"{image.repository}-ctx-") as tmp:
         context = Path(tmp)
-        image.stage(context)
         push = not args.no_push
+        apt_digest = None
+        base_ref = None
+        runner_contract = None
+        staged = False
+        apt_program = (
+            (REPO_ROOT / _APT_PROGRAM).read_bytes() if image.apt_packages else b""
+        )
+        environment = {name: os.environ.get(name, "") for name in image.build_args}
+        if image.apt_packages and push:
+            try:
+                if base_release := base_tag(image, commit_tag):
+                    base_ref = pushed_reference(base_release)
+                    if base_ref is None:
+                        raise ValueError("control-plane release digest is unavailable")
+                apt_digest = apt_fingerprint(image, base_ref, apt_program)
+            except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
+                print(
+                    f"{image.repository}: unresolved inputs; building ({exc})",
+                    file=sys.stderr,
+                )
+            if apt_digest is not None:
+                extra = {
+                    **environment,
+                    "apt": apt_digest,
+                    "apt_packages": " ".join(image.apt_packages),
+                    "apt_program": hashlib.sha256(apt_program).hexdigest(),
+                }
+                if base_ref:
+                    extra["base"] = base_ref
+                if not image.inputs:
+                    image.stage(context)
+                    staged = True
+                try:
+                    if staged:
+                        extra["context"], runner_contract = control_plane_context(
+                            context, source_commit
+                        )
+                    tag = f"{repository}:{content_version(image, {}, extra=extra)}"
+                except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                    print(
+                        f"{image.repository}: missing fingerprint; building ({exc})",
+                        file=sys.stderr,
+                    )
+                    apt_digest = None
+
+        release = commit_tag if tag != commit_tag and uses_commit_tag else None
+        if args.reuse and (
+            tag != commit_tag or (not args.image_version and not image.apt_packages)
+        ):
+            try:
+                pushed = pushed_reference(tag)
+            except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+                if not image.apt_packages:
+                    raise
+                pushed = None
+                tag, release, apt_digest = commit_tag, None, None
+            if pushed is not None:
+                if runner_contract is None or trusted_runner_source(
+                    pushed, runner_contract, source_commit
+                ):
+                    if release:
+                        add_tag(pushed, release)
+                    print(f"reused {pushed}")
+                    _print_record(args, tag, pushed, source_commit)
+                    return 0
+                print(
+                    "control-plane: runner provenance could not be verified; building",
+                    file=sys.stderr,
+                )
+                tag, release, apt_digest = commit_tag, None, None
+
+        if not staged:
+            image.stage(context)
+        if image.apt_packages:
+            apt_target = context / _APT_PROGRAM
+            apt_target.parent.mkdir(parents=True, exist_ok=True)
+            apt_target.write_bytes(apt_program)
 
         def build(tag: str, offered: Mapping[str, str]) -> int:
             """Print and run the buildx command for *tag*; buildx's exit status."""
@@ -591,6 +785,9 @@ def main(argv: list[str] | None = None) -> int:
                 push=push,
                 release=release,
                 offered=offered,
+                apt_digest=apt_digest,
+                base_ref=base_ref,
+                build_environment=environment,
             )
             print(shlex.join(command), flush=True)
             return subprocess.call(command)

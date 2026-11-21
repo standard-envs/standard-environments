@@ -70,6 +70,7 @@ def test_a_docs_and_workflow_only_change_does_not_deploy(repo: Path) -> None:
     [
         "services/api/src/ge_api/main.py",
         "web/src/app/page.tsx",
+        "scripts/hosted_image_apt.sh",
         "uv.lock",
         # The image build and beast's `uv sync` run from the root workspace.
         "pyproject.toml",
@@ -484,12 +485,7 @@ def test_every_file_a_released_image_archives_is_deployable() -> None:
     }
     functions = [defined[name] for name in wanted]
     archived = [
-        arg.value
-        for function in functions
-        for call in ast.walk(function)
-        if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_archive"
-        for arg in call.args[1:]
-        if isinstance(arg, ast.Constant)
+        path for function in functions for path in _archive_paths(tree, function)
     ]
     assert "scripts/temporal-dev.sh" in archived
     # An archived directory (`web`) is covered by its prefix (`web/`).
@@ -507,18 +503,34 @@ def _staged(path: str, staged: list[str]) -> bool:
     )
 
 
+def _archive_paths(tree: ast.Module, function: ast.FunctionDef) -> list[str]:
+    """Read literal archive paths and shared tuples from the builder's syntax."""
+    groups = {
+        node.targets[0].id: ast.literal_eval(node.value)
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        and isinstance(node.targets[0], ast.Name)
+        and isinstance(node.value, ast.Tuple)
+        and all(isinstance(item, ast.Constant) for item in node.value.elts)
+    }
+    paths = []
+    for call in ast.walk(function):
+        if not isinstance(call, ast.Call) or getattr(call.func, "id", "") != "_archive":
+            continue
+        for arg in call.args[1:]:
+            if isinstance(arg, ast.Constant):
+                paths.append(arg.value)
+            elif isinstance(arg, ast.Starred) and isinstance(arg.value, ast.Name):
+                paths.extend(groups[arg.value.id])
+    return paths
+
+
 def test_staged_paths_exist_and_the_web_dockerfile_copies_only_them() -> None:
     """Merge of #1260: `_stage_web` archived a deleted file and missed one the web
     imports; staged paths must exist and cover the web's imports and Docker copies."""
     tree = ast.parse((ROOT / "scripts" / "build_hosted_image.py").read_text())
     archived = {
-        function.name: [
-            arg.value
-            for call in ast.walk(function)
-            if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "_archive"
-            for arg in call.args[1:]
-            if isinstance(arg, ast.Constant)
-        ]
+        function.name: _archive_paths(tree, function)
         for function in tree.body
         if isinstance(function, ast.FunctionDef)
     }
@@ -1152,6 +1164,17 @@ def test_both_workflows_build_the_zero_image(filename: str) -> None:
     text = (WORKFLOWS / filename).read_text()
     assert "for image in control-plane web plugin-run; do" in text
     assert 'build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse' in text
+
+
+def test_build_checkout_can_verify_an_older_images_runner_source() -> None:
+    """The Beast checkout needs the ancestry of the baked runner source."""
+    build = _workflow(WORKFLOWS / "build-images.yml")
+    checkout = next(
+        step
+        for step in build["jobs"]["build"]["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
+    )
+    assert checkout["with"]["fetch-depth"] == 0
 
 
 def test_build_avoids_an_arrival_ordered_concurrency_group() -> None:

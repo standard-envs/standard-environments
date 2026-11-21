@@ -1,0 +1,63 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent4"
+  at: "2026-11-21T15:54:46Z"
+  kind: reread
+  status: pass
+  method: "Read the release and build-tracing sections against the builder, Debian package plan, Build and Deploy workflows, and registry pruning. The rest of the runbook was outside this re-read."
+  details: "Document per-image content reuse, release aliases, package verification and runner provenance."
+- note: "okf/architectures/alert-triage.md"
+  by: "codex/agent4"
+  at: "2026-11-21T16:00:15Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run infrastructure and deployment paragraphs against the plugin-run Dockerfile, hosted image builder and Build workflow. The rest of these notes was outside this re-read."
+  details: "Document plugin-run image reuse while retaining the release tag consumed by deploy."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent4"
+  at: "2026-11-21T16:00:15Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin-run infrastructure and deployment paragraphs against the plugin-run Dockerfile, hosted image builder and Build workflow. The rest of these notes was outside this re-read."
+  details: "Document plugin-run image reuse while retaining the release tag consumed by deploy."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/agent4"
+  at: "2026-11-21T16:00:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for CA refresh, Dockerfiles, bundle and dependency-floor references and compared the changed test. The full findings and their production verifications were not reread."
+  details: "The shared floor test now follows the apt plan to the same runtime CA refresh. Node, Python and npm dependency floors keep their existing assertions."
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "codex/agent4"
+  at: "2026-11-21T16:00:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for CA refresh, Dockerfiles, bundle and dependency-floor references and compared the changed test. The full findings and their production verifications were not reread."
+  details: "The shared floor test now follows the apt plan to the same runtime CA refresh. Node, Python and npm dependency floors keep their existing assertions."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "codex/agent4"
+  at: "2026-11-21T16:00:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for CA refresh, Dockerfiles, bundle and dependency-floor references and compared the changed test. The full findings and their production verifications were not reread."
+  details: "The shared floor test now follows the apt plan to the same runtime CA refresh. Node, Python and npm dependency floors keep their existing assertions."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "codex/agent4"
+  at: "2026-11-21T16:00:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the notes for CA refresh, Dockerfiles, bundle and dependency-floor references and compared the changed test. The full findings and their production verifications were not reread."
+  details: "The shared floor test now follows the apt plan to the same runtime CA refresh. Node, Python and npm dependency floors keep their existing assertions."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/agent4"
+  at: "2026-11-21T16:02:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for plugin-run, job image, hosted image, deploy and release references. The full benchmark-builder and comparison notes were not reread."
+  details: "The Task QA note now links to plugin-run image reuse. The release alias and the consuming job interface stay the same."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/agent4"
+  at: "2026-11-21T16:02:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for plugin-run, job image, hosted image, deploy and release references. The full benchmark-builder and comparison notes were not reread."
+  details: "The Task QA note now links to plugin-run image reuse. The release alias and the consuming job interface stay the same."

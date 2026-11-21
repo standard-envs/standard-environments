@@ -455,6 +455,8 @@ keeps the flagged session-creation fallback for legacy missing-attempt records. 
 time takes precedence over legacy heartbeat close. Existing closes remain immutable;
 normal metering still uses Cloud Run's execution timestamps. The release
 applies the migration and deploys the API before updating the plugin-run job image.
+The [hosted image build](../runbooks/main-vm.md) can tag an existing plugin-run
+digest for the release when its inputs match.
 Existing runtimes retain their two-second `/next` calls until their current
 generations drain, within 110 minutes.
 The browser transcript stream takes the same hints with no timer; see the paragraph on SSE above.

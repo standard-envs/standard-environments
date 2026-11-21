@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path, PurePosixPath
 
 import pytest
@@ -23,6 +24,8 @@ def _no_host_images(monkeypatch) -> None:
 
     def run(command, *args, **kwargs):
         """Answer `docker image` as an empty store, running anything else for real."""
+        if command[:2] == ["docker", "run"]:
+            raise OSError("Docker inputs must be stubbed in unit tests")
         if command[:2] == ["docker", "image"]:
             missing = command[2] == "inspect"
             return subprocess.CompletedProcess(command, int(missing), "", "")
@@ -1300,15 +1303,235 @@ def test_a_newer_ca_bundle_names_a_new_image(
     assert _printed_tag(mod, capsys) != first
 
 
-def test_an_image_without_inputs_is_still_named_by_the_commit(
+def test_a_control_plane_hit_requires_the_baked_runner_contract(
+    monkeypatch, capsys
+) -> None:
+    """A runner-contract change renames the image, and a mismatched hit builds."""
+    mod = _load()
+    row = mod.IMAGES["control-plane"]
+    source = _git(mod.REPO_ROOT, "rev-parse", "HEAD").strip()
+    contract = ["old-contract"]
+    registry: dict[str, str] = {}
+    builds: list[str] = []
+    aliases: list[tuple[str, str]] = []
+
+    def stage(context: Path) -> None:
+        """Stage a runner contract while holding the rest of the build constant."""
+        (context / "runner-code").mkdir()
+        (context / "runner-code/runner-contract.json").write_text(
+            json.dumps({"contract": contract[0], "source_commit": source})
+        )
+
+    def build(command: list[str]) -> int:
+        """Capture the requested tag and return a pushed digest."""
+        builds.append(command[command.index("--tag") + 1])
+        Path(command[command.index("--metadata-file") + 1]).write_text(
+            json.dumps({"containerimage.digest": "sha256:" + "f" * 64})
+        )
+        return 0
+
+    monkeypatch.setitem(mod.IMAGES, "control-plane", replace(row, stage=stage))
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda **_: None)
+    monkeypatch.setattr(mod, "apt_fingerprint", lambda *_: "e" * 64, raising=False)
+    monkeypatch.setattr(mod, "pushed_reference", registry.get)
+    monkeypatch.setattr(mod, "add_tag", lambda ref, tag: aliases.append((ref, tag)))
+    monkeypatch.setattr(mod.subprocess, "call", build)
+    monkeypatch.setattr(
+        mod,
+        "read_runner_metadata",
+        lambda _: {"contract": "old-contract", "source_commit": source},
+        raising=False,
+    )
+
+    args = [
+        "control-plane",
+        "--registry",
+        "r/ge",
+        "--reuse",
+        "--image-version",
+        "sha-abc",
+    ]
+    assert mod.main(args) == 0
+    first = builds[-1]
+    assert ":content-" in first
+    registry[first] = "r/ge/control-plane@sha256:" + "f" * 64
+    assert mod.main(args) == 0
+    assert len(builds) == 1 and len(aliases) == 1
+    contract[0] = "new-contract"
+    assert mod.main(args) == 0
+    second = builds[-1]
+    assert ":content-" in second and second != first
+    registry[second] = registry[first]
+    assert mod.main(args) == 0
+    assert builds[-1] == "r/ge/control-plane:sha-abc" and len(aliases) == 1
+    capsys.readouterr()
+
+
+@pytest.mark.parametrize("name", ["web", "plugin-run"])
+def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
+    name: str, tmp_path: Path, monkeypatch
+) -> None:
+    """A hit retags without buildx, and a new ABI or uncertain package plan builds."""
+    mod = _load()
+    _git(tmp_path, "init", "-q")
+    _commit(tmp_path, "src/entry", "source")
+    _commit(tmp_path, "scripts/hosted_image_apt.sh", "apt program")
+    _commit(tmp_path, "Dockerfile", "FROM base")
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    row = mod.IMAGES[name]
+    monkeypatch.setitem(
+        mod.IMAGES,
+        name,
+        replace(
+            row,
+            dockerfile=tmp_path / "Dockerfile",
+            inputs=("src",),
+            stage=lambda _: None,
+        ),
+    )
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda **_: None)
+    apt = ["a" * 64]
+
+    def fingerprint(*_) -> str:
+        """Return the resolved package fingerprint or report that it is unknown."""
+        if not apt[0]:
+            raise ValueError("unknown apt input")
+        return apt[0]
+
+    monkeypatch.setattr(mod, "apt_fingerprint", fingerprint)
+    registry = {"r/ge/control-plane:sha-abc": "r/ge/control-plane@sha256:" + "b" * 64}
+    monkeypatch.setattr(mod, "pushed_reference", registry.get)
+    aliases: list[tuple[str, str]] = []
+    monkeypatch.setattr(mod, "add_tag", lambda ref, tag: aliases.append((ref, tag)))
+    builds: list[list[str]] = []
+
+    def build(command: list[str]) -> int:
+        """Capture the command and record a digest as buildx would."""
+        builds.append(command)
+        Path(command[command.index("--metadata-file") + 1]).write_text(
+            json.dumps({"containerimage.digest": "sha256:" + "f" * 64})
+        )
+        return 0
+
+    monkeypatch.setattr(mod.subprocess, "call", build)
+    monkeypatch.setenv("NEXT_PUBLIC_GE_ZERO_URL", "https://old.example.test")
+    args = [name, "--registry", "r/ge", "--reuse", "--image-version", "sha-abc"]
+    assert mod.main(args) == 0
+    first = builds[0][builds[0].index("--tag") + 1]
+    assert ":content-" in first
+    ref = f"r/ge/{name}@sha256:" + "f" * 64
+    registry[first] = ref
+    _commit(tmp_path, "ignored/test.py", "test only")
+    assert mod.main(args) == 0
+    assert len(builds) == 1 and aliases == [(ref, f"r/ge/{name}:sha-abc")]
+
+    if name == "web":
+        monkeypatch.setenv("NEXT_PUBLIC_GE_ZERO_URL", "https://new.example.test")
+        expected = "NEXT_PUBLIC_GE_ZERO_URL=https://new.example.test"
+    else:
+        base = "r/ge/control-plane@sha256:" + "c" * 64
+        registry["r/ge/control-plane:sha-abc"] = base
+        expected = f"BASE={base}"
+    assert mod.main(args) == 0
+    second = builds[-1][builds[-1].index("--tag") + 1]
+    assert second != first and expected in builds[-1]
+    apt[0] = "d" * 64
+    assert mod.main(args) == 0
+    third = builds[-1][builds[-1].index("--tag") + 1]
+    assert third not in (first, second) and f"GE_APT_PLAN_SHA256={apt[0]}" in builds[-1]
+    registry[third] = ref
+    row = mod.IMAGES[name]
+    monkeypatch.setitem(
+        mod.IMAGES,
+        name,
+        replace(row, apt_packages=(*row.apt_packages, "already-installed")),
+    )
+    assert mod.main(args) == 0
+    fourth = builds[-1][builds[-1].index("--tag") + 1]
+    assert fourth not in (first, second, third)
+    apt[0] = ""
+    assert mod.main(args) == 0
+    assert builds[-1][builds[-1].index("--tag") + 1] == f"r/ge/{name}:sha-abc"
+    assert not any(arg.startswith("GE_APT_PLAN_SHA256=") for arg in builds[-1])
+
+
+@pytest.mark.parametrize("name", ["control-plane", "web"])
+def test_the_debian_runtime_build_refreshes_ca_certificates(name: str) -> None:
+    """The Dockerfile's package list still includes the runtime CA bundle."""
+    mod = _load()
+    command = mod.build_command(
+        mod.IMAGES[name], "r/ge/app:sha-abc", "abc", Path("context"), push=True
+    )
+    packages = next(arg for arg in command if arg.startswith("GE_APT_PACKAGES="))
+    assert "ca-certificates" in packages.split("=", 1)[1].split()
+
+
+def test_a_default_control_plane_build_publishes_the_plugin_base_alias(
+    monkeypatch,
+) -> None:
+    """A manual build without --image-version still publishes its short SHA tag."""
+    mod = _load()
+    monkeypatch.setattr(mod, "_refuse_if_dirty", lambda **_: None)
+    monkeypatch.setattr(mod, "apt_fingerprint", lambda *_: "a" * 64)
+    row = mod.IMAGES["control-plane"]
+    monkeypatch.setitem(mod.IMAGES, "control-plane", replace(row, stage=lambda _: None))
+    monkeypatch.setattr(mod, "control_plane_context", lambda *_: ("files", "runner"))
+    calls: list[list[str]] = []
+
+    def build(command: list[str]) -> int:
+        """Capture both published tags and record the resulting digest."""
+        calls.append(command)
+        Path(command[command.index("--metadata-file") + 1]).write_text(
+            json.dumps({"containerimage.digest": "sha256:" + "f" * 64})
+        )
+        return 0
+
+    monkeypatch.setattr(mod.subprocess, "call", build)
+    assert mod.main(["control-plane", "--registry", "r/ge"]) == 0
+    repo = "r/ge/control-plane"
+    short_commit = _git(mod.REPO_ROOT, "rev-parse", "HEAD").strip()[:12]
+    assert f"{repo}:{short_commit}" in calls[0]
+    assert any(arg.startswith(f"{repo}:content-") for arg in calls[0])
+
+
+def test_the_debian_plan_rejects_changed_bytes_before_install(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """An existing content tag cannot name different installed package bytes."""
+    apt = tmp_path / "apt-get"
+    apt.write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        '  *--print-uris*) printf "%s\\n" "$APT_ROW";;\n'
+        '  *install*) touch "$APT_INSTALL";;\n'
+        "esac\n"
+    )
+    apt.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    marker = tmp_path / "install"
+    monkeypatch.setenv("APT_INSTALL", str(marker))
+    plan = SCRIPTS / "hosted_image_apt.sh"
+    args = ["sh", str(plan)]
+    monkeypatch.setenv("APT_ROW", "'http://example.test/a' a.deb 17 SHA256:" + "a" * 64)
+    fingerprint = subprocess.check_output(
+        [*args, "fingerprint", "ca-certificates"], text=True
+    ).strip()
+    monkeypatch.setenv("APT_ROW", "'http://example.test/a' a.deb 17 SHA256:" + "b" * 64)
+    refused = subprocess.run(
+        [*args, "install", fingerprint, "ca-certificates"],
+        capture_output=True,
+        text=True,
+    )
+    assert refused.returncode == 1
+    assert "package plan changed" in refused.stderr
+    assert not marker.exists()
+
+
+def test_an_apt_image_preview_and_fallback_use_the_commit_tag(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
-    """control-plane, web and plugin-run carry the commit (a label, the runner
-    contract, a base of the same version), so their tags still name it."""
+    """The offline preview shows the commit version used on a fallback build."""
     mod = _load()
     repo = _zero_repo(tmp_path, monkeypatch, mod, ["20261020-r0"])
-    assert [name for name, row in mod.IMAGES.items() if row.inputs] == ["zero"]
-
     for _ in range(2):
         head = _git(repo, "rev-parse", "HEAD").strip()
         assert mod.main(["web", "--registry", "r.example/p/ge", "--print"]) == 0
@@ -1317,7 +1540,7 @@ def test_an_image_without_inputs_is_still_named_by_the_commit(
     web = mod.build_command(
         mod.IMAGES["web"], "r/ge/web:sha-abc", "abc", tmp_path, push=True
     )
-    assert "GE_SOURCE_COMMIT=abc" in web
+    assert "GE_CONTENT_VERSION=sha-abc" in web
 
 
 def test_the_staged_zero_files_are_the_files_its_tag_hashes(

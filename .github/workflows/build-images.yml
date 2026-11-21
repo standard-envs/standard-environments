@@ -67,6 +67,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+          # Control-plane reuse checks that the baked runner source is an ancestor.
+          fetch-depth: 0
           persist-credentials: false
       - name: Build and push the release images for this commit
         env:

@@ -12,18 +12,20 @@ RUN python3 /build/fetch_node.py /build/.nvmrc /build/node-releases.json /opt/no
 
 FROM ${BASE}
 
-ARG GE_SOURCE_COMMIT
+ARG GE_CONTENT_VERSION
 LABEL org.opencontainers.image.title="ge-plugin-run" \
-      ge.source_commit="${GE_SOURCE_COMMIT}"
+      ge.content_version="${GE_CONTENT_VERSION}"
 
 USER 0:0
+ARG GE_APT_PACKAGES
+ARG GE_APT_PLAN_SHA256
+RUN --mount=type=bind,source=scripts/hosted_image_apt.sh,target=/opt/ge-apt.sh \
+    /bin/sh /opt/ge-apt.sh install "$GE_APT_PLAN_SHA256" $GE_APT_PACKAGES
+
 # Alert triage clones and pushes with git and reaches GitHub through its MCP server.
 ARG GITHUB_MCP_VERSION=2.0.3
 ARG GITHUB_MCP_SHA256=f797c20fe02a755865d0e2d46184ab47e31bf1619b0855b8d89c531e45a651c2
 RUN set -eux; \
-    apt-get update; \
-    apt-get install --no-install-recommends -y git; \
-    rm -rf /var/lib/apt/lists/*; \
     curl -fsSL --retry 8 -o /opt/mcp.tar.gz "https://github.com/github/github-mcp-server/releases/download/v${GITHUB_MCP_VERSION}/github-mcp-server_Linux_x86_64.tar.gz"; \
     echo "${GITHUB_MCP_SHA256}  /opt/mcp.tar.gz" | sha256sum -c -; \
     tar -xzf /opt/mcp.tar.gz -C /usr/local/bin github-mcp-server; \
@@ -43,12 +45,7 @@ ARG MISE_SHA256=941d8f0ddb25755b471b8245e847efcaf3d985d78ec24f2858a4316691a0b2bf
 COPY --from=node /opt/node /usr/local
 # The verifier image's uv pin: the gate runs its suites through `uv run`.
 COPY --from=ghcr.io/astral-sh/uv:0.13.5@sha256:32a7bb39b496babbd997b0a39a4d66c126bdaf5661b302bf6f06abda8deca6ff /uv /usr/local/bin/uv
-# Reviewed 2026-11-11 (PR 1773): apt installs stay unpinned, as in every image here; the base
-# is pinned by digest, and Dependencies rule 1's `==` is for the Python and npm lockfiles.
 RUN set -eux; \
-    apt-get update; \
-    apt-get install --no-install-recommends -y make postgresql postgresql-contrib; \
-    rm -rf /var/lib/apt/lists/*; \
     mkdir /opt/fetch; \
     curl -fsSL --retry 8 -o /opt/fetch/docker.tgz \
       "https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER_CLI_VERSION}.tgz"; \
