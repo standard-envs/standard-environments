@@ -68,3 +68,36 @@
   status: unknown
   method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
   details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) after the 2026-11-21 narrowing, against assert_usable_for_run(task_default_judge), serves_judge(task_default), the google row's TASK_JUDGE surface and each caller (jobs.py submit, regrade, retry, gate.py, harbor_checks.py, routers tasks.py and authoring.py). Not read: the rest of each note."
+  details: "Cursor, Meta and xAI are refused as a judge credential always; Google beside a named judge selector only, accepted when the job names none (registry data: ModelSurface.TASK_JUDGE on the google row); Cursor, Meta and xAI with no selector are unverified against LiteLLM."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) after the 2026-11-21 narrowing, against assert_usable_for_run(task_default_judge), serves_judge(task_default), the google row's TASK_JUDGE surface and each caller (jobs.py submit, regrade, retry, gate.py, harbor_checks.py, routers tasks.py and authoring.py). Not read: the rest of each note."
+  details: "Cursor, Meta and xAI are refused as a judge credential always; Google beside a named judge selector only, accepted when the job names none (registry data: ModelSurface.TASK_JUDGE on the google row); Cursor, Meta and xAI with no selector are unverified against LiteLLM."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) after the 2026-11-21 narrowing, against assert_usable_for_run(task_default_judge), serves_judge(task_default), the google row's TASK_JUDGE surface and each caller (jobs.py submit, regrade, retry, gate.py, harbor_checks.py, routers tasks.py and authoring.py). Not read: the rest of each note."
+  details: "Cursor, Meta and xAI are refused as a judge credential always; Google beside a named judge selector only, accepted when the job names none (registry data: ModelSurface.TASK_JUDGE on the google row); Cursor, Meta and xAI with no selector are unverified against LiteLLM."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because routers/tasks.py changed (the gate-run request now tells the judge-credential check whether it names a judge selector). Searched both notes for judge credential, quality_check, gate run, assert_usable, serves_judge, REWARDKIT_JUDGE and task_default: the only judge statements are TB6 judge isolation and the Harbor checks pick (ui-lab-consoles lines 467-473), which a pick's own judge-capable CLI credential keeps unchanged. Not read: the remaining lines of each note."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T05:03:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because routers/tasks.py changed (the gate-run request now tells the judge-credential check whether it names a judge selector). Searched both notes for judge credential, quality_check, gate run, assert_usable, serves_judge, REWARDKIT_JUDGE and task_default: the only judge statements are TB6 judge isolation and the Harbor checks pick (ui-lab-consoles lines 467-473), which a pick's own judge-capable CLI credential keeps unchanged. Not read: the remaining lines of each note."

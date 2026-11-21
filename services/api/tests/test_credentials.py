@@ -7411,9 +7411,71 @@ async def test_a_meta_key_cannot_stand_in_as_another_judges_credential(
     )
 
     assert refused.status_code == 409, refused.text
-    assert (
-        "meta credentials run agents only and cannot judge" in refused.json()["detail"]
+    assert "meta credentials cannot judge this run" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("judge_provider", "judge_secret", "judge_env", "status"),
+    [
+        ("meta", "meta-key-" + "D9aNf6Tz1Ha5pTz1" * 2, {}, 409),
+        ("google", "key-" + "Zq7Wm2p" * 6, {"REWARDKIT_JUDGE": "claude-code"}, 409),
+        ("google", "key-" + "Zq7Wm2p" * 6, {}, 202),
+    ],
+    ids=["meta_no_selector", "google_named_selector", "google_no_selector"],
+)
+async def test_a_google_key_judges_only_the_task_default_judge(
+    client: httpx.AsyncClient,
+    session: AsyncSession,
+    users: dict[str, str],
+    judge_provider: str,
+    judge_secret: str,
+    judge_env: dict[str, str],
+    status: int,
+) -> None:
+    """The task's own judge reads a Google key, so it is accepted when the job names
+    no judge selector and refused beside a named one; Meta is refused either way."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    agent_key = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "api_key",
+            "label": "muse_agent_key",
+            "secret": "meta-key-" + "B7yLd4Rx9Fy3nRx9" * 2,
+        },
+        headers=headers,
     )
+    assert agent_key.status_code == 201, agent_key.text
+    judge_key = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": judge_provider,
+            "kind": "api_key",
+            "label": "judge_key",
+            "secret": judge_secret,
+        },
+        headers=headers,
+    )
+    assert judge_key.status_code == 201, judge_key.text
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-3"],
+            "agent_options": {"reasoning_effort": "high"},
+            "credential_id": agent_key.json()["credential_id"],
+            "env": judge_env,
+            "judge_credential_id": judge_key.json()["credential_id"],
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == status, response.text
+    if status == 409:
+        assert "credentials cannot judge this run" in response.json()["detail"]
 
 
 #: Pairs a registry row stores a credential for with no row serving the judge surface.
@@ -7442,30 +7504,41 @@ _RUN_ONLY_SIGN_INS = {
 }
 
 
-@pytest.mark.parametrize(
-    ("provider", "kind"), _RUN_ONLY_PAIRS, ids=lambda value: value.value
-)
-async def test_no_run_only_credential_can_be_named_as_a_judge_credential(
+#: The one pair whose key the task's own LiteLLM judge reads (ruling of 2026-11-21).
+_TASK_JUDGE_PAIR = (CredentialProvider.GOOGLE, CredentialKind.API_KEY)
+
+
+async def _register_run_only(
     session: AsyncSession,
-    users: dict[str, str],
     secret_store,
-    provider: CredentialProvider,
-    kind: CredentialKind,
-) -> None:
-    """Every provider and kind the registry serves only as an agent route is
-    refused in the judge role and still usable as the agent credential."""
-    assert (CredentialProvider.META, CredentialKind.API_KEY) in _RUN_ONLY_PAIRS
-    stored = await register_credential(
+    user_id: str,
+    pair: tuple[CredentialProvider, CredentialKind],
+) -> UserCredential:
+    """Store a credential of this provider and kind in the shape production writes."""
+    return await register_credential(
         session,
         secret_store,
-        user_id=users["contributor"],
-        provider=provider,
-        kind=kind,
+        user_id=user_id,
+        provider=pair[0],
+        kind=pair[1],
         label="run_only",
-        secret=_RUN_ONLY_SIGN_INS.get((provider, kind), "key-" + "Zq7Wm2p" * 6),
+        secret=_RUN_ONLY_SIGN_INS.get(pair, "key-" + "Zq7Wm2p" * 6),
         salt=SALT,
     )
-    with pytest.raises(CredentialUnusable, match="run agents only and cannot judge"):
+
+
+@pytest.mark.parametrize(
+    "pair", _RUN_ONLY_PAIRS, ids=lambda pair: "-".join(map(str, pair))
+)
+async def test_no_run_only_credential_can_judge_beside_a_named_selector(
+    session: AsyncSession, users: dict[str, str], secret_store, pair
+) -> None:
+    """Every provider and kind the registry serves only as an agent route is
+    refused in the judge role beside a named judge, and still runs an agent."""
+    assert (CredentialProvider.META, CredentialKind.API_KEY) in _RUN_ONLY_PAIRS
+    assert _TASK_JUDGE_PAIR in _RUN_ONLY_PAIRS
+    stored = await _register_run_only(session, secret_store, users["contributor"], pair)
+    with pytest.raises(CredentialUnusable, match="cannot judge this run"):
         await assert_usable_for_run(
             session,
             credential_id=stored.credential_id,
@@ -7476,6 +7549,44 @@ async def test_no_run_only_credential_can_be_named_as_a_judge_credential(
         session, credential_id=stored.credential_id, user_id=users["contributor"]
     )
     assert agent.credential_id == stored.credential_id
+
+
+@pytest.mark.parametrize(
+    "pair",
+    [pair for pair in _RUN_ONLY_PAIRS if pair != _TASK_JUDGE_PAIR],
+    ids=lambda pair: "-".join(map(str, pair)),
+)
+async def test_only_a_google_key_can_judge_with_no_judge_selector(
+    session: AsyncSession, users: dict[str, str], secret_store, pair
+) -> None:
+    """With no judge selector the task's own judge runs, which reads no Cursor, Meta
+    or xAI credential, so those stay refused."""
+    stored = await _register_run_only(session, secret_store, users["contributor"], pair)
+    with pytest.raises(CredentialUnusable, match="cannot judge this run"):
+        await assert_usable_for_run(
+            session,
+            credential_id=stored.credential_id,
+            user_id=users["contributor"],
+            role=CredentialRole.JUDGE,
+            task_default_judge=True,
+        )
+
+
+async def test_a_google_key_can_be_the_judge_credential_with_no_judge_selector(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """The task's own LiteLLM judge may read a Google key, so the job is not refused."""
+    stored = await _register_run_only(
+        session, secret_store, users["contributor"], _TASK_JUDGE_PAIR
+    )
+    judge = await assert_usable_for_run(
+        session,
+        credential_id=stored.credential_id,
+        user_id=users["contributor"],
+        role=CredentialRole.JUDGE,
+        task_default_judge=True,
+    )
+    assert judge.credential_id == stored.credential_id
 
 
 async def test_a_judge_capable_key_is_still_usable_as_the_judge_credential(

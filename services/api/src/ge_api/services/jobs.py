@@ -1568,6 +1568,10 @@ async def retry_agent_job(
         )
 
     bindings: list[JobCredential] = []
+    # The retry keeps the source's env, so the source's judge selector decides this.
+    task_default_judge = not any(
+        row.name == "REWARDKIT_JUDGE" and row.value for row in source.env
+    )
     source_bindings = {
         binding.role: binding.credential_id for binding in source.credentials
     }
@@ -1590,6 +1594,7 @@ async def retry_agent_job(
                         user_id=submitted_by,
                         agents=(),
                         judge_credential_id=judge_id,
+                        task_default_judge=task_default_judge,
                     )
                 )
             except CredentialUnusable as exc:
@@ -1602,6 +1607,7 @@ async def retry_agent_job(
                 agents=agents,
                 agent_credential_id=selected_ids[CredentialRole.AGENT],
                 judge_credential_id=selected_ids[CredentialRole.JUDGE],
+                task_default_judge=task_default_judge,
             )
         except (CredentialSelectionAmbiguous, CredentialUnusable) as exc:
             raise JobSubmissionRefused(str(exc)) from exc
@@ -1645,6 +1651,7 @@ async def retry_agent_job(
                         user_id=submitted_by,
                         agents=(),
                         judge_credential_id=judge_id,
+                        task_default_judge=task_default_judge,
                     )
                 )
             except CredentialUnusable as exc:
@@ -2183,6 +2190,7 @@ async def retry_grading_job(
                     user_id=submitted_by,
                     agents=(),
                     judge_credential_id=selected_judge_id,
+                    task_default_judge=not judge_selector,
                 )
             )[CredentialRole.JUDGE]
         except CredentialUnusable as exc:
@@ -3009,10 +3017,17 @@ class ModelAdmission:
         agents: Sequence[str],
         agent_credential_id: UUID | None = None,
         judge_credential_id: UUID | None = None,
+        task_default_judge: bool = False,
     ) -> dict[CredentialRole, UserCredential]:
         """`select_credentials_for_job`, run once per distinct input, so a launch
         that names no credential lists the stored ones once, not once per job."""
-        key = (user_id, tuple(agents), agent_credential_id, judge_credential_id)
+        key = (
+            user_id,
+            tuple(agents),
+            agent_credential_id,
+            judge_credential_id,
+            task_default_judge,
+        )
         if key not in self._selected:
             self._selected[key] = await select_credentials_for_job(
                 session,
@@ -3020,6 +3035,7 @@ class ModelAdmission:
                 agents=agents,
                 agent_credential_id=agent_credential_id,
                 judge_credential_id=judge_credential_id,
+                task_default_judge=task_default_judge,
             )
         return dict(self._selected[key])
 
@@ -3804,7 +3820,11 @@ def stored_sandbox_kwargs(
 
 
 async def _named_judge_credential(
-    session: AsyncSession, *, credential_id: UUID, user_id: str
+    session: AsyncSession,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    task_default_judge: bool,
 ) -> UserCredential:
     """The judge credential a route names by id, refused by the same check
     role selection uses, so no path admits one a judge cannot run on."""
@@ -3814,6 +3834,7 @@ async def _named_judge_credential(
             credential_id=credential_id,
             user_id=user_id,
             role=CredentialRole.JUDGE,
+            task_default_judge=task_default_judge,
         )
     except CredentialUnusable as exc:
         raise JobSubmissionRefused(str(exc)) from exc
@@ -4126,7 +4147,10 @@ async def submit_task_job(
             selected[CredentialRole.AGENT] = runnable[0]
             if judge_credential_id is not None:
                 selected[CredentialRole.JUDGE] = await _named_judge_credential(
-                    session, credential_id=judge_credential_id, user_id=submitted_by
+                    session,
+                    credential_id=judge_credential_id,
+                    user_id=submitted_by,
+                    task_default_judge=not judge_selector,
                 )
         elif gateway_model is None:
             select = (
@@ -4140,10 +4164,14 @@ async def submit_task_job(
                 agents=effective_agents,
                 agent_credential_id=credential_id,
                 judge_credential_id=judge_credential_id,
+                task_default_judge=not judge_selector,
             )
         elif judge_credential_id is not None:
             selected[CredentialRole.JUDGE] = await _named_judge_credential(
-                session, credential_id=judge_credential_id, user_id=submitted_by
+                session,
+                credential_id=judge_credential_id,
+                user_id=submitted_by,
+                task_default_judge=not judge_selector,
             )
         bindings = {role: c.credential_id for role, c in selected.items()}
         if own_key_judge_row(judge_selector or ""):

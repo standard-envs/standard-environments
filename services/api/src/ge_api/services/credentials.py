@@ -490,8 +490,11 @@ async def assert_usable_for_run(
     credential_id: UUID,
     user_id: str,
     role: CredentialRole = CredentialRole.AGENT,
+    task_default_judge: bool = False,
 ) -> UserCredential:
     """Ownership and health, checked while the caller is still holding the wire.
+
+    In the judge role, `task_default_judge` says the job names no judge selector.
 
     Deliberately does **not** touch the `SecretStore`. The two things worth
     refusing at submission time -- "that is not yours" and "that is dead" --
@@ -513,10 +516,11 @@ async def assert_usable_for_run(
             "a run's machines and cannot run an agent or judge"
         )
     if role is CredentialRole.JUDGE and not serves_judge(
-        credential.provider, credential.kind
+        credential.provider, credential.kind, task_default=task_default_judge
     ):
         raise CredentialUnusable(
-            f"{credential.provider.value} credentials run agents only and cannot judge"
+            f"{credential.provider.value} credentials cannot judge this run; "
+            "pick a judge-capable credential"
         )
     return credential
 
@@ -1122,6 +1126,7 @@ async def select_credentials_for_job(
     agents: Sequence[str],
     agent_credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
+    task_default_judge: bool = False,
 ) -> dict[CredentialRole, UserCredential]:
     """Which stored credentials this run should use, by role.
 
@@ -1170,6 +1175,7 @@ async def select_credentials_for_job(
             credential_id=judge_credential_id,
             user_id=user_id,
             role=CredentialRole.JUDGE,
+            task_default_judge=task_default_judge,
         )
     if agent_credential_id is not None:
         explicit = await assert_usable_for_run(

@@ -522,6 +522,7 @@ async def enqueue_harbor_checks(
         # (2026-11-12).
         if judge_env is not None:
             env, judge_credential_id = {**(env or {}), **judge_env}, credential_id
+    task_default_judge = not (env or {}).get(JUDGE_SELECTOR)
     try:
         if through_gateway:
             if gateway_lifecycle is None or registry is None or catalogs is None:
@@ -552,6 +553,7 @@ async def enqueue_harbor_checks(
                 agents=[agent],
                 agent_credential_id=credential.credential_id,
                 judge_credential_id=judge_credential_id,
+                task_default_judge=task_default_judge,
             )
             checker = selected.get(CredentialRole.AGENT)
             if checker is None:
@@ -567,6 +569,7 @@ async def enqueue_harbor_checks(
             credential_id=judge_credential_id,
             user_id=submitted_by,
             role=CredentialRole.JUDGE,
+            task_default_judge=task_default_judge,
         )
         bindings[CredentialRole.JUDGE] = judge.credential_id
     try:

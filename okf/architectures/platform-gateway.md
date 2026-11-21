@@ -869,9 +869,12 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   keeps the owner-only reason.
   Every route that names a judge credential (submit, regrade, run groups and campaigns, the
   gate, Harbor checks) asks `assert_usable_for_run` in the judge role, which refuses a
-  credential whose provider and kind no judge row takes (`serves_judge`). Cursor, Google, Meta
-  and xAI credentials run agents only, so any selector, CLI judges included, refuses them
-  (2026-11-21, issue 2493).
+  credential whose provider and kind no judge row takes (`serves_judge`). Cursor, Meta and
+  xAI credentials run agents only, so every job refuses them as a judge credential. A Google
+  API key is refused beside any `REWARDKIT_JUDGE` selector and accepted when the job names
+  none: the `google` row serves `ModelSurface.TASK_JUDGE`, the judge a task's own rubric
+  names, whose LiteLLM judge reads `GEMINI_API_KEY`. Cursor, Meta and xAI with no selector
+  are unverified against LiteLLM (2026-11-21, issue 2493).
 - **Fields a provider refuses (2026-11-09).** `ProviderUpstream.gateway_drop_params` names
   request fields the gateway removes from every call on that provider's entries, sent as the
   entry's `additional_drop_params` and recorded on `gateway_login_models.drop_params`, so an

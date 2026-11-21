@@ -391,7 +391,7 @@ async def test_a_run_only_judge_credential_is_refused_when_the_campaign_launches
     )
 
     assert refused.status_code == 409, refused.text
-    assert "run agents only and cannot judge" in refused.json()["detail"]
+    assert "credentials cannot judge this run" in refused.json()["detail"]
 
 
 async def test_a_start_names_its_effort_before_it_launches(

@@ -22,6 +22,7 @@ from ge_core.models.model_providers import (
     ProviderModel,
     ProviderPrice,
     effort_log_field,
+    serves_judge,
 )
 from ge_core.models.model_shapes import OWN_KEY_JUDGE_WRAPPER
 from ge_core.ports.model_gateway import CatalogFreshness
@@ -412,3 +413,20 @@ def test_a_malformed_effort_log_field_is_refused(spec: str) -> None:
     """A row cannot declare a field the reader would silently skip."""
     with pytest.raises(ValueError, match="effort log field"):
         effort_log_field(spec)
+
+
+def test_only_a_google_key_serves_the_judge_a_task_names_for_itself() -> None:
+    """With no judge selector a task's own LiteLLM judge reads a Google key; no
+    selector makes a Cursor, Meta or xAI credential judge-capable."""
+    google = (CredentialProvider.GOOGLE, CredentialKind.API_KEY)
+    assert not serves_judge(*google)
+    assert serves_judge(*google, task_default=True)
+    for pair in (
+        (CredentialProvider.META, CredentialKind.API_KEY),
+        (CredentialProvider.CURSOR, CredentialKind.API_KEY),
+        (CredentialProvider.CURSOR, CredentialKind.OAUTH_SUBSCRIPTION),
+        (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION),
+    ):
+        assert not serves_judge(*pair)
+        assert not serves_judge(*pair, task_default=True)
+    assert serves_judge(CredentialProvider.ANTHROPIC, CredentialKind.API_KEY)
