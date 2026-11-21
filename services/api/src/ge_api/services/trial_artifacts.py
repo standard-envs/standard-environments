@@ -72,6 +72,7 @@ from ge_api.services.run_outputs import (
     load_stored_tree,
     phase_output_digests,
 )
+from ge_core.bundle import task_reference_digest
 from ge_core.codex_projection import Projection, TailLimitError
 from ge_core.file_scrub import (
     FLUSH_CHARS as _FLUSH_CHARS,
@@ -675,6 +676,25 @@ async def agent_phase_source(
     return name if digests.get(AGENT_PHASE) else None
 
 
+def _cli_evidence_projection(job: JobSubmission) -> dict[str, Any] | None:
+    """The configuration for a CLI import that retained a private original."""
+    projection = (job.harbor_job_config or {}).get("_cli_evidence_projection")
+    if (
+        isinstance(projection, dict)
+        and projection.get("policy") == "numeric-grading-v1"
+    ):
+        return projection
+    return None
+
+
+def has_trial_snapshot_reference(job: JobSubmission) -> bool:
+    """Whether the job names a CLI snapshot or a retained original."""
+    return (
+        task_reference_digest(job.output_dir or "") is not None
+        or _cli_evidence_projection(job) is not None
+    )
+
+
 async def locate_trial_artifacts(
     session: AsyncSession,
     trial: Trial,
@@ -713,12 +733,8 @@ async def locate_trial_artifacts(
     agent_name = trial.agent_name
     # Previously imported numeric projections retain the complete original.
     # Serve it under the same trial authorization, without rewriting provenance.
-    projection = (job.harbor_job_config or {}).get("_cli_evidence_projection")
-    if (
-        isinstance(projection, dict)
-        and projection.get("policy") == "numeric-grading-v1"
-        and storage is not None
-    ):
+    projection = _cli_evidence_projection(job)
+    if projection is not None and storage is not None:
         if job.purged_at is not None:
             return None
         from ge_api.services.cli_evidence_storage import private_storage_scope

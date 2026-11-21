@@ -1,0 +1,35 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/lane3"
+  at: "2026-11-21T06:11:13Z"
+  kind: reread
+  status: pass
+  method: "Compared the control-start refresh, shared artifact resolver, projection revision/write guard, and transaction score trigger with these sections. No live deployment read."
+  details: "Describe the revision-bound missing local output marker, retry cases, authorized cold recovery, and one existing score queue event on a marker write."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/lane3"
+  at: "2026-11-21T06:11:13Z"
+  kind: reread
+  status: pass
+  method: "Compared the control-start refresh, shared artifact resolver, projection revision/write guard, and transaction score trigger with these sections. No live deployment read."
+  details: "Describe the revision-bound missing local output marker, retry cases, authorized cold recovery, and one existing score queue event on a marker write."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/lane3"
+  at: "2026-11-21T06:13:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched and read the related CLI snapshot, trial reads, classification and retained solver output passages against the extracted projected-import predicate. Scope is artifact source selection; full architecture notes and deployments were outside this read."
+  details: "The resolver reuses the same projection-policy predicate. Only trace metrics can now mark a stale cache on proven local absence."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/lane3"
+  at: "2026-11-21T06:13:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched and read the related CLI snapshot, trial reads, classification and retained solver output passages against the extracted projected-import predicate. Scope is artifact source selection; full architecture notes and deployments were outside this read."
+  details: "The resolver reuses the same projection-policy predicate. Only trace metrics can now mark a stale cache on proven local absence."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane3"
+  at: "2026-11-21T06:13:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched and read the related CLI snapshot, trial reads, classification and retained solver output passages against the extracted projected-import predicate. Scope is artifact source selection; full architecture notes and deployments were outside this read."
+  details: "The resolver reuses the same projection-policy predicate. Only trace metrics can now mark a stale cache on proven local absence."

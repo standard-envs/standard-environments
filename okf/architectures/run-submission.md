@@ -2970,14 +2970,16 @@ names of the skills, MCP servers, models and stop reasons a trace recorded (sinc
 2026-10-21, `okf/runbooks/worker-loop.md`), never message or argument text. The worker
 populates them for each finished harbor-run trial at the end of `finish`, the job
 workflow's last step, reading the trial's trajectory from its shipped output as the API does
-(`save_trial_metrics`); the control worker re-reads every saved stale one once per
-start (`refresh_stale_metrics`, so an `EXTRACTOR_VERSION` bump fills itself after deploy),
-`ge-ingest trace-metrics-backfill` does the same by hand, and a cold authorized read
-still fills any it missed. Cache entries bind to the retained
-source revision and extractor version; changed, unreadable and purged sources do not
-reuse them. Private and public reads apply the existing trace-visibility predicate
-before every cache lookup. The final write check locks the job against purge after
-artifact I/O finishes. Missing sources are not permanently cached.
+(`save_trial_metrics`). At startup `refresh_stale_metrics` re-reads saved projections
+whose source revision or `EXTRACTOR_VERSION` changed. `ge-ingest trace-metrics-backfill`
+can run the same refresh by hand. When an empty local read confirms the job's output
+path is absent and no stored tree is named, the shared metrics reader can mark a stale
+projection `files_not_on_host` at the current revision and extractor version. The
+marker skips further refreshes until either value changes, and an authorized cold read
+can replace it when the files become readable. Unreadable stores remain retryable.
+Private and public reads apply the trace-visibility predicate before a cache lookup.
+After artifact I/O a normal cache write locks the job against purge. A marker write
+updates only a still-matching stale row and source without taking that job lock.
 
 The metrics reader uses the shared bounded artifact reader, in recorded step order,
 and keeps missing steps uncovered. It excludes copied context and preserves measured

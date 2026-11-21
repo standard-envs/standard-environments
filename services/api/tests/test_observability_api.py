@@ -714,6 +714,184 @@ async def test_stored_only_selects_an_older_extractor_but_not_a_trial_without_a_
     assert never.trial_id in await trials_missing_metrics(session)
 
 
+async def _stale_trace_without_local_output(session, tmp_path, artifacts_digest=None):
+    """Seed an old projection for a run whose output lives on another host."""
+    task = await _task(
+        session, name="absent-trace", visibility=TaskVisibility.BENCHMARK
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    trial.artifacts_digest = artifacts_digest
+    job = await session.get(JobSubmission, trial.job_id)
+    local_output = Path(job.output_dir)
+    job.output_dir = str(tmp_path / "other-host" / "runs" / str(job.job_id))
+    revision = source_revision(trial, job)
+    saved = TrialMetricProjection(
+        trial_id=trial.trial_id,
+        source_revision=revision,
+        extractor_version=EXTRACTOR_VERSION - 1,
+        document={
+            "trace_status": "available",
+            "trace_steps": [],
+            "metrics": {},
+            "tools": {},
+        },
+    )
+    session.add(saved)
+    await session.flush()
+    return trial, job, saved, local_output
+
+
+@pytest.mark.parametrize("artifacts_digest", [None, "sha256:" + "a" * 64])
+async def test_start_pass_marks_a_stale_trace_whose_output_is_absent(
+    session, users, tmp_path, monkeypatch, artifacts_digest
+):
+    """Each revision and version gets one start read and no job-row lock to mark."""
+    from test_score_projection import _sessions
+
+    from ge_api.services import trace_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
+
+    trial, job, saved, _ = await _stale_trace_without_local_output(
+        session, tmp_path, artifacts_digest
+    )
+    load = AsyncMock(wraps=trace_metrics.finished_trial)
+    monkeypatch.setattr(trace_metrics, "finished_trial", load)
+    sessions = _sessions(session)
+    first = await refresh_stale_metrics(
+        sessions, storage=None, lane_output_storage=None
+    )
+    second = await refresh_stale_metrics(
+        sessions, storage=None, lane_output_storage=None
+    )
+    assert first == {"unavailable": 1}
+    assert second == {}
+    await session.refresh(saved)
+    assert saved.source_revision == source_revision(trial, job)
+    assert saved.extractor_version == EXTRACTOR_VERSION
+    assert saved.document == {"state": "unavailable", "reason": "files_not_on_host"}
+
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    assert await refresh_stale_metrics(
+        sessions, storage=None, lane_output_storage=None
+    ) == {"unavailable": 1}
+    await session.refresh(saved)
+    assert saved.source_revision == source_revision(trial, job)
+    assert (
+        await refresh_stale_metrics(sessions, storage=None, lane_output_storage=None)
+        == {}
+    )
+
+    monkeypatch.setattr(trace_metrics, "EXTRACTOR_VERSION", EXTRACTOR_VERSION + 1)
+    assert await refresh_stale_metrics(
+        sessions, storage=None, lane_output_storage=None
+    ) == {"unavailable": 1}
+    await session.refresh(saved)
+    assert saved.extractor_version == EXTRACTOR_VERSION + 1
+    assert (
+        await refresh_stale_metrics(sessions, storage=None, lane_output_storage=None)
+        == {}
+    )
+    assert not any(call.kwargs.get("lock") for call in load.await_args_list)
+
+
+async def test_cold_read_marks_absence_and_recovers_when_output_returns(
+    client, session, users, tmp_path
+):
+    """A viewer read can mark a stale row and replace the mark with real metrics."""
+    trial, job, saved, local_output = await _stale_trace_without_local_output(
+        session, tmp_path
+    )
+    url = f"/observability/trials/{trial.trial_id}/trace-metrics"
+    missing = await client.get(url, headers=as_user(RUNNER))
+    assert missing.status_code == 200
+    assert missing.json()["state"] == "unavailable"
+    await session.refresh(saved)
+    assert saved.extractor_version == EXTRACTOR_VERSION
+    assert saved.document["reason"] == "files_not_on_host"
+
+    restored = Path(job.output_dir)
+    restored.parent.mkdir(parents=True)
+    shutil.move(local_output, restored)
+    response = await client.get(url, headers=as_user(RUNNER))
+    assert response.status_code == 200
+    assert response.json()["state"] == "available"
+    await session.refresh(saved)
+    assert saved.document["trace_status"] == "available"
+
+
+async def test_absence_mark_preserves_metrics_saved_during_the_read(
+    session, users, tmp_path, monkeypatch
+):
+    """Another writer's current projection wins against the older missing read."""
+    from test_score_projection import _sessions
+
+    from ge_api.services import trace_metrics
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
+
+    trial, job, saved, _ = await _stale_trace_without_local_output(session, tmp_path)
+    projection = saved.document.copy()
+    revision = source_revision(trial, job)
+    extract_async = trace_metrics.extract_async
+
+    async def extract(*args):
+        """Publish a current projection after the reader picked up the old one."""
+        result = await extract_async(*args)
+        await trace_metrics.store_metrics(session, trial.trial_id, revision, projection)
+        return result
+
+    monkeypatch.setattr(trace_metrics, "extract_async", extract)
+    await refresh_stale_metrics(
+        _sessions(session), storage=None, lane_output_storage=None
+    )
+    await session.refresh(saved)
+    assert saved.extractor_version == EXTRACTOR_VERSION
+    assert saved.document == projection
+
+
+@pytest.mark.parametrize("reference", ["phase", "handle", "retained-original"])
+async def test_missing_local_trace_retries_when_a_stored_source_is_named(
+    session, users, tmp_path, reference
+):
+    """A local fallback cannot mark a source inaccessible through its store."""
+    from test_score_projection import _sessions
+
+    from ge_api.db.tables import JobProviderPhase
+    from ge_api.services.trace_metrics_refresh import refresh_stale_metrics
+
+    trial, job, saved, _ = await _stale_trace_without_local_output(session, tmp_path)
+    digest = "sha256:" + "b" * 64
+    if reference == "phase":
+        session.add(
+            JobProviderPhase(
+                job_id=job.job_id,
+                phase="grader",
+                provider="gcpbatch",
+                external_job_name="ge-grader",
+                output_digest=digest,
+            )
+        )
+    elif reference == "handle":
+        job.external_ref = f'{{"grader":{{"output_digest":"{digest}"}}}}'
+    else:
+        job.harbor_job_config = {
+            "_cli_evidence_projection": {
+                "policy": "numeric-grading-v1",
+                "private_snapshot_digest": digest,
+            }
+        }
+    await session.flush()
+    for _ in range(2):
+        outcome = await refresh_stale_metrics(
+            _sessions(session), storage=None, lane_output_storage=None
+        )
+        assert outcome == {"unavailable": 1}
+    await session.refresh(saved)
+    assert saved.source_revision == source_revision(trial, job)
+    assert saved.extractor_version == EXTRACTOR_VERSION - 1
+
+
 @pytest.mark.parametrize("tree", ["stored", "local", "none"])
 async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
     session, users, tmp_path, monkeypatch, caplog, tree
@@ -771,6 +949,9 @@ async def test_the_start_pass_names_a_saved_trace_it_cannot_re_read(
         )
     await session.flush()
     shutil.rmtree(local_output.parent.parent)
+    if tree == "local":
+        # The local job directory is present, with no usable trace in it.
+        Path(job.output_dir).mkdir(parents=True)
 
     async def lane_output_storage(job, phase: str):
         """The job's lane bucket."""
