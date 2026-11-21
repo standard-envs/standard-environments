@@ -1417,8 +1417,8 @@ export function AgentSelector({
                     ) ?? activeByokRoute.catalog.reason)
                   : undefined
                 : ownerKeysNoteActive &&
-                    agent.modelCatalog.freshness &&
-                    agent.modelCatalog.freshness !== "fresh"
+                    (agent.modelCatalog.reason ||
+                      (agent.modelCatalog.freshness && agent.modelCatalog.freshness !== "fresh"))
                   ? (catalogUnavailableReasonLabel(
                       agent.modelCatalog.reason,
                       agent.credentialProvider,
@@ -1666,7 +1666,7 @@ export function AgentSelector({
                         );
                       })}
                     </select>
-                    {byokRoutes.filter((route) => route.catalog.freshness && route.catalog.freshness !== "fresh").map((route) => (
+                    {byokRoutes.filter((route) => route.catalog.reason || (route.catalog.freshness && route.catalog.freshness !== "fresh")).map((route) => (
                       <span key={`unavailable:${route.credentialId}`} role="status" className="font-mono text-[10px] text-err">
                         {byokRouteLabel(route)}: {catalogUnavailableReasonLabel(route.catalog.reason, route.provider) ?? "The catalog is unavailable."}
                         {route.catalog.reason === "provider_unavailable" ? <> <Link href="/settings?section=credentials" className="inline-block rounded border border-accent bg-accent px-2 py-1 text-accent-fg">Refresh models in Settings</Link></> : null}

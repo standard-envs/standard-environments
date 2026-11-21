@@ -3550,6 +3550,65 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     expect(screen.getByText(/Main Sub · byo_oauth credential/)).toBeVisible();
   });
 
+  it("keeps stored key models selectable and shows a refresh failure", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const warned: AgentRosterEntry = {
+      ...codex,
+      modelRoutes: [{
+        ...codex.modelRoutes![0],
+        catalog: {
+          ...codex.modelRoutes![0].catalog,
+          freshness: "fresh",
+          reason: "provider_rate_limited",
+        },
+      }],
+    };
+    render(
+      <AgentSelector
+        {...selectorRoster([warned])}
+        targets={[{ harness: "codex" }]}
+        onTargetsChange={onChange}
+        credentials={vault}
+      />,
+    );
+    const option = within(route()).getByRole("option", { name: /CheaperInference · main key/ });
+    expect(option).not.toBeDisabled();
+    await user.selectOptions(route(), option);
+    expect(onChange).toHaveBeenLastCalledWith([{
+      harness: "codex",
+      providerModelId: "cheaperinference/claude-fable-5",
+      gateway: "litellm",
+      credentialId: CHEAPER_ID,
+      credentialSource: "byo_api_key",
+    }]);
+    expect(screen.getByText(/main key:.*rate/i)).toHaveAttribute("role", "status");
+  });
+
+  it("shows the failure beside a selectable saved CLI list", () => {
+    const warned: AgentRosterEntry = {
+      ...codex,
+      modelCatalog: {
+        state: "credential_derived",
+        choices: ["gpt-6-astra"],
+        freshness: "fresh",
+        reason: "provider_timeout",
+        userListed: true,
+        models: [model("gpt-6-astra")],
+      },
+    };
+    render(
+      <AgentSelector
+        {...selectorRoster([warned])}
+        targets={[{ harness: "codex", providerModelId: "gpt-6-astra" }]}
+        onTargetsChange={() => {}}
+        credentials={vault}
+      />,
+    );
+    expect(screen.getByText(/provider timed out/i)).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "codex model" })).not.toBeDisabled();
+  });
+
   it("shows a failed BYO route as disabled with its reason", () => {
     const dead: AgentRosterEntry = {
       ...codex,

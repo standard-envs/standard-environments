@@ -675,7 +675,7 @@ async def _fail_by_lease(session: AsyncSession, user_id: str) -> None:
     "fail", [_fail_by_listing, _fail_by_lease], ids=["failed", "timed out"]
 )
 async def test_a_failure_that_keeps_an_older_list_counts_as_listed_at_its_release(
-    session, fail
+    session, fail, monkeypatch
 ) -> None:
     """A transient failure recovers once at start; an expired try is not duplicated."""
     user_id = await _user(session)
@@ -705,6 +705,23 @@ async def test_a_failure_that_keeps_an_older_list_counts_as_listed_at_its_releas
         assert len(row.requested) == 1
         assert row.requested[0]["version"] == "0.160.0"
         assert await request_unlisted_groups(session, baked={"codex": "0.160.0"}) == 0
+        from ge_api.services import model_catalogs
+        from ge_api.services.model_catalogs import user_listed_catalog
+        from ge_core.models.model_providers import MODEL_PROVIDERS
+
+        async def cataloged_release(*_args, **_kwargs):
+            """This fixture has no harness catalog rows."""
+            return "0.159.3"
+
+        monkeypatch.setattr(model_catalogs, "listing_key", cataloged_release)
+        credential = await session.get(UserCredential, A)
+        catalog = await user_listed_catalog(
+            session, MODEL_PROVIDERS["codex"], credential, version=None
+        )
+        assert [model.provider_model_id for model in catalog.models] == [
+            model["id"] for model in MODELS
+        ]
+        assert catalog.reason == "provider_timeout"
     else:
         assert row.requested == []
     assert row.versions["0.159.3"]["api_key"]["models"] == MODELS

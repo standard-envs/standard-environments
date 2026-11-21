@@ -160,8 +160,9 @@ listings return, so a key revoked during the read is dropped, as a listed one is
 `services/api/src/ge_api/services/own_key_catalogs.py` makes this choice and lists the keys, and
 `list_agent_roster` builds the routes from what it returns. Each selected Anthropic, CheaperInference, DeepSeek, Google or OpenAI API key reads its
 own stored entry in `user_cli_models` with no page-time provider call. A missing or
-failed key remains a disabled route with its reason and no selectable models; a successful
-empty list is omitted. A refusal belongs only to that key. OpenRouter uses its separate catalog path.
+failed key with no stored list remains a disabled route with its reason and no
+selectable models. A transient failure leaves stored models selectable and shows
+its reason. A successful empty list is omitted. A refusal belongs only to that key. OpenRouter uses its separate catalog path.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no

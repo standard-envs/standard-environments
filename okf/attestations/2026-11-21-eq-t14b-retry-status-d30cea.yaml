@@ -40,3 +40,17 @@
   status: unknown
   method: "Dependency-only: Searched both notes for catalog status, reason, unavailability, retry and CatalogUnavailableReason; did not reread the rest of either note."
   details: "The status registry now names retryability separately from whether a result can replace a stored list."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T22:11:08Z"
+  kind: reread
+  status: pass
+  method: "Read the modified stored-list and Credentials guide passages against listed_catalog, agent routes and agent-selector; other sections were not reread."
+  details: "A transient failure leaves existing models selectable and shows its reason; a key with no stored models shows only the failure."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T22:11:08Z"
+  kind: reread
+  status: pass
+  method: "Read the modified stored-list and Credentials guide passages against listed_catalog, agent routes and agent-selector; other sections were not reread."
+  details: "A transient failure leaves existing models selectable and shows its reason; a key with no stored models shows only the failure."

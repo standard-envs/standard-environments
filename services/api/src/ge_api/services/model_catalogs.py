@@ -52,7 +52,6 @@ from ge_core.ports.model_gateway import (
     FreshnessRequirement,
     ModelCatalog,
     ModelCredentialRef,
-    retryable_catalog_failure,
 )
 
 __all__ = [
@@ -203,11 +202,11 @@ async def listed_catalog(
         # is the truth, and a reader-side clock would duplicate that rule. The
         # launcher's poll deadline tells the user the main VM has not listed it.
         return unavailable(CatalogUnavailableReason.LISTING)
-    if retryable_catalog_failure(entry.get("checked_reason")):
-        return unavailable(CatalogUnavailableReason(entry["checked_reason"]))
-    if retryable_catalog_failure(entry["reason"]):
-        return unavailable(CatalogUnavailableReason(entry["reason"]))
-    if entry["reason"] is not None:
+    failure = entry.get("checked_reason") or entry["reason"]
+    transient = failure is not None and CatalogUnavailableReason(failure).transient
+    if transient and not entry["models"]:
+        return unavailable(CatalogUnavailableReason(failure))
+    if entry["reason"] is not None and not transient:
         return unavailable(
             CatalogUnavailableReason.LISTING
             if queued or entry["reason"] == CatalogUnavailableReason.CREDENTIAL_UNUSABLE
@@ -225,6 +224,7 @@ async def listed_catalog(
         fresh_until=None,
         stale_until=None,
         provider_total=len(models),
+        reason=CatalogUnavailableReason(failure) if transient else None,
         listed_release=None if listed_version == UNVERSIONED else listed_version,
     )
 

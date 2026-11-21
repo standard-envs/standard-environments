@@ -1488,9 +1488,7 @@ async def test_a_replaced_direct_key_keeps_old_models_only_until_a_definite_resu
             model["id"] for model in row.versions["*"][str(key)]["models"]
         ] == expected_models
     assert catalog.reason == expected_reason
-    assert [model.provider_model_id for model in catalog.models] == (
-        [] if outcome == "unavailable" else expected_models
-    )
+    assert [model.provider_model_id for model in catalog.models] == expected_models
     assert len(calls) == 2
 
 
@@ -1685,3 +1683,72 @@ async def test_rate_limit_and_timeout_signal_a_retry(
         deps = _deps(isolated_engine, store, tmp_path, cli, api)
         with pytest.raises(ListingProviderUnavailable):
             await run_listing_sweep(deps, limit=1)
+
+
+async def test_rate_limited_refresh_keeps_stored_model_selectable(
+    isolated_engine, sessions, store, tmp_path
+):
+    """A failed refresh shows its 429 while retaining the saved key's model."""
+    from ge_api.services.agents import _own_key_route
+    from ge_api.services.model_catalogs import user_listed_catalog
+    from ge_api.services.user_cli_models import request_listing
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_worker.cli_model_listing import ListingProviderUnavailable
+
+    key = await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-refresh-retry",
+        request=False,
+    )
+    calls = []
+
+    def respond(_request):
+        """Return a model once, then a provider rate limit."""
+        calls.append(1)
+        if len(calls) > 1:
+            return httpx.Response(429)
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-old",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        assert await run_listing_sweep(deps, limit=1) == 1
+        async with sessions() as session, session.begin():
+            await request_listing(
+                session,
+                user_id="lister",
+                harness="google",
+                kind=CredentialKind.API_KEY,
+                version="*",
+                asked=key,
+                sign_in=key,
+            )
+        with pytest.raises(ListingProviderUnavailable):
+            await run_listing_sweep(deps, limit=1)
+    async with sessions() as session:
+        credential = await session.get(UserCredential, key)
+        catalog = await user_listed_catalog(
+            session, MODEL_PROVIDERS["google"], credential, version=None
+        )
+        route = _own_key_route(credential, catalog)
+        row = await read_listing(session, user_id="lister", harness="google")
+    assert [model.provider_model_id for model in catalog.models] == ["gemini-old"]
+    assert catalog.reason == "provider_rate_limited"
+    assert route.catalog.choices == ["google/gemini-old"]
+    assert route.catalog.reason == "provider_rate_limited"
+    assert row.requested[0]["last_failure"] == "provider_rate_limited"
