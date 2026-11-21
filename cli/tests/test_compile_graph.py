@@ -1,9 +1,6 @@
 """Motion's compile graph itself: what its tsc lists, and how a failed or missing
 install or tsc fails closed to running Motion's check."""
 
-# Review: this file is #2532's move of these tests, text unchanged, carried in #2537's
-# selector PR by the team orchestrator's ruling, since both concern pre-push selection.
-
 import json
 import re
 from pathlib import Path
