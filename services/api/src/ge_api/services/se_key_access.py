@@ -215,9 +215,10 @@ async def grant_se_key(
             # The read ends here, so the unblock's call holds no pooled connection,
             # and the grant unblocks only a confirmed key (review 2026-11-21).
             await session.commit()
-            # Review note: a failed unblock is not retried. Like a failed mint, it
-            # takes the revoke below and the key reports no models, so its owner
-            # issues another; an unconfirmed key serves no call either way.
+            # Review note: a failed unblock is not retried; it reports no models. If
+            # LiteLLM applied it and the revoke below failed, or the task was cancelled,
+            # the key serves only its re-checked owner. Its first recorded call confirms
+            # it (store_call_records), and the SE key's stop deletes it.
             await lifecycle.unblock_se_key(bearer=bearer)
             access.minted_at = datetime.now(UTC)
         await session.flush()
