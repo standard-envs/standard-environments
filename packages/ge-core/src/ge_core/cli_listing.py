@@ -333,7 +333,7 @@ def _price_from_json(stored: Mapping[str, Any]) -> ModelPrice:
 
 def model_to_json(model: CatalogModel) -> dict[str, Any]:
     """`model` as stored in `user_cli_models.versions`; optional API fields appear only
-    when set so CLI entries keep their six-key shape."""
+    when set so CLI entries keep their existing shape."""
     row: dict[str, Any] = {
         "id": model.provider_model_id,
         "harbor_model_name": model.harbor_model_name,

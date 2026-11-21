@@ -923,10 +923,12 @@ assert plugin_harnesses() == (
 )
 if sys.argv[1] == "False":
     assert "ge_core.cli_listing" not in sys.modules
-from ge_core.cli_listing import LISTING_ROWS
+from ge_core.cli_listing import LISTING_ROWS, ListingKind
 for harness, listing in LISTING_ROWS.items():
     pinned = pinned_cli(harness)
     assert pinned is pinned_cli(listing.provider_id)
+    if listing.kind is ListingKind.CLI:
+        assert pinned is not None
     if pinned is not None:
         assert pinned.name == (listing.name or listing.provider_id)
 """

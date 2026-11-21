@@ -459,11 +459,11 @@ def test_a_stored_model_round_trips_price_modalities_and_today_shape() -> None:
             input_usd_per_token=Decimal("0.000007"),
             output_usd_per_token=Decimal("0.000035"),
             observed_at=datetime(2026, 11, 18, 12, 0, tzinfo=UTC),
-            request_usd=Decimal("0.0001"),
+            request_usd=Decimal("0"),
             image_usd=Decimal("0.002"),
             web_search_usd=Decimal("0.01"),
             internal_reasoning_usd=Decimal("0.00001"),
-            input_cache_read_usd_per_token=Decimal("0.000000175"),
+            input_cache_read_usd_per_token=Decimal("0.123456789012345678"),
             input_cache_write_usd_per_token=Decimal("0.0000085"),
         ),
     )
