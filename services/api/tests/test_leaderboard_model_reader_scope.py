@@ -24,6 +24,7 @@ from ge_api.deps import get_current_user, get_services
 from ge_api.routers import leaderboard_model_groups, sync_reads
 from ge_api.services import analyze_rebuild
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.lock_order import forget_for_harness
 from ge_api.services.sync_reads import issue_token
 from ge_api.settings import ApiSettings
 from ge_api.testing import setup_page, stored_setup
@@ -100,6 +101,8 @@ async def _seed(session, change):
     settings, _ = await _settings(session, benchmark, tasks)
     other, other_tasks = await _benchmark(session, 1)
     control, _ = await _settings(session, other, other_tasks)
+    # Production saves a setup and scores its trials in separate requests and commits.
+    forget_for_harness(session)
     return benchmark, settings, control, trial
 
 

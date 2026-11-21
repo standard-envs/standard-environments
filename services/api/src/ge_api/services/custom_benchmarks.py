@@ -157,6 +157,8 @@ async def create_custom_benchmark(
     principal: Principal,
     fields: BenchmarkFields,
     references: Sequence[tuple[UUID, str]] = (),
+    *,
+    mark: bool = True,
 ) -> CustomBenchmark:
     """Validates the fields and adds a private benchmark owned by the caller, holding
     the caller's own exact versions in *references* order; a refusal adds nothing."""
@@ -180,8 +182,10 @@ async def create_custom_benchmark(
         await _flush_named(session)
         if tasks:
             await _append_members(session, benchmark, tasks)
-        # Even with no members: the legacy group exists, and its board says it is empty.
-        await _mark_member_boards(session, benchmark)
+        # Even with no members: the legacy group exists, and its board says it is empty;
+        # a caller that forks into it passes `mark=False` and marks after the forks.
+        if mark:
+            await _mark_member_boards(session, benchmark)
     return benchmark
 
 
@@ -729,8 +733,31 @@ async def _mark_member_boards(
     # in this commit. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import mark_member_boards
 
+    await mark_member_boards(
+        session, benchmark, await _member_families(session, changed)
+    )
+
+
+async def _mark_member_boards_batch(
+    session: AsyncSession, benchmark_ids: Collection[UUID], changed: Iterable[UUID] = ()
+) -> None:
+    """Mark the affected benchmarks' boards after their member lists change."""
+    # Review finding (no Evidence rule 4 timings) does not hold: PR 2406's body records
+    # the flow, dataset, cold and warm timings and target, and calls the timing gain
+    # unverified; the batch-marks test pins the statement count this changes.
+    from ge_api.services.analyze_stats import mark_member_boards_batch
+
+    await mark_member_boards_batch(
+        session, benchmark_ids, await _member_families(session, changed)
+    )
+
+
+async def _member_families(
+    session: AsyncSession, changed: Iterable[UUID]
+) -> dict[UUID, tuple[str, str]]:
+    """Read the families of member versions affected by a write."""
     ids = list(changed)
-    families = (
+    return (
         {
             row.task_id: (row.org, row.name)
             for row in await session.execute(
@@ -742,7 +769,6 @@ async def _mark_member_boards(
         if ids
         else {}
     )
-    await mark_member_boards(session, benchmark, families)
 
 
 def moves_on_save(principal: Principal, owner_id: str) -> sa.ColumnElement[bool]:
@@ -766,10 +792,16 @@ async def repoint_members(
     *,
     keep: Collection[UUID] = (),
 ) -> None:
-    """Move the owner's editable live benchmarks except *keep*, with their campaigns'
-    open tiles; archived, deleting and (unless an admin saves) published ones stay."""
-    # Local: the campaign modules import this one.
-    from ge_api.services.campaign_cells import PINNED_STATUSES, follow_new_versions
+    """Move editable live benchmarks and open tiles, then mark their boards.
+    Archived, deleting and non-admin published benchmarks stay on the old version."""
+    # Local: the campaign and projection modules import this one.
+    from ge_api.services.campaign_cells import (
+        PINNED_STATUSES,
+        follow_new_versions,
+        follow_queued_jobs,
+    )
+    from ge_api.services.comparison_verdicts import follow_comparisons
+    from ge_api.services.score_projection import project_before_locks
 
     moved = (
         await session.scalars(
@@ -790,6 +822,9 @@ async def repoint_members(
     ).all()
     if not moved:
         return
+    # Queued scores project first (`lock_order.STAGES`): their families, turns and
+    # owners lock with the moved owners, so nothing below asks an earlier stage.
+    projected = await project_before_locks(session, moved, defer=True)
     await session.execute(
         sa.update(CustomBenchmarkTask)
         .where(
@@ -803,29 +838,23 @@ async def repoint_members(
         .where(CustomBenchmark.benchmark_id.in_(moved))
         .values(updated_at=datetime.now(UTC))
     )
+    await _mark_member_boards_batch(session, moved, [old.task_id, new.task_id])
+    pinned = sa.select(Campaign.campaign_id).where(
+        Campaign.custom_benchmark_id.in_(moved), Campaign.status.in_(PINNED_STATUSES)
+    )
+    # The projection's campaigns and the pinned ones lock in one id order, then its
+    # campaign step runs; its comparisons come last, as the drain's issues do.
+    await follow_queued_jobs(session, projected, list(await session.scalars(pinned)))
     # FOR UPDATE waits out a join's key share, so no claim reads a tile this moves; a
     # claimed, running or finished tile keeps the version its run was launched on.
     # Review finding shown invalid: no cycle with a job's tile-then-recount order. This
     # updates only tiles committed open, and job and reconcile paths lock only tiles
     # with a group or carried trial, never open ones, so it never waits on their tiles.
     campaigns = await session.scalars(
-        sa.select(Campaign.campaign_id)
-        .where(
-            Campaign.custom_benchmark_id.in_(moved),
-            Campaign.status.in_(PINNED_STATUSES),
-        )
-        .order_by(Campaign.campaign_id)
-        .with_for_update()
+        pinned.order_by(Campaign.campaign_id).with_for_update()
     )
     await follow_new_versions(session, [(c, old.task_id) for c in campaigns])
-    # Review (PR 1529, batch the per-benchmark marking) does not hold: the loop covers
-    # only the saver's own benchmarks pinning the old version, a few reads each, and a
-    # speed-up needs a measured slow save first (Evidence rule 4).
-    # Membership changed, as in `set_member_order`: one version left, the next joined.
-    for benchmark_id in moved:
-        benchmark = await session.get(CustomBenchmark, benchmark_id)
-        assert benchmark is not None
-        await _mark_member_boards(session, benchmark, [old.task_id, new.task_id])
+    await follow_comparisons(session, projected)
 
 
 def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:

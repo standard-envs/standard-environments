@@ -12,6 +12,8 @@ import sqlalchemy as sa
 from ge_api.db.tables import CustomBenchmark, Task
 from ge_api.services import custom_benchmarks
 from ge_api.services.custom_benchmarks import append_forks
+from ge_api.services.lock_order import forget_for_harness
+from ge_api.services.score_projection import project_before_locks
 from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
 
@@ -44,7 +46,9 @@ async def _create(client, body=None, user=OWNER):
 
 
 async def _forks(session, owner: str, count: int) -> list[Task]:
-    """Add `count` forks of one parent under `owner`, as the fork service does."""
+    """Add `count` forks of one parent under `owner`, as the fork service does; each
+    batch is its own request and commit, which this session stands in for."""
+    forget_for_harness(session)
     parent = Task(
         org="acme",
         name=f"parent-{uuid4().hex[:8]}",
@@ -72,12 +76,21 @@ async def _forks(session, owner: str, count: int) -> list[Task]:
     return forks
 
 
+async def _appended(session, benchmark, forks) -> None:
+    """`append_forks` as the fork batch calls it: the forks' queued scores project, the
+    benchmark's owners locked first, then it marks in a savepoint."""
+    await session.flush()
+    await project_before_locks(session, [benchmark.benchmark_id])
+    async with session.begin_nested():
+        await append_forks(session, benchmark, forks)
+
+
 async def _benchmark_with_forks(session, client, count: int):
     """Create a benchmark holding `count` fresh forks; returns its id and the forks."""
     created = await _create(client)
     benchmark = await session.get(CustomBenchmark, created["benchmark_id"])
     forks = await _forks(session, OWNER, count)
-    await append_forks(session, benchmark, forks)
+    await _appended(session, benchmark, forks)
     return created["benchmark_id"], forks
 
 
@@ -265,7 +278,7 @@ async def test_a_stale_order_cannot_drop_a_member_added_since(
     read = [str(fork.task_id) for fork in forks]
     (added,) = await _forks(session, OWNER, 1)
     benchmark = await session.get(CustomBenchmark, benchmark_id)
-    await append_forks(session, benchmark, [added])
+    await _appended(session, benchmark, [added])
     await session.commit()
 
     stale = await client.put(
@@ -572,7 +585,7 @@ async def test_match_names_only_a_live_benchmark_of_exactly_those_versions(
     archived_id = (await _create(client, {**BODY, "name": "Retired"}))["benchmark_id"]
     archived_forks = _runnable(await _forks(session, OWNER, 2))
     _runnable(forks)
-    await append_forks(
+    await _appended(
         session, await session.get(CustomBenchmark, archived_id), archived_forks
     )
     await session.commit()
@@ -645,10 +658,10 @@ async def test_match_compares_only_the_newest_benchmarks_holding_the_first_versi
     older_id, forks = await _benchmark_with_forks(session, client, 2)
     newer_id = (await _create(client, {**BODY, "name": "Wider"}))["benchmark_id"]
     extra = await _forks(session, OWNER, 1)
-    await append_forks(
+    _runnable([*forks, *extra])
+    await _appended(
         session, await session.get(CustomBenchmark, newer_id), [*forks, *extra]
     )
-    _runnable([*forks, *extra])
     await session.execute(
         sa.update(CustomBenchmark)
         .where(CustomBenchmark.benchmark_id == older_id)

@@ -1005,6 +1005,45 @@ async def test_a_campaign_ended_during_a_join_launches_nothing(
     assert groups == 0
 
 
+async def test_an_end_that_a_join_overtakes_refuses_then_cancels_its_group(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A join committing between the end's group read and its campaign lock is never
+    left running: the end refuses, and its retry cancels the joined group."""
+    from ge_api.services import score_projection
+
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    other = await _other_run(client, session, run)
+    url = f"/campaigns/{started['campaign_id']}"
+    project = score_projection.project_before_locks
+    joined: list[int] = []
+
+    async def join_then_project(*args, **kwargs):
+        """The first call, the end's own, lets a whole join commit before it returns."""
+        if not joined:
+            joined.append(1)
+            reply = await client.post(
+                f"{url}/joins", json=_range(other, 2, 5, "join"), headers=as_user(OTHER)
+            )
+            assert reply.status_code == 202, reply.text
+        return await project(*args, **kwargs)
+
+    monkeypatch.setattr(score_projection, "project_before_locks", join_then_project)
+
+    first = await client.post(f"{url}/end", headers=as_user(ADMIN))
+    assert first.status_code == 409, first.text
+    group = await session.scalar(
+        sa.select(RunGroup).where(RunGroup.submitted_by == OTHER)
+    )
+    assert group is not None and group.cancel_requested_at is None
+
+    second = await client.post(f"{url}/end", headers=as_user(ADMIN))
+    assert second.status_code == 204, second.text
+    await session.refresh(group)
+    assert group.cancel_requested_at is not None
+
+
 async def test_a_join_at_another_effort_is_refused_and_released(
     client, session, users, fake_catalogs
 ) -> None:

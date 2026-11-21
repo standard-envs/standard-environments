@@ -32,6 +32,7 @@ from ge_api.db.tables.task_qa import (
     TaskQaTurn,
 )
 from ge_api.schemas import CustomBenchmarkWrite
+from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.custom_benchmarks import (
     BenchmarkFields,
     CustomBenchmarkConflict,
@@ -48,6 +49,7 @@ from ge_api.services.dataset_filters import PublicationFilters
 from ge_api.services.dataset_reads import list_publications
 from ge_api.services.fork_lineage import unedited_forks
 from ge_api.services.forks import ForkRefused, fork_for_user
+from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
     CatalogFilters,
@@ -604,8 +606,10 @@ class BuilderTools:
             if listing.result.get("benchmark_id") or listing.experiment["keep"]:
                 return _refused("deleted")
             try:
+                # Marked by this call's forks and `set_member_order`, after the scores
+                # the forks queue project.
                 benchmark = await create_custom_benchmark(
-                    self.db, self.principal, details
+                    self.db, self.principal, details, mark=False
                 )
             except CustomBenchmarkConflict:
                 return _refused("name_taken", name=details.name)
@@ -701,6 +705,8 @@ class BuilderTools:
             await self.db.rollback()
             return _refused("nothing_left", picks=statuses)
         details = await self._revised(lists, listing, benchmark_id)
+        # This call's forks queued scores, which project before its marks take locks.
+        await project_before_locks(self.db, [benchmark_id])
         try:
             await set_member_order(
                 self.db, self.principal, benchmark_id, order, list(live)
@@ -786,6 +792,10 @@ class BuilderTools:
             for parent, fork_id in added.items()
         }
         remaining = len(missing) - len(chunk)
+        if created and not forks and remaining:
+            # No fork marked this new benchmark and no finish follows, so its board,
+            # which says it is empty, is marked here.
+            await mark_member_boards(self.db, target)
         if not remaining:
             undone = await self._finish(
                 lists, listing, statuses, benchmark_id, list(live)

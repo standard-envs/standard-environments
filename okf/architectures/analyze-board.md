@@ -217,9 +217,10 @@ the commit (see "Marks and the rebuild"). The writers:
   `replace_owned_tasks`) and the settings route call `mark_member_boards` once, on the
   final member list. Any other group names its own tasks, so it is marked only when a member
   version it names, or any version of a family it compares, is dropped or added. Moving a
-  member to another version of its task (`repoint_members`) calls `_mark_member_boards` with
-  `[old.task_id, new.task_id]` on each moved benchmark, marking its model-group settings,
-  legacy group, and any saved group naming either version or comparing its family. Deleting a
+  member to another version of its task (`repoint_members`) batches `_mark_member_boards_batch` with
+  `[old.task_id, new.task_id]` over the moved benchmarks, marking each one's model-group settings,
+  legacy group, and any saved group naming either version or comparing its family. It takes the
+  affected benchmarks' judge locks in id order and asks each affected owner after commit. Deleting a
   member's task version (`task_deletion.remove_version`) marks the same boards, read before
   the row goes, and asks for their rebuild after the commit. The rebuild compares only current
   members' families (2026-11-05): a family that left the benchmark is dropped from each saved
@@ -876,7 +877,8 @@ execution, so a retry's replacement counts and the job it replaced does not, and
 to decide on, because `status` flips before `finish` decides (a median of 1.2 seconds later, 220
 production decisions on 2026-11-01). A decision that schedules a replacement leaves the run going,
 and the replacement's end asks. One that leaves none (92 of those 220) changes no status, so
-`schedule_automatic_run_group_retries` asks itself through `ask_after_retry_decisions`. A job in no
+`schedule_automatic_run_group_retries` asks itself through `ask_after_retry_decisions`, after
+projecting the scores its replacements queued (`project_before_locks`). A job in no
 run group has no run to wait for.
 
 A rebuild pass with no new mark ends on `launch_watched_groups`, in the worker because it holds the
@@ -1297,6 +1299,31 @@ page would show the old selection), so the leaderboard reads the live computatio
 group with no document yet, or a partition its rebuild has not stored, shows as building
 where it answered 404. A replica-served leaderboard shows updating while its board is marked and redraws when the
 rebuild lands.
+
+One lock order holds for every transaction that marks a board (`lock_order.py`): the
+request's own rows, score families, watched-run turns, board owners, board marks,
+campaigns, then issues. `reach` records each stage a session's transaction begins and
+raises `LockOrderError` for an earlier stage asked after a later one, since no retry
+makes the locks already held safe; the savepoints that swallow errors re-raise it. A
+released savepoint's locks stay held to the outer commit, so `reach` keeps their records,
+and a rollback to a savepoint drops them (`after_soft_rollback`), since the locks go with
+it. A repoint (`repoint_members`) and a score (`mark_family_boards`) both take every owner's
+advisory lock before their first mark, in sorted order, so two owners marked in opposite
+orders by a fork save and a score cannot deadlock. A repoint, a task-version delete
+(`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the
+retry scheduler (before its ask) also project the transaction's queued score rows before
+their first mark, so those marks land there and not at commit. Deleting a draft removes
+every version first and then projects and marks once (`mark_removed`), since a second
+version's removal would queue a family after the first one's marks began. A drain only try-locks a
+family while it skips the unscored ones and blocks on the families it projects after that.
+A campaign row key share (a join, a start, the reconcile pass) counts as the campaigns
+stage, so a join projects the scores its launch queued before it takes the share
+(`_claim_launch_bind`), the reconcile pass projects its queue before `hold_campaigns`,
+and an end locks its rows `FOR UPDATE` last, after the same projection. A repoint locks its pinned campaigns `FOR UPDATE` at once
+(`follow_queued_jobs`, `ending`), since a weaker lock upgraded later deadlocks with a sweep's key share. A repoint runs its comparison step, the only one that locks an issue, after
+its campaign locks.
+Only `testing.py` and tests clear the record (`forget_for_harness`), where a test stands in
+for a request's commit.
 
 ## The pass's timing line
 

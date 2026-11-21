@@ -20,6 +20,7 @@ from sqlalchemy.orm import aliased
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import AnalyzeBoardPart, Task, TaskRunReturn, Trial
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.lock_order import reach
 from ge_api.services.run_visibility import counted_trials
 
 #: The row lists split into parts by the fields one scored trial changes. On APEX one
@@ -401,6 +402,7 @@ async def mark_boards(
 ) -> None:
     """Mark these boards stale; a mark is never weakened (definition, data, score), and
     a score mark is written held, as only a going run writes one and its end asks."""
+    reach(session, "marks")
     # Zero publishes `value` to the board's readers and never `changes`, whose digests
     # can name a run those readers may not see.
     scored = [[org, name, sorted(found)] for org, name, found in changes]

@@ -38,6 +38,8 @@ async def _seed(session):
     _, public_trial = await _trial(session, public, tasks[0], reward=0.2)
     changing = await _group(session, benchmark, tasks)
     _, changing_trial = await _trial(session, changing, tasks[0], reward=0.8)
+    # The tasks and trials commit first, so their queued scores project before the mark.
+    await session.commit()
     settings, _ = await _settings(session, benchmark, tasks)
     return benchmark, settings, changing, public_trial, changing_trial
 

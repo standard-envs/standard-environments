@@ -34,6 +34,7 @@ from ge_api.db.tables import CanonicalDatasetTask, Dataset
 from ge_api.services import benchmark_builder_tools, forks
 from ge_api.services.benchmark_builder_tools import BuilderTools
 from ge_api.services.custom_benchmarks import set_member_order
+from ge_api.services.lock_order import forget_for_harness
 from ge_core.conversation_tools import OPERATIONS, argument_problem
 from ge_core.models.review import ReviewState
 from ge_core.run_plugins import plugin
@@ -458,6 +459,8 @@ async def test_a_list_past_one_chunk_builds_the_same(
     world.user_replied()
 
     for expected in ("building", "built"):
+        # Each tool call is its own request and commit, as this session stands in for.
+        forget_for_harness(session)
         built = await _app(tools, "build_benchmark", {"list_id": app_id})
         assert built["status"] == expected
         assert _shape(world.call("build_benchmark", {"list_id": world_id})) == _shape(

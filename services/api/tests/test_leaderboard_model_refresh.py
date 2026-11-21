@@ -1,5 +1,6 @@
 """Independent model pages follow the existing coalesced owner rebuild workflow."""
 
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
@@ -463,6 +464,24 @@ async def test_member_change_marks_the_model_page_and_asks_for_its_rebuild(
     assert (await setup_page(session, settings))["items"][0][
         "mean_score"
     ] == pytest.approx(0.6)
+
+
+async def test_mark_setups_updates_a_held_settings_object_without_refresh(
+    session, users
+):
+    """The bulk mark updates the same ORM object a caller already holds."""
+    benchmark, tasks = await _benchmark(session, 1)
+    settings, _ = await _settings(session, benchmark, tasks)
+    settings.dirty = False
+    settings.updated_at = datetime(2000, 1, 1, tzinfo=UTC)
+    await session.flush()
+
+    await leaderboard_model_refresh.mark_setups(
+        session, "benchmark", [settings.id], DEFINITION
+    )
+
+    assert settings.dirty is True
+    assert settings.updated_at > datetime(2000, 1, 1, tzinfo=UTC)
 
 
 async def test_dataset_event_marks_the_public_page_and_asks_for_its_rebuild(

@@ -322,7 +322,12 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
 
 async def reconcile_campaigns(session: AsyncSession) -> int:
     """The `campaign-reconcile` pass; returns how many campaigns it published."""
+    # Imported here because the projection reaches this module through the boards.
+    from ge_api.services.score_projection import project_before_locks
+
     now = await database_now(session)
+    # Families before the key share, so an end holding one never waits on this pass.
+    await project_before_locks(session)
     # Campaign before tile, the order a claim and a task fix lock in: a pass that held
     # a tile while it waited for its campaign would deadlock with a fix.
     await hold_campaigns(session)

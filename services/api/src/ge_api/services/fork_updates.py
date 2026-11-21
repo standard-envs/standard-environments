@@ -277,7 +277,9 @@ async def _followed(session: AsyncSession, principal: Principal, fork: Task) -> 
         sa.select(followed_origin()).where(Task.task_id == fork.task_id)
     )
     base = await session.scalar(
-        sa.select(Task).where(Task.digest == followed, visible_to(principal))
+        sa.select(Task)
+        .where(Task.digest == followed, visible_to(principal))
+        .execution_options(populate_existing=True)
     )
     if base is None:
         raise ForkUpdateRefused(
@@ -292,7 +294,9 @@ async def _sources(
     """The fork, its origin version and the newer one, read by the task pages' rule;
     a write takes fork_for_user's lock order: identities, rows, benchmark grants."""
     fork = await session.scalar(
-        sa.select(Task).where(Task.task_id == fork_task_id, visible_to(principal))
+        sa.select(Task)
+        .where(Task.task_id == fork_task_id, visible_to(principal))
+        .execution_options(populate_existing=True)
     )
     if fork is None:
         raise ForkUpdateMissing(f"no task {fork_task_id}")
@@ -332,7 +336,9 @@ async def _sources(
         .limit(1)
     )
     target = await session.scalar(
-        newest.with_for_update(key_share=True) if lock else newest
+        (newest.with_for_update(key_share=True) if lock else newest).execution_options(
+            populate_existing=True
+        )
     )
     if target is None:
         raise ForkUpdateCurrent(
@@ -545,7 +551,9 @@ async def _require_saved_draft(
     """The fork's draft, refused while it holds edits no version has, since a draft of a
     superseded version never saves."""
     query = sa.select(TaskDraft).where(TaskDraft.base_task_id == fork.task_id)
-    draft = await session.scalar(query.with_for_update() if lock else query)
+    if lock:
+        query = query.with_for_update().execution_options(populate_existing=True)
+    draft = await session.scalar(query)
     if draft is None:
         return None
     revision = await session.get(DraftRevision, draft.current_revision_id)
@@ -735,7 +743,38 @@ async def _refuse_kept(session: AsyncSession, principal: Principal, fork: Task) 
         )
 
 
-async def apply_update(
+class PreparedUpdateStale(Exception):
+    """The prepared inputs changed before the update acquired its locks."""
+
+
+@dataclass(frozen=True, slots=True)
+class PreparedForkUpdate:
+    """Immutable update inputs and the content-addressed bundle prepared from them."""
+
+    fork_task_id: UUID
+    to_version: int
+    snapshot: tuple[tuple[object, ...], ...]
+    bundle: PreparedBundle
+    owned: bool
+    differs: bool
+
+
+def _source_snapshot(tasks: tuple[Task, Task, Task]) -> tuple[tuple[object, ...], ...]:
+    """Copy the source identity and file fields before refreshing ORM rows."""
+    return tuple(
+        (
+            task.task_id,
+            task.org,
+            task.name,
+            task.version,
+            task.digest,
+            task.archive_digest,
+        )
+        for task in tasks
+    )
+
+
+async def prepare_update(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
@@ -743,15 +782,15 @@ async def apply_update(
     *,
     to_version: int,
     keep_fork: Collection[str] = (),
-) -> Task:
-    """Save the update as the fork line's next version, forked from the newer origin
-    version, or onto the fork's own version when the merge has its task content."""
-    fork, base, target = await _sources(session, principal, fork_task_id, lock=True)
+) -> PreparedForkUpdate:
+    """Prepare a fork update from a read-only snapshot without acquiring write locks."""
+    fork, base, target = await _sources(session, principal, fork_task_id, lock=False)
     if target.version != to_version:
         raise ForkUpdateRefused(
             f"the origin's newest accepted version is now {target.version}, not "
             f"{to_version}; review the update again"
         )
+    snapshot = _source_snapshot((fork, base, target))
     plan = await _merge(storage, fork, base, target)
     conflicts, kept = plan.conflicts, set[str]()
     for path in keep_fork:
@@ -760,30 +799,60 @@ async def apply_update(
                 f"only a file both sides changed can keep your copy: {path}"
             )
         kept.add(path)
-    draft = await _require_saved_draft(session, fork, lock=True)
-    prepared, owned = await _prepare(storage, plan, kept)
+    await _require_saved_draft(session, fork, lock=False)
+    bundle, owned = await _prepare(storage, plan, kept)
+    differs = (
+        bundle.digest == fork.digest
+        and bundle.archive_digest != fork.archive_digest
+        and await _differs_from_fork(storage, plan, bundle)
+    )
+    return PreparedForkUpdate(
+        fork_task_id, to_version, snapshot, bundle, owned, differs
+    )
+
+
+async def apply_prepared_update(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    prepared: PreparedForkUpdate,
+) -> Task:
+    """Save a prepared update and mark the boards of moved benchmarks."""
+    # Review finding shown invalid: Postgres releases transaction advisory locks
+    # acquired inside this savepoint on rollback; the retry test checks both identities.
+    async with session.begin_nested():
+        fork, base, target = await _sources(
+            session, principal, prepared.fork_task_id, lock=True
+        )
+        if target.version != prepared.to_version:
+            raise ForkUpdateRefused(
+                f"the origin's newest accepted version is now {target.version}, "
+                f"not {prepared.to_version}; review the update again"
+            )
+        if _source_snapshot((fork, base, target)) != prepared.snapshot:
+            raise PreparedUpdateStale
+        draft = await _require_saved_draft(session, fork, lock=True)
+    bundle = prepared.bundle
     # Review finding shown invalid: storing before this check adds no real cost;
     # _prepare writes one content-addressed manifest over objects already stored, and
     # the digest compared here is read from that stored view, so it is not known first.
-    if prepared.digest == fork.digest:
+    if bundle.digest == fork.digest:
         # The task digest skips modes and files outside its hashed folders, so a merge
         # differing only there goes onto this version, since tasks.digest is unique.
-        if prepared.archive_digest != fork.archive_digest and await _differs_from_fork(
-            storage, plan, prepared
-        ):
+        if prepared.differs:
             await _refuse_kept(session, principal, fork)
             # Review finding shown invalid: this manifest holds only this version's
             # entries and those of the accepted origin version (_prepare). The Harbor
             # digest is equal, so no file Harbor hashes changes, and limiting this to
             # drafts would leave accepted forks without the origin's modes.
-            fork.archive_digest = prepared.stored.digest
+            fork.archive_digest = bundle.stored.digest
             if draft is not None:
                 await _follow_draft(
                     session, principal, draft, fork, fork.archive_digest
                 )
         return await _catch_up(session, fork, target)
     held = await session.scalar(
-        sa.select(Task.version).where(Task.digest == prepared.digest)
+        sa.select(Task.version).where(Task.digest == bundle.digest)
     )
     # tasks.digest is unique, so content an earlier version of this fork holds cannot be
     # stored again; the refusal names that version and the fork stays behind.
@@ -795,7 +864,7 @@ async def apply_update(
         result = await index_prepared_bundle(
             session,
             principal,
-            prepared,
+            bundle,
             forked_from_digest=target.digest,
             provenance=fork.provenance,
             extend_line=True,
@@ -807,7 +876,9 @@ async def apply_update(
     await session.refresh(new)
     # An owner's edit makes a draft, as a private save does; an all-origin version takes
     # the origin's state, through the Skill2Env origin row the insert trigger copied.
-    new.state = ReviewState.DRAFT if owned else await fork_state(session, new, target)
+    new.state = (
+        ReviewState.DRAFT if prepared.owned else await fork_state(session, new, target)
+    )
     await _bind_images(session, fork, target, new)
     # The new version holds the newer origin version's files, so it takes that
     # version's labels as a fork takes its parent's, and the fork's own otherwise.
@@ -815,7 +886,7 @@ async def apply_update(
         await inherit_task_taxonomy(session, fork.task_id, new)
     await repoint_members(session, principal, fork, new)
     if draft is not None:
-        await _follow_draft(session, principal, draft, new, prepared.stored.digest)
+        await _follow_draft(session, principal, draft, new, bundle.stored.digest)
     await session.flush()
     logger.info(
         "updated fork %s v%d to origin v%d as v%d (%s)",
@@ -826,3 +897,30 @@ async def apply_update(
         new.state,
     )
     return new
+
+
+async def apply_update(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    fork_task_id: UUID,
+    *,
+    to_version: int,
+    keep_fork: Collection[str] = (),
+) -> Task:
+    """Prepare and save a fork update, retrying if its source snapshot changed."""
+    # Review finding shown invalid: a retry requires a changed source tuple; an
+    # unchanged snapshot cannot raise stale, and a newer target is refused.
+    while True:
+        prepared = await prepare_update(
+            session,
+            storage,
+            principal,
+            fork_task_id,
+            to_version=to_version,
+            keep_fork=keep_fork,
+        )
+        try:
+            return await apply_prepared_update(session, principal, prepared=prepared)
+        except PreparedUpdateStale:
+            continue

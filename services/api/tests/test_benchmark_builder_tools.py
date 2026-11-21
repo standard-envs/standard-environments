@@ -12,6 +12,7 @@ from test_dataset_reads_api import _classify, _digest, _member, _publication
 from test_task_catalog_search import describe
 
 from ge_api.db.tables import (
+    AnalyzeGroupStats,
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -25,6 +26,7 @@ from ge_api.db.tables.task_qa import (
     TaskQaTurn,
 )
 from ge_api.services import benchmark_builder_tools, forks, task_catalog_search
+from ge_api.services.analyze_parts import DEFINITION, marks_of
 from ge_api.services.authoring import (
     create_or_resume_draft,
     create_or_resume_fork_draft,
@@ -40,6 +42,7 @@ from ge_api.services.custom_benchmarks import (
     update_custom_benchmark,
 )
 from ge_api.services.fork_updates import apply_update
+from ge_api.services.lock_order import forget_for_harness
 from ge_api.services.private_versions import save_private_version
 from ge_api.services.task_tree import read_manifest, read_manifest_file
 from ge_api.testing import write_bundle
@@ -588,6 +591,8 @@ async def _chat(session) -> TaskQaSession:
 
 async def _turn(session, storage, chat) -> BuilderTools:
     """The operations as the agent holds them during one user message."""
+    # Each tool call is its own request and commit, which this session stands in for.
+    forget_for_harness(session)
     turn = TaskQaTurn(
         session_id=chat.session_id,
         request_id=uuid4(),
@@ -919,10 +924,46 @@ async def test_one_refused_task_leaves_the_rest_forked(
     assert await _member_names(session, chat) == ["p-task-0-fork", "p-task-2-fork"]
 
 
+async def test_a_first_chunk_that_all_fails_marks_the_empty_benchmark(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Every pick of the first chunk refused and more left: no fork or finish marks, so
+    the call marks the new benchmark's board, which says it is empty."""
+    monkeypatch.setattr(benchmark_builder_tools, "FORK_BATCH_LIMIT", 1)
+    parents = await _parents(session, bundle_storage, tmp_path, 2)
+    bad = parents[0]
+    real = forks.fork_task
+
+    async def picky(db, storage, principal, parent, **kwargs):
+        """Refuse the first parent, as a corrupt or too-large bundle is."""
+        if parent.task_id == bad.task_id:
+            raise forks.ForkRefused("cannot fork this one")
+        return await real(db, storage, principal, parent, **kwargs)
+
+    monkeypatch.setattr(forks, "fork_task", picky)
+    chat = await _chat(session)
+    tools, list_id = await _replied(session, bundle_storage, chat, parents)
+
+    built = await tools.call("build_benchmark", {"list_id": list_id})
+
+    assert (built["status"], built["remaining"]) == ("building", 1)
+    assert await _member_names(session, chat) == []
+    boards = list(
+        await session.scalars(
+            sa.select(AnalyzeGroupStats.board_id).where(
+                AnalyzeGroupStats.benchmark_id == chat.built_benchmark_id
+            )
+        )
+    )
+    assert len(boards) == 1
+    assert (await marks_of(session, boards))[boards[0]][1] == DEFINITION
+
+
 async def _built(session, storage, chat, parents):
     """A chat's benchmark, built from *parents*, and its member ids."""
     tools, list_id = await _replied(session, storage, chat, parents)
     built = await tools.call("build_benchmark", {"list_id": list_id})
+    forget_for_harness(session)
     assert built["status"] == "built", built
     members = list(
         await session.scalars(
@@ -1070,6 +1111,7 @@ async def test_a_page_edit_between_chunks_survives_the_last_one(
     tools, list_id = await _replied(session, bundle_storage, chat, parents)
     await tools.call("build_benchmark", {"list_id": list_id})
     await _renamed(session, chat.built_benchmark_id, tags=("from-the-page",))
+    forget_for_harness(session)
 
     built = await tools.call("build_benchmark", {"list_id": list_id})
 
@@ -1124,13 +1166,15 @@ async def _edited(
         text,
         expected_revision=draft.current_revision_id,
     )
-    return await save_private_version(
+    saved = await save_private_version(
         session,
         storage,
         OWNER,
         draft.draft_id,
         expected_revision_id=draft.current_revision_id,
     )
+    forget_for_harness(session)
+    return saved
 
 
 async def test_a_pick_replaces_an_edited_fork_the_list_does_not_keep(
@@ -1609,10 +1653,12 @@ async def test_a_long_list_takes_several_calls_and_lands_in_order(
         session, bundle_storage, chat, list(reversed(parents))
     )
 
-    remaining = [
-        (await tools.call("build_benchmark", {"list_id": list_id}))["remaining"]
-        for _ in range(3)
-    ]
+    remaining = []
+    for _ in range(3):
+        # Each tool call is its own request and commit, as this session stands in for.
+        forget_for_harness(session)
+        built = await tools.call("build_benchmark", {"list_id": list_id})
+        remaining.append(built["remaining"])
 
     assert remaining == [3, 1, 0]
     assert await _member_names(session, chat) == [

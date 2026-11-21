@@ -37,6 +37,7 @@ from ge_api.services.analyze_stats import (
     BoardOwner,
     Family,
     family_owners,
+    lock_family_owners,
     mark_family_boards,
 )
 from ge_api.services.custom_benchmarks import (
@@ -50,6 +51,7 @@ from ge_api.services.dataset_groups import (
     DatasetGroupForbidden,
     watchable_dataset_group,
 )
+from ge_api.services.lock_order import lock_runs
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
     launch_plugin_run,
@@ -92,12 +94,11 @@ async def _watched_owners(session: AsyncSession) -> set[tuple[str, UUID]]:
     }
 
 
-async def _closed_runs(
-    session: AsyncSession, jobs: Collection[UUID], *, take_turns: bool
-) -> set[UUID | None]:
-    """The runs of these *jobs* that stopped running with nothing left going, and None
-    for a finished job in no run; *take_turns* makes two last jobs read each other."""
-    finished = (
+async def _finished(
+    session: AsyncSession, jobs: Collection[UUID]
+) -> list[tuple[UUID, UUID | None]]:
+    """Each of these *jobs* that finished or waits in a paused run, with its run."""
+    rows = (
         await session.execute(
             sa.select(JobSubmission.job_id, RunGroupAttemptExecution.group_id)
             .outerjoin(
@@ -124,13 +125,19 @@ async def _closed_runs(
             )
         )
     ).all()
+    return [(row[0], row[1]) for row in rows]
+
+
+async def _closed_runs(
+    session: AsyncSession, jobs: Collection[UUID], *, take_turns: bool
+) -> set[UUID | None]:
+    """The runs of these *jobs* that stopped running with nothing left going, and None
+    for a finished job in no run; *take_turns* makes two last jobs read each other."""
+    finished = await _finished(session, jobs)
     runs = sorted({run for _, run in finished if run is not None})
     # Two last jobs committing together must not each read the other as still running.
-    for run in runs if take_turns else ():
-        await session.execute(
-            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-            {"scope": f"watched-run:{run}"},
-        )
+    if take_turns:
+        await lock_runs(session, runs)
     # A paused run stays open only while a job it launched is unsettled (`_unsettled`).
     open_runs = {run for run in runs if await unsettled(session, [run], paused=False)}
     return {run for _, run in finished} - open_runs
@@ -206,11 +213,28 @@ async def finished_watched_owners(
     return sorted(watched & await family_owners(session, families))
 
 
+async def settled_runs(session: AsyncSession, jobs: Collection[UUID]) -> set[UUID]:
+    """The runs of these *jobs* that finished or wait in a paused run."""
+    finished = await _finished(session, jobs) if jobs else []
+    return {run for _, run in finished if run is not None}
+
+
+async def plan_settled(
+    session: AsyncSession, jobs: Collection[UUID], paused: Collection[UUID] = ()
+) -> None:
+    """Take the turns and owner locks that asking for these *jobs* and releasing these
+    *paused* runs will need, in stage order, so their marks lock nothing new."""
+    runs = await settled_runs(session, jobs)
+    await lock_runs(session, runs)
+    await lock_family_owners(session, await run_families(session, runs | set(paused)))
+
+
 async def ask_after_retry_decisions(
     session: AsyncSession, jobs: Collection[UUID]
 ) -> None:
     """Ask as a job's end does once these *jobs* have their retry decisions: one that
     leaves no replacement changes no status, so no later event would ask."""
+    await plan_settled(session, jobs)
     families = await session.execute(
         sa.select(Task.org, Task.name)
         .join(
@@ -236,6 +260,7 @@ async def ask_after_retry_decisions(
 async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:
     """Ask at once for the boards and setups these paused *runs* may count that a score
     mark holds, and ask each listing of their benchmarks to refresh after its gap."""
+    await plan_settled(session, (), runs)
     families = await run_families(session, runs)
     jobs = await run_jobs(session, runs)
     if held := await mark_family_boards(session, families, jobs=jobs, held_only=True):
@@ -247,16 +272,22 @@ async def release_paused(session: AsyncSession, runs: Collection[UUID]) -> None:
     await refresh_listings(session, CustomBenchmark.benchmark_id.in_(benchmarks))
 
 
+async def ask_settled_now(session: AsyncSession) -> None:
+    """Ask for the jobs `ask_at_commit` recorded, now: a path that locks a campaign
+    calls it first."""
+    jobs = session.info.pop(SETTLED_KEY, None)
+    if jobs:
+        # The commit's own flush comes after the listener: the cancel's stamps first.
+        await session.flush()
+        await ask_after_retry_decisions(session, jobs)
+
+
 def ask_settled_on_commit(sync_session: Session) -> None:
-    """Ask for the jobs `ask_at_commit` recorded when the outer transaction commits."""
-    if sync_session.in_nested_transaction():
-        return
-    jobs = sync_session.info.pop(SETTLED_KEY, None)
+    """`before_commit` listener: ask for what `ask_settled_now` finds recorded; a
+    savepoint release is skipped."""
     session = async_session(sync_session)
-    if jobs and session is not None:
-        # The commit's own flush comes after this listener: the cancel's stamps first.
-        await_only(session.flush())
-        await_only(ask_after_retry_decisions(session, jobs))
+    if session is not None and not sync_session.in_nested_transaction():
+        await_only(ask_settled_now(session))
 
 
 async def _covered(

@@ -37,6 +37,7 @@ from ge_api.services.analyze_parts import (
 # at load too, and it loads only leaf modules, so no import order cycles.
 from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.leaderboard_model_groups import store_model_group_settings
+from ge_api.services.lock_order import reach
 from ge_api.services.model_setup_tables import (
     SETUP_KINDS,
     lock_setup,
@@ -114,21 +115,21 @@ async def mark_setups(
     """Mark these setups for their owner's rebuild and their boards stale (a definition
     mark when the groups changed); a going run's score marks only the boards, held."""
     ids = list(settings_ids)
+    reach(session, "marks")
     # Review (score means held, said in three places) does not hold: that is `SCORE`'s
     # own meaning, a job scored in a run still going, which only the drain's going
     # branch writes; this and `mark_boards` act on that one reason.
     # The run's end marks `data`, which makes the setup owe its pass then.
     if why != SCORE:
-        await session.execute(
+        refreshed = await session.scalars(
             sa.update(LeaderboardModelSettings)
             .where(LeaderboardModelSettings.id.in_(ids))
             .values(dirty=True, updated_at=sa.func.clock_timestamp())
+            .returning(LeaderboardModelSettings)
+            .execution_options(populate_existing=True, synchronize_session=False)
         )
-        # The database's stamp expires a held row's `updated_at`: reload it, as async
-        # access cannot lazy-load.
-        for held in list(session.identity_map.values()):
-            if isinstance(held, LeaderboardModelSettings) and held.id in ids:
-                await session.refresh(held, ["dirty", "updated_at"])
+        # Populate held ORM rows from the same write, including the database stamp.
+        refreshed.all()
     await mark_boards(session, await setup_boards(session, kind, ids), why, changes)
 
 

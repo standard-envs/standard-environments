@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -44,6 +44,13 @@ from ge_api.services.board_inputs import (
 )
 from ge_api.services.dataset_leaderboard import RoundScope, compute_round_trials
 from ge_api.services.leaderboard_usage import usage_by_root
+from ge_api.services.lock_order import (
+    PLAN_OWNERS,
+    LockOrderError,
+    lock_families,
+    lock_runs,
+    reach,
+)
 from ge_api.services.metric_registry import (
     CriterionInput,
     RewardInput,
@@ -84,6 +91,11 @@ PROJECT_QUEUED = "score projection of queued changes"
 #: Immediate retries of a projection that hit a lock timeout, deadlock or
 #: serialization failure; any other error is a bug, recorded on the queue row.
 TRANSIENT_ATTEMPTS = 3
+#: Set while a drain (`DRAINING_KEY`) or `project_before_locks` (`SETTLING_KEY`) runs,
+#: so their steps settle nothing; `DEFER_KEY` holds the jobs a drain leaves its caller.
+DRAINING_KEY = "score_draining"
+SETTLING_KEY = "score_settling"
+DEFER_KEY = "score_deferred"
 #: SQLSTATEs worth an immediate retry: serialization, deadlock, lock not available.
 TRANSIENT_STATES = frozenset({"40001", "40P01", "55P03"})
 
@@ -534,11 +546,7 @@ async def project_family(
 ) -> FamilyProjection:
     """Replace one family's stored rows, or only *jobs*' rows, with a fresh projection
     inside the caller's transaction, serialized per family by an advisory lock."""
-    await session.execute(
-        sa.select(
-            sa.func.pg_advisory_xact_lock(sa.func.hashtext(f"score:{org}/{name}"))
-        )
-    )
+    await lock_families(session, [(org, name)])
     projection = await compute_family(session, org, name, jobs)
     family = sa.and_(TrialOutcome.task_org == org, TrialOutcome.task_name == name)
     if jobs is not None:
@@ -765,14 +773,20 @@ async def _unlocked_unscored(
         )
     )
     held = set(free.all())
+    for org, name in held:
+        reach(session, "families", f"score:{org}/{name}")
     return await unscored_families(
         session, [r for r in queued if (r.task_org, r.task_name) in held]
     )
 
 
-async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[Any]:
+async def skip_unscored(
+    session: AsyncSession,
+    queued: Sequence[Any],
+    deferred: dict[tuple[str, str], list[int]] | None = None,
+) -> list[Any]:
     """*queued* without the rows of families with nothing to score, dequeued unprojected
-    and their boards marked once; a later trial queues its own row in its own commit."""
+    and their boards marked once; with *deferred* the drain marks them later."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
@@ -782,15 +796,23 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
             skipped = await _unlocked_unscored(session, queued)
             if not skipped:
                 return list(queued)
-            await _dequeue(
-                session,
-                [r.queue_id for r in queued if (r.task_org, r.task_name) in skipped],
-            )
+            ids = [r.queue_id for r in queued if (r.task_org, r.task_name) in skipped]
+            if deferred is not None:
+                # The drain marks these with its other boards, after its owner locks.
+                for row in queued:
+                    if (row.task_org, row.task_name) in skipped:
+                        deferred.setdefault((row.task_org, row.task_name), []).append(
+                            row.queue_id
+                        )
+                return [r for r in queued if (r.task_org, r.task_name) not in skipped]
+            await _dequeue(session, ids)
             # Review (#1830, pass these rows' jobs) does not hold: `unscored_families`
             # takes only families whose rows are all job-less task changes and that hold
             # no trial or job, so no account's run is behind this family-wide mark.
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners)
+    except LockOrderError:
+        raise
     except Exception as exc:
         # A failed skip undoes only itself; every row goes on to the projection.
         logger.warning("score skip failed type=%s error=%s", type(exc).__name__, exc)
@@ -848,6 +870,30 @@ async def project_pending(session: AsyncSession) -> None:
     await drain(session, queued)
 
 
+async def project_before_locks(
+    session: AsyncSession, owners: Collection[UUID] = (), *, defer: bool = False
+) -> set[UUID]:
+    """Project queued families and settled asks before a path marks or locks campaigns;
+    *owners* join the owner lock, *defer* returns the jobs the caller follows."""
+    # Imported here because the watched-run module reaches this one through the boards.
+    from ge_api.services.watched_groups import ask_settled_now
+
+    deferred: set[UUID] = set()
+    if session.info.get(DRAINING_KEY) or session.info.get(SETTLING_KEY):
+        return deferred
+    session.info[SETTLING_KEY] = True
+    session.info[PLAN_OWNERS] = set(owners)
+    if defer:
+        session.info[DEFER_KEY] = deferred
+    try:
+        await project_pending(session)
+        await ask_settled_now(session)
+    finally:
+        for key in (SETTLING_KEY, PLAN_OWNERS, DEFER_KEY):
+            session.info.pop(key, None)
+    return deferred
+
+
 async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
     """Delete these queue rows, their changes projected."""
     await session.execute(
@@ -878,9 +924,11 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     connection = (await session.connection()).sync_connection
     started = time.monotonic()
     sa.event.listen(connection, "before_cursor_execute", count)
+    session.info[DRAINING_KEY] = True
     try:
         return await _drain(session, queued, tally)
     finally:
+        session.info.pop(DRAINING_KEY, None)
         sa.event.remove(connection, "before_cursor_execute", count)
         # Logged for any call given rows, raised or not, with what it counted so far.
         if queued:
@@ -923,155 +971,254 @@ class _Tally:
 DRAIN_STEPS = ("skip", "projection", "run_lock", "marks", "campaign", "comparisons")
 
 
-async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) -> int:
-    """`drain`'s work, timing each step and counting its families and projected jobs
-    into *tally*; returns the failures."""
-    laps = tally.laps
+@dataclass
+class _Plan:
+    """What one family's drain reads before it writes: its rows, runs and boards."""
+
+    rows: list[Any]
+    jobs: set[UUID] = field(default_factory=set)
+    marks_family: bool = False
+    closed: set[UUID] = field(default_factory=set)
+    going: bool = False
+    holds: bool = False
+    finished: set[UUID] = field(default_factory=set)
+    ended: set[tuple[str, str]] = field(default_factory=set)
+    #: The families whose boards this family's rows mark.
+    marks: set[tuple[str, str]] = field(default_factory=set)
+
+
+async def _isolated(
+    session: AsyncSession, work: Callable[[], Awaitable[None]]
+) -> Exception | None:
+    """Run *work* in a savepoint, again after a transient failure; returns the error
+    that stopped it, None when it finished."""
+    error: Exception | None = None
+    for _attempt in range(TRANSIENT_ATTEMPTS):
+        try:
+            async with session.begin_nested():
+                await work()
+            return None
+        except DBAPIError as exc:
+            error = exc
+            if getattr(exc.orig, "sqlstate", None) not in TRANSIENT_STATES:
+                break
+        except LockOrderError:
+            raise
+        except Exception as exc:
+            error = exc
+            break
+    return error
+
+
+async def _fail(
+    session: AsyncSession, ids: Sequence[int], label: str, error: Exception
+) -> None:
+    """Log *label*'s failure and keep its queue rows, stamped, for the next change."""
+    logger.warning(
+        "score projection failed family=%s type=%s error=%s",
+        label,
+        type(error).__name__,
+        error,
+    )
+    await session.execute(
+        sa.update(ScoreRefreshQueue)
+        .where(
+            ScoreRefreshQueue.queue_id
+            == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
+        )
+        .values(
+            failed_at=sa.func.clock_timestamp(),
+            last_error=f"{type(error).__name__}: {error}"[:2000],
+        )
+    )
+
+
+async def _decide(session: AsyncSession, plan: _Plan, laps: dict[str, float]) -> None:
+    """Read what a family's rows ask of runs and boards, writing nothing."""
+    from ge_api.services.watched_groups import run_families, run_jobs, runs_ended
+
+    rows, (org, name) = plan.rows, (plan.rows[0].task_org, plan.rows[0].task_name)
+    # A removal or any family-wide row marks the family's boards, an insert's too: it
+    # only waits for the drain, a board still reads it.
+    plan.marks_family = await _removes(session, rows) or any(
+        row.job_id is None for row in rows
+    )
+    # Read even beside a family-wide row: a run's last job in the same batch still ends
+    # the run for the other families it touched.
+    with _lap(laps, "run_lock"):
+        plan.closed, plan.going = await runs_ended(session, plan.jobs)
+    plan.holds = plan.marks_family or await _holds_a_trial(session, rows)
+    # A run still going (a paused one is not, `_unsettled`) asks for nothing: its score
+    # mark is held, and its end asks once.
+    if plan.holds and plan.going and not plan.marks_family:
+        plan.marks = {(org, name)}
+    elif plan.holds or plan.closed:
+        # A run's last job marks every board the run touched that may count it; a
+        # removal or task change marks every board.
+        plan.finished = await run_jobs(session, plan.closed)
+        plan.ended = await run_families(session, plan.closed)
+        plan.marks = {(org, name), *plan.ended}
+
+
+async def _project_and_mark(
+    session: AsyncSession, org: str, name: str, plan: _Plan, laps: dict[str, float]
+) -> None:
+    """Project one family, mark the boards its decision named, ask for their rebuild
+    and dequeue its rows; every lock it needs is held already."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_parts import SCORE
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.watched_groups import finished_watched_owners
+
+    rows, jobs = plan.rows, plan.jobs
+    with _lap(laps, "projection"):
+        digests = await project_changes(
+            session, [(org, name, row.job_id) for row in rows]
+        )
+    owners: list[tuple[str, UUID]] = []
+    # Review (a run end that skips the drain strands a held mark) does not hold: a
+    # status change drains, a retry decision asks, a cancel asks at its commit, a
+    # deletion asks as a removal, and a failed drain keeps its row for the next change.
+    if plan.holds and plan.going and not plan.marks_family:
+        scored = sorted(digests.get((org, name), ()))
+        # Review (#1830, a private job's digests ride a shared mark) does not hold:
+        # `changes` is outside Zero's publication, and the narrowed rebuild recalculates
+        # those cells from what its builder reads, so a reader sees nothing of that job.
+        # Review (name a returned fork's parent in the change) does not hold: a board
+        # files a fork's trial under the fork's own family (843 of 843 on the
+        # 2026-11-10 copy), and those are the cells this recalculates.
+        # Review (`mark_family_boards`'s owners are dropped) does not hold: it lists
+        # them in the loop that writes the marks, so dropping them skips no read.
+        await mark_family_boards(
+            session, {(org, name)}, SCORE, [(org, name, scored)], jobs=jobs
+        )
+    elif plan.holds or plan.closed:
+        # Review (#1830, skip the run-end call when no run closed) does not hold:
+        # `ended` is then empty and each kind's `holdings` returns before any read.
+        if plan.marks_family:
+            # Review (#1830, merge these two calls) kept: an owner named twice is asked
+            # once (`request_rebuilds` keeps a set), and Evidence rule 4 asks for a
+            # measured slow drain first.
+            owners = [
+                *await mark_family_boards(session, {(org, name)}),
+                *await mark_family_boards(session, plan.ended, jobs=plan.finished),
+            ]
+        else:
+            owners = await mark_family_boards(
+                session, plan.marks, jobs=jobs | plan.finished
+            )
+    watched = (
+        []
+        if plan.marks_family
+        else await finished_watched_owners(
+            session, {(org, name)}, jobs, bool(jobs) and not plan.going
+        )
+    )
+    # Review (PR 1381), kept: a start that fails after this commit loses the ask until
+    # the next event. Production logged none in the 30 days to 2026-11-01, and holding
+    # the row until Temporal answers needs a second commit.
+    # Review (#1525, cap this fan-out) does not hold: this is the pass a reader already
+    # started, one per owner at a time. Production holds 14 saved groups, at most 6 on a
+    # benchmark (2026-11-06), and a cap needs a measured reason.
+    if asked := {*owners, *watched}:
+        request_rebuilds(session, asked, run_finished=bool(plan.closed))
+    await _dequeue(session, [row.queue_id for row in rows])
+
+
+async def _mark_skipped(
+    session: AsyncSession, skipped: dict[tuple[str, str], list[int]]
+) -> int:
+    """Dequeue the families `skip_unscored` found with nothing to score and mark their
+    boards once; a failure keeps their rows for the next change, returns the count."""
+    from ge_api.services.analyze_rebuild import request_rebuilds
+    from ge_api.services.analyze_stats import mark_family_boards
+
+    ids = [queue_id for found in skipped.values() for queue_id in found]
+
+    async def work() -> None:
+        """Dequeue the rows, then mark the boards of their families."""
+        await _dequeue(session, ids)
+        # Review (#1830, pass these rows' jobs) does not hold: `unscored_families` takes
+        # only families whose rows are all job-less task changes and that hold no trial
+        # or job, so no account's run is behind this family-wide mark.
+        if owners := await mark_family_boards(session, set(skipped)):
+            request_rebuilds(session, owners)
+
+    error = await _isolated(session, work)
+    if error is not None:
+        await _fail(session, ids, "skipped", error)
+    return len(skipped) if error is not None else 0
+
+
+async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) -> int:
+    """`drain`'s work in lock order, each stage taken once for every family: families,
+    run turns, owners, then marks and campaigns; returns the failures."""
+    laps = tally.laps
+    from ge_api.db.session import SETTLED_KEY
+    from ge_api.services.analyze_stats import lock_family_owners
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
     from ge_api.services.watched_groups import (
-        finished_watched_owners,
+        ask_settled_now,
         run_families,
-        run_jobs,
-        runs_ended,
+        settled_runs,
     )
 
     # A commit that projects here (a removal, or no drain) skips its unscored families
     # too; the drain's own sweep has already dropped them, so this query finds none.
+    skipped: dict[tuple[str, str], list[int]] = {}
     with _lap(laps, "skip"):
-        queued = await skip_unscored(session, queued)
+        queued = await skip_unscored(session, queued, skipped)
+    # The skip only try-locked its families, so a commit that skips all blocks on none.
+    await lock_families(session, {(row.task_org, row.task_name) for row in queued})
     tally.looping = time.monotonic()
-    failed = 0
-    projected = tally.projected
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
         by_family.setdefault((row.task_org, row.task_name), []).append(row)
     tally.families = len(by_family)
-    for (org, name), rows in sorted(by_family.items()):
-        ids = [row.queue_id for row in rows]
-        error: Exception | None = None
-        for _attempt in range(TRANSIENT_ATTEMPTS):
-            try:
-                async with session.begin_nested():
-                    with _lap(laps, "projection"):
-                        digests = await project_changes(
-                            session, [(org, name, row.job_id) for row in rows]
-                        )
-                    # A removal or any family-wide row marks the family's boards, an
-                    # insert's too: it only waits for the drain, a board still reads it.
-                    marks_family = await _removes(session, rows) or any(
-                        row.job_id is None for row in rows
-                    )
-                    jobs = {row.job_id for row in rows if row.job_id}
-                    # Read even beside a family-wide row: a run's last job in the same
-                    # batch still ends the run for the other families it touched.
-                    with _lap(laps, "run_lock"):
-                        closed, going = await runs_ended(session, jobs)
-                    holds = marks_family or await _holds_a_trial(session, rows)
-                    # Review (a run end that skips the drain strands a held mark) does
-                    # not hold: a status change drains, a retry decision asks, a cancel
-                    # asks at its commit, a deletion asks as a removal, and a failed
-                    # drain keeps its row for the family's next change or start pass.
-                    if holds and going and not marks_family:
-                        # A run still going (a paused one is not, `_unsettled`) asks for
-                        # nothing: its score mark is held, and its end asks once.
-                        scored = sorted(digests.get((org, name), ()))
-                        # Review (#1830, a private job's digests ride a shared mark)
-                        # does not hold: `changes` is outside Zero's publication, and
-                        # the narrowed rebuild recalculates those cells from what its
-                        # builder reads, so a reader sees nothing of that job.
-                        # Review (name a returned fork's parent in the change) does
-                        # not hold: a board files a fork's trial under the fork's own
-                        # family (843 of 843 on the 2026-11-10 copy), and those are
-                        # the cells this recalculates.
-                        await mark_family_boards(
-                            session,
-                            {(org, name)},
-                            SCORE,
-                            [(org, name, scored)],
-                            jobs=jobs,
-                        )
-                        # Review (`mark_family_boards`'s owners are dropped) does not
-                        # hold: it lists them in the loop that writes the marks, so
-                        # dropping them skips no read; this branch asks for nothing.
-                        owners = []
-                    elif holds or closed:
-                        # A run's last job marks every board the run touched that may
-                        # count it; a removal or task change marks every board.
-                        finished = await run_jobs(session, closed)
-                        ended = await run_families(session, closed)
-                        # Review (#1830, skip the run-end call when no run closed) does
-                        # not hold: `ended` is then empty and each kind's `holdings`
-                        # returns before any read, so that call reads nothing.
-                        if marks_family:
-                            # Review (#1830, merge these two calls) kept: an owner named
-                            # twice is asked once (`request_rebuilds` keeps a set), and
-                            # Evidence rule 4 asks for a measured slow drain first.
-                            owners = [
-                                *await mark_family_boards(session, {(org, name)}),
-                                *await mark_family_boards(
-                                    session, ended, jobs=finished
-                                ),
-                            ]
-                        else:
-                            owners = await mark_family_boards(
-                                session, {(org, name), *ended}, jobs=jobs | finished
-                            )
-                    else:
-                        owners = []
-                    watched = (
-                        []
-                        if marks_family
-                        else await finished_watched_owners(
-                            session, {(org, name)}, jobs, bool(jobs) and not going
-                        )
-                    )
-                    # Review (PR 1381), kept: a start that fails after this commit
-                    # loses the ask until the next event. Production logged none in
-                    # the 30 days to 2026-11-01, and holding the row until Temporal
-                    # answers needs a second commit.
-                    # Review (#1525, cap this fan-out) does not hold: this is the pass a
-                    # reader already started, one per owner at a time. Production holds
-                    # 14 saved groups, at most 6 on a benchmark (2026-11-06), and a cap
-                    # needs a measured reason.
-                    if asked := {*owners, *watched}:
-                        request_rebuilds(session, asked, run_finished=bool(closed))
-                    await _dequeue(session, ids)
-                error = None
-                projected |= {row.job_id for row in rows if row.job_id is not None}
-                break
-            except DBAPIError as exc:
-                error = exc
-                if getattr(exc.orig, "sqlstate", None) not in TRANSIENT_STATES:
-                    break
-            except Exception as exc:
-                error = exc
-                break
-        if error is not None:
-            failed += 1
-            logger.warning(
-                "score projection failed family=%s/%s type=%s error=%s",
-                org,
-                name,
-                type(error).__name__,
-                error,
-            )
-            await session.execute(
-                sa.update(ScoreRefreshQueue)
-                .where(
-                    ScoreRefreshQueue.queue_id
-                    == sa.any_(sa.literal(ids, sa.ARRAY(sa.BigInteger)))
-                )
-                .values(
-                    failed_at=sa.func.clock_timestamp(),
-                    last_error=f"{type(error).__name__}: {error}"[:2000],
-                )
-            )
+    plans = {
+        family: _Plan(rows, {row.job_id for row in rows if row.job_id})
+        for family, rows in sorted(by_family.items())
+    }
+    # A settled ask another path recorded joins this plan, so its turns and owners are
+    # taken here and its marks (`ask_settled_now`) lock nothing new.
+    asked = set(session.info.get(SETTLED_KEY) or ())
+    asked_runs = await settled_runs(session, asked)
+    own = {job for plan in plans.values() for job in plan.jobs}
+    await lock_runs(session, await settled_runs(session, own) | asked_runs)
+    errors: dict[tuple[str, str], Exception] = {}
+    for family, plan in plans.items():
+        if error := await _isolated(session, partial(_decide, session, plan, laps)):
+            errors[family] = error
+    boards = {
+        *skipped,
+        *(
+            mark
+            for family, plan in plans.items()
+            if family not in errors
+            for mark in plan.marks
+        ),
+        *(await run_families(session, asked_runs)),
+    }
+    await lock_family_owners(session, boards)
+    failed = await _mark_skipped(session, skipped) if skipped else 0
+    projected = tally.projected
+    for (org, name), plan in plans.items():
+        ids = [row.queue_id for row in plan.rows]
+        error = errors.get((org, name)) or await _isolated(
+            session, partial(_project_and_mark, session, org, name, plan, laps)
+        )
+        if error is None:
+            projected |= plan.jobs
+            continue
+        failed += 1
+        await _fail(session, ids, f"{org}/{name}", error)
     tally.looped = time.monotonic()
+    await ask_settled_now(session)
+    if (held := session.info.get(DEFER_KEY)) is not None:
+        held |= projected
+        return failed
     with _lap(laps, "campaign"):
         await follow_queued_jobs(session, projected)
     with _lap(laps, "comparisons"):

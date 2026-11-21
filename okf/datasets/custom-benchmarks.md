@@ -798,7 +798,9 @@ task-identity lock, then the task, then the draft, then benchmark rows in id
 order. Ingest, authoring's edits, the save and approval all take it (approval
 takes the identity lock before its base task, and a fork draft's parent before
 the identity, as resuming that fork draft does), and the save's repoint locks the
-owner's benchmarks sorted by id whatever the query plan. The save locks the task
+owner's benchmarks sorted by id whatever the query plan, after projecting the transaction's
+queued scores so no score-family lock is asked once a board is marked (stage order in
+analyze-board.md). The save locks the task
 `FOR NO KEY UPDATE`, since it changes only `superseded_by_task_id`, so the
 key-share check a launch's job row or a membership row makes never waits on it. A revision under review is sealed from a private save, since its
 approval mints it. The reverse holds too: a revision already saved as a version is
@@ -826,7 +828,7 @@ is superseded, whatever that version's visibility. The pushed version copies the
 owner in the contributor role, so a published benchmark keeps the old version until an admin saves);
 dataset publication indexes without following, and a whole import still replaces its own
 benchmark's members when it finishes. `repoint_members` also moves the old version's open tiles in each
-starting, filling or open campaign on a moved benchmark, after taking those campaigns `FOR UPDATE` (`follow_new_versions`); claimed, running and finished tiles keep theirs. A version superseded by another org member's push moves nothing: only the
+starting, filling or open campaign on a moved benchmark, after taking those campaigns `FOR UPDATE` (`follow_new_versions`); claimed, running and finished tiles keep theirs. The comparison step (`follow_comparisons`) runs after that lock, since it is the one step that locks an issue. A version superseded by another org member's push moves nothing: only the
 pusher's benchmarks are repointed, and they hold only the pusher's own tasks. Like a save,
 the push first binds the new version to the superseded one's images it still names
 (`inherit_image_bindings`), so a repointed benchmark runs the digests it ran before.
@@ -1133,7 +1135,11 @@ This keeps deeply nested manifests from repeatedly rebuilding the same ancestors
 or parent completion (2026-11-15). Each
 `keep_fork` path is checked, in the order sent, against the preview's conflicts, which the manifest
 bounds; the first that is no conflict is refused with 422, naming that path alone. No count cap
-applies (Code rule 12). There is no text merge. The save locks both identities (sorted), reads the
+applies (Code rule 12). There is no text merge. The save reads and prepares the merged manifest,
+including the catch-up entry comparison, before taking its write locks. It then rereads the sources,
+access and draft under those locks; a changed source is prepared again after its savepoint releases
+the attempt's locks, while a newer accepted target is refused for a fresh preview. `prepare_update`
+and `apply_prepared_update` expose those steps; Update marks moved boards in its transaction. The save locks both identities (sorted), reads the
 origin the fork follows again once they are held (an Update that held them first may have recorded a
 catch-up, below), then locks the fork and target rows, then, in one `lock_in_id_order` pass before its `runnable_to` check, every
 benchmark it touches: those opening the target to the caller (Edit grants exclusively, publications
