@@ -2685,13 +2685,13 @@ async def _task_with_rubric(
     judge: str | None,
     script: str | None = None,
     vendored_bytes: int = 0,
+    rubric_at: str = "tests/rubric/judge.toml",
 ):
-    """One ingested task whose rubric TOML names *judge* (or no judge) and whose
-    `tests/grade.py` holds *script*; *vendored_bytes* adds a `tests/vendor.js`.
-    Its verifier env never declares the judge selector, which the runner delivers."""
+    """One ingested task: a rubric at *rubric_at* naming *judge* (or none), a
+    `tests/grade.py` of *script*, and *vendored_bytes* of `tests/vendor.js`."""
     root = write_bundle(tmp_path / f"rubric-{judge or 'none'}".replace("/", "-"))
-    (root / "tests" / "rubric").mkdir(parents=True, exist_ok=True)
-    (root / "tests" / "rubric" / "judge.toml").write_text(_rubric_toml(judge))
+    (root / rubric_at).parent.mkdir(parents=True, exist_ok=True)
+    (root / rubric_at).write_text(_rubric_toml(judge))
     with (root / "task.toml").open("a") as task_toml:
         # The standard template declares every provider key without reading it.
         task_toml.write("\n[verifier.env]\n")
@@ -2715,13 +2715,14 @@ async def _launch_task_default_judge(
     script: str | None = None,
     provider: CredentialProvider = CredentialProvider.ANTHROPIC,
     vendored_bytes: int = 0,
+    rubric_at: str = "tests/rubric/judge.toml",
 ):
     """Submit a task with a saved *provider* key as judge and no selector; drive it."""
     from ge_core.ports.model_gateway import ModelTarget
 
     _own_key_price(monkeypatch)
     task = await _task_with_rubric(
-        session, bundle_storage, tmp_path, judge, script, vendored_bytes
+        session, bundle_storage, tmp_path, judge, script, vendored_bytes, rubric_at
     )
     runner = FakeRunner(
         job_result([rung_trial("goose", 0.0, task_name=task.qualified_name)])
@@ -2888,6 +2889,48 @@ async def test_a_bundle_file_too_large_to_check_refuses_the_launch_for_good(
     assert runner.submissions == []
     assert job.failure_reason == "credential_unusable"
     assert "tests/vendor.js" in (job.last_error or "")
+
+
+async def test_grader_files_past_the_expanded_view_budget_refuse_the_launch(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The launch reads graders under the bundle's existing aggregate budget, so a
+    bundle of many files cannot fill the worker's memory."""
+    monkeypatch.setattr("ge_core.task_tree.MAX_EXPANDED_VIEW_BYTES", 3000)
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        "anthropic/claude-opus-5-5",
+        vendored_bytes=4000,
+    )
+
+    await session.refresh(job)
+    assert runner.submissions == []
+    assert job.failure_reason == "credential_unusable"
+    assert "expanded view exceeds" in (job.last_error or "")
+
+
+async def test_a_rubric_only_under_a_step_still_routes_the_task_default_judge(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Step rubrics are read from `steps/<step>/tests/`, where Reward Kit keeps them."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        "anthropic/claude-opus-5-5",
+        rubric_at="steps/validator/tests/rubric/judge.toml",
+    )
+
+    route = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
+    assert route is not None and route.cli_model == "byok/anthropic/claude-opus-5-5"
+    assert (
+        runner.submissions[0].extra_env["REWARDKIT_JUDGE"]
+        == "openai/byok/anthropic/claude-opus-5-5"
+    )
 
 
 async def test_a_verifier_env_only_declaring_the_key_still_routes_the_rubric_judge(

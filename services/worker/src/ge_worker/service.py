@@ -211,6 +211,7 @@ from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
     evict_bundles,
+    open_bundle,
     read_bundle_files,
     resolve_task_references,
     skill_reference_digests,
@@ -327,6 +328,7 @@ from ge_core.scrubber import scrub as shape_scrub
 from ge_core.storage_stream import TooLarge
 from ge_core.task_judge import (
     GRADER_GLOBS,
+    JUDGE_SELECTOR,
     RUBRIC_GLOBS,
     UnroutableTaskJudge,
     grader_script_key_read,
@@ -1120,11 +1122,14 @@ class JobService:
                     f"{cannot}it is not a stored bundle, so its graders cannot be read"
                 )
             try:
-                files = await read_bundle_files(
+                # Passing `expand` puts the read under the bundle's aggregate budget.
+                async with open_bundle(
                     self._services.storage,
                     digest,
-                    ("task.toml", *RUBRIC_GLOBS, *GRADER_GLOBS),
-                )
+                    (*RUBRIC_GLOBS, *GRADER_GLOBS),
+                    expand=lambda _files: set(),
+                ) as opened:
+                    files = dict(opened.files)
             except TooLarge as exc:
                 raise UnroutableTaskJudge(
                     f"{cannot}{exc}, so its graders cannot be checked for key reads"
@@ -2384,9 +2389,7 @@ class JobService:
             # process boundary so even a raw insert cannot smuggle a credential.
             extra_env={row.name: row.value for row in job.env}
             | (
-                {"REWARDKIT_JUDGE": task_default_selector}
-                if task_default_selector
-                else {}
+                {JUDGE_SELECTOR: task_default_selector} if task_default_selector else {}
             ),
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
