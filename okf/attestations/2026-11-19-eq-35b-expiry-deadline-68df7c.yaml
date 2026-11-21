@@ -82,3 +82,10 @@
   status: pass
   method: "Read the TaskQaWorkflow expiry-deadline paragraph against _wake_expiring_sessions_once and wake_expiring_sessions_beside in ge_worker/task_qa.py and JobActivities.wake_task_qa, _signal and wake_due in ge_worker/activities.py; the rest of the note was not re-read for this stamp."
   details: "The paragraph now says a start-pass wake whose signal fails keeps its look_at, which the dispatcher's next wake_due pass delivers."
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/eq-35b-expiry-deadline"
+  at: "2026-11-21T02:28:02Z"
+  kind: reread
+  status: pass
+  method: "Read the startup-wake clause against task_qa._wake_expiring_sessions_once (sets look_at then calls JobActivities.wake_task_qa), JobActivities._wake_rows and _signal (NOT_FOUND counts the row delivered, so its look is cleared; other RPCError keeps it) and wake_due (re-reads due looks each pass); reconcile_orphans scans job rows only."
+  details: "Review round 4 (Devin): the note said a failed startup signal keeps look_at for the next wake_due pass to deliver; it now says NOT_FOUND clears the look and any other RPC failure keeps look_at for each later wake_due pass to retry."
