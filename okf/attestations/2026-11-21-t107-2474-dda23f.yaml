@@ -5,3 +5,10 @@
   status: pass
   method: "Read the agent-phase-settles-the-job section (the settled_at_agent paragraph, grading_phase and agent_only) against handle.py and batch_evidence.py (_has_exception, output_trials); other sections were not re-read."
   details: "Attested: a blank exception_type now refuses attestation too, and the evidence reader's grading-phase trial map is named output_trials."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/t107-2474"
+  at: "2026-11-21T04:24:59Z"
+  kind: reread
+  status: pass
+  method: "Read the agent-phase-settles-the-job section's last sentence against batch_evidence._has_exception and _agent_only_reason; other sections were not re-read."
+  details: "Scoped the blank-marker rule to every record, the trial's own or any step's, which is what _has_exception checks."
