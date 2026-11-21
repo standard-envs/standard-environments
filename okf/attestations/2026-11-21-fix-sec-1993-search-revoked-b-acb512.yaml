@@ -36,3 +36,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because web/src/data/runs-hooks.ts changed (useRuns gains a REST re-read when runs.byIds leaves out a different set of a search's ids); searched the body for byIds, Zero, replica, useRuns, search and re-read, and read the hits at lines 213-216 (the /runs?q= link and RunsLists keyed on the search), which still hold. Not read otherwise."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-sec-1993-search-revoked-b"
+  at: "2026-11-21T08:37:18Z"
+  kind: reread
+  status: pass
+  method: "Pre-push review fixes (2026-11-21): re-read the search paragraph against runs-hooks.ts useOmittedReread (re-read keyed by the query hash, only on a settled non-placeholder page); the rest of the note was not re-read."
+  details: "Unchanged in substance: the re-read is per query and waits for the query's own page."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-sec-1993-search-revoked-b"
+  at: "2026-11-21T08:38:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/runs.json changed. Searched the body for runs.json, search and live rows: the hits describe the guide layout and other paragraphs, none this sentence. Not re-read otherwise."
+  details: "The Runs guide's search sentence now says a run lost while the live rows lag leaves at the next read."

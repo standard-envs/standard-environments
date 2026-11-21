@@ -768,6 +768,23 @@ describe("a search the replica keeps live", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("re-reads REST for a new search even when it leaves out the same run the last search did", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(listed));
+    replica.connected = true;
+    replica.byIds = [stored(1, "succeeded")];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(({ q }) => useRuns(VIEWER, { q }), { wrapper: Wrapper, initialProps: { q: "gpt" } });
+    await settle();
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    view.rerender({ q: "gpt-4" });
+    await settle();
+    await settle();
+    await settle();
+    // The new search's own read, then its re-read for the run the replica still leaves out.
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
   it("re-reads REST for no rows the replica holds from the page's ids before, only for the new ids' complete answer", async () => {
     const both = [stored(1, "running"), stored(2, "running")];
     const read = vi.spyOn(api, "fetchRuns").mockResolvedValueOnce(page(listed)).mockResolvedValue(page([{ jobId: rowId(3), status: "running" }, ...listed]));

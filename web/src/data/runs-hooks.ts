@@ -7,7 +7,7 @@
  * means the streaming lane and this one do not edit the same file.
  */
 
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
@@ -224,20 +224,26 @@ function withLiveRows(rest: RunPage, live: readonly ZeroRunRow[], delivered: Rea
 
 /** Re-read REST's search page once each time a complete `runs.byIds` answer leaves out a different set of the page's ids, so `run_read` drops
  *  a run whose access went, which no subject the viewer holds announces (SEC-1993); `live` is undefined while rows are held or pending. */
-function useOmittedReread(searchIds: readonly string[], live: ReturnType<typeof useZeroRunsByIds>["rows"], queryKey: readonly unknown[]) {
+// Review (pre-push) shown invalid: a run already left out for lag and then revoked keeps the same omitted set, so it waits for the next
+// re-read; that is the narrow case the human accepted on choosing this design over dropping every omitted row (2026-11-21).
+function useOmittedReread(
+  searchIds: readonly string[], live: ReturnType<typeof useZeroRunsByIds>["rows"], queryKey: readonly unknown[], settled: boolean,
+) {
   const queryClient = useQueryClient();
   const omitted = useMemo(() => {
     if (!Array.isArray(live)) return undefined;
     const answered = new Set(live.map((row) => row.jobId));
     return searchIds.filter((id) => !answered.has(id)).join(",");
   }, [searchIds, live]);
-  const reread = useRef("");
-  const key = JSON.stringify(queryKey);
+  // The omitted set last re-read, for the query it was read for: a new search or page starts its own.
+  const reread = useRef({ key: "", omitted: "" });
+  const key = hashKey(queryKey);
   useEffect(() => {
-    if (omitted === undefined || omitted === reread.current) return;
-    reread.current = omitted;
-    if (omitted) void queryClient.invalidateQueries({ queryKey: JSON.parse(key) as unknown[], exact: true });
-  }, [omitted, key, queryClient]);
+    // Only on the query's own settled page: a placeholder is the last search's, and a read in flight would absorb the re-read.
+    if (!settled || omitted === undefined || (reread.current.key === key && reread.current.omitted === omitted)) return;
+    reread.current = { key, omitted };
+    if (omitted) void queryClient.invalidateQueries({ queryKey, exact: true });
+  }, [settled, omitted, key, queryKey, queryClient]);
 }
 
 /** *items* with Retry on for the runs the signed-in viewer submitted; `retry_agent_job` refuses the click for a run they may no longer retry. */
@@ -289,7 +295,7 @@ export function useRuns(
   // Review (#2004), shown invalid: this adjusts state during render only when the page's ids or the delivered count change,
   // and the new state makes both match, so it settles in one extra pass, as React documents for state derived from props.
   if (delivered.key !== deliveredKey || deliveredIds.size !== delivered.ids.size) setDelivered({ key: deliveredKey, ids: deliveredIds });
-  useOmittedReread(searchIds, held ? undefined : searched, queryKey);
+  useOmittedReread(searchIds, held ? undefined : searched, queryKey, !runs.isPlaceholderData && !runs.isFetching);
   const searchLive = viaRest && Boolean(query.q) && (searched === ZERO_PENDING || Array.isArray(searched));
   const live = useReplicatedStatus(searchLive ? undefined : rest);
   // `runs.byIds` reapplies none of a search's filters or order: a status filter or sort keeps each moving run's stage subject, and a list keeps each moving run's subject.
