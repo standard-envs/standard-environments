@@ -151,6 +151,7 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
             "grader_cancel_job_name",
             "grader_cancel_requested_at",
             "grader_cancel_sent",
+            "settled_at_agent",
         },
     )
     historical["schema_version"] = version
@@ -181,6 +182,7 @@ def test_historical_handles_upgrade_without_rewriting_phase_or_tree_data(
         grader_cancel_job_name=None,
         grader_cancel_requested_at=None,
         grader_cancel_sent=False,
+        settled_at_agent=False,
     )
     expected["agent"] = dict(
         historical["agent"], runner_preparation_slot_acquired_at=None
