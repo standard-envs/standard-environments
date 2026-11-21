@@ -1933,6 +1933,9 @@ async def revoke_credential(
         .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
     )
     # A Task QA chat spending it stops at its next look, which no status change sets.
+    # Review finding shown invalid: this UPDATE skips a chat that is not live, so it
+    # never waits on a launch, which holds its chat row while `execution` is NULL. A
+    # new holder of a live chat row that then takes the registry must lock chats first.
     await mark_access_looks(session, chats=TaskQaSession.credential_id == credential_id)
     # The pass drops the login's entries no run holds, and its log contexts.
     request_gateway_cleanup(session)

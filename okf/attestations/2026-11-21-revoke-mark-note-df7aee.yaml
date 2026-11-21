@@ -1,0 +1,49 @@
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/revoke-mark-note"
+  at: "2026-11-21T16:22:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for revoke, look_at and chat: none states revoke's chat mark or a lock order beyond the admission lock, which a comment-only change leaves as is. Not read in full."
+  details: "Comment-only change in credentials.py: a note at the mark_access_looks call in revoke_credential; no behavior changed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/revoke-mark-note"
+  at: "2026-11-21T16:22:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for revoke, look_at and chat: none states revoke's chat mark or a lock order beyond the admission lock, which a comment-only change leaves as is. Not read in full."
+  details: "Comment-only change in credentials.py: a note at the mark_access_looks call in revoke_credential; no behavior changed."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/revoke-mark-note"
+  at: "2026-11-21T16:22:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for revoke, look_at and chat: none states revoke's chat mark or a lock order beyond the admission lock, which a comment-only change leaves as is. Not read in full."
+  details: "Comment-only change in credentials.py: a note at the mark_access_looks call in revoke_credential; no behavior changed."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/revoke-mark-note"
+  at: "2026-11-21T16:22:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for revoke, look_at and chat: none states revoke's chat mark or a lock order beyond the admission lock, which a comment-only change leaves as is. Not read in full."
+  details: "Comment-only change in credentials.py: a note at the mark_access_looks call in revoke_credential; no behavior changed."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/revoke-mark-note"
+  at: "2026-11-21T16:22:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for revoke, look_at and chat: none states revoke's chat mark or a lock order beyond the admission lock, which a comment-only change leaves as is. Not read in full."
+  details: "Comment-only change in credentials.py: a note at the mark_access_looks call in revoke_credential; no behavior changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/revoke-mark-note"
+  at: "2026-11-21T16:22:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for revoke, look_at and chat: none states revoke's chat mark or a lock order beyond the admission lock, which a comment-only change leaves as is. Not read in full."
+  details: "Comment-only change in credentials.py: a note at the mark_access_looks call in revoke_credential; no behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/revoke-mark-note"
+  at: "2026-11-21T16:22:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note with rg for revoke, look_at and chat: none states revoke's chat mark or a lock order beyond the admission lock, which a comment-only change leaves as is. Not read in full."
+  details: "Comment-only change in credentials.py: a note at the mark_access_looks call in revoke_credential; no behavior changed."
