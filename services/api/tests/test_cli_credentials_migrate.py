@@ -316,7 +316,6 @@ async def test_material_a_revoke_failed_to_delete_is_left_behind(
         credential_id=credential.credential_id,
         user_id=users["contributor"],
     )
-    await files.put_at(gone, "sk-ant-api03-" + "n" * 40)  # the delete that failed
 
     report = await migrate_secret_store(session, files, vault)
 

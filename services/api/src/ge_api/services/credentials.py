@@ -1560,8 +1560,8 @@ async def register_credential(
         # duplicate check above is a read and the unique index is the real
         # arbiter, so two concurrent registrations of the same key both reach
         # here and one loses at flush -- leaving a mode-0600 plaintext file
-        # nothing references and nothing can ever reach, because `delete` is
-        # only called from `revoke_credential` and revocation needs a row.
+        # nothing references and nothing can ever reach, because `delete` runs
+        # only after a revoke commits and revocation needs a row.
         #
         # This closes the flush window, which is the one the race actually
         # uses. It does not close a failure *after* the flush and before the
@@ -2033,6 +2033,8 @@ async def migrate_secret_store(
         # `credentials gc` prints them the same way; the operator needs them to fix it.
         raise ValueError(f"references with no material in the source: {missing}")
     # A failed delete can leave a revoked secret's material; it must not come back.
+    # It stays in `source`, the rollback copy this migration never touches. The sweep
+    # reads only the store in use, so its retired-row rule does not reach that copy.
     retired = (await _referenced_secret_refs(session)) - live
     moving = [ref for ref in material if ref not in retired]
     if dry_run:
