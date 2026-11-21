@@ -23,7 +23,10 @@ from ge_core.cli_listing import ListingCause, listing_provider_id, listing_row
 from ge_core.harbor.harness_releases import harness_release
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
-from ge_core.ports.model_gateway import CatalogUnavailableReason
+from ge_core.ports.model_gateway import (
+    CatalogUnavailableReason,
+    retryable_catalog_failure,
+)
 
 __all__ = [
     "asks_for",
@@ -246,8 +249,7 @@ def _tried(
     A refusal counts only if it covers every live sign-in."""
     return any(
         (listed == version or entry.get("checked_version") == version)
-        and entry.get("checked_reason", entry["reason"])
-        != CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+        and not retryable_catalog_failure(entry.get("checked_reason", entry["reason"]))
         and (
             entry["reason"] != CatalogUnavailableReason.CREDENTIAL_UNUSABLE
             or live.issubset(entry["unusable"])
@@ -756,7 +758,7 @@ async def record_listing(
         )
         row.versions = _with_entry(row.versions, version, key, entry)
     if claim is not None:
-        if reason == CatalogUnavailableReason.PROVIDER_UNAVAILABLE:
+        if retryable_catalog_failure(reason):
             row.requested = [
                 {**r, "last_failure": reason} if _holds(r, claim) else r
                 for r in row.requested
@@ -992,10 +994,7 @@ async def claim_listings(
         versions = dict(row.versions)
         tried = bound_catalog_fields(row.harness)
         for request in failed:
-            if (
-                request.get("last_failure")
-                == CatalogUnavailableReason.PROVIDER_UNAVAILABLE
-            ):
+            if retryable_catalog_failure(request.get("last_failure")):
                 continue
             group = request.get("sign_in") or request["kind"]
             last = _kept_list(versions, request["version"], group)

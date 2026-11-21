@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:58:06Z"
+  kind: reread
+  status: pass
+  method: "Read the modified listing, Credentials guide and roster passages against model_catalogs, user_cli_models, agents, the worker drain and agent-selector; other sections were not reread."
+  details: "Page reads use stored key lists, failed routes remain visible with a reason, and retryable listing failures use the existing lease-backed retry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:58:06Z"
+  kind: reread
+  status: pass
+  method: "Read the modified listing, Credentials guide and roster passages against model_catalogs, user_cli_models, agents, the worker drain and agent-selector; other sections were not reread."
+  details: "Page reads use stored key lists, failed routes remain visible with a reason, and retryable listing failures use the existing lease-backed retry."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:58:06Z"
+  kind: reread
+  status: pass
+  method: "Read the modified listing, Credentials guide and roster passages against model_catalogs, user_cli_models, agents, the worker drain and agent-selector; other sections were not reread."
+  details: "Page reads use stored key lists, failed routes remain visible with a reason, and retryable listing failures use the existing lease-backed retry."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:58:06Z"
+  kind: reread
+  status: pass
+  method: "Read the modified listing, Credentials guide and roster passages against model_catalogs, user_cli_models, agents, the worker drain and agent-selector; other sections were not reread."
+  details: "Page reads use stored key lists, failed routes remain visible with a reason, and retryable listing failures use the existing lease-backed retry."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:59:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for catalog status, reason, unavailability, retry and CatalogUnavailableReason; did not reread the rest of either note."
+  details: "The status registry now names retryability separately from whether a result can replace a stored list."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:59:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for catalog status, reason, unavailability, retry and CatalogUnavailableReason; did not reread the rest of either note."
+  details: "The status registry now names retryability separately from whether a result can replace a stored list."

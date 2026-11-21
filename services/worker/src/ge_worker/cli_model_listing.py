@@ -58,7 +58,10 @@ from ge_core.credentials.oauth_refresh import (
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.pinned_clis import sweep_homes
-from ge_core.ports.model_gateway import CatalogUnavailableReason
+from ge_core.ports.model_gateway import (
+    CatalogUnavailableReason,
+    retryable_catalog_failure,
+)
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 logger = logging.getLogger(__name__)
@@ -374,7 +377,7 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
             shown,
         )
     await _write(sessions, claim, shown.result, attempts)
-    if shown.result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE:
+    if retryable_catalog_failure(shown.result.reason):
         raise ListingProviderUnavailable([claim])
     return any(attempt.secret_ref is not None for attempt in attempts)
 

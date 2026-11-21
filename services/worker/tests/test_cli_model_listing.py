@@ -1053,6 +1053,10 @@ async def test_the_worker_lists_only_where_its_switch_is_on(
     [
         ([503, 200], 2, None, [1.0]),
         ([503, 503], 2, "provider_unavailable", [1.0, 2.0]),
+        ([429, 200], 2, None, [1.0]),
+        ([429, 429], 2, "provider_rate_limited", [1.0, 2.0]),
+        (["timeout", 200], 2, None, [1.0]),
+        (["timeout", "timeout"], 2, "provider_timeout", [1.0, 2.0]),
         ([401], 1, "credential_unusable", []),
     ],
 )
@@ -1091,6 +1095,8 @@ async def test_provider_failure_retries_without_a_refresh_click(
         """Answer the first attempt with a failure and optionally recover."""
         status = responses[len(calls)]
         calls.append(status)
+        if status == "timeout":
+            raise httpx.ReadTimeout("simulated timeout")
         return httpx.Response(
             status,
             json={
@@ -1125,7 +1131,14 @@ async def test_provider_failure_retries_without_a_refresh_click(
             catalog = await user_listed_catalog(
                 session, MODEL_PROVIDERS["google"], credential, version=None
             )
-            assert catalog.reason == "provider_unavailable"
+            assert (
+                catalog.reason
+                == {
+                    503: "provider_unavailable",
+                    429: "provider_rate_limited",
+                    "timeout": "provider_timeout",
+                }[responses[0]]
+            )
         await original_wait(_changed, _stop, delay)
 
     monkeypatch.setattr(listing, "_wait_for_listing_change", observe_wait)
@@ -1386,7 +1399,7 @@ async def test_start_pass_recovers_a_worker_that_died_holding_a_retry_lease(
     [
         ("empty", "invalid_response", []),
         ("refused", "credential_unusable", []),
-        ("unavailable", None, ["gemini-old"]),
+        ("unavailable", "provider_unavailable", ["gemini-old"]),
         ("success", None, ["gemini-new"]),
     ],
 )
@@ -1458,7 +1471,13 @@ async def test_a_replaced_direct_key_keeps_old_models_only_until_a_definite_resu
             assert [m["id"] for m in row.versions["*"][str(key)]["models"]] == [
                 "gemini-old"
             ]
-        assert await run_listing_sweep(deps, limit=1) == 1
+        if outcome == "unavailable":
+            from ge_worker.cli_model_listing import ListingProviderUnavailable
+
+            with pytest.raises(ListingProviderUnavailable):
+                await run_listing_sweep(deps, limit=1)
+        else:
+            assert await run_listing_sweep(deps, limit=1) == 1
     async with sessions() as session:
         credential = await session.get(UserCredential, key)
         catalog = await user_listed_catalog(
@@ -1469,7 +1488,9 @@ async def test_a_replaced_direct_key_keeps_old_models_only_until_a_definite_resu
             model["id"] for model in row.versions["*"][str(key)]["models"]
         ] == expected_models
     assert catalog.reason == expected_reason
-    assert [model.provider_model_id for model in catalog.models] == expected_models
+    assert [model.provider_model_id for model in catalog.models] == (
+        [] if outcome == "unavailable" else expected_models
+    )
     assert len(calls) == 2
 
 
@@ -1633,3 +1654,34 @@ async def test_refresh_of_a_waiting_old_request_lists_each_key_once(
         assert await run_listing_sweep(deps, limit=1) == 1
         assert await run_listing_sweep(deps, limit=1) == 0
     assert sorted(calls) == sorted(secrets)
+
+
+@pytest.mark.parametrize("failure", [429, "timeout"])
+async def test_rate_limit_and_timeout_signal_a_retry(
+    isolated_engine, sessions, store, tmp_path, failure
+):
+    """The real HTTP adapter sends transient failures to the worker retry."""
+    from ge_worker.cli_model_listing import ListingProviderUnavailable
+
+    await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-retry-check",
+        request=False,
+    )
+
+    def respond(_request):
+        """Simulate the provider rate limit or network timeout."""
+        if failure == "timeout":
+            raise httpx.ReadTimeout("simulated timeout")
+        return httpx.Response(failure)
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        with pytest.raises(ListingProviderUnavailable):
+            await run_listing_sweep(deps, limit=1)

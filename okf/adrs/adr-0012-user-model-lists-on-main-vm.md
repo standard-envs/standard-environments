@@ -107,7 +107,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
    exists, upgrade retains the ignored shared entry so the start pass can re-ask a key
    whose own try is older. An outgoing old writer can leave the same entry during deploy.
    Downgrade restores the newest good live list and each key's authoritative refusal.
-   A transient provider failure remains visible while the drain retries and after
+   A retryable provider failure remains visible while the drain retries and after
    it gives up; a later Refresh can try again.
 2. **The main VM maintains stored lists.** Its CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), runs vendor CLIs or calls a
