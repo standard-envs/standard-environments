@@ -32,6 +32,9 @@ def stub_upstream(monkeypatch, reads: list[str], sizes: dict[str, int]) -> None:
     monkeypatch.setattr(upstream, "archive_tree", lambda data: dict(sizes))
 
 
+# Review (eq-42), shown invalid: ticket 42 is judged by trees held per process and
+# repeat downloads, both pinned here, not latency; it removes a process holder (Code
+# rule 13), so the timing rules for performance fixes do not apply (2026-11-21).
 async def test_a_tree_seen_before_is_read_from_its_row_after_a_restart(
     client, monkeypatch
 ):
