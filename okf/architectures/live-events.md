@@ -899,7 +899,8 @@ authorization and durable evidence rules.
    Existing process-group cleanup, receipt authority and macOS process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
     `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
-    runtime state every 200 ms; cancellation writes a marker file. The vendored
+    runtime state every 200 ms, each runtime probe (a `/proc` walk on Linux) on a worker
+    thread through `asyncio.to_thread`; cancellation writes a marker file. The vendored
     `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py` checks that
     marker during retry waits in slices of at most 2 s. Preserve the sandbox boundary
     when replacing these reads with child-exit and cancellation signals.

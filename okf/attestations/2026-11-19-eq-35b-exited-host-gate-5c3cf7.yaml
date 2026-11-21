@@ -250,3 +250,10 @@
   status: pass
   method: "Read okf/architectures/live-events.md and okf/architectures/temporal-orchestration.md in full and re-verified item 9, batch-status-sweep, SweepStep, start_local_supervisors, adopt_supervisors_at_start and mark_exited_supervisors against harbor_runtime.py, local_runner_waiters.py, local_supervisors.py, main.py, pass_timing.py, activities.py and service.py."
   details: "Round 5: restore ESRCH-only INACTIVE rule and post-reap exited step in sweep_batch_status until zombie-fence, keep unreadable in-group start identities as wake-hint-only subscriptions, separate generation-fenced supervisor and runtime waiter slots, recover abandoned staged runtime publications under _launch_lock, and move main.py supervisor wiring into start_local_supervisors."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq-35b-exited-host-gate"
+  at: "2026-11-21T01:08:42Z"
+  kind: reread
+  status: pass
+  method: "Read item 10 of the poll-site list against Skill2EnvLocalRunner.runtime_state, status and _probe in packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py; the rest of the note was not re-read for this stamp."
+  details: "Item 10 now says each Skill2Env runtime probe, a /proc walk on Linux, runs on a worker thread through asyncio.to_thread."
