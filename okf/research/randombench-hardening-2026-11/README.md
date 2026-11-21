@@ -28,6 +28,9 @@ RandomBench is the public custom benchmark `5253b9ff-890b-4784-934c-c3a4437184ce
 - [source/scores.json](source/scores.json) holds one entry per November benchmark: the hardest task by score, the score, who it covers and the links that show it.
 - [source/decisions.json](source/decisions.json) is the decision log the page shows at the top, one dated line per decision.
 
+<!-- Review note (PR 2588): this folder holds docs and research data with no code, so Git rule 10 skips the pre-push review.
+     The PR body names that skip. -->
+
 ## Rules the page follows
 
 - Hardest means the lowest score on a public leaderboard or the benchmark's published per-task run files. Difficulty labels and papers do not count.
