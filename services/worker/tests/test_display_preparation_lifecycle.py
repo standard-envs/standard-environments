@@ -171,12 +171,15 @@ async def lifecycle(monkeypatch, tmp_path):
         monkeypatch.setattr(
             main,
             name,
-            lambda *_args, **_kwargs: SimpleNamespace(all=lambda: [], wake=Mock()),
+            lambda *_args, **_kwargs: SimpleNamespace(
+                all=lambda: [], wake=Mock(), wake_task_qa=Mock()
+            ),
         )
     monkeypatch.setattr(main, "github_app_config", lambda *_: None)
     monkeypatch.setattr(main, "run_reads", lambda *_: None)
     monkeypatch.setattr(main, "build_plugin_run_deps", AsyncMock())
     monkeypatch.setattr(main, "ensure_reconcile", AsyncMock())
+    monkeypatch.setattr(main, "wake_expiring_sessions_beside", Mock())
     monkeypatch.setattr(main, "_worker", Worker)
     monkeypatch.setattr(main, "_score_worker", Worker)
     monkeypatch.setattr(main, "fail_fast", asyncio.Event())
@@ -978,6 +981,34 @@ async def test_only_a_host_worker_runs_exited_supervisor_start_pass(
         assert start_pass.called is starts
         if starts:
             assert start_pass.call_args.args[0] is lifecycle.service
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+@pytest.mark.parametrize(("scope", "starts"), [("control", True), ("host", False)])
+async def test_only_a_control_worker_runs_expiring_sessions_start_pass(
+    lifecycle, monkeypatch, scope, starts
+):
+    """Only a worker serving `control` wakes live expiring Task QA sessions at start."""
+    lifecycle.settings.serves = [scope]
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
+    start_pass = Mock()
+    monkeypatch.setattr(main, "wake_expiring_sessions_beside", start_pass)
+    jobs = SimpleNamespace(all=lambda: [], wake=Mock(), wake_task_qa=Mock())
+    monkeypatch.setattr(main, "JobActivities", lambda *_args, **_kwargs: jobs)
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        assert start_pass.called is starts
+        if starts:
+            assert start_pass.call_args.args == (lifecycle.service, jobs.wake_task_qa)
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
     finally:

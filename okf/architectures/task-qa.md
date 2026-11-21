@@ -875,10 +875,23 @@ disconnection behavior. Control
 messages from the Claude protocol are unsupported and are never sent to Antigravity.
 A generation exits after 110 minutes, before Cloud Run's two-hour job limit.
 The worker checks revocation and execution status each time the generation's workflow is
-woken, with no timer of its own: the execution's Cloud Run audit entry (`ge-run-events`), the
+woken (`task_qa_poll`, evaluating `credential_health` at `max(datetime.now(UTC), workflow_now)`
+under `task-qa-credential-expiry-v1/<waits>`): the execution's Cloud Run audit entry (`ge-run-events`), the
 reconcile's execution listing, a status or generation change on the session row, or the batch
 status sweep finding access gone (every `poll_interval_seconds`) sets `look_at`
-(`temporal-orchestration.md`). It deletes the generation secret on completion. Lost launch responses recover the saved execution handle. Each turn
+(`temporal-orchestration.md`), while a credential that is never refreshed (an API key given an
+expiry in Settings, an imported Claude Code sign-in) sets a one-shot `wait_condition`
+deadline at `Seen.expires_at` (re-armed only when `expires_at` moves, with `wake_expiring_sessions_beside`
+waking live pre-deploy sessions once at control-worker startup; a signal that finds no workflow
+(`NOT_FOUND`) clears the look, and any other RPC failure keeps `look_at` for each later `wake_due`
+pass to retry). A sign-in that each launch refreshes
+(a `SUBSCRIPTION_REFRESH` row: Codex, Grok) arms no deadline, because past `expires_at` it reads
+`EXPIRING_SOON`, not `EXPIRED`. A Codex launch refreshes a token with under 1 h left
+(`preflight_lead`), but a generation lives up to 6,600 s and idles out after 600 s, so the token can
+lapse up to about 50 minutes before the generation ends. If it lapses and cannot be refreshed, the
+generation's provider calls fail until it ends at idle or lifetime. The next launch's refresh is then
+refused and starts nothing, and revoking the credential in Settings still stops the generation at
+once. Grok's 5 h lead outlasts a generation. It deletes the generation secret on completion. Lost launch responses recover the saved execution handle. Each turn
 has the plugin timeout and the remaining runtime limit; Stop allows ten seconds
 for the native interrupt before failing the stalled turn. Stop during startup
 invalidates its capability; a racing launch or subsequent poll cancels that execution. Evidence reads release

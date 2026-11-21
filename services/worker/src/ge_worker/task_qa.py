@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import logging
 import secrets
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -15,6 +18,7 @@ from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 
+from ge_api.db.background import retry_beside, run_beside
 from ge_api.db.tables import PluginRunGatewayRoute, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services.credentials import (
@@ -49,13 +53,31 @@ from ge_worker.plugin_runs import (
 logger = logging.getLogger(__name__)
 
 
-async def session_revoked(db: Any, row: TaskQaSession) -> bool:
+def _utc(value: datetime) -> datetime:
+    """Attach UTC when a parsed timestamp carries no zone."""
+    return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
+
+
+def _refreshable_sign_in() -> sa.ColumnElement[bool]:
+    """Match a sign-in that each launch refreshes; past `expires_at` it reads
+    EXPIRING_SOON, not EXPIRED, so its expiry arms no deadline."""
+    return sa.or_(
+        *(
+            sa.and_(UserCredential.provider == provider, UserCredential.kind == kind)
+            for provider, kind in REFRESHABLE
+        )
+    )
+
+
+async def session_revoked(
+    db: Any, row: TaskQaSession, *, now: datetime | None = None
+) -> bool:
     """Whether the session's owner, credential or plugin settings no longer allow it."""
     principal = await DatabasePrincipalRepository.read_principal(db, row.owner_id)
     if principal is None:
         return True
     try:
-        await runtime_allowed(db, row, principal)
+        await runtime_allowed(db, row, principal, now=now)
     except HTTPException:
         return True
     return False
@@ -257,26 +279,47 @@ class TaskQaActivities:
         return execution
 
     @activity.defn(name="task_qa_poll")
-    async def poll(self, session_id: str, generation: int, execution: str) -> Seen:
+    async def poll(
+        self,
+        session_id: str,
+        generation: int,
+        execution: str,
+        workflow_now: str | None = None,
+    ) -> Seen:
         """Cancel revoked leases and let the container checkpoint on idle exit."""
         assert self.deps is not None
+        moment = (
+            None
+            if workflow_now is None
+            else max(datetime.now(UTC), _utc(datetime.fromisoformat(workflow_now)))
+        )
+        expires_at: datetime | None = None
         async with self.deps.sessions() as db:
             row = await db.get(TaskQaSession, UUID(session_id))
             stop = (
                 row is None
                 or row.generation != generation
                 or row.status not in ("starting", "running")
-                or await session_revoked(db, row)
+                or await session_revoked(db, row, now=moment)
             )
+            if not stop and row is not None and row.credential_id is not None:
+                expires_at = await db.scalar(
+                    sa.select(UserCredential.expires_at).where(
+                        UserCredential.credential_id == row.credential_id,
+                        sa.not_(_refreshable_sign_in()),
+                    )
+                )
         if stop:
             await self.deps.jobs.cancel(execution)
         view = await self.deps.jobs.get(execution)
         if stop and view is not None and view.state is ExecutionState.RUNNING:
             # No event reaches a row past `running`: `finish` waits out the stop.
             return Seen(state=ExecutionState.CANCELLED, message=view.message)
+        live = not stop and view is not None and view.state is ExecutionState.RUNNING
         return Seen(
             state=view.state if view else ExecutionState.FAILED,
             message=view.message if view else "Conversation runtime is gone",
+            expires_at=expires_at if live else None,
         )
 
     @staticmethod
@@ -433,3 +476,61 @@ class TaskQaActivities:
             self.finish,
             self.release_gateway,
         ]
+
+
+#: Start-pass log label and single-retry key for live expiring conversations.
+EXPIRING_SESSIONS_PASS = "expiring Task QA sessions start pass"
+
+
+async def _wake_expiring_sessions_once(
+    sessions: Any, deployment: str, wake: Callable[[list[UUID]], Awaitable[int]]
+) -> None:
+    """Mark and wake live sessions on expiring credentials so pre-deploy runs arm it."""
+    async with sessions() as db, db.begin():
+        session_ids = list(
+            await db.scalars(
+                sa.select(TaskQaSession.session_id)
+                .join(
+                    UserCredential,
+                    UserCredential.credential_id == TaskQaSession.credential_id,
+                )
+                .where(
+                    TaskQaSession.deployment == deployment,
+                    TaskQaSession.status.in_(("starting", "running")),
+                    UserCredential.expires_at.is_not(None),
+                    sa.not_(_refreshable_sign_in()),
+                )
+            )
+        )
+        if session_ids:
+            await db.execute(
+                sa.update(TaskQaSession)
+                .where(
+                    TaskQaSession.session_id.in_(session_ids),
+                    TaskQaSession.status.in_(("starting", "running")),
+                    TaskQaSession.look_at.is_(None),
+                )
+                .values(look_at=sa.func.now())
+            )
+    if session_ids:
+        await wake(session_ids)
+
+
+def wake_expiring_sessions_beside(
+    service: Any, wake: Callable[[list[UUID]], Awaitable[int]]
+) -> None:
+    """Wake live sessions on expiring credentials once at start so pre-deploy runs arm
+    the deadline; *wake* signals Task QA workflows, and a failed pass retries."""
+    once = functools.partial(
+        _wake_expiring_sessions_once, service.sessionmaker, service.deployment, wake
+    )
+
+    async def start() -> None:
+        """Run the start pass once, arming failure-only backoff if it raises."""
+        try:
+            await once()
+        except Exception:
+            retry_beside(once, EXPIRING_SESSIONS_PASS, EXPIRING_SESSIONS_PASS)
+            raise
+
+    run_beside(start, EXPIRING_SESSIONS_PASS)

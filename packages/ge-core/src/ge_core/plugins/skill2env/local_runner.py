@@ -47,7 +47,7 @@ async def _reap_process(process: subprocess.Popen[bytes]) -> None:
 
 
 async def _probe(path: Path) -> RuntimeState:
-    """Probe one runtime identity on a worker thread: on Linux it walks `/proc`."""
+    """Probe one runtime record's group and leader identity on a worker thread."""
     return await asyncio.to_thread(runtime_state, path)
 
 

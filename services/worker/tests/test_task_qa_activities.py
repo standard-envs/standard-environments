@@ -788,6 +788,7 @@ async def test_workflow_always_retires_generation(monkeypatch):
         monkeypatch.setattr(task_qa.workflow, "execute_activity", execute)
         monkeypatch.setattr(task_qa.workflow, "deprecate_patch", lambda _patch: None)
         monkeypatch.setattr(task_qa.workflow, "patched", lambda _patch: True)
+        monkeypatch.setattr(task_qa.workflow, "now", lambda: datetime.now(UTC))
         await task_qa.TaskQaWorkflow().run("session", 1)
         finish, release = execute.call_args_list[-2:]
         assert finish.args == ("task_qa_finish",)
@@ -1011,7 +1012,12 @@ class _FakeQa:
             return "execution"
 
         @activity.defn(name="task_qa_poll")
-        async def poll(session_id: str, generation: int, execution: str):  # noqa: ANN202
+        async def poll(
+            session_id: str,
+            generation: int,
+            execution: str,
+            workflow_now: str | None = None,
+        ):  # noqa: ANN202
             """The next state."""
             from ge_worker.plugin_runs import Seen
 

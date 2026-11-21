@@ -206,10 +206,13 @@ class Launched(BaseModel):
 
 
 class Seen(BaseModel):
-    """One look at a run: where its execution stands, and why it failed."""
+    """One look at a run: where its execution stands, why it failed, and expiry."""
 
     state: ExecutionState
     message: str | None = None
+    #: Task QA's credential expiry. A plugin run's poll never sets it and its workflow
+    #: never reads it, so the shared poll result carries it as optional (PR 2391).
+    expires_at: datetime | None = None
 
 
 STAGE_WAIT = "wait:analyses"

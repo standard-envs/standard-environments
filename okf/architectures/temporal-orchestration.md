@@ -864,8 +864,13 @@ retain their existing configuration.
 
 The deployment dispatcher also starts `TaskQaWorkflow` for queued conversations.
 A generation-fenced capability authorizes the Cloud Run plugin job's broker calls.
-The workflow looks at the execution once per `wake` signal, with no timer of its own (`task-qa-timerless-v1`,
-a deprecated marker now). The execution's audit entry on `ge-run-events`,
+The workflow looks at the execution once per `wake` signal (`task-qa-timerless-v1`,
+a deprecated marker now) and, under `task-qa-credential-expiry-v1/<waits>`, arms one
+one-shot `wait_condition` deadline at `Seen.expires_at` when the session's credential expires
+and is never refreshed (a `SUBSCRIPTION_REFRESH` sign-in, which each launch refreshes, arms none)
+(re-armed only if `expires_at` changes, evaluating `credential_health` at
+`max(datetime.now(UTC), workflow_now)`, and woken once at control-worker startup by
+`wake_expiring_sessions_beside` so open pre-deploy runs adopt the deadline). The execution's audit entry on `ge-run-events`,
 the reconcile's execution listing, a status or generation change on the session row, or the batch status
 sweep finding its access gone (`session_revoked`: owner, credential or plugin settings) sets `look_at`. It stops revoked runtimes and cleans its secret;
 late generations cannot update their replacement. Native checkpoints allow a new

@@ -95,7 +95,7 @@ from ge_worker.schema_gate import (
 from ge_worker.score_drain import ScoreDrainActivities
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings, get_worker_settings
-from ge_worker.task_qa import TaskQaActivities
+from ge_worker.task_qa import TaskQaActivities, wake_expiring_sessions_beside
 from ge_worker.verifier_parity import assert_verifier_parity
 from ge_worker.watchdog import LoopWatchdog
 from ge_worker.workflows.analyze_rebuild import AnalyzeBoardRebuildWorkflow
@@ -618,6 +618,8 @@ async def serve(settings: WorkerSettings) -> None:
             ask_waiting_beside(sessionmaker, score_leftovers)
             # Clean up if a dead process lost its ask after a revoke or a key release.
             ask_cleanup_beside()
+            if "control" in queues:
+                wake_expiring_sessions_beside(service, activities.wake_task_qa)
             start_local_supervisors(service, queues, activities.wake)
             # Drain undecided failed sources once at start, retrying failed batches.
             retry_decisions = (
