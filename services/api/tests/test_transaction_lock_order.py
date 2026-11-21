@@ -376,6 +376,38 @@ async def test_an_earlier_lock_stage_asked_after_a_later_one_raises_naming_both(
             reach(session, earlier, "second")
 
 
+async def test_a_released_savepoints_lock_still_counts_to_the_outer_commit(
+    isolated_engine,
+):
+    """A released savepoint's locks stay held to the commit, so its stage still orders
+    what comes after it and the same lock is not asked again."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session, session.begin():
+        async with session.begin_nested():
+            reach(session, "marks", "first")
+        assert reach(session, "marks", "first") is False
+        with pytest.raises(LockOrderError, match=r"'families'.*'marks'"):
+            reach(session, "families", "second")
+
+
+async def test_a_rolled_back_savepoints_lock_is_forgotten_and_asked_again(
+    isolated_engine,
+):
+    """A rollback to a savepoint releases its locks, so its stage orders nothing and
+    the same lock is asked again."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session, session.begin():
+        nested = await session.begin_nested()
+        reach(session, "marks", "first")
+        await nested.rollback()
+        assert reach(session, "families", "second") is True
+        assert reach(session, "marks", "first") is True
+
+
 async def test_marks_then_a_drain_in_one_transaction_raises_naming_both(
     isolated_engine,
 ):

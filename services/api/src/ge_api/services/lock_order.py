@@ -37,15 +37,49 @@ def _open(session: AsyncSession | Session) -> list[Any]:
     return chain
 
 
+def _ancestry(transaction: Any) -> list[Any]:
+    """*transaction* and each transaction around it, innermost first."""
+    chain: list[Any] = []
+    while transaction is not None:
+        chain.append(transaction)
+        transaction = transaction.parent
+    return chain
+
+
+def _outermost(transaction: Any) -> Any:
+    """The transaction at the root of *transaction*'s savepoints, None for None."""
+    chain = _ancestry(transaction)
+    return chain[-1] if chain else None
+
+
+def _forget_rolled_back(session: Session, transaction: Any) -> None:
+    """A rollback to a savepoint releases its locks and those of savepoints in it."""
+    if transaction.nested:
+        session.info[_LOCKS] = [
+            lock
+            for lock in session.info.get(_LOCKS, ())
+            if not any(t is transaction for t in _ancestry(lock[2]))
+        ]
+
+
+sa.event.listen(Session, "after_soft_rollback", _forget_rolled_back)
+
+
 def reach(session: AsyncSession | Session, stage: str, key: str = "") -> bool:
     """Begin *stage* for lock *key*; False when the whole transaction holds it already.
     A stage earlier than one begun raises, since no retry makes the held locks safe."""
     chain = _open(session)
-    # A savepoint's locks count only while it is open: once it is released the stage is
-    # unchecked, never falsely raised, and once rolled back the lock is asked again.
-    locks = [lock for lock in session.info.get(_LOCKS, ()) if lock[2] in chain]
+    # A released savepoint's locks stay held to the outer commit, so its records stay;
+    # `_forget_rolled_back` drops them when a rollback to it releases the locks.
+    outer = chain[-1] if chain else None
+    locks = [
+        lock for lock in session.info.get(_LOCKS, ()) if _outermost(lock[2]) is outer
+    ]
     session.info[_LOCKS] = locks
-    if key and any(lock[:2] == (stage, key) and lock[2] is chain[-1] for lock in locks):
+    if key and any(
+        lock[:2] == (stage, key) and (lock[2] is outer or lock[2] not in chain)
+        for lock in locks
+    ):
         return False
     began = max((STAGES.index(lock[0]) for lock in locks), default=0)
     if STAGES.index(stage) < began:
