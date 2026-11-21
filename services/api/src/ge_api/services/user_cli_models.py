@@ -330,7 +330,7 @@ def _after_key_removed(
 
 
 def _after_listing(
-    request: dict[str, Any], group: ListingGroup, version: str
+    request: dict[str, Any], group: ListingGroup, version: str, live: Sequence[str]
 ) -> dict[str, Any] | None:
     """Remove this successful listing from a matching old or current request."""
     if request["version"] != version:
@@ -340,9 +340,10 @@ def _after_listing(
     own = None if group.sign_in is None else str(group.sign_in)
     if request.get("kind") != group.kind.value or request.get("sign_in") is not None:
         return request
-    if own is None or own not in request["asked"]:
+    asked = request["asked"] or live
+    if own is None or own not in asked:
         return request
-    remaining = [sign_in for sign_in in request["asked"] if sign_in != own]
+    remaining = [sign_in for sign_in in asked if sign_in != own]
     return {**request, "asked": remaining} if remaining else None
 
 
@@ -753,10 +754,32 @@ async def record_listing(
     if claim is not None:
         row.requested = [r for r in row.requested if not _holds(r, claim)]
     elif reason is None:
+        live: list[str] = []
+        if group.sign_in is not None and any(
+            request["version"] == version
+            and request.get("kind") == group.kind.value
+            and request.get("sign_in") is None
+            and not request["asked"]
+            for request in row.requested
+        ):
+            listed = listing_row(group.harness)
+            assert listed is not None
+            provider = MODEL_PROVIDERS[listed.provider_id].credential_provider
+            live = [
+                str(sign_in)
+                for sign_in in await session.scalars(
+                    sa.select(UserCredential.credential_id).where(
+                        UserCredential.user_id == group.user_id,
+                        UserCredential.provider == provider,
+                        UserCredential.kind == group.kind,
+                        UserCredential.revoked_at.is_(None),
+                    )
+                )
+            ]
         row.requested = [
             kept_request
             for r in row.requested
-            if (kept_request := _after_listing(r, group, version)) is not None
+            if (kept_request := _after_listing(r, group, version, live)) is not None
         ]
     row.updated_at = now
     await session.flush()

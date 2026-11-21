@@ -136,6 +136,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    stores its `*` group list directly instead of queueing a second listing,
    2026-11-19). A direct store removes the matching waiting or leased request, so
    an older worker claim cannot overwrite that list; group locks use harness order.
+   When a successful save meets an old all-key request, it leaves an explicit ask
+   for the other live keys and removes the request when none remain.
    The platform's token refresh
    and a CLI's own rotation do not. Settings' Refresh models
    (`POST /settings/credentials/{id}/models/refresh`) queues each group of a live

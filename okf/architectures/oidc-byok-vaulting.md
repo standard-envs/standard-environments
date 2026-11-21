@@ -189,7 +189,8 @@ listing of each group it joins, tried with it first, since a different login may
 or see other models (2026-11-17), except for a gateway-only key (`cheaperinference`,
 `deepseek`), whose mandatory registration or replacement catalog check stores its `*`
 key's own list directly instead of queueing a second listing (2026-11-19, per-key
-since T14b). A replaced direct key keeps its old list until the new key lists, is
+since T14b). If that mandatory check cannot return a usable list, the save is refused
+before the secret is replaced, so the old key and its list remain. A replaced direct key keeps its old list until the new key lists, is
 refused or returns no supported models; a provider timeout, rate limit, outage or
 oversized response keeps it.
 The PATCH handler commits and then deletes

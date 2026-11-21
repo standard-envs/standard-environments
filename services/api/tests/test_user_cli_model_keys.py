@@ -334,21 +334,45 @@ async def test_an_old_kind_only_request_after_start_lists_each_key(session) -> N
     assert {request["sign_in"] for request in row.requested} == {str(A), str(B)}
 
 
-async def test_a_new_listing_trims_only_its_key_from_an_old_request(session) -> None:
-    """A new writer clears its completed key while the old request keeps the other."""
+@pytest.mark.parametrize("all_keys", [False, True])
+@pytest.mark.parametrize("peer", [False, True])
+async def test_a_new_listing_trims_only_its_key_from_an_old_request(
+    session, all_keys, peer
+) -> None:
+    """A completed key leaves an old request only when another key still needs it."""
     user_id = await _user(session)
-    for key in (A, B):
+    for key in (A, B) if peer else (A,):
         await _key(session, user_id, key)
+        if all_keys:
+            continue
         await request_listing(
             session, user_id=user_id, harness=OPENAI, kind=KEY, version="*", asked=key
+        )
+    if all_keys:
+        await request_listing(
+            session, user_id=user_id, harness=OPENAI, kind=KEY, version="*"
         )
 
     await _list(session, user_id, A)
 
     row = await read_listing(session, user_id=user_id, harness=OPENAI)
-    assert [request["asked"] for request in row.requested] == [[str(B)]]
+    assert [request["asked"] for request in row.requested] == (
+        [[str(B)]] if peer else []
+    )
     claims = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
-    assert len(claims) == 1 and claims[0].sign_in == B
+    if peer:
+        assert len(claims) == 1 and claims[0].sign_in == B
+        await record_listing(
+            session,
+            group=claims[0],
+            version="*",
+            models=MODELS,
+            reason=None,
+            reported_version=None,
+            listed_with=B,
+        )
+        claims = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert claims == []
 
 
 @pytest.mark.parametrize("all_keys", [False, True])
@@ -689,6 +713,43 @@ async def test_a_transient_provider_result_keeps_a_replaced_keys_list(
     entry = row.versions["*"][str(A)]
     assert entry["models"] == [old_model]
     assert entry["replacement_pending"] is True
+
+
+async def test_an_oversized_replacement_result_keeps_the_stored_list(session):
+    """An oversized replacement response retains the old models and its peer."""
+    from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+        await _list(session, user_id, key, MODELS if key == A else MODELS[:1])
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    peer = row.versions["*"][str(B)].copy()
+    await forget_sign_in(
+        session,
+        user_id=user_id,
+        credential_id=A,
+        provider=CredentialProvider.OPENAI,
+        kind=KEY,
+    )
+    await _ask(session, user_id, A)
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+
+    await record_listing(
+        session,
+        group=claim,
+        version="*",
+        models=[],
+        reason=CatalogUnavailableReason.RESPONSE_TOO_LARGE.value,
+        reported_version=None,
+    )
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    entry = row.versions["*"][str(A)]
+    assert entry["models"] == MODELS
+    assert entry["replacement_pending"] is True
+    assert row.versions["*"][str(B)] == peer
+    assert row.requested == []
 
 
 def test_every_catalog_unavailability_reason_declares_transience():
