@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_cli_model_listing import _codex_auth, _jwt
+from test_cli_model_listing import SALT, _codex_auth, _jwt
 from test_plugin_run_activities import (
     ADMIN,
     LAUNCHER,
@@ -34,6 +34,7 @@ from test_plugin_run_activities import store as store
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.db.tables import (
     Analysis,
+    AnalysisRolePick,
     PluginRunGatewayRoute,
     PluginSettings,
     User,
@@ -46,6 +47,7 @@ from ge_api.services import identity_lifecycle
 from ge_api.services.credentials import (
     CredentialUnusable,
     preflight_probe,
+    register_credential,
     revoke_credential,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -53,7 +55,7 @@ from ge_api.services.identity_lifecycle import DeletionEvent, IdentityLifecycle
 from ge_api.services.plugin_runs import PluginPick, save_settings
 from ge_api.services.user_roles import set_role
 from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE
@@ -289,6 +291,54 @@ async def test_a_tombstone_whose_marks_fail_is_not_written(
 
     async with sessions() as db:
         assert await db.scalar(sa.select(sa.func.count(IdentityDeletion.subject))) == 0
+
+
+PAYER = "plugin-payer"
+
+
+@pytest.mark.parametrize("paid", ["run-role", "chat"])
+async def test_a_tombstone_marks_what_the_deleted_account_only_pays_for(
+    sessions, store, paid
+) -> None:
+    """An account that neither submitted nor owns a row still stops it by paying for it:
+    through a later role's pick on a run, or through the credential of a chat."""
+    analysis_id, session_id, _service = await _running_pair(sessions, store)
+    async with sessions() as db, db.begin():
+        db.add(User(user_id=PAYER, role=Role.DEV, is_active=True))
+        await db.flush()
+        credential = await register_credential(
+            db,
+            store,
+            user_id=PAYER,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.API_KEY,
+            secret="sk-proj-" + "Mn9Wv3K" * 7,
+            salt=SALT,
+        )
+        if paid == "run-role":
+            db.add(
+                AnalysisRolePick(
+                    analysis_id=analysis_id,
+                    role="reviewer",
+                    agent="codex",
+                    model="openai/gpt-6-luna",
+                    credential_id=credential.credential_id,
+                )
+            )
+        else:
+            row = await db.get(TaskQaSession, session_id)
+            row.credential_id = credential.credential_id
+    async with sessions() as db, db.begin():
+        for model in (Analysis, TaskQaSession):
+            await db.execute(sa.update(model).values(look_at=None))
+
+    await _tombstone(sessions, PAYER)
+
+    async with sessions() as db:
+        analysis = await db.get(Analysis, analysis_id)
+        row = await db.get(TaskQaSession, session_id)
+        assert (analysis.look_at is not None) is (paid == "run-role")
+        assert (row.look_at is not None) is (paid == "chat")
 
 
 def _provider_rejects(monkeypatch) -> None:  # noqa: ANN001
