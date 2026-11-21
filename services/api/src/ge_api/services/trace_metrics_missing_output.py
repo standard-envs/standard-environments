@@ -83,6 +83,9 @@ def _marker_still_current() -> sa.ColumnElement[bool]:
     )
 
 
+# Review note: `_project_metrics` passes the revision and EXTRACTOR_VERSION it also
+# hands the saver, so the marker computes neither; importing the version would be a
+# cycle, and test_trace_refusal_cache.py checks the row gets the patched version.
 async def _mark_missing_local_output(
     session: AsyncSession,
     trial: Trial,
