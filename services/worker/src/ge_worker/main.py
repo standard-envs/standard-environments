@@ -42,6 +42,7 @@ from ge_api.services.gateway_cleanup import (
     set_gateway_cleanup_starter,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.platform_catalogs import PlatformCatalogUnavailable
 from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
@@ -164,17 +165,23 @@ async def _sync_platform_catalogs_at_start(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
-    """Store each public provider list at start; a failure is logged and tried after
-    `_backoff_delay` until it succeeds or stops."""
+    """Store each public list and gateway listing at start; a failure is logged and
+    only its providers asked again after `_backoff_delay`."""
     attempt = 0
+    pending: tuple[str, ...] | None = None
     while True:
         try:
-            changed = await service.sync_platform_catalogs()
+            changed = await service.sync_platform_catalogs(pending)
         except Exception as exc:  # noqa: BLE001 -- retried after a failure-only backoff
+            failed = exc.failed if isinstance(exc, PlatformCatalogUnavailable) else ()
+            if failed:
+                pending = failed
             delay = _backoff_delay(attempt)
             logger.warning(
-                "platform catalog sync at start failed type=%s; retrying in %ss",
+                "platform catalog sync at start failed type=%s failed=%s; "
+                "retrying in %ss",
                 type(exc).__name__,
+                failed,
                 delay,
             )
             await sleep(delay)

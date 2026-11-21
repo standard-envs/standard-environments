@@ -461,12 +461,43 @@ it, from whichever process. The
 `platform_models` event goes out when the row is first written or its endpoint or
 models differ, and a failed fetch leaves the row (the admin route answers 502
 with the provider's reason). The start pass asks again after a failure-only backoff
-(`_backoff_delay`, 5 to 30 seconds) until it stores, so a rate limit at deploy leaves a
-picker without OpenRouter for seconds, not until the next restart. Two fetchers stay:
-the manual Cloud Run `openrouter_sync.py` writes gateway rows, the worker writes the
-app row. A
+(`_backoff_delay`, 5 to 30 seconds) until it stores, and asks only the providers that
+failed (`PlatformCatalogUnavailable.failed`), so a rate limit at deploy leaves a picker
+without OpenRouter for seconds, not until the next restart, and the lists already stored
+are not fetched again. Two fetchers stay: the manual Cloud Run `openrouter_sync.py`
+writes gateway rows, the worker writes the app row. A
 credential's own cached list stays in the gateway until ticket 38. The CLI's one-shot
 `build_model_catalog_service` sites in `cli.py` pass no stored reader and fetch live.
+
+The gateway's own model listing (LiteLLM `/model/info`) is stored the same way: one
+`platform_catalogs` row per `PLATFORM_GATEWAY_PROVIDERS` entry (`cheaperinference`,
+`deepseek`), `endpoint` `platform-gateway`, written by the same `refresh_platform_catalogs`
+pass from the worker's start pass and the admin refresh, which accepts
+a gateway provider id; each read is stamped by the same database clock, read just
+before it is sent. `GET /agents` and `GET /judges/models` read the row through
+`stored_gateway_models` and never call the gateway (`GET /agents` loads them only for a
+caller who may spend owner keys and not on a `plugin_picks` read); `LiteLlmProxyClient`
+holds no listing and sends no event. A price keeps the time the sync priced it (stored in the row only
+when it differs from the row's `observed_at`). The sync marks a price older than 24 hours
+`cache_expired` as it fetches, and a read marks nothing again, so a model priced fresh at
+the sync stays in `GET /agents` and the CheaperInference and DeepSeek judge pickers after
+its price passes 24 hours, until the next worker start or admin refresh. Only the own-key
+lane refuses that price (admission in `jobs.py`, launch in the worker's `service.py`); a
+platform-billed route carries no price time, so that lane refuses nothing at submission
+or launch. A provider with no row yet is skipped by the
+roster and answers `provider_unavailable` in the judge picker. A list that comes back
+empty, the public one or a gateway's, fails the pass and keeps its row, because a
+provider that answers with no models has failed rather than listed none; the start
+pass names the provider in its warning and asks again after its failure backoff, and
+Refresh answers 502 with it. Refresh of a gateway provider named on a server with no
+LiteLLM gateway answers 502 too (`no LiteLLM gateway is configured`), while the pass
+over every provider skips the gateway providers there. A failed `/model/info` read leaves that provider's row,
+names it in `PlatformCatalogUnavailable`, and does not stop the other providers' rows
+from storing. The row keeps no gateway identity (`endpoint` is the literal
+`platform-gateway`), so deployments sharing a database share each provider's row, and
+the last non-empty list stored is the one every deployment serves; a gateway with no
+models for a provider therefore cannot replace the hosted row, but one with a different
+non-empty list does.
 
 A duplicate submission after the edit re-admits the new key and refuses a job
 whose route has not activated as `gateway_key`-incompatible, rather than returning

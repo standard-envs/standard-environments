@@ -607,7 +607,7 @@ describe("catalogUnavailableReasonLabel", () => {
 });
 
 describe("route labels name the provider, not the gateway (principal, 2026-09-16)", () => {
-  // Exactly what the API emits (litellm_proxy._load_platform_models): a
+  // Exactly what the API emits (litellm_proxy.platform_models): a
   // CheaperInference registration wears the OpenAI Harbor adapter name.
   const registered = {
     providerModelId: "cheaperinference/gpt-4.1-nano",

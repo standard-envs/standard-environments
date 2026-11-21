@@ -1,8 +1,8 @@
-"""A public provider list as one stored row: a sync writes it, a read takes it."""
+"""A provider list as one stored row: a sync writes it, a read takes it."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Any
@@ -12,10 +12,14 @@ from pydantic import TypeAdapter
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import PlatformCatalog
 from ge_api.services.live_changes import notify_platform_model_pages
+from ge_core.adapters.litellm_proxy import LiteLlmProxyClient, LiteLlmProxyError
 from ge_core.adapters.model_catalogs import ModelCatalogService, StoredCatalog
+from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -29,12 +33,19 @@ _MODELS = TypeAdapter(list[CatalogModel])
 class PlatformCatalogUnavailable(RuntimeError):
     """A provider's live list could not be read; its stored row stands."""
 
+    def __init__(self, message: str, failed: tuple[str, ...] = ()) -> None:
+        """Keep the failed providers' ids, so a retry can ask for only those."""
+        super().__init__(message)
+        self.failed = failed
 
-def _dump(models: Sequence[CatalogModel]) -> list[dict[str, Any]]:
-    """The models as JSON, each price without its own time: the row's time is theirs."""
+
+def _dump(
+    models: Sequence[CatalogModel], observed_at: datetime
+) -> list[dict[str, Any]]:
+    """The models as JSON; a price keeps its own time only when it is not the row's."""
     rows: list[dict[str, Any]] = _MODELS.dump_python(list(models), mode="json")
-    for row in rows:
-        if row["price"] is not None:
+    for model, row in zip(models, rows, strict=True):
+        if model.price is not None and model.price.observed_at == observed_at:
             del row["price"]["observed_at"]
     return rows
 
@@ -42,7 +53,7 @@ def _dump(models: Sequence[CatalogModel]) -> list[dict[str, Any]]:
 def _load(
     rows: Sequence[dict[str, Any]], observed_at: datetime
 ) -> tuple[CatalogModel, ...]:
-    """The models back from JSON, every price stamped with the row's time."""
+    """The models back from JSON; a price with no time of its own gets the row's."""
     stamp = observed_at.isoformat()
     return tuple(
         _MODELS.validate_python(
@@ -51,7 +62,7 @@ def _load(
                     **row,
                     "price": None
                     if row["price"] is None
-                    else {**row["price"], "observed_at": stamp},
+                    else {"observed_at": stamp, **row["price"]},
                 }
                 for row in rows
             ]
@@ -106,10 +117,10 @@ async def store_platform_catalog(
 ) -> bool:
     """Replace *provider_id*'s row with *catalog* unless the row is newer; whether the
     row was new or its endpoint or models changed."""
-    # Review (an assert under -O) does not hold: the OpenRouter gateway, the one stored
-    # provider, stamps `observed_at` on every fresh list; this only narrows the type.
+    # Review (an assert under -O) does not hold: both sources of a stored list, the
+    # public gateway and the LiteLLM read, stamp `observed_at`; this narrows the type.
     assert catalog.observed_at is not None
-    models = _dump(catalog.models)
+    models = _dump(catalog.models, catalog.observed_at)
     # One writer per provider until commit, so the read below is the row it replaces.
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
@@ -148,40 +159,145 @@ async def store_platform_catalog(
     )
 
 
+async def stored_gateway_models(
+    session: AsyncSession, provider_id: str
+) -> tuple[CatalogModel, ...] | None:
+    """*provider_id*'s stored gateway models as the last sync marked them, or None
+    before a sync has stored its row."""
+    row = (
+        await session.execute(
+            sa.select(PlatformCatalog.models, PlatformCatalog.observed_at).where(
+                PlatformCatalog.provider_id == provider_id
+            )
+        )
+    ).one_or_none()
+    if row is None:
+        return None
+    return _load(row.models, row.observed_at)
+
+
+def gateway_providers() -> tuple[str, ...]:
+    """The platform gateway providers whose list is the gateway's, not a public one."""
+    return tuple(
+        pid
+        for pid in PLATFORM_GATEWAY_PROVIDERS
+        if not MODEL_PROVIDERS[pid].catalog_public
+    )
+
+
+async def _database_now(sessions: async_sessionmaker[AsyncSession]) -> datetime:
+    """The database clock, the one every writer stamps by whatever its own says."""
+    async with sessions() as session:
+        return await database_now(session)
+
+
+def _stamped(catalog: ModelCatalog, at: datetime) -> ModelCatalog:
+    """*catalog* as observed at *at*, every price stamped with the row's time."""
+    models = tuple(
+        model
+        if model.price is None
+        else replace(model, price=replace(model.price, observed_at=at))
+        for model in catalog.models
+    )
+    return replace(catalog, observed_at=at, models=models)
+
+
+async def _gateway_catalog(
+    proxy: LiteLlmProxyClient, provider_id: str, sent_at: datetime
+) -> ModelCatalog:
+    """One gateway provider's listed models, stamped *sent_at* as its read is sent."""
+    models = await proxy.platform_models(PLATFORM_GATEWAY_PROVIDERS[provider_id])
+    return ModelCatalog(
+        provider=CredentialProvider(provider_id),
+        credential_id=None,
+        endpoint="platform-gateway",
+        freshness=CatalogFreshness.FRESH,
+        models=models,
+        observed_at=sent_at,
+        fresh_until=None,
+        stale_until=None,
+        provider_total=len(models),
+    )
+
+
+def _refusal(catalog: ModelCatalog) -> str | None:
+    """Why *catalog* may not replace a stored row (not fresh, or no models), or None."""
+    # Review (an empty gateway listing is a valid answer that replaces the row) does not
+    # hold: a gateway with no models for a provider has failed to list, not listed none,
+    # and deployments sharing a database would all lose the row (Code rule 9).
+    if catalog.freshness is not CatalogFreshness.FRESH or not catalog.models:
+        return f"{catalog.reason or 'no models listed'}"
+    return None
+
+
+async def _store_changed(
+    sessions: async_sessionmaker[AsyncSession], provider_id: str, catalog: ModelCatalog
+) -> bool:
+    """Store *catalog* in its own commit and send `platform_models` if it changed."""
+    async with sessions() as session:
+        changed = await store_platform_catalog(session, provider_id, catalog)
+        if changed:
+            await notify_platform_model_pages(session)
+        await session.commit()
+    return changed
+
+
 async def refresh_platform_catalogs(
     sessions: async_sessionmaker[AsyncSession],
     catalogs: ModelCatalogService,
-    provider_id: str | None = None,
+    providers: Collection[str] | None = None,
+    *,
+    proxy: LiteLlmProxyClient | None = None,
 ) -> tuple[str, ...]:
-    """Fetch each stored provider's live list into its row, one commit each, and send
-    `platform_models` per change; a failed fetch keeps its row and fails the pass."""
+    """Fetch the lists of *providers* (all when None), the gateway's with *proxy*, into
+    rows; a change sends `platform_models`; a failed fetch keeps its row and fails."""
     changed: list[str] = []
-    failures: list[str] = []
+    failures: dict[str, str] = {}
     for pid in catalogs.stored_provider_ids():
-        if provider_id not in (None, pid):
+        if providers is not None and pid not in providers:
             continue
         # The database clock stamps when the fetch is sent, so every writer orders by
         # one clock whatever its own process clock says.
+        sent_at = await _database_now(sessions)
         # Review (stamp after the gateway's DNS and slot wait) does not hold: that
         # wait sits inside `asyncio.timeout(5)`, so a loser's list is at most 5 s
         # older and the next write replaces it; a stamp inside the gateway would
         # put a database read in ge_core.
-        async with sessions() as session:
-            sent_at = await session.scalar(sa.select(sa.func.clock_timestamp()))
         live = await catalogs.catalog(
             pid, freshness=FreshnessRequirement.ADMISSION_FRESH
         )
-        if live.freshness is not CatalogFreshness.FRESH or not live.models:
-            failures.append(f"{pid}: {live.reason or 'no models listed'}")
+        if (why := _refusal(live)) is not None:
+            failures[pid] = why
             continue
-        live = replace(live, observed_at=sent_at)
-        async with sessions() as session:
-            if await store_platform_catalog(session, pid, live):
-                changed.append(pid)
-                await notify_platform_model_pages(session)
-            await session.commit()
+        # A public price takes the row's time, or `_dump` keeps it and every pass
+        # reads as a change.
+        live = _stamped(live, sent_at)
+        if await _store_changed(sessions, pid, live):
+            changed.append(pid)
+    for pid in gateway_providers():
+        if providers is not None and pid not in providers:
+            continue
+        if proxy is None:
+            # Review (an all-catalog refresh succeeds with no gateway) does not hold:
+            # with no LiteLLM there is no listing to refresh, and failing would back
+            # the start pass off forever; a named gateway provider still fails.
+            if providers is not None:
+                failures[pid] = "no LiteLLM gateway is configured"
+            continue
+        try:
+            listed = await _gateway_catalog(proxy, pid, await _database_now(sessions))
+        except LiteLlmProxyError as exc:
+            failures[pid] = str(exc)
+            continue
+        if (why := _refusal(listed)) is not None:
+            failures[pid] = why
+            continue
+        if await _store_changed(sessions, pid, listed):
+            changed.append(pid)
     if failures:
         raise PlatformCatalogUnavailable(
-            "platform catalog refresh failed -- " + "; ".join(failures)
+            "platform catalog refresh failed -- "
+            + "; ".join(f"{pid}: {why}" for pid, why in failures.items()),
+            tuple(failures),
         )
     return tuple(changed)

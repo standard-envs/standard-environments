@@ -86,23 +86,25 @@ The shared vocabulary in `ge_core.models.agent_roster` includes:
 The API schema adds caller-specific credential identifiers, bounded live model
 metadata, and retained proof fields. A `gateway_proven` row's `model_catalog`
 and `gateway_models` merge the platform's public OpenRouter catalog, read from its
-stored `platform_catalogs` row and never fetched by the roster read (37; the worker's
+stored `platform_catalogs` row and never fetched by the roster read (the worker's
 start pass and the admin Refresh write it, so the list is as old as the last of those,
 and before the first write it is `provider_unavailable`), with
-provider-tagged operator registrations read from LiteLLM's control-plane
-`/model/info`. CheaperInference rows keep ids such as
+provider-tagged operator registrations from LiteLLM's control-plane `/model/info`,
+likewise read from a stored row. CheaperInference rows keep ids such as
 `cheaperinference/gpt-4.1-nano`; the prefix is part of route identity. **460:**
-`GET /agents` probes every non-OpenRouter `PLATFORM_GATEWAY_PROVIDERS` row
-generically (`routers/agents.py`). `LiteLlmProxyClient.platform_models` keeps each
-provider's listing 30 s; past that a read is served the held listing while one
-refresh runs beside it, a failed refresh keeps the listing (each read re-checks its
-price dates, so a row priced past freshness reads `cache_expired`) and is not
-retried for 30 s, and only a process that has never listed the provider waits on
-`/model/info`, and every load, cold or refresh, ends within one client timeout (no
-shorter cap);
-a refresh whose rows differ sends the `platform_models` live subject, so an open roster
+`GET /agents` reads every `PLATFORM_GATEWAY_PROVIDERS` row whose
+`ModelProvider.catalog_public` is false (OpenRouter's public list is its own stored row)
+generically (`routers/agents.py`, `stored_gateway_models`) and never calls the gateway:
+the worker's start pass and the admin refresh store each provider's
+`/model/info` listing in `platform_catalogs`, and `LiteLlmProxyClient` holds none. A read
+returns the models as the last sync marked them (the sync marks a price older than 24
+hours `cache_expired`), so a model priced fresh at the sync stays listed after its price
+passes 24 hours, until the next start or admin refresh; a provider with no row yet adds
+no rows. Only a read that lists the owner's platform route loads these rows: a caller who
+cannot spend owner keys and a `plugin_picks` read load none. A sync whose stored
+rows differ sends the `platform_models` live subject, so an open roster
 or judge picker re-reads instead of keeping the old rows (PR 1906)
-(2026-11-14; `GET /judges/models` reads the same listing); adding the `deepseek` row was the entire
+(2026-11-14; `GET /judges/models` reads the same row); adding the `deepseek` row was the entire
 roster-side change -- once synced, `deepseek/<model>` rows appear in
 `model_catalog`/`gateway_models` the same way CheaperInference's do, with no
 schema or route change. Only when

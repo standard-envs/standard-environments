@@ -21,7 +21,6 @@ from ge_core.adapters.litellm_proxy import (
     VirtualKeyRequest,
 )
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
-from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 JOB_ID = UUID("11111111-1111-1111-1111-111111111111")
 TRIAL_ID = UUID("22222222-2222-2222-2222-222222222222")
@@ -663,11 +662,7 @@ async def test_proxy_lists_only_one_platform_providers_db_models() -> None:
         models = await client.platform_models(
             PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
         )
-        cached = await client.platform_models(
-            PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
-        )
 
-    assert cached == models
     assert requests == 1
     assert len(models) == 1
     assert models[0].provider_model_id == "cheaperinference/gpt-4.1-nano"
@@ -709,10 +704,13 @@ async def test_proxy_marks_expired_platform_registrations_unavailable() -> None:
     assert models[0].availability_reason == "cache_expired"
 
 
-async def test_proxy_caches_platform_catalog_failures_briefly() -> None:
+async def test_proxy_raises_when_the_gateway_fails_a_platform_listing() -> None:
+    """36: the listing is a one-shot read, so a failed answer is raised for the sync
+    to keep its stored row, and a repeat call asks the gateway again."""
     requests = 0
 
     def respond(_request: httpx.Request) -> httpx.Response:
+        """Count each request and fail it."""
         nonlocal requests
         requests += 1
         return httpx.Response(503, json={"error": "not-secret"})
@@ -727,28 +725,22 @@ async def test_proxy_caches_platform_catalog_failures_briefly() -> None:
                     PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
                 )
 
-    assert requests == 1
+    assert requests == 2
 
 
-async def test_proxy_preserves_cached_platform_contract_error_type() -> None:
-    requests = 0
+async def test_proxy_raises_a_contract_error_for_a_listing_without_data() -> None:
+    """36: a /model/info answer with no model list raises the contract error."""
 
     def respond(_request: httpx.Request) -> httpx.Response:
-        nonlocal requests
-        requests += 1
+        """Answer with a body that has no `data` list."""
         return httpx.Response(200, json={"missing": "data"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         client = LiteLlmProxyClient(
             base_url="https://gateway.test", master_key="sk-master", http=http
         )
-        for _ in range(2):
-            with pytest.raises(LiteLlmProxyContractError):
-                await client.platform_models(
-                    PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
-                )
-
-    assert requests == 1
+        with pytest.raises(LiteLlmProxyContractError):
+            await client.platform_models(PLATFORM_GATEWAY_PROVIDERS["cheaperinference"])
 
 
 async def test_proxy_marks_fresh_registration_with_invalid_price_unavailable() -> None:
@@ -1289,8 +1281,6 @@ async def test_a_saved_answer_never_logs_a_key_scrub_could_not_mask(
     assert all(key not in r.getMessage() for r in caplog.records)
 
 
-# Review (PR 1906), shown invalid: these cases test `LiteLlmProxyClient`, so they stay
-# with its other tests; the suite sets no module size (test_jobs_api.py: 11,842 lines).
 def _platform_row(name: str) -> dict[str, object]:
     """One synced cheaperinference row on the gateway's /model/info."""
     return {
@@ -1304,277 +1294,26 @@ def _platform_row(name: str) -> dict[str, object]:
     }
 
 
-async def test_an_expired_platform_catalog_is_served_while_it_refreshes(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """2026-11-14: a run-surface read never waits on the gateway once this process
-    holds a listing; the expired one is served and one refresh runs beside it."""
-    from ge_core.adapters import litellm_proxy as module
+async def test_every_platform_listing_call_reads_the_gateway_and_holds_nothing() -> (
+    None
+):
+    """36 (Code rule 13): a process holds no gateway listing; two calls read twice."""
+    reads: list[str] = []
 
-    clock = [1000.0]
-    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
-    gate = asyncio.Event()
-    rows = [[_platform_row("old")], [_platform_row("new")]]
-    requests = 0
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Note the path read and answer with the one gateway row."""
+        reads.append(request.url.path)
+        return httpx.Response(200, json={"data": [_platform_row("nano")]})
 
-    async def respond(_request: httpx.Request) -> httpx.Response:
-        """Answer at once the first time, then only once the gate opens."""
-        nonlocal requests
-        requests += 1
-        if requests > 1:
-            await gate.wait()
-        return httpx.Response(200, json={"data": rows[min(requests, 2) - 1]})
-
-    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         client = LiteLlmProxyClient(
             base_url="https://gateway.test", master_key="sk-master", http=http
         )
+        provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
+
         first = await client.platform_models(provider)
-        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
-        expired = await asyncio.wait_for(client.platform_models(provider), 1)
-        again = await asyncio.wait_for(client.platform_models(provider), 1)
-        gate.set()
-        await asyncio.gather(*client._platform_refreshes.values())
-        refreshed = await client.platform_models(provider)
+        second = await client.platform_models(provider)
 
-    assert [m.provider_model_id for m in first] == ["cheaperinference/old"]
-    assert expired == first and again == first
-    assert requests == 2
-    assert [m.provider_model_id for m in refreshed] == ["cheaperinference/new"]
-
-
-async def test_a_failed_platform_refresh_keeps_the_last_listing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A gateway outage after a good listing leaves that listing served, and the
-    failure is not retried on every read."""
-    from ge_core.adapters import litellm_proxy as module
-
-    clock = [1000.0]
-    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
-    requests = 0
-
-    def respond(_request: httpx.Request) -> httpx.Response:
-        """List once, then fail."""
-        nonlocal requests
-        requests += 1
-        if requests > 1:
-            return httpx.Response(503, json={"error": "down"})
-        return httpx.Response(200, json={"data": [_platform_row("kept")]})
-
-    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        first = await client.platform_models(provider)
-        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
-        served = await client.platform_models(provider)
-        await asyncio.gather(*client._platform_refreshes.values())
-        after_failure = await client.platform_models(provider)
-        await asyncio.gather(*client._platform_refreshes.values())
-        assert requests == 2
-        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
-        await client.platform_models(provider)
-        await asyncio.gather(*client._platform_refreshes.values())
-
-    assert served == first and after_failure == first
-    assert requests == 3
-
-
-async def test_a_slow_background_refresh_still_replaces_the_listing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Review, PR 1906: no read waits on a background refresh, so a gateway that
-    answers after 2 s still replaces the listing within the client's timeout."""
-    from ge_core.adapters import litellm_proxy as module
-
-    clock = [1000.0]
-    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
-    requests = 0
-
-    async def respond(_request: httpx.Request) -> httpx.Response:
-        """List at once, then answer the refresh slowly."""
-        nonlocal requests
-        requests += 1
-        if requests > 1:
-            await asyncio.sleep(2.2)
-            return httpx.Response(200, json={"data": [_platform_row("new")]})
-        return httpx.Response(200, json={"data": [_platform_row("old")]})
-
-    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        first = await client.platform_models(provider)
-        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
-        await client.platform_models(provider)
-        await asyncio.gather(*client._platform_refreshes.values())
-        refreshed = await client.platform_models(provider)
-
-    assert requests == 2
-    assert refreshed != first
-
-
-async def test_a_held_listing_expires_prices_that_aged_during_an_outage(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Codex, PR 1906: a listing held through a failed refresh re-checks its price
-    dates on every read, so a price past freshness is not selectable."""
-    from ge_core.adapters import litellm_proxy as module
-
-    clock = [1000.0]
-    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
-    requests = 0
-
-    def respond(_request: httpx.Request) -> httpx.Response:
-        """List once, then fail."""
-        nonlocal requests
-        requests += 1
-        if requests > 1:
-            return httpx.Response(503, json={"error": "down"})
-        return httpx.Response(200, json={"data": [_platform_row("kept")]})
-
-    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        (fresh,) = await client.platform_models(provider)
-        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
-        await client.platform_models(provider)
-        await asyncio.gather(*client._platform_refreshes.values())
-        monkeypatch.setattr(
-            module, "cheaperinference_price_is_fresh", lambda _at: False
-        )
-        (held,) = await client.platform_models(provider)
-
-    assert fresh.availability_reason is None
-    assert held.availability_reason == CatalogUnavailableReason.CACHE_EXPIRED
-    assert held.price == fresh.price
-
-
-async def test_an_unexpected_refresh_failure_also_waits_out_the_window(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Review, 2026-11-14: a refresh that fails outside the gateway's own errors (a
-    changed `/model/info` shape) is not started again on every read."""
-    from ge_core.adapters import litellm_proxy as module
-
-    clock = [1000.0]
-    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
-
-    def respond(_request: httpx.Request) -> httpx.Response:
-        """List one synced row."""
-        return httpx.Response(200, json={"data": [_platform_row("kept")]})
-
-    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        first = await client.platform_models(provider)
-        attempts = 0
-
-        async def broken(_provider: object) -> tuple[object, ...]:
-            """Fail the way an unexpected response shape would."""
-            nonlocal attempts
-            attempts += 1
-            raise KeyError("data")
-
-        monkeypatch.setattr(client, "_load_platform_models", broken)
-        clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
-        served = await client.platform_models(provider)
-        await asyncio.gather(*client._platform_refreshes.values())
-        again = await client.platform_models(provider)
-        await asyncio.gather(*client._platform_refreshes.values())
-
-    assert served == first and again == first
-    assert attempts == 1
-
-
-async def test_a_platform_refresh_wakes_pages_only_when_the_listing_changed(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Devin, PR 1906: a refresh that replaces the rows a read already answered with
-    calls `on_change`; one that finds the same rows does not."""
-    from ge_core.adapters import litellm_proxy as module
-
-    clock = [1000.0]
-    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
-    old, new = _platform_row("old"), _platform_row("new")
-    answers = [[old], [old], [new]]
-    requests = 0
-
-    def respond(_request: httpx.Request) -> httpx.Response:
-        """List the next answer."""
-        nonlocal requests
-        requests += 1
-        return httpx.Response(200, json={"data": answers[requests - 1]})
-
-    woken = 0
-
-    async def wake() -> None:
-        """Count the pages woken."""
-        nonlocal woken
-        woken += 1
-
-    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
-    seen: list[int] = []
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        await client.platform_models(provider, on_change=wake)
-        for _ in range(2):
-            clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
-            await client.platform_models(provider, on_change=wake)
-            await asyncio.gather(*client._platform_refreshes.values())
-            seen.append(woken)
-
-    assert requests == 3
-    assert seen == [0, 1]
-
-
-async def test_a_failed_wake_is_sent_again_by_the_next_refresh(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Review, PR 1906: a change whose wake failed reaches open pages on the next
-    refresh, though that refresh finds the same rows."""
-    from ge_core.adapters import litellm_proxy as module
-
-    clock = [1000.0]
-    monkeypatch.setattr(module, "monotonic", lambda: clock[0])
-    old, new = _platform_row("old"), _platform_row("new")
-    answers = [[old], [new], [new]]
-    requests = 0
-
-    def respond(_request: httpx.Request) -> httpx.Response:
-        """List the next answer."""
-        nonlocal requests
-        requests += 1
-        return httpx.Response(200, json={"data": answers[requests - 1]})
-
-    tries: list[str] = []
-
-    async def wake() -> None:
-        """Fail the first wake, as a failed live-change write would."""
-        tries.append("try")
-        if len(tries) == 1:
-            raise RuntimeError("live change write failed")
-
-    provider = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
-    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        client = LiteLlmProxyClient(
-            base_url="https://gateway.test", master_key="sk-master", http=http
-        )
-        await client.platform_models(provider, on_change=wake)
-        for _ in range(2):
-            clock[0] += module._PLATFORM_CATALOG_CACHE_SECONDS + 1
-            await client.platform_models(provider, on_change=wake)
-            await asyncio.gather(*client._platform_refreshes.values())
-
-    assert requests == 3
-    assert len(tries) == 2
+    assert reads == ["/model/info", "/model/info"]
+    assert [m.provider_model_id for m in first] == ["cheaperinference/nano"]
+    assert [m.provider_model_id for m in second] == ["cheaperinference/nano"]

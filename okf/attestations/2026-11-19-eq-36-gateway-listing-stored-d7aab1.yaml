@@ -1,0 +1,77 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/agent2-eq-36"
+  at: "2026-11-19T19:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
+  details: "No text changed; the stored gateway listing touches none of their claims."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/agent2-eq-36"
+  at: "2026-11-19T19:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
+  details: "No text changed; the stored gateway listing touches none of their claims."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "claude/agent2-eq-36"
+  at: "2026-11-19T19:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
+  details: "No text changed; the stored gateway listing touches none of their claims."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/agent2-eq-36"
+  at: "2026-11-19T19:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
+  details: "No text changed; the stored gateway listing touches none of their claims."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/agent2-eq-36"
+  at: "2026-11-19T19:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
+  details: "No text changed; the stored gateway listing touches none of their claims."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/agent2-eq-36"
+  at: "2026-11-19T19:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
+  details: "No text changed; the stored gateway listing touches none of their claims."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/agent2-eq-36"
+  at: "2026-11-19T19:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md, temporal-orchestration.md, cheaperinference_catalog.py, run-setup.json or hooks.ts changed. Searched each body for platform_models, platform_catalog, model/info, catalogs/refresh, refreshCatalog, with_price_freshness, cache_expired, PLATFORM_GATEWAY_PROVIDERS, run-setup-agent, within the hour, price freshness and gateway listing; the only hit is adr-0003's PLATFORM_GATEWAY_PROVIDERS registry sentence, which this change leaves true. Full notes were not reread."
+  details: "No text changed; the stored gateway listing touches none of their claims."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-36-gateway-listing-stored (agent2)"
+  at: "2026-11-19T20:03:24Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-list paragraph (start pass, refresh, 502) against _sync_platform_catalogs_at_start (pending = PlatformCatalogUnavailable.failed, passed to JobService.sync_platform_catalogs(providers)), refresh_platform_catalogs(providers) and test_a_start_retry_asks_again_for_only_the_provider_that_failed (red: public list fetched twice; green after). The rest of the note was not re-read."
+  details: "The start pass's retry asks only the providers that failed; lists already stored are not fetched again."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-36-gateway-listing-stored (agent2)"
+  at: "2026-11-19T20:03:26Z"
+  kind: reread
+  status: pass
+  method: "Read the platform-catalog-sync sentence against _sync_platform_catalogs_at_start and JobService.sync_platform_catalogs(providers) and the same red-then-green start-pass test. The rest of the runbook was not re-read."
+  details: "The start run asks again for only the providers that failed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-36-gateway-listing-stored (agent2)"
+  at: "2026-11-21T03:05:41Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-gateway-read sentences against routers/agents.py (the owner_keys_routes and plugin_picks guard before stored_gateway_models) and services/agents.py list_agent_roster (plugin_picks forces owner_keys_routes False; _platform_gateway_catalog is used only inside gateway_routes and owner_keys_routes), and the red-then-green test_the_roster_reads_stored_gateway_rows_only_for_the_owners_platform_route. The rest of each note was not re-read."
+  details: "GET /agents loads the stored gateway rows only for a caller who may spend owner keys and not on a plugin_picks read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-36-gateway-listing-stored (agent2)"
+  at: "2026-11-21T03:05:41Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-gateway-read sentences against routers/agents.py (the owner_keys_routes and plugin_picks guard before stored_gateway_models) and services/agents.py list_agent_roster (plugin_picks forces owner_keys_routes False; _platform_gateway_catalog is used only inside gateway_routes and owner_keys_routes), and the red-then-green test_the_roster_reads_stored_gateway_rows_only_for_the_owners_platform_route. The rest of each note was not re-read."
+  details: "GET /agents loads the stored gateway rows only for a caller who may spend owner keys and not on a plugin_picks read."

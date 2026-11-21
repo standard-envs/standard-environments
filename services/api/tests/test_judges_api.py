@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import NoReturn
 
 import httpx
 import pytest
@@ -223,43 +224,80 @@ async def test_a_selected_judge_subscription_lists_past_a_refused_sibling_key(
     assert [m["slug"] for m in claude(selected)["models"]] == ["claude-sonnet-5"]
 
 
+async def _store_cheaperinference(session, *models) -> None:
+    """Store *models* as cheaperinference's gateway listing, as the sync does."""
+    from datetime import UTC, datetime
+
+    from ge_api.services.platform_catalogs import store_platform_catalog
+    from ge_core.models.credential import CredentialProvider
+    from ge_core.ports.model_gateway import CatalogFreshness, ModelCatalog
+
+    await store_platform_catalog(
+        session,
+        "cheaperinference",
+        ModelCatalog(
+            provider=CredentialProvider("cheaperinference"),
+            credential_id=None,
+            endpoint="platform-gateway",
+            freshness=CatalogFreshness.FRESH,
+            models=models,
+            observed_at=datetime.now(UTC),
+            fresh_until=None,
+            stale_until=None,
+            provider_total=len(models),
+        ),
+    )
+
+
+def _platform_model(name: str, **fields):
+    """One gateway model `cheaperinference/<name>` with *fields* set on it."""
+    from ge_core.ports.model_gateway import CatalogModel
+
+    return CatalogModel(
+        provider_model_id=f"cheaperinference/{name}",
+        harbor_model_name=f"openai/cheaperinference/{name}",
+        display_name=name,
+        **fields,
+    )
+
+
 async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
     """425 Codex: red before -- the picker listed the caller's own account
     catalog, but the judge grades on the operator's synced platform rows."""
     import dataclasses
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
 
     from ge_api.deps import get_model_catalogs
-    from ge_core.ports.model_gateway import CatalogModel, CatalogUnavailableReason
+    from ge_core.ports.model_gateway import CatalogUnavailableReason, ModelPrice
 
     def respond(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=_recorded_catalog_now())
 
-    class _PlatformCatalog:
-        async def platform_models(self, provider, *, on_change=None):
-            """List cheaperinference's models; another provider fails the test."""
-            assert provider.id == "cheaperinference"
-            return (
-                CatalogModel(
-                    provider_model_id="cheaperinference/glm-5.3-flash",
-                    harbor_model_name="openai/cheaperinference/glm-5.3-flash",
-                    display_name="GLM 5.3 Flash",
-                ),
-                CatalogModel(
-                    provider_model_id="cheaperinference/gpt-4.1-nano",
-                    harbor_model_name="openai/cheaperinference/gpt-4.1-nano",
-                    display_name="GPT 4.1 Nano",
-                    availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
-                ),
-            )
-
+    aged = ModelPrice(
+        input_usd_per_token=Decimal("0.000001"),
+        output_usd_per_token=Decimal("0.000002"),
+        observed_at=datetime.now(UTC) - timedelta(hours=25),
+    )
+    await _store_cheaperinference(
+        session,
+        _platform_model("glm-5.3-flash"),
+        _platform_model(
+            "gpt-4.1-nano", availability_reason=CatalogUnavailableReason.CACHE_EXPIRED
+        ),
+        # Stored as admissible: listed though its price aged past 24 hours, and
+        # refused at launch.
+        _platform_model("aged-after-sync", price=aged),
+    )
     await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
     api_app.state.services = dataclasses.replace(
-        api_app.state.services, litellm_proxy=_PlatformCatalog()
+        api_app.state.services, litellm_proxy=object()
     )
     api_app.dependency_overrides[get_model_catalogs] = lambda: (
         _service_with_real_cheaperinference(respond)
@@ -278,25 +316,26 @@ async def test_cheaperinference_judge_serves_the_platform_gateway_catalog(
     assert source["state"] == "live"
     assert source["judge_route_prefix"] == "openai/cheaperinference"
     assert source["credential_required"] is False
-    # Only the platform row with an admissible price, never the account list.
-    assert [model["slug"] for model in source["models"]] == ["glm-5.3-flash"]
+    # Only the platform rows the sync marked admissible, never the account list.
+    assert [model["slug"] for model in source["models"]] == [
+        "glm-5.3-flash",
+        "aged-after-sync",
+    ]
 
 
 async def test_a_platform_billed_judge_is_the_owners_when_identities_are_real(
     client: httpx.AsyncClient,
     api_app,
+    session,
     users: dict[str, str],
 ) -> None:
     import dataclasses
 
-    class _PlatformCatalog:
-        async def platform_models(self, provider, *, on_change=None):
-            """Fail the test: a non-owner's picker never lists the owner's rows."""
-            raise AssertionError("a non-owner's picker never lists the owner's rows")
-
+    # A stored row a non-owner's picker must not list: the owner's rows are theirs.
+    await _store_cheaperinference(session, _platform_model("glm-5.3-flash"))
     api_app.state.services = dataclasses.replace(
         api_app.state.services,
-        litellm_proxy=_PlatformCatalog(),
+        litellm_proxy=object(),
         settings=api_app.state.services.settings.model_copy(
             update={"environment_name": "dev-hosted"}
         ),
@@ -315,6 +354,7 @@ async def test_a_platform_billed_judge_is_the_owners_when_identities_are_real(
 async def test_judge_picker_makes_no_cheaperinference_account_request(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
@@ -323,7 +363,6 @@ async def test_judge_picker_makes_no_cheaperinference_account_request(
     import dataclasses
 
     from ge_api.deps import get_model_catalogs
-    from ge_core.ports.model_gateway import CatalogModel
 
     requests: list[httpx.Request] = []
 
@@ -331,20 +370,10 @@ async def test_judge_picker_makes_no_cheaperinference_account_request(
         requests.append(request)
         return httpx.Response(200, json=_recorded_catalog_now())
 
-    class _PlatformCatalog:
-        async def platform_models(self, provider, *, on_change=None):
-            """List one platform model."""
-            return (
-                CatalogModel(
-                    provider_model_id="cheaperinference/glm-5.3-flash",
-                    harbor_model_name="openai/cheaperinference/glm-5.3-flash",
-                    display_name="GLM 5.3 Flash",
-                ),
-            )
-
+    await _store_cheaperinference(session, _platform_model("glm-5.3-flash"))
     await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
     api_app.state.services = dataclasses.replace(
-        api_app.state.services, litellm_proxy=_PlatformCatalog()
+        api_app.state.services, litellm_proxy=object()
     )
     api_app.dependency_overrides[get_model_catalogs] = lambda: (
         _service_with_real_cheaperinference(respond)
@@ -364,43 +393,61 @@ async def test_judge_picker_makes_no_cheaperinference_account_request(
     assert [str(request.url) for request in requests] == []
 
 
-async def test_the_judge_picker_hands_the_platform_listing_its_page_wake(
+class _UntouchedGateway:
+    """A gateway stand-in that records every attribute the code reaches for."""
+
+    def __init__(self) -> None:
+        """Start with nothing reached for."""
+        self.reached: list[str] = []
+
+    def __getattr__(self, name: str) -> NoReturn:
+        """Record *name*, then fail as a missing attribute does."""
+        self.reached.append(name)
+        raise AttributeError(name)
+
+
+async def test_a_configured_gateway_before_its_first_sync_is_unavailable_and_quiet(
     client: httpx.AsyncClient,
     api_app,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """Review, PR 1906: `/judges/models` passes the platform listing a wake for
-    open pages, so a refresh that changes rows after the answer reaches them."""
+    """Start-up, a gateway set and no row stored: the picker is unavailable with no
+    models, and neither the account catalog nor the gateway is asked."""
     import dataclasses
 
-    from ge_api.routers import judges as judges_router
+    from ge_api.deps import get_model_catalogs
 
-    woken: list[object] = []
+    requests: list[httpx.Request] = []
+    gateway = _UntouchedGateway()
 
-    async def wake(sessions) -> None:
-        """Record the sessions each page wake would write through."""
-        woken.append(sessions)
-
-    class _PlatformCatalog:
-        """A platform gateway whose every listing refresh changed the rows."""
-
-        async def platform_models(self, provider, *, on_change=None):
-            """Run the route's wake, as a refresh that changed the rows does."""
-            assert on_change is not None, provider.id
-            await on_change()
-            return ()
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record the account catalog request and answer with the recorded catalog."""
+        requests.append(request)
+        return httpx.Response(200, json=_recorded_catalog_now())
 
     await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
-    monkeypatch.setattr(judges_router, "wake_platform_model_pages", wake)
     api_app.state.services = dataclasses.replace(
-        api_app.state.services, litellm_proxy=_PlatformCatalog()
+        api_app.state.services, litellm_proxy=gateway
     )
-
-    response = await client.get("/judges/models", headers=as_user(users["contributor"]))
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_real_cheaperinference(respond)
+    )
+    try:
+        response = await client.get(
+            "/judges/models", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
 
     assert response.status_code == 200, response.text
-    assert len(woken) == 1 and woken[0] is not None
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert source["state"] == "unavailable"
+    assert source["models"] == []
+    assert [str(request.url) for request in requests] == []
+    assert gateway.reached == []
 
 
 async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
@@ -519,24 +566,20 @@ async def test_the_own_key_only_rows_say_why_when_the_gateway_is_off(
 async def test_a_non_owner_with_their_own_key_can_pick_the_platform_billed_row(
     client: httpx.AsyncClient,
     api_app,
+    session,
     users: dict[str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """With routing on, a non-owner's own CheaperInference key opens the row."""
     import dataclasses
 
-    class _PlatformCatalog:
-        """Fails the test if the picker reaches for the owner's platform rows."""
-
-        async def platform_models(self, provider, *, on_change=None):
-            """Never called for a non-owner's picker."""
-            raise AssertionError("a non-owner's picker never lists the owner's rows")
-
+    # A stored row a non-owner's picker must not list: the owner's rows are theirs.
+    await _store_cheaperinference(session, _platform_model("owner-only-model"))
     await _register_cheaperinference_credential(
         client, users, monkeypatch, api_app, user_key="dev"
     )
     api_app.state.services = dataclasses.replace(
-        api_app.state.services, litellm_proxy=_PlatformCatalog()
+        api_app.state.services, litellm_proxy=object()
     )
     _with_gateway(api_app, on=True, environment_name="dev-hosted")
 
@@ -547,6 +590,7 @@ async def test_a_non_owner_with_their_own_key_can_pick_the_platform_billed_row(
         row for row in response.json()["sources"] if row["id"] == "cheaperinference"
     )
     assert source["disabled_reason"] is None
+    assert "owner-only-model" not in [model["slug"] for model in source["models"]]
 
 
 async def test_a_non_owner_key_keeps_the_platform_row_locked_without_own_key_routing(

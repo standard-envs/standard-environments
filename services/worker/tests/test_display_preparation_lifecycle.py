@@ -615,7 +615,7 @@ async def test_public_lists_are_stored_once_by_the_process_serving_control(
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
         await asyncio.sleep(0.05)
         if stores:
-            lifecycle.service.sync_platform_catalogs.assert_awaited_once_with()
+            lifecycle.service.sync_platform_catalogs.assert_awaited_once_with(None)
         else:
             lifecycle.service.sync_platform_catalogs.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()

@@ -8,10 +8,17 @@ from datetime import UTC, datetime
 
 import httpx
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.deps import get_harness_registry
-from ge_api.testing import as_user
+from ge_api.services.platform_catalogs import (
+    PlatformCatalogUnavailable,
+    refresh_platform_catalogs,
+    stored_platform_catalogs,
+)
+from ge_api.testing import InertOpenRouterGateway, as_user, worker_sessions
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.adapters.model_catalogs import build_model_catalog_service
 from ge_core.harbor import harness_registry
 from ge_core.harbor.harness_registry import HarnessRegistryView
 
@@ -33,9 +40,12 @@ def _row(name: str, provider: str, observed: str) -> dict[str, object]:
 
 
 def _info(include_openrouter: bool) -> list[dict[str, object]]:
-    """CheaperInference's row, plus an OpenRouter row when the sync has run."""
+    """A CheaperInference and a DeepSeek row, plus an OpenRouter row after the sync."""
     observed = datetime.now(UTC).isoformat()
-    rows = [_row("cheaperinference/gpt-4.1-nano", "cheaperinference", observed)]
+    rows = [
+        _row("cheaperinference/gpt-4.1-nano", "cheaperinference", observed),
+        _row("deepseek/deepseek-chat", "deepseek", observed),
+    ]
     if include_openrouter:
         rows.append(_row("openrouter/qwen/qwen3.7-flash", "openrouter", observed))
     return rows
@@ -55,6 +65,20 @@ def _proxy(include_openrouter: bool) -> LiteLlmProxyClient:
         master_key="sk-master",
         http=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
     )
+
+
+async def _sync(session: AsyncSession, proxy: LiteLlmProxyClient) -> None:
+    """Run the platform sync over *proxy*; the inert public gateway lists no OpenRouter
+    models, so only that list fails and the gateway listings are stored."""
+    sessions = worker_sessions(session)
+    catalogs = build_model_catalog_service(
+        InertOpenRouterGateway(),
+        http_adapters={},
+        stored=stored_platform_catalogs(sessions),
+    )
+    with pytest.raises(PlatformCatalogUnavailable) as failed:
+        await refresh_platform_catalogs(sessions, catalogs, proxy=proxy)
+    assert failed.value.failed == ("openrouter",)
 
 
 def _choices(body: dict[str, object]) -> dict[str, object]:
@@ -98,21 +122,26 @@ async def _goose_registry() -> HarnessRegistryView:
 async def test_openrouter_synced_rows_do_not_change_the_agent_roster(
     client: httpx.AsyncClient,
     api_app,
+    session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """The roster is the same with synced OpenRouter rows as without them."""
+    """The roster is the same after a sync over a gateway that lists OpenRouter rows."""
     monkeypatch.setattr(harness_registry, "_utcnow", lambda: datetime.now(UTC))
     api_app.dependency_overrides[get_harness_registry] = _goose_registry
     original = api_app.state.services
     headers = as_user(users["contributor"])
     try:
+        proxy = _proxy(False)
+        await _sync(session, proxy)
         api_app.state.services = dataclasses.replace(
-            original, gateway_route_lifecycle=object(), litellm_proxy=_proxy(False)
+            original, gateway_route_lifecycle=object(), litellm_proxy=proxy
         )
         without = await client.get("/agents", headers=headers)
+        proxy = _proxy(True)
+        await _sync(session, proxy)
         api_app.state.services = dataclasses.replace(
-            original, gateway_route_lifecycle=object(), litellm_proxy=_proxy(True)
+            original, gateway_route_lifecycle=object(), litellm_proxy=proxy
         )
         present = await client.get("/agents", headers=headers)
     finally:
@@ -142,19 +171,21 @@ def _judge_models(body: dict[str, object]) -> dict[str, list[str]]:
 async def test_openrouter_synced_rows_do_not_change_the_judge_catalog(
     client: httpx.AsyncClient,
     api_app,
+    session: AsyncSession,
     users: dict[str, str],
 ) -> None:
-    """The judge catalog is the same with synced OpenRouter rows as without them."""
+    """The judge catalog is the same after a sync over a gateway that lists OpenRouter
+    rows."""
     original = api_app.state.services
     headers = as_user(users["contributor"])
     try:
-        api_app.state.services = dataclasses.replace(
-            original, litellm_proxy=_proxy(False)
-        )
+        proxy = _proxy(False)
+        await _sync(session, proxy)
+        api_app.state.services = dataclasses.replace(original, litellm_proxy=proxy)
         without = await client.get("/judges/models", headers=headers)
-        api_app.state.services = dataclasses.replace(
-            original, litellm_proxy=_proxy(True)
-        )
+        proxy = _proxy(True)
+        await _sync(session, proxy)
+        api_app.state.services = dataclasses.replace(original, litellm_proxy=proxy)
         present = await client.get("/judges/models", headers=headers)
     finally:
         api_app.state.services = original
