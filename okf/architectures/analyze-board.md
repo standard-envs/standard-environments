@@ -44,7 +44,6 @@ covers:
   - "services/api/tests/test_board_cells.py"
   - "services/api/tests/test_board_inputs.py"
   - "services/api/migrations/versions/20261102_watched_groups.py"
-  - "services/api/migrations/versions/20261121_drop_watched_groups.py"
   - "services/api/tests/test_run_ends.py"
   - "services/api/tests/test_analyze_click_only.py"
   - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
@@ -873,7 +872,9 @@ count and no button.
 Analyze runs only when someone starts it, from the Analyze button: a run's end rebuilds its
 boards and launches no analysis, on both lanes. Watched groups, which launched an analysis of a
 group's unread trials when a pass found no new mark, were removed on 2026-11-21 with their
-table, routes and group-bar toggle (`20261121_drop_watched_groups.py`, `test_analyze_click_only.py`).
+routes and group-bar toggle (`test_analyze_click_only.py`). Their `watched_groups` table stays,
+unread, for one release: Migrate runs before Deploy, and the image still serving in between
+reads it on every score drain, so a later migration drops it once this release is live.
 
 `run_ends.py` decides when a run has nothing left going. A score in a run still going holds its
 board's score mark and asks for nothing; the run's last job marks every board the run touched

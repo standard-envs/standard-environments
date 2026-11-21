@@ -645,6 +645,9 @@ async def stored_rounds_behind(
 ) -> bool:
     """Whether the stored rounds page lacks a finished eligible trial its owner reads;
     a benchmark with no stored page reads live and lacks none."""
+    # Review (pre-push, a header cached earlier in the session) does not hold: the
+    # identity map keeps objects weakly and nothing on this path holds a header, so
+    # each call reads the row (the stored-rounds pause test reads one first).
     header = await session.get(StoredBenchmarkRounds, benchmark_id)
     return header is not None and await _finished_trial_missing(
         session, header, owner, None

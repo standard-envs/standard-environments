@@ -51,7 +51,10 @@ from ge_api.services.analyze_stats import (
     mark_family_boards,
     rebuild_benchmark,
 )
-from ge_api.services.custom_benchmark_run_scores import private_group_scope
+from ge_api.services.custom_benchmark_run_scores import (
+    private_group_scope,
+    stored_rounds_behind,
+)
 from ge_api.services.dataset_leaderboard import eligible_round_trials
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.run_group_settlement import unsettled
@@ -647,10 +650,25 @@ async def test_a_pause_asks_for_rounds_only_while_the_stored_page_lacks_a_trial(
     await drain_score_queue(session, rebuild=False)
     family, jobs = [(tasks[1].org, tasks[1].name)], [launch.job_id]
     owner = ("benchmark", benchmark_id)
+    reader = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    assert await stored_rounds_behind(session, benchmark_id, reader)
     assert owner in await mark_family_boards(session, family, jobs=jobs, held_only=True)
+    # A header this session read before the newer store must not hide it.
     await rebuild_benchmark(worker_sessions(session), benchmark_id)
-    session.expire_all()
     assert not await mark_family_boards(session, family, jobs=jobs, held_only=True)
+
+
+async def test_a_benchmark_with_no_stored_rounds_is_never_behind(
+    session, users
+) -> None:
+    """With no stored page the read is live, so a finished trial leaves it current."""
+    benchmark, tasks = await _benchmark(session, count=1)
+    group = await _group(session, benchmark, tasks)
+    await _trial(session, group, tasks[0], reward=1.0)
+    await drain_score_queue(session, rebuild=False)
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    assert await session.get(StoredBenchmarkRounds, benchmark.benchmark_id) is None
+    assert not await stored_rounds_behind(session, benchmark.benchmark_id, owner)
 
 
 async def test_a_hidden_run_does_not_light_stored_round_flags(

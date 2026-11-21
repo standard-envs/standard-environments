@@ -2798,6 +2798,8 @@ async def _rounds_owner(
     if not held_only:
         return True
     # A pause stores only what its stored page lacks, as it builds only held boards.
+    # Review (pre-push, a pause skips a benchmark with no stored page) does not hold:
+    # with no header its rounds read live, so no reader waits on a store.
     principal = await DatabasePrincipalRepository.read_principal(session, owner)
     return principal is not None and await stored_rounds_behind(
         session, benchmark_id, principal

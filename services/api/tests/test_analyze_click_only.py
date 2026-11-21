@@ -4,6 +4,7 @@ end launches no analysis."""
 from __future__ import annotations
 
 import pytest
+import sqlalchemy as sa
 from test_analyze_board import _scored
 from test_analyze_board_public import _dataset, _group
 from test_custom_benchmark_rounds_api import ADMIN, OWNER
@@ -39,3 +40,15 @@ async def test_no_group_can_be_watched(client, session, users, lane) -> None:  #
     assert (await client.get(url, headers=headers)).status_code == 404
     turned_on = await client.put(url, json={"watched": True}, headers=headers)
     assert turned_on.status_code == 404
+
+
+async def test_no_route_serves_a_watch(api_app) -> None:  # noqa: ANN001
+    """No served path ends in /watch, so the 404s above are the routes' absence."""
+    assert not [path for path in api_app.openapi()["paths"] if path.endswith("/watch")]
+
+
+async def test_the_watched_table_outlives_its_readers_by_one_release(session) -> None:  # noqa: ANN001
+    """The image serving between Migrate and Deploy reads `watched_groups`, so this
+    release keeps the table and a later migration drops it."""
+    found = await session.scalar(sa.text("select to_regclass('watched_groups')"))
+    assert found is not None
