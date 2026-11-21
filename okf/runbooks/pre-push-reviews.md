@@ -96,7 +96,8 @@ it directly; a SIGINT sent to mise's process alone depends on mise's own Ctrl-C 
 
 An SSH push needs a keepalive (#2496). git connects to the remote and reads its refs
 before it runs the hook, then leaves that connection idle while the gate runs. GitHub
-closed it during the gate, so the hook passed, git was killed by SIGPIPE writing the pack
+closes an idle SSH connection after about six minutes (361 s, measured 2026-11-21, where
+`ServerAliveInterval=60` held one open for 900 s), so after a longer gate the hook passed, git was killed by SIGPIPE writing the pack
 (exit 141, with no `failed to push some refs` line), and nothing was pushed. The hook's
 first stage refuses a push to an SSH URL (`ssh://`, `git+ssh://` or `user@host:path`,
 IPv6 hosts included), before mise or any lane starts, unless the ssh command git runs
