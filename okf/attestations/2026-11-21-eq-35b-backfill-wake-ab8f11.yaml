@@ -96,3 +96,35 @@
   status: pass
   method: "re-read item 14 against poll and session_revoked in ge_worker/task_qa.py and replace_credential_secret in credentials.py"
   details: "Item 14 now also says the CLI's wake comes within one nudge period, and that a replace can only clear an expiry, after which an earlier deadline's poll finds none and keeps the conversation."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:33:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md item 14 and the task-qa.md expiry paragraph against mark_expiring_sessions in task_qa.py, _wake_rows and _cleared in ge_worker/activities.py, and settings-credentials.json; the rest of both notes was not re-read."
+  details: "mark_expiring_sessions now writes a fresh look_at (clock_timestamp()) even over a pending one, because the dispatcher clears a look only while it equals the one delivered; task-qa.md says the Credentials guide's expiry paragraph covers the re-import unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:33:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md item 14 and the task-qa.md expiry paragraph against mark_expiring_sessions in task_qa.py, _wake_rows and _cleared in ge_worker/activities.py, and settings-credentials.json; the rest of both notes was not re-read."
+  details: "mark_expiring_sessions now writes a fresh look_at (clock_timestamp()) even over a pending one, because the dispatcher clears a look only while it equals the one delivered; task-qa.md says the Credentials guide's expiry paragraph covers the re-import unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:35:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md item 14 and the task-qa.md expiry paragraph changed again; searched each for look_at, mark_expiring, re-import, backfill, expires_at and wake_due and found none, so the fresh-look change alters nothing they state. The rest of each note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:35:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md item 14 and the task-qa.md expiry paragraph changed again; searched each for look_at, mark_expiring, re-import, backfill, expires_at and wake_due and found none, so the fresh-look change alters nothing they state. The rest of each note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:35:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md item 14 and the task-qa.md expiry paragraph changed again; searched each for look_at, mark_expiring, re-import, backfill, expires_at and wake_due and found none, so the fresh-look change alters nothing they state. The rest of each note was not read."

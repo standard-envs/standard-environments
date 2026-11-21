@@ -373,6 +373,34 @@ async def test_credentials_import_marks_a_live_conversation_whose_expiry_it_fill
     assert await _signalled_by_next_wake_due(sessions) == [workflow_id]
 
 
+async def test_a_backfill_committed_between_a_wakes_signal_and_clear_keeps_its_look(
+    sessions, store, monkeypatch
+) -> None:
+    """A backfill that commits after the dispatcher signals a pending look but before it
+    clears that look still leaves a look, which the next `wake_due` delivers."""
+    from ge_api.db import session as db_session
+
+    workflow_id, found = await _live_sign_in_awaiting_its_expiry(sessions, store)
+    async with sessions() as db, db.begin():
+        # The pending look the `mark_look_at` trigger leaves on a status move.
+        await db.execute(sa.update(TaskQaSession).values(look_at=sa.func.now()))
+    monkeypatch.setattr(db_session, "_waker", None)
+    real_signal = JobActivities._signal
+
+    async def signal_then_backfill(self, rows, *args: Any) -> Any:
+        """Deliver the pending look, then commit the backfill before the clear."""
+        delivered = await real_signal(self, rows, *args)
+        if rows:
+            async with sessions() as db, db.begin():
+                assert await _backfill_expiry(db, found, user_id=ADMIN, salt=SALT)
+        return delivered
+
+    monkeypatch.setattr(JobActivities, "_signal", signal_then_backfill)
+    assert await _signalled_by_next_wake_due(sessions) == [workflow_id]
+    monkeypatch.setattr(JobActivities, "_signal", real_signal)
+    assert await _signalled_by_next_wake_due(sessions) == [workflow_id]
+
+
 async def test_a_worker_clock_behind_the_deadline_revokes_without_a_zero_second_timer(
     sessions, store, tmp_path
 ) -> None:

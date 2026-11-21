@@ -641,8 +641,8 @@ async def mark_expiring_sessions(
     deployment: str | None = None,
     credential_id: UUID | None = None,
 ) -> list[UUID]:
-    """Set `look_at` on live conversations whose sign-in expiry arms a deadline, so the
-    next wake reads that expiry; returns all of them, whether marked earlier or now."""
+    """Set a fresh `look_at` on live conversations whose sign-in expiry arms a deadline,
+    so the next wake reads that expiry; returns them."""
     live = TaskQaSession.status.in_(("starting", "running"))
     expiring = (
         sa.select(TaskQaSession.session_id)
@@ -661,14 +661,12 @@ async def mark_expiring_sessions(
         expiring = expiring.where(TaskQaSession.credential_id == credential_id)
     session_ids = list(await db.scalars(expiring))
     if session_ids:
+        # A pending look is replaced too: its wake may have read no expiry before this
+        # commit, and the dispatcher clears a look only while it is the one delivered.
         await db.execute(
             sa.update(TaskQaSession)
-            .where(
-                TaskQaSession.session_id.in_(session_ids),
-                live,
-                TaskQaSession.look_at.is_(None),
-            )
-            .values(look_at=sa.func.now())
+            .where(TaskQaSession.session_id.in_(session_ids), live)
+            .values(look_at=sa.func.clock_timestamp())
         )
     return session_ids
 
