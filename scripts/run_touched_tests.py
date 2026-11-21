@@ -73,9 +73,6 @@ PYTHON_RUNTIME_INPUTS = frozenset({"pyproject.toml", "uv.lock", ".python-version
 ZERO_SHA = "0" * 40
 CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
-#: How long a stopped command gets to end itself before its group is KILLed: a suite
-#: needs time for its lanes, and one that ignores SIGTERM must not hang the gate.
-STOP_GRACE = 1.0
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
 #: The module every polling-guard test reaches the Node parser through, and its package.
@@ -324,21 +321,18 @@ def run(command: list[str], **options: Any) -> None:
         if child is not None and child.returncode is None:
             stopped = True
             if isolated:
-                # A catchable stop first, so a supervisor such as the bounded suite can
-                # end its own lanes; its folder stays while its group does.
+                # A catchable stop first, so a supervisor such as the bounded suite ends
+                # its lanes on its own deadline; the folder waits while its group does.
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(child.pid, signal.SIGTERM)
                 try:
-                    child.wait(timeout=STOP_GRACE)
-                except subprocess.TimeoutExpired:
-                    with contextlib.suppress(ProcessLookupError):
-                        os.killpg(child.pid, signal.SIGKILL)
                     child.wait()
                 finally:
-                    # A second interrupt must not leave the group running either.
-                    if group_alive(child.pid):
+                    if child.returncode is None:
+                        # A second stop interrupted the wait: end the group here.
                         with contextlib.suppress(ProcessLookupError):
                             os.killpg(child.pid, signal.SIGKILL)
+                        child.wait()
             else:
                 child.kill()
                 child.wait()

@@ -873,8 +873,8 @@ def test_a_command_outside_a_scope_stays_in_the_gates_group(
 def test_an_interrupt_kills_a_command_that_ignores_the_stop(
     tmp_path, monkeypatch
 ) -> None:
-    """A command that ignores SIGTERM must not hang the gate: the grace expires and its
-    group is KILLed, while the interrupt still propagates."""
+    """A command that ignores SIGTERM must not outlive a second interrupt: the stop that
+    escapes the cleanup wait KILLs its group, while the interrupt still propagates."""
     from scripts import run_touched_tests
 
     root = _gate_root(tmp_path)
@@ -903,11 +903,15 @@ def test_an_interrupt_kills_a_command_that_ignores_the_stop(
             return getattr(self.real, name)
 
         def wait(self, *args: object, **kwargs: object) -> int:
-            """Interrupt the first wait once the command ignores SIGTERM."""
+            """Interrupt the first wait once the command ignores SIGTERM, then interrupt
+            the cleanup wait as a second Ctrl-C would."""
             if not interrupted:
                 interrupted.append(True)
                 _readable(ready_r)
                 assert os.read(ready_r, 1) == b"g", "the command never ignored the stop"
+                raise KeyboardInterrupt
+            if len(interrupted) == 1:
+                interrupted.append(True)
                 raise KeyboardInterrupt
             return self.real.wait(*args, **kwargs)
 
@@ -933,13 +937,18 @@ def test_an_interrupt_kills_a_command_that_ignores_the_stop(
             finished.set()
 
     monkeypatch.setattr(run_touched_tests.subprocess, "Popen", started_command)
+    worker = threading.Thread(target=interrupt_run, daemon=True)
     try:
         with gate_temp_dir("ge-prepush-contracts-", root=root):
-            worker = threading.Thread(target=interrupt_run, daemon=True)
             worker.start()
             assert finished.wait(10), "the interrupt never returned"
             worker.join(10)
     finally:
+        # A regressed cleanup must not leave the TERM-ignoring command asleep.
+        for pid in started:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGKILL)
+        worker.join(10)
         for descriptor in (ready_r, ready_w):
             with contextlib.suppress(OSError):
                 os.close(descriptor)
