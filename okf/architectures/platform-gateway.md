@@ -1209,6 +1209,9 @@ after #1724's release on 2026-11-10 production answered every `/k/` path 404.
 model, alias `ge-se-<prefix>`, metadata `{ge_user_id, ge_se_key}`. Its `se_key_access` row commits
 before the mint with `minted_at` NULL, and a stop revokes by that alias (`revoke_se_key`), so a key LiteLLM made but never
 answered for is still revoked with the SE key; `grant_se_key` stamps `minted_at` only once `mint_se_key` succeeds and the key and owner still work (`_still_works`).
+The row commits unreleased, so a `released_at` the grant finds set means a stop ran during the mint (an owner deactivated and reactivated mid-mint, say).
+That stop may have revoked before LiteLLM held the key, so the grant leaves `minted_at` NULL and revokes the alias itself (`test_an_owner_reactivated_during_the_mint_gets_no_live_key`).
+If that revoke fails, the grant logs the error and the key's next stop revokes it by alias (`test_a_failed_revoke_after_a_stop_during_the_mint_is_logged`).
 Migration `4b7d2e8f1c3a` backfills `minted_at` solely from `gateway_call_records` rows matching `(user_id, se_key_prefix)` with `key_kind = 'se'`; because pre-PR-#2396 call records carry no `se_key_prefix`, existing SE keys stay `minted_at` NULL and read `ApiKeyRead.reaches_models = false` on `GET /settings/api-keys` until their next recorded SE call through the gateway confirms them in one `minted_at IS NULL`-guarded batch `UPDATE` inside `store_call_records` (or until a new key is granted). `ApiKeyRead.reaches_models`
 on `GET` and `POST /settings/api-keys` shares one SQL predicate (`se_key_reaches_models_expr`): true only while `minted_at` is set, `released_at` is NULL, the key is unrevoked and unexpired, and its owner can still sign in (`can_sign_in`). For a call on such a key,
 `ServingProviderStamp.async_pre_call_hook` names the credential `ge-sk-cred-<sha256(user/name)[:32]>`

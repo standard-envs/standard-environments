@@ -183,9 +183,14 @@ async def grant_se_key(
         _log_pending(prefix, exc)
         minted = False
     # A revoke during the mint may be settled before the key exists, so ask again.
+    stopped_meanwhile = False
     try:
         access = await session.get(SeKeyAccess, prefix, populate_existing=True)
         still_works = access is not None and await _still_works(session, access)
+        # The row committed unreleased, so a release now means a stop ran mid-mint.
+        stopped_meanwhile = (
+            still_works and access is not None and access.released_at is not None
+        )
         # A key deleted meanwhile took its row with it; its stop may predate the mint.
         if not still_works:
             if access is not None:
@@ -195,7 +200,7 @@ async def grant_se_key(
                     kind="se_key", subject=prefix, gateway_id=lifecycle.gateway_id
                 )
             )
-        elif minted and access is not None:
+        elif minted and access is not None and not stopped_meanwhile:
             access.minted_at = datetime.now(UTC)
         await session.flush()
         reaches = await se_key_reaches_models(session, prefix)
@@ -207,6 +212,13 @@ async def grant_se_key(
         with suppress(Exception):
             await lifecycle.revoke_se_key(prefix, gateway_id=lifecycle.gateway_id)
         return False
+    if stopped_meanwhile:
+        # That stop may have revoked before the key existed, and none follows while the
+        # owner works.
+        try:
+            await lifecycle.revoke_se_key(prefix, gateway_id=lifecycle.gateway_id)
+        except Exception as exc:  # noqa: BLE001 -- the key's next stop revokes it by alias
+            _log_pending(prefix, exc)
     return reaches
 
 

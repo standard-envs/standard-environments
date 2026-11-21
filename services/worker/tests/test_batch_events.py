@@ -931,7 +931,14 @@ def _notice(object_name: str | None = None, *, ack_id: str = "ack-relay") -> Rec
     data = base64.urlsafe_b64decode(message["data"])
     if object_name is None:
         return Received(ack_id, attributes, data)
-    old, resource = attributes["objectId"], json.loads(data)
+    resource = json.loads(data)
+    _rename(attributes, resource, object_name)
+    return Received(ack_id, attributes, json.dumps(resource).encode())
+
+
+def _rename(attributes: dict, resource: dict, object_name: str) -> None:
+    """Rewrite every field of a storage notice that carries its object's name."""
+    old = attributes["objectId"]
     attributes["objectId"] = object_name
     resource["name"] = object_name
     resource["id"] = resource["id"].replace(old, object_name)
@@ -939,7 +946,6 @@ def _notice(object_name: str | None = None, *, ack_id: str = "ack-relay") -> Rec
         resource[link] = resource[link].replace(
             quote(old, safe=""), quote(object_name, safe="")
         )
-    return Received(ack_id, attributes, json.dumps(resource).encode())
 
 
 async def _writer_names(root: Path, job_id: UUID, trial: str) -> dict[str, str]:
@@ -1148,17 +1154,27 @@ def test_the_recorded_notice_carries_the_attributes_the_parse_reads() -> None:
 
 def _call_record_notice(*, ack_id: str = "ack-call", **fields: str | None) -> Received:
     """A real call record's notice (logbook Step 22) as the client library hands it
-    over; *fields* replace its object metadata, None removing one."""
+    over; *fields* replace its object metadata, None removing one, and the object
+    is renamed to match, as the callback's `object_name` names it."""
     message = json.loads(
         (DATA / "gateway_calls" / "call-record-notice.json").read_text()
     )[0]["message"]
+    attributes = dict(message["attributes"])
     data = base64.urlsafe_b64decode(message["data"])
     if fields:
         resource = json.loads(data)
         merged = {**resource["metadata"], **fields}
-        resource["metadata"] = {k: v for k, v in merged.items() if v is not None}
+        resource["metadata"] = meta = {k: v for k, v in merged.items() if v is not None}
+        if {"user_id", "session", "started_at", "call_id"} <= meta.keys():
+            stamp = meta["started_at"].replace(":", "").replace("-", "")
+            _rename(
+                attributes,
+                resource,
+                f"users/{meta['user_id']}/sessions/{meta['session']}/"
+                f"{stamp}-{meta['call_id']}.json.gz",
+            )
         data = json.dumps(resource).encode()
-    return Received(ack_id, dict(message["attributes"]), data)
+    return Received(ack_id, attributes, data)
 
 
 async def test_a_call_record_notice_adds_its_index_row_once(sessions) -> None:
@@ -1286,13 +1302,7 @@ async def test_a_call_record_notice_persists_trace_fields_and_accepts_legacy_not
         cache_write_tokens="64",
         error_code="499",
     )
-    legacy = dataclasses.replace(
-        _call_record_notice(ack_id="ack-legacy"),
-        attributes={
-            **_call_record_notice().attributes,
-            "objectId": "users/live-check/sessions/legacy/20261111T022219Z-old.json.gz",
-        },
-    )
+    legacy = _call_record_notice(ack_id="ack-legacy", call_id=str(uuid4()))
 
     await consumer.handle(
         GATEWAY_CALL_EVENTS,
@@ -1387,12 +1397,9 @@ async def test_store_call_records_confirms_unminted_se_keys_once_per_batch(
         )
         await session.commit()
 
-    def _notice_for(ack_id: str, obj: str, **fields: str | None) -> Received:
-        """Build a call-record notice with a unique objectId and overridden metadata."""
-        base = _call_record_notice(ack_id=ack_id, **fields)
-        return dataclasses.replace(
-            base, attributes={**base.attributes, "objectId": obj}
-        )
+    def _notice_for(ack_id: str, **fields: str | None) -> Received:
+        """A call-record notice with its own call id and overridden metadata."""
+        return _call_record_notice(ack_id=ack_id, call_id=str(uuid4()), **fields)
 
     executed: list[tuple[str, int]] = []
 
@@ -1410,31 +1417,26 @@ async def test_store_call_records_confirms_unminted_se_keys_once_per_batch(
         batch1 = [
             _notice_for(
                 "ack-a2",
-                "users/live-check/sessions/s/a2.json.gz",
                 se_key_prefix="aaaaaaaaaaaa",
                 started_at=t_later.isoformat().replace("+00:00", "Z"),
             ),
             _notice_for(
                 "ack-a1",
-                "users/live-check/sessions/s/a1.json.gz",
                 se_key_prefix="aaaaaaaaaaaa",
                 started_at=t_early.isoformat().replace("+00:00", "Z"),
             ),
             _notice_for(
                 "ack-b1",
-                "users/live-check/sessions/s/b1.json.gz",
                 se_key_prefix="bbbbbbbbbbbb",
                 started_at=t_later.isoformat().replace("+00:00", "Z"),
             ),
             _notice_for(
                 "ack-c1",
-                "users/live-check/sessions/s/c1.json.gz",
                 se_key_prefix="cccccccccccc",
                 started_at=t_early.isoformat().replace("+00:00", "Z"),
             ),
             _notice_for(
                 "ack-job",
-                "users/live-check/sessions/s/j1.json.gz",
                 key_kind="job",
                 se_key_prefix="aaaaaaaaaaaa",
                 started_at=t_early.isoformat().replace("+00:00", "Z"),
@@ -1484,7 +1486,6 @@ async def test_store_call_records_confirms_unminted_se_keys_once_per_batch(
         batch2 = [
             _notice_for(
                 "ack-a3",
-                "users/live-check/sessions/s/a3.json.gz",
                 se_key_prefix="aaaaaaaaaaaa",
                 started_at=t_second.isoformat().replace("+00:00", "Z"),
             ),
@@ -1496,7 +1497,6 @@ async def test_store_call_records_confirms_unminted_se_keys_once_per_batch(
         batch3 = [
             _notice_for(
                 "ack-j2",
-                "users/live-check/sessions/s/j2.json.gz",
                 key_kind="job",
                 se_key_prefix=None,
                 started_at=t_second.isoformat().replace("+00:00", "Z"),
@@ -1572,16 +1572,8 @@ async def test_store_call_records_uses_clock_fallback_without_valid_started_at(
         )
         await session.commit()
 
-    notice = dataclasses.replace(
-        _call_record_notice(
-            ack_id=f"ack-{prefix}", se_key_prefix=prefix, started_at=started_at
-        ),
-        attributes={
-            **_call_record_notice(
-                ack_id=f"ack-{prefix}", se_key_prefix=prefix, started_at=started_at
-            ).attributes,
-            "objectId": f"users/live-check/sessions/s/{prefix}.json.gz",
-        },
+    notice = _call_record_notice(
+        ack_id=f"ack-{prefix}", se_key_prefix=prefix, started_at=started_at
     )
     subscription = FakeSubscription()
     consumer = EventConsumer(
@@ -1618,15 +1610,12 @@ async def test_store_call_records_confirms_a_key_only_from_its_owners_call(
 
     def _notice(prefix: str, user_id: str) -> Received:
         """A call notice recorded for *user_id* that names SE key *prefix*."""
-        base = _call_record_notice(
+        return _call_record_notice(
             ack_id=f"ack-{prefix}",
             se_key_prefix=prefix,
             user_id=user_id,
+            call_id=str(uuid4()),
             started_at=started.isoformat().replace("+00:00", "Z"),
-        )
-        name = f"users/{user_id}/sessions/s/{prefix}.json.gz"
-        return dataclasses.replace(
-            base, attributes={**base.attributes, "objectId": name}
         )
 
     subscription = FakeSubscription()
