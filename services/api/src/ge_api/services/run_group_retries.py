@@ -1198,6 +1198,8 @@ class AutomaticRetryBatchResult:
     #: Candidates no longer due when this call reached them, because another call
     #: decided or replaced them first; the startup drain counts them as progress.
     decided_elsewhere: tuple[UUID, ...] = field(default=(), compare=False)
+    #: Sources whose retained evidence was temporarily unreachable and remain due.
+    deferred: tuple[UUID, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -3823,6 +3825,7 @@ async def schedule_automatic_run_group_retries(
     exhausted = 0
     refused = 0
     settled: list[UUID] = []
+    deferred: list[UUID] = []
     # A packed job's kept trial may be another slot's success; a one-slot job's is the
     # failed attempt, which a reason whose row allows it still replaces.
     after_trial = sa.and_(
@@ -3876,11 +3879,11 @@ async def schedule_automatic_run_group_retries(
         if source_job_id not in locked_source_ids:
             continue
         evaluated += len(source_rows)
-        settled.append(source_job_id)
         slot_ids = [row.slot.slot_id for row in source_rows]
         decision: str
         error: str | None = None
         if source_job_id in retained_trial_jobs:
+            settled.append(source_job_id)
             decision = _REPLACEMENT_REFUSED
             error = "automatic retry requires a source with no retained trials"
             refused += len(source_rows)
@@ -3933,9 +3936,14 @@ async def schedule_automatic_run_group_retries(
             decision = _REPLACEMENT_REFUSED
             error = str(exc)
             refused += len(source_rows)
+        except TaskStorageUnreachable:
+            evaluated -= len(source_rows)
+            deferred.append(source_job_id)
+            continue
         else:
             decision = RetryScheduleReason.SCHEDULED.value
             created += len(source_rows)
+        settled.append(source_job_id)
         await session.execute(
             sa.update(RunGroupAttemptExecution)
             .where(
@@ -3953,7 +3961,11 @@ async def schedule_automatic_run_group_retries(
     # The replacements queued their families, which project before the asks take owners.
     ask_at_commit(session, settled)
     await project_before_locks(session)
-    unsettled = [job_id for job_id in eligible if job_id not in settled]
+    unsettled = [
+        job_id
+        for job_id in eligible
+        if job_id not in settled and job_id not in deferred
+    ]
     # A named source left unsettled was decided or replaced while this call waited.
     held = () if named else await _still_due_sources(session, unsettled)
     return AutomaticRetryBatchResult(
@@ -3964,4 +3976,5 @@ async def schedule_automatic_run_group_retries(
         sources=tuple(settled),
         held=held,
         decided_elsewhere=tuple(job_id for job_id in unsettled if job_id not in held),
+        deferred=tuple(deferred),
     )

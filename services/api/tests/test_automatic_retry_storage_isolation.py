@@ -1,0 +1,259 @@
+"""Automatic retry decisions when one retained Batch source is unavailable."""
+
+from __future__ import annotations
+
+import json
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+import test_run_groups_api_retry as retry_tests
+from google.api_core.exceptions import ServiceUnavailable
+from sqlalchemy.ext.asyncio import async_sessionmaker
+
+from ge_api.db.tables import (
+    JobSubmission,
+    RunGroupAttemptCurrentExecution,
+    RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
+    RunnerHandle,
+    Task,
+)
+from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+from ge_core.gcp_batch.manifest import BatchPhase
+
+
+async def _retained_batch_phase(
+    source, task, storage, root: Path, *, agent_failed: bool = False
+) -> tuple[str, UUID]:
+    """Store a single agent-only Batch phase as the production runner ships it."""
+    recovery = Path("services/worker/tests/data/harbor_criterion_judged_v1/recovery")
+    phase = root / "phase"
+    job_dir = phase / "jobs" / str(source.job_id)
+    shutil.copytree(recovery, job_dir)
+    trial_dir = next(path.parent for path in job_dir.glob("*/result.json"))
+    result_path = trial_dir / "result.json"
+    result = json.loads(result_path.read_text())
+    trial_id = uuid4()
+    result["id"] = str(trial_id)
+    result["config"]["job_id"] = str(source.job_id)
+    result["config"]["verifier"]["disable"] = True
+    result["verifier_result"] = result["verifier"] = None
+    if agent_failed:
+        result["exception_info"] = {"exception_type": "AgentAuthenticationError"}
+    result_path.write_text(json.dumps(result))
+    shutil.rmtree(trial_dir / "verifier")
+    job_result_path = job_dir / "result.json"
+    job_result = json.loads(job_result_path.read_text())
+    job_result["id"] = str(source.job_id)
+    for evaluation in job_result["stats"]["evals"].values():
+        evaluation["metrics"] = []
+        evaluation["reward_stats"] = {}
+    job_result_path.write_text(json.dumps(job_result))
+    trial_lock_path = trial_dir / "lock.json"
+    trial_lock = json.loads(trial_lock_path.read_text())
+    trial_lock["task"]["digest"] = task.digest
+    trial_lock["verifier"]["disable"] = True
+    trial_lock_path.write_text(json.dumps(trial_lock))
+    config_path = trial_dir / "config.json"
+    config = json.loads(config_path.read_text())
+    config["job_id"] = str(source.job_id)
+    config["verifier"] = {"disable": True}
+    config_path.write_text(json.dumps(config))
+    job_lock_path = job_dir / "lock.json"
+    job_lock = json.loads(job_lock_path.read_text())
+    for locked_trial in job_lock["trials"]:
+        locked_trial["task"]["digest"] = task.digest
+        locked_trial["verifier"]["disable"] = True
+    job_lock_path.write_text(json.dumps(job_lock))
+    state = phase / "evidence" / (".harbor-state-" + "a" * 32)
+    state.mkdir(parents=True)
+    (state / "hmac.key").write_bytes(b"k")
+    (state / "child-exit.json").write_text("{}")
+    digest = (await storage.put_dir_layered(phase)).digest
+    source.environment = "gcpbatch"
+    source.failure_stage = "grader"
+    source.failure_reason = "capacity_unavailable"
+    source.failure_retryable = True
+    source.retained_output_ref = f"cas:{digest}:{source.job_id}"
+    handle = GcpBatchHandle(
+        job_id=source.job_id,
+        project="p",
+        region="r",
+        bucket="b",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(
+            state="SUCCEEDED", harbor_status="succeeded", output_digest=digest
+        ),
+        grader=PhaseRecord(state="FAILED"),
+    )
+    return handle.model_dump_json(), trial_id
+
+
+@pytest.mark.parametrize("unavailable_first", [True, False])
+async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch, unavailable_first
+) -> None:
+    """A healthy decision commits while the unavailable source waits for recovery."""
+    from ge_api.services import regrade
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    make_request = retry_tests._request_with_retry
+
+    def one_attempt(*args, **kwargs):
+        """Create one-slot groups as a split Batch agent phase requires."""
+        request = make_request(*args, **kwargs)
+        request["run"]["n_attempts"] = 1
+        return request
+
+    monkeypatch.setattr(retry_tests, "_request_with_retry", one_attempt)
+    pairs = await retry_tests._failed_retry_sources(
+        api_app, factory, ["unavailable", "healthy"]
+    )
+    (_, unavailable_id), (_, healthy_id) = pairs
+    now = datetime.now(UTC)
+    async with factory.begin() as seed:
+        unavailable = await seed.get(JobSubmission, unavailable_id)
+        healthy = await seed.get(JobSubmission, healthy_id)
+        assert unavailable is not None and healthy is not None
+        task = await seed.get(Task, unavailable.task_id)
+        assert task is not None
+        handle, trial_id = await _retained_batch_phase(
+            unavailable, task, bundle_storage, tmp_path
+        )
+        seed.add(
+            RunnerHandle(job_id=unavailable_id, provider="gcpbatch", handle=handle)
+        )
+        unavailable.finished_at = now - timedelta(seconds=2 if unavailable_first else 1)
+        healthy.finished_at = now - timedelta(seconds=1 if unavailable_first else 2)
+
+    original_load = regrade.load_phase_tree
+    unavailable_store = True
+
+    async def load_with_outage(job_id, *args, **kwargs):
+        """Fail only this source's storage read until the provider recovers."""
+        if job_id == unavailable_id and unavailable_store:
+            raise ServiceUnavailable("temporary source-store outage")
+        return await original_load(job_id, *args, **kwargs)
+
+    monkeypatch.setattr(regrade, "load_phase_tree", load_with_outage)
+    monkeypatch.setattr(
+        type(bundle_storage),
+        "is_transient",
+        lambda _self, exc: isinstance(exc, ServiceUnavailable),
+    )
+    async with factory.begin() as retry:
+        first = await schedule_automatic_run_group_retries(
+            retry, now=now, limit=10, storage=bundle_storage
+        )
+    assert first.sources == (healthy_id,)
+    assert first.deferred == (unavailable_id,)
+
+    async with factory() as check:
+        current = dict(
+            (
+                await check.execute(
+                    sa.select(
+                        RunGroupAttemptSlot.group_id,
+                        RunGroupAttemptCurrentExecution.job_id,
+                    ).join(
+                        RunGroupAttemptCurrentExecution,
+                        RunGroupAttemptCurrentExecution.slot_id
+                        == RunGroupAttemptSlot.slot_id,
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        assert current[pairs[0][0]] == unavailable_id
+        assert current[pairs[1][0]] != healthy_id
+        failed = await check.scalar(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.job_id == unavailable_id
+            )
+        )
+        assert failed is not None and failed.automatic_retry_decision is None
+        healthy_replacement = current[pairs[1][0]]
+
+    unavailable_store = False
+    async with factory.begin() as retry:
+        second = await schedule_automatic_run_group_retries(
+            retry,
+            now=now,
+            limit=10,
+            storage=bundle_storage,
+        )
+    assert second.sources == (unavailable_id,)
+    async with factory() as check:
+        current = dict(
+            (
+                await check.execute(
+                    sa.select(
+                        RunGroupAttemptSlot.group_id,
+                        RunGroupAttemptCurrentExecution.job_id,
+                    ).join(
+                        RunGroupAttemptCurrentExecution,
+                        RunGroupAttemptCurrentExecution.slot_id
+                        == RunGroupAttemptSlot.slot_id,
+                    )
+                )
+            )
+            .tuples()
+            .all()
+        )
+        assert current[pairs[0][0]] != unavailable_id
+        assert current[pairs[1][0]] == healthy_replacement
+        replacement = await check.get(JobSubmission, current[pairs[0][0]])
+        assert replacement is not None
+        assert replacement.source_agent_provenance == {
+            "outcome": "succeeded",
+            "trial_id": str(trial_id),
+        }
+
+
+async def test_automatic_retry_refuses_a_verified_failed_batch_agent(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The automatic scheduler never replaces a proven failed source agent."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    make_request = retry_tests._request_with_retry
+
+    def one_attempt(*args, **kwargs):
+        """Create the single-slot group a retained Batch phase backs."""
+        request = make_request(*args, **kwargs)
+        request["run"]["n_attempts"] = 1
+        return request
+
+    monkeypatch.setattr(retry_tests, "_request_with_retry", one_attempt)
+    ((_, source_id),) = await retry_tests._failed_retry_sources(
+        api_app, factory, ["failed-source"]
+    )
+    async with factory.begin() as seed:
+        source = await seed.get(JobSubmission, source_id)
+        assert source is not None
+        task = await seed.get(Task, source.task_id)
+        assert task is not None
+        handle, _ = await _retained_batch_phase(
+            source, task, bundle_storage, tmp_path, agent_failed=True
+        )
+        seed.add(RunnerHandle(job_id=source_id, provider="gcpbatch", handle=handle))
+
+    async with factory.begin() as retry:
+        result = await schedule_automatic_run_group_retries(
+            retry, now=datetime.now(UTC), limit=10, storage=bundle_storage
+        )
+    assert (result.evaluated, result.created, result.refused) == (1, 0, 1)
+    async with factory() as check:
+        execution = await check.scalar(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.job_id == source_id
+            )
+        )
+        assert execution is not None
+        assert execution.automatic_retry_decision == "replacement_refused"
+        assert "source agent failed" in execution.automatic_retry_error

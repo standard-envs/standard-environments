@@ -3802,6 +3802,49 @@ async def test_a_timed_out_retry_decision_fails_the_finish_and_its_retry_repeats
     reviews.assert_awaited_once_with(job_id=failed.job_id)
 
 
+async def test_a_deferred_retry_fails_finish_until_the_source_store_recovers(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A deferred named decision retries the finish before copies or reviews."""
+    from unittest.mock import AsyncMock
+
+    from temporalio.exceptions import ApplicationError
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+    from ge_worker.workflows.payloads import JobStep
+
+    service = make_service(session, runner, worker_settings)
+    failed, run_id = await _failed_and_owned(session, service)
+    _answers(
+        monkeypatch,
+        AutomaticRetryBatchResult(0, 0, 0, 0, deferred=(failed.job_id,)),
+        AutomaticRetryBatchResult(1, 1, 0, 0, sources=(failed.job_id,)),
+    )
+    copies, reviews = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(service, "_save_trial_copies", copies)
+    monkeypatch.setattr(service, "prepare_human_reviews", reviews)
+    activities = JobActivities(
+        service,
+        object(),
+        TemporalSettings(),
+        host_queue=None,
+    )
+    step = JobStep(job_id=str(failed.job_id), run_id=run_id)
+
+    with pytest.raises(ApplicationError) as raised:
+        await activities.finish(step)
+    assert raised.value.non_retryable is False
+    copies.assert_not_awaited()
+    reviews.assert_not_awaited()
+
+    await activities.finish(step)
+
+    copies.assert_awaited_once_with(failed.job_id)
+    reviews.assert_awaited_once_with(job_id=failed.job_id)
+
+
 # --------------------------------------------------------------------------
 # credential injection (ticket 101, SPEC 5.3c)
 # --------------------------------------------------------------------------

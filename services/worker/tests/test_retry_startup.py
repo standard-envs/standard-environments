@@ -25,6 +25,71 @@ async def test_a_failed_drain_is_restarted_after_a_failure_wait(monkeypatch) -> 
     sleep.assert_awaited_once_with(5)
 
 
+async def test_a_deferred_source_waits_after_healthy_work_then_recovers() -> None:
+    """A storage outage skips the source, backs off, then retries it once."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    bad, healthy = uuid4(), uuid4()
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    batch = AsyncMock(
+        side_effect=[
+            AutomaticRetryBatchResult(1, 1, 0, 0, sources=(healthy,), deferred=(bad,)),
+            empty,
+            AutomaticRetryBatchResult(1, 1, 0, 0, sources=(bad,)),
+            empty,
+        ]
+    )
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+
+    await main._drain_automatic_retries(service, sleep=sleep)
+
+    sleep.assert_awaited_once_with(5)
+    assert [call.kwargs for call in batch.await_args_list] == [
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": (bad,)},
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": ()},
+    ]
+
+
+async def test_a_persistent_source_outage_backs_off_without_starving_other_work() -> (
+    None
+):
+    """A repeated source failure backs off while later healthy work still commits."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    bad, healthy = uuid4(), uuid4()
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    deferred = AutomaticRetryBatchResult(0, 0, 0, 0, deferred=(bad,))
+    decided = AutomaticRetryBatchResult(1, 1, 0, 0, sources=(healthy,))
+    recovered = AutomaticRetryBatchResult(1, 1, 0, 0, sources=(bad,))
+    batch = AsyncMock(
+        side_effect=[deferred, decided, empty, deferred, empty, recovered, empty]
+    )
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+
+    await main._drain_automatic_retries(service, sleep=sleep)
+
+    assert [call.args for call in sleep.await_args_list] == [(5,), (10,)]
+    assert [call.kwargs for call in batch.await_args_list] == [
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": (bad,)},
+        {"exclude_source_job_ids": (bad,)},
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": (bad,)},
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": ()},
+    ]
+
+
 async def test_a_held_source_is_decided_by_one_waiting_call_and_never_a_sleep(
     caplog,
 ) -> None:
