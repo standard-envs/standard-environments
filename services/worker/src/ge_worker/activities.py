@@ -470,23 +470,29 @@ class JobActivities:
             grader["running_at"].astext.is_(None),
             grader["reservation_state"].astext.is_distinct_from("consumed"),
         )
-        async with self._service.sessionmaker() as session:
-            job_ids = (
-                await session.scalars(
-                    sa.select(JobSubmission.job_id).where(
-                        *JOBS.owned(self._service.deployment),
-                        batch,
-                        JobSubmission.status == RunStatus.RUNNING,
-                        JobSubmission.terminal_status.is_(None),
-                        JobSubmission.cancel_requested_at.is_(None),
-                        sa.or_(
-                            pause_due, sa.and_(paused_at.is_(None), parked), cancel_due
-                        ),
+        query = sa.select(JobSubmission.job_id).where(
+            *JOBS.owned(self._service.deployment),
+            batch,
+            JobSubmission.status == RunStatus.RUNNING,
+            JobSubmission.terminal_status.is_(None),
+            JobSubmission.cancel_requested_at.is_(None),
+            sa.or_(pause_due, sa.and_(paused_at.is_(None), parked), cancel_due),
+        )
+        after = None
+        woken = 0
+        while True:
+            page = query if after is None else query.where(JobSubmission.job_id > after)
+            async with self._service.sessionmaker() as session:
+                job_ids = (
+                    await session.scalars(
+                        page.order_by(JobSubmission.job_id).limit(_PASS_LIMIT)
                     )
-                )
-            ).all()
-        _, woken = await self._signal([(job_id, None) for job_id in job_ids])
-        return woken
+                ).all()
+            _, delivered = await self._signal([(job_id, None) for job_id in job_ids])
+            woken += delivered
+            if len(job_ids) < _PASS_LIMIT:
+                return woken
+            after = job_ids[-1]
 
     @activity.defn(name="dispatch_wake_due")
     @boundary

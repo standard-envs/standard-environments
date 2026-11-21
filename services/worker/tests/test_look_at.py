@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import shutil
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -13,7 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -381,6 +382,87 @@ async def test_a_grader_cancel_checkpoint_records_its_original_group_request(ses
         assert job.cancel_requested_at == request_at
         assert job.retained_output_ref == output
         assert job.terminal_status is RunStatus.CANCELLED
+
+
+@pytest.mark.parametrize("action", ["pause", "resume", "cancel-durable"])
+async def test_group_control_dispatch_pages_past_failed_wake(
+    sessions, monkeypatch: pytest.MonkeyPatch, action: str
+) -> None:
+    """Close each page's read before signaling and continue past a failed wake."""
+    from test_run_group_concurrency import _seed_capped_group
+
+    from ge_api.db.tables import RunGroup, RunnerHandle
+    from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+    from ge_core.gcp_batch.manifest import BatchPhase
+
+    monkeypatch.setattr(activities_module, "_PASS_LIMIT", 2)
+    owner = "group-control-page-owner"
+    now = datetime.now(UTC)
+    async with sessions() as session:
+        session.add(User(user_id=owner, role=Role.CONTRIBUTOR))
+        await session.flush()
+        group_id, jobs = await _seed_capped_group(
+            session, submitted_by=owner, max_concurrency=None, count=5
+        )
+        group = await session.get_one(RunGroup, group_id)
+        group.paused_at = now if action == "pause" else None
+        job_ids = sorted(job.job_id for job in jobs)
+        for job in jobs:
+            job.status = RunStatus.RUNNING
+            job.deployment = DEPLOYMENT
+            job.workflow_run_id = "run-1"
+            typed = GcpBatchHandle(
+                job_id=job.job_id,
+                project="p",
+                region="r",
+                bucket="b",
+                user_paused_at=now if action == "resume" else None,
+                agent=(
+                    PhaseRecord()
+                    if action == "resume"
+                    else PhaseRecord(job_name="batch-agent", state="SCHEDULED")
+                ),
+            )
+            job.external_ref = typed.model_dump_json()
+            if action == "cancel-durable":
+                job.batch_grader_cancel_requested_at = now
+                typed.phase = BatchPhase.GRADER
+                typed.grader = PhaseRecord(job_name="batch-grader", state="SCHEDULED")
+                session.add(
+                    RunnerHandle(
+                        job_id=job.job_id,
+                        provider="gcpbatch",
+                        handle=typed.model_dump_json(),
+                    )
+                )
+        await session.commit()
+
+    client = _Client()
+    client.failures[f"job-{job_ids[0]}"] = 1
+    activities = _activities(sessions, client)
+    signal = activities._signal
+    pages: list[list[UUID]] = []
+    closed_reads = 0
+
+    @asynccontextmanager
+    async def read_page() -> AsyncIterator[AsyncSession]:
+        """Count the read only after its real database session exits."""
+        nonlocal closed_reads
+        async with sessions() as session:
+            yield session
+        closed_reads += 1
+
+    async def record_page(rows):
+        """Record the delivered batch and send its real workflow wakes."""
+        assert closed_reads == len(pages) + 1
+        pages.append([job_id for job_id, _ in rows])
+        return await signal(rows)
+
+    monkeypatch.setattr(activities._service, "sessionmaker", read_page)
+    monkeypatch.setattr(activities, "_signal", record_page)
+    assert await activities._wake_group_controls() == 4
+    assert pages == [job_ids[:2], job_ids[2:4], job_ids[4:]]
+    assert sorted(client.signals) == [f"job-{job_id}" for job_id in job_ids[1:]]
 
 
 async def test_a_look_moved_later_during_the_wake_keeps_its_new_value(
