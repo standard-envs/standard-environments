@@ -370,14 +370,19 @@ def _drop(connection: sa.Connection, database_name: str) -> None:
 _TEMPLATES: dict[str, str] = {}
 
 
-def _template_stem(database: str) -> str:
-    """The base name, or a hashed prefix of it when a template name would not fit."""
-    limit = 63 - len("_tpl_") - 12
+def database_prefix(database: str, reserve: int) -> str:
+    """`database`, or a hashed prefix leaving room for a `reserve`-byte suffix."""
+    limit = 63 - reserve
     if len(database) <= limit:
         return database
     return (
         f"{database[: limit - 9]}_{hashlib.sha256(database.encode()).hexdigest()[:8]}"
     )
+
+
+def _template_stem(database: str) -> str:
+    """The base name, or a hashed prefix of it when a template name would not fit."""
+    return database_prefix(database, len("_tpl_") + 12)
 
 
 def migrated_template(base_url: str) -> str:
@@ -500,15 +505,19 @@ def database_url(request: pytest.FixtureRequest) -> str:
     return url
 
 
+_MIGRATED_SESSION_DATABASES: set[str] = set()
+
+
 @pytest.fixture(scope="session")
 def migrated_database(database_url: str) -> str:
-    """Run Alembic to head once on this session's test database.
+    """Run Alembic to head once per process on this session's test database.
 
-    Downgrade-then-upgrade is deliberately *not* done here -- that is its own
-    test (`test_migrations.py`), and doing it on every run would triple the
-    session setup cost to re-prove something a dedicated test already proves.
+    Downgrade-then-upgrade stays in `test_migrations.py`, avoiding 3x setup
+    cost to re-prove what that dedicated test already covers.
     """
-    migrate_test_database(sa.engine.make_url(database_url))
+    if database_url not in _MIGRATED_SESSION_DATABASES:
+        migrate_test_database(sa.engine.make_url(database_url))
+        _MIGRATED_SESSION_DATABASES.add(database_url)
     return database_url
 
 
