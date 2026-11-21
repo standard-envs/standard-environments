@@ -693,9 +693,11 @@ weights = {{ {weights} }}
 
 
 def hidden_criteria_md(criteria: dict[str, list[str]]) -> str:
-    """The staged runs' hidden judge criteria, the diagnosis judge's key to the grader analyses."""
+    """The staged runs' hidden grading words, which show the diagnosis judge what each grader applied."""
     parts = ["# Hidden grading criteria of the analyzed tasks", "",
-             "Never shown to the agent under test. Grouped by the run file that holds them.", ""]  # fmt: skip
+             "Never shown to the agent under test. Grouped by the run file that holds them.",
+             "Each grader's own words: its criteria where the file keeps them, otherwise its rationale or",
+             "its checks. They show what the grader applied, never whether it was right.", ""]  # fmt: skip
     for path, items in sorted(criteria.items()):
         parts += [f"## {path}", "", *[f"- {item}" for item in items], ""]
     return "\n".join(parts)

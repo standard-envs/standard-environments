@@ -798,3 +798,18 @@ def test_the_problems_line_names_each_task_whose_files_were_not_read(api, out, t
     read.mkdir()
     (read / ra_common.INDEX_NAME).write_bytes(ANALYSIS_599006A8.read_bytes())
     assert "Counted alone" not in ra_report.Run(read).problems_line()
+
+
+def test_a_later_group_step_rewrites_metrics_an_earlier_one_wrote_before_new_analyses(api, out, capsys):
+    """Review (Devin, PR B): the group brief sends readers to metrics.json for the analysts' typed
+    fields, so a group step after new valid analyses rewrites it rather than keeping the older copy."""
+    index = fetch(out, EARLY, RERUN)
+    first, *rest = list(index["tasks"])
+    write_analysis(out, index, first)
+    assert ra_report.main(["groups", "--out", str(out), "--json"]) == 0
+    for task_id in rest:
+        write_analysis(out, index, task_id)
+    assert ra_report.main(["groups", "--out", str(out), "--json"]) == 0
+    capsys.readouterr()
+    executions = json.loads((out / "metrics.json").read_text(encoding="utf-8"))["executions"]
+    assert [e["execution_id"] for e in executions if not e["findings"]] == []

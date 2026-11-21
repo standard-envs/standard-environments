@@ -256,6 +256,22 @@ def test_great_is_refused_when_the_grader_passes_an_output_the_analyst_fails():
     assert ra_check.check_grader({"grader": {"rating": "good", "missed": []}}, 0.58, 0.62, diagnosis) == []
 
 
+def test_the_false_pass_refusal_is_the_registry_rows_flag_for_the_check_and_the_brief():
+    """Review (Gitar, PR B): the rule was the check's first rating and hand-written brief prose, so
+    moving the flag to another row must move both the refusal and the brief's sentence."""
+    import ra_plan
+
+    diagnosis = ra_common.diagnosis()
+    diagnosis["ratings"]["great"]["refused_on_false_pass"] = False
+    diagnosis["ratings"]["good"]["refused_on_false_pass"] = True
+
+    assert ra_check.check_grader({"grader": {"rating": "great", "missed": []}}, 0.60, 0.62, diagnosis) == []
+    good = ra_check.check_grader({"grader": {"rating": "good", "missed": []}}, 0.58, 0.62, diagnosis)
+    assert "cannot be `good`" in " ".join(good)
+    rule = ra_plan.diagnosis_slots(diagnosis)["false_pass_rule"]
+    assert "`good` is refused" in rule and "`great`" not in rule
+
+
 def test_a_rating_needs_both_scores_and_null_is_always_allowed():
     """With no reward or no own score there is no gap, so only a null rating can be right."""
     diagnosis = ra_common.diagnosis()

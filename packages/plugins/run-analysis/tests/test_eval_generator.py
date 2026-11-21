@@ -691,6 +691,63 @@ def test_trimming_a_round_takes_each_capability_in_turn_and_both_ends_of_its_rew
     assert len(responses["/rounds/r1"]["members"]) == 6
 
 
+def _round_responses(jobs: dict[str, list[str]]) -> dict[str, dict]:
+    """A staged round whose member is each job's first trial, the first job's scoring lowest."""
+    responses: dict[str, dict] = {"/tasks/k": {"task_id": "k", "capabilities": [{"key": "a", "primary": True}]}}
+    members = []
+    for n, (job, trials) in enumerate(jobs.items()):
+        members.append({"job_id": job, "run_group_id": "g1", "task_id": "k", "task_version": 1, "trial_id": trials[0]})
+        responses[f"/jobs/{job}"] = {"job_id": job, "task_id": "k", "trial_ids": trials}
+        for trial in trials:
+            responses[f"/trials/{trial}"] = {"trial_id": trial, "task_id": "k", "reward": float(n)}
+            responses[f"/trials/{trial}/files"] = {"directories": [], "files": []}
+    responses["/rounds/r1"] = {"round_id": "r1", "membership_digest": "sha256:" + "0" * 64, "members": members}
+    return responses
+
+
+def test_trimming_a_round_keeps_every_trial_a_kept_job_lists() -> None:
+    """Review (Greptile, Devin, PR B): `ra_fetch.job_executions` reads every trial a job lists, so a
+    kept member's job keeps its other trials' responses, or the trimmed case cannot be fetched."""
+    snapshot = _snapshot_module()
+    kept, trials = snapshot.trimmed_round(_round_responses({"j1": ["t1", "t1-retry"], "j2": ["t2"]}), 1)
+    assert trials == {"t1"}
+    listed = {trial for key, value in kept.items() if key.startswith("/jobs/") for trial in value["trial_ids"]}
+    assert listed == {"t1", "t1-retry"}
+    assert {f"/trials/{trial}" for trial in listed} <= set(kept)
+
+
+def test_a_trim_no_plan_can_be_laid_out_from_leaves_the_case_as_it_was(tmp_path: Path, monkeypatch) -> None:
+    """Review (Devin, PR B): a trim plans before it moves the pointer, so a refused plan leaves the
+    committed pointer, and the cut inputs read as unfetched so the next run fetches them again."""
+    from types import SimpleNamespace
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    snapshot = _snapshot_module()
+    case = tmp_path / "case"
+    (case / generate.LOCAL_INPUTS).mkdir(parents=True)
+    (case / generate.CASE).write_text('target = "round"\n')
+    pointer = f'manifest = "sha256:{"1" * 64}"\nprefix = "s/inputs/"\n'
+    (case / generate.POINTER).write_text(pointer)
+    (case / generate.FETCHED).write_text(pointer)
+    responses = _round_responses({"j1": ["t1"], "j2": ["t2"]})
+    (case / generate.LOCAL_INPUTS / snapshot.RESPONSES_FILE).write_text(json.dumps(responses))
+
+    def refused(*_args, **_kwargs) -> dict:
+        """No plan can be laid out from the cut inputs."""
+        raise generate.GenerationError("no task can be laid out")
+
+    monkeypatch.setattr(snapshot, "plugins_root", lambda: tmp_path)
+    monkeypatch.setattr(snapshot, "plugin", lambda *_args: SimpleNamespace(version="0"))
+    monkeypatch.setattr(snapshot, "build_services", lambda: SimpleNamespace(storage=LocalFileStorage(tmp_path / "cas")))
+    monkeypatch.setattr(snapshot, "write_case_scan", lambda *_args: None)
+    monkeypatch.setattr(snapshot, "write_plan", refused)
+    with pytest.raises(generate.GenerationError):
+        asyncio.run(snapshot.trim(case, 1))
+    assert (case / generate.POINTER).read_text() == pointer
+    assert not generate.inputs_current(case)
+
+
 def test_snapshot_keeps_no_notes_that_cannot_be_graded(tmp_path: Path) -> None:
     """`snapshot.py --criteria` copies the principal's notes only when every row can be graded."""
     snapshot = _snapshot_module()
@@ -1535,3 +1592,23 @@ def test_the_eval_collector_refuses_a_report_past_the_apps_entry_limit(tmp_path:
     limits = generate.report_limits() | {"max_entries": 3}
     assert generate.report_limits()["max_entries"] == plugin_exec.MAX_BUNDLE_ENTRIES
     assert collect_report.too_large(tmp_path, files, limits) == "the report holds more than 3 entries"
+
+
+def test_no_cases_own_rows_reward_cost_or_token_use() -> None:
+    """Review (Devin, PR B): the shared rubric's cost-or-time hazard penalizes usage talk, so no
+    case's own rows may award credit for explaining a run's cost or tokens."""
+    rows = {
+        f"{case.parent.name}/{name}": row
+        for case in sorted((GENERATOR / "cases").glob(f"*/{generate.CASE_CRITERIA}"))
+        for name, row in tomllib.loads(case.read_text(encoding="utf-8")).items()
+    }
+    assert [name for name, row in rows.items() if re.search(r"\b(cost|tokens?)\b", row["description"], re.I)] == []
+
+
+def test_the_diagnosis_judges_key_shows_what_a_grader_applied_never_whether_it_was_right() -> None:
+    """Review (Devin, PR B): for `grade_details.json` the key holds the grader's rationale, so the
+    judge prompt and the key itself must not present it as the right answer."""
+    key = generate.hidden_criteria_md({"raw/e/verifier/grade_details.json": ["The memo omits the cap."]})
+    prompt = " ".join((GENERATOR / "rubric" / "prompts" / "diagnosis.md").read_text(encoding="utf-8").split())
+    for text in (" ".join(key.split()), prompt):
+        assert "never whether it was right" in text or "never shows whether the grader was right" in text

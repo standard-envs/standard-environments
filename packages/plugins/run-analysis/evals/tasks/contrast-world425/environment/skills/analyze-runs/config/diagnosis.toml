@@ -21,10 +21,12 @@ note = "not enough on its own"
 definition = "The model never opens the deciding file, invents a figure, or stops early."
 
 # Ratings run best first; each allows a gap up to `max_gap` between the grader's score and the
-# analyst's own. Weak grader reasoning may lower a rating, never raise it.
+# analyst's own. Weak grader reasoning may lower a rating, never raise it. A rating with
+# `refused_on_false_pass` is never given when the grader passed an output the analyst's score fails.
 [ratings.great]
 label = "Great"
 max_gap = 0.05
+refused_on_false_pass = true
 
 [ratings.good]
 label = "Good"

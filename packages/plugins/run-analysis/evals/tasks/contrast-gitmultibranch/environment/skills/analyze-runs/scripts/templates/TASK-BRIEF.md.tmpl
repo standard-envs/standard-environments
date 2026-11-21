@@ -123,9 +123,8 @@ Rules for the blocks, which a script checks:
   empty, and holds at least one failure when `own_score` is {{pass_line}} or lower.
 - `grader.rating` is one of {{rating_keys}}, or `null` when your score or the grader's is unknown
   or the grading evidence is too thin to rate. The gap between your `own_score` and the attempt's
-  reward sets the best rating allowed (the table under "Grader Rating"), and `great` is refused
-  when the reward is above {{pass_line}} and your `own_score` is not. `grader.missed` lists in short
-  phrases what the grader missed or misjudged, and may be empty.
+  reward sets the best rating allowed (the table under "Grader Rating"){{false_pass_rule}}.
+  `grader.missed` lists in short phrases what the grader missed or misjudged, and may be empty.
 - `issues` lists every problem you came across that is not the agent's own work, whether or not
   it changed this attempt's score: its `kind` and an `owner` that kind allows, from "Issues that
   are not the agent's", the `finding` in one sentence, and its evidence. It matches the
@@ -226,10 +225,10 @@ The owners:
 
 Type | Example | Why it matters / what to report
 --- | --- | ---
-✅ Domain reasoning failure | Prompt: "Confirm whether the employee's leave qualifies for FMLA." Guidelines expect: Not eligible, because she has under 12 months of service when the leave starts. Model did: Approved FMLA because she met the 1,250-hour test. | The model had every fact it needed and misapplied the eligibility rule. Report: keep as is.
-✅ Domain reasoning failure | Prompt: "Prepare the Q2 lease liability roll-forward." Guidelines expect: The April amendment's higher rent, with the liability remeasured from April. Model did: Found the amendment but kept the old payment schedule. | The model saw the change and made the wrong accounting call. Report: keep as is.
-❌ Penalized alternative | Prompt: "Report monthly active users for Q3." Guidelines expect: Users active in each calendar month. Model did: Used a rolling 30-day window. No file defines the metric. | Both definitions are standard, and nothing in the prompt or files picks one. Report: recommend the guidelines accept both, or the prompt specify one.
-❌ Overly strict guideline | Prompt: "Recommend which candidate to hire for the analyst role." Guidelines expect: A scoring table for every candidate. Model did: Gave a clear, correct recommendation with reasons, but no table. | The work is right. The prompt never asked for a table. Report: recommend removing the line.
+✅ Domain reasoning failure | Prompt: "Confirm whether the employee's leave qualifies for FMLA." Guidelines expect: Not eligible, because she has under 12 months of service when the leave starts. Model did: Approved FMLA because she met the 1,250-hour test. | The model had every fact it needed and misapplied the eligibility rule. Report: a Tier 1 failure, citing the service start date and the leave start.
+✅ Domain reasoning failure | Prompt: "Prepare the Q2 lease liability roll-forward." Guidelines expect: The April amendment's higher rent, with the liability remeasured from April. Model did: Found the amendment but kept the old payment schedule. | The model saw the change and made the wrong accounting call. Report: a Tier 1 failure, citing the amendment and the payment schedule the model kept.
+❌ Penalized alternative | Prompt: "Report monthly active users for Q3." Guidelines expect: Users active in each calendar month. Model did: Used a rolling 30-day window. No file defines the metric. | Both definitions are standard, and nothing in the prompt or files picks one. Report: a `penalized_alternative` issue, owner `grader` or `task`, citing the guideline line and the files that leave the metric open.
+❌ Overly strict guideline | Prompt: "Recommend which candidate to hire for the analyst role." Guidelines expect: A scoring table for every candidate. Model did: Gave a clear, correct recommendation with reasons, but no table. | The work is right. The prompt never asked for a table. Report: an `overly_strict_guideline` issue, owner `grader`, citing the guideline line and the prompt.
 
 #### Output scoring bands
 

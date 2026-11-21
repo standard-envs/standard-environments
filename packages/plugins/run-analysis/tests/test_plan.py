@@ -382,6 +382,27 @@ def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_ana
     assert not [name for name in ("sonnet", "opus", "haiku", "fable") if name in text.lower()]
 
 
+def test_brief_lists_attempts_without_the_graders_reward_or_verdict(api, out, capsys):
+    """Review (Devin, PR B): the brief says to score each output before reading the grader's score,
+    so its attempt list gives neither the reward nor the pass verdict; the facts file holds them."""
+    fetch(out, EARLY, RERUN)
+    text = Path(plan(out, capsys)["briefs"][0]).read_text()
+    attempts = [line for line in text.splitlines() if line.startswith("- attempt ")]
+    assert attempts
+    assert [line for line in attempts if re.search(r"reward|passed|did not pass|scored", line)] == []
+
+
+def test_brief_examples_record_a_failure_tier_or_an_issue_and_recommend_no_change(api, out, capsys):
+    """Review (Greptile, PR B): reports suggest no changes, so each example's report names a failure
+    tier or a registry issue kind with its owner, never a change to make."""
+    fetch(out, EARLY, RERUN)
+    text = Path(plan(out, capsys)["briefs"][0]).read_text()
+    issues = ra_common.diagnosis()["issues"]
+    reports = re.findall(r"Report: ([^|\n]+)", text)
+    assert reports
+    assert [r for r in reports if "Tier" not in r and not any(f"`{key}`" in r for key in issues)] == []
+
+
 def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, out, capsys):
     """The brief sets low attempts beside high ones, sends the analyst to the grader's own output
     for any attempt below full reward, and allows only counts whose items it lists."""

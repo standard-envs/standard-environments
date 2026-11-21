@@ -8,8 +8,10 @@ Each attempt file under `sections/` has a failure analysis (the analyst's own sc
 failure with its tier), a grader analysis (what the grader missed and its rating) and the issues
 the attempt met that are not the agent's own work, each with its owner; each task's summary
 judges the task's realism. All of it ends in a json block. When `hidden-criteria.md` is in your
-working directory, or a reference is shown below, it holds the grading criteria the tasks'
-graders applied, taken from the run files: use it to check the grader analyses.
+working directory, or a reference is shown below, it holds the graders' own words from the run
+files: their criteria where a file keeps them, otherwise their rationale or their checks. Use it
+to check that each grader analysis describes what the grader applied. It never shows whether the
+grader was right: judge that from the task's prompt, its files and the agent's output.
 
 Open the task's prompt and files, the agent's output and the grader's output under `raw/` for at
 least five attempts (all of them when there are fewer), chosen across different tasks. Score each

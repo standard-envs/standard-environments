@@ -163,10 +163,12 @@ def plan_facts(found: Plugin, case: dict, inputs: Path) -> dict:
     return {"mode": mode, **{name: planned[name] for name in PLAN_FIELDS}}
 
 
-def write_plan(found: Plugin, folder: Path) -> dict:
-    """Record the skill's plan for a case's local inputs as its plan.json; returns it."""
+def write_plan(found: Plugin, folder: Path, manifest: str | None = None) -> dict:
+    """Record the skill's plan for a case's local inputs as its plan.json, stamped with *manifest*
+    or else the pointer's; returns it."""
     case = generate.case_facts(folder)
-    stamps = {"plan_producer": f"run-analysis@{found.version}", "plan_inputs": generate.pointer_manifest(folder)}
+    inputs = manifest or generate.pointer_manifest(folder)
+    stamps = {"plan_producer": f"run-analysis@{found.version}", "plan_inputs": inputs}
     plan = plan_facts(found, case, folder / generate.LOCAL_INPUTS) | stamps
     generate.steps(plan)  # refuse a plan no task could be laid out from
     (folder / generate.PLAN).write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -275,6 +277,8 @@ def trimmed_round(responses: dict[str, dict], keep: int) -> tuple[dict[str, dict
             if queue and len(picked) < keep:
                 picked.append(queue.pop(0))
     ids = {member[name] for member in picked for name in ("job_id", "trial_id", "task_id")}
+    # A kept job's other trials stay too: `ra_fetch.job_executions` reads every trial a job lists.
+    ids |= {trial for member in picked for trial in responses[f"/jobs/{member['job_id']}"].get("trial_ids", [])}
     kept = {key: value for key, value in responses.items() if key.split("/")[2] in ids}
     kept[round_key] = {**found, "members": [member for member in found["members"] if member in picked]}
     return kept, {member["trial_id"] for member in picked}
@@ -452,6 +456,8 @@ async def trim(folder: Path, keep: int) -> None:
         raise SystemExit(f"{folder.name}: --trim cuts a round's members, and this case stages a {kind}")
     if not generate.inputs_current(folder):
         await fetch_inputs(folder)
+    # The inputs stop matching the committed pointer here, so a failure below fetches them again.
+    (folder / generate.FETCHED).unlink()
     local = folder / generate.LOCAL_INPUTS
     staged = json.loads((local / RESPONSES_FILE).read_text(encoding="utf-8"))
     responses, trials = trimmed_round(staged, keep)
@@ -463,9 +469,11 @@ async def trim(folder: Path, keep: int) -> None:
     prefix = tomllib.loads((folder / generate.POINTER).read_text(encoding="utf-8"))["prefix"]
     files = sorted(path for path in local.rglob("*") if path.is_file())
     leaves = tuple([await _stored_leaf(storage, prefix, local, file) for file in files])
-    write_pointer(folder, (await storage.put_bytes(encode_layer_manifest(leaves))).digest, prefix)
+    manifest = (await storage.put_bytes(encode_layer_manifest(leaves))).digest
+    # Planned before the pointer moves: a cut no plan can be laid out from leaves the case as it was.
+    plan = write_plan(found, folder, manifest)
     write_case_scan(found, folder, kind)
-    plan = write_plan(found, folder)
+    write_pointer(folder, manifest, prefix)
     print(f"{folder.name}: {len(trials)} of {len(every)} members kept; {plan['total_agents']} agents")
 
 

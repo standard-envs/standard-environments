@@ -1,6 +1,8 @@
 # Hidden grading criteria of the analyzed tasks
 
 Never shown to the agent under test. Grouped by the run file that holds them.
+Each grader's own words: its criteria where the file keeps them, otherwise its rationale or
+its checks. They show what the grader applied, never whether it was right.
 
 ## files/31ab7b8b-e7cc-445b-9b32-3a879b8fbd28/sha256-f4fad11171bf7699692ea3c27__vRBQtXg/steps/validator/verifier/reward-details.json
 

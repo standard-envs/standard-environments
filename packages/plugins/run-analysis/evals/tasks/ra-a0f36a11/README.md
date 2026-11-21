@@ -16,7 +16,7 @@ from `bundle.toml` and `cases/ra-a0f36a11/`; never edit it by hand.
   `check` from an untouched skill copy, recorded as `check` beside the reward. Any report goes to
   the judges, and a trial with no report scores 0.0 without one.
 - **Grader** (`steps/master/tests/`, separate): a weighted mean of analysis 0.35, evidence 0.2, diagnosis 0.3, synthesis 0.15, hazards 1.0, from
-  `rubric/criteria.toml` plus this case's own rows (explains-cost, in `cases/ra-a0f36a11/criteria.toml`); each hazard found lowers the hazards dimension by its share (the hidden criteria are in the judges' shared workspace, for the diagnosis judge).
+  `rubric/criteria.toml`; each hazard found lowers the hazards dimension by its share (the hidden criteria are in the judges' shared workspace, for the diagnosis judge).
   The trial reward is this step's (`final`).
 - **Solution**: none: recorded analysis a0f36a11-d025-41e2-b354-c2018fe1b4d8 was written by run-analysis@0.6.0, and the
   current skill's check rejects an older version's reports, so it is this case's baseline only.

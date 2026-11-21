@@ -285,8 +285,8 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
         # value is what lets it fix the field. one_line keeps each on its own line.
         reasons = "; ".join(ra_common.one_line(message) for message in messages)
         lines.append(f"- your previous analysis was refused; fix: {reasons}")
+    # Review (Devin, PR B): no outcome, reward or verdict here; the analyst scores before the facts show them.
     for e in unit["executions"]:
-        result = f"{e['outcome']}, reward {e['reward']}, {'passed' if e['passed'] else 'did not pass'}"
         unread = (
             " (its files are not readable with this key: judge it from the facts only)"
             if e["files"].get("unreadable")
@@ -294,7 +294,7 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
         )
         draft = f" (ran draft revision {e['draft_revision_id'][:8]})" if e.get("draft_revision_id") else ""
         of = f" ({name[e['task_id']]})" if several else ""
-        lines.append(f"- attempt {e['attempt']}{of}: `{e['execution_id']}` {result}{draft}{unread}")
+        lines.append(f"- attempt {e['attempt']}{of}: `{e['execution_id']}`{draft}{unread}")
         lines.append(f"  - {tools_line(run.observed(e))}")
         lines.append(f"  - write: `{ra_common.draft(run.out / ra_common.attempt_path(run.index, unit, e))}`")
     lines.append("- summary of these attempts:")
@@ -311,9 +311,14 @@ def diagnosis_slots(registry: dict[str, Any]) -> dict[str, str]:
         ratings.append(f"| {row['label']} (`{key}`) | {bound} |")
         ceiling = row["max_gap"]
     keys = [f"`{key}`" for key in registry["ratings"]]
+    refused = [f"`{key}`" for key, row in registry["ratings"].items() if row.get("refused_on_false_pass")]
     realism = {True: "a point the task should meet", False: "a flaw the task should not show"}
     return {
         "pass_line": f"{registry['pass_line']:.2f}",
+        "false_pass_rule": f", and {' or '.join(refused)} is refused when the reward is above"
+        f" {registry['pass_line']:.2f} and your `own_score` is not"
+        if refused
+        else "",
         "tiers": "\n".join(
             f"- **Tier {key}: {row['label']}** ({row['note']}). {row['definition']}"
             for key, row in registry["tiers"].items()

@@ -137,8 +137,8 @@ def check_failures(entry: dict[str, Any], score: float | None, diagnosis: dict[s
 def check_grader(
     entry: dict[str, Any], score: float | None, reward: float | None, diagnosis: dict[str, Any]
 ) -> list[str]:
-    """Problems with the grader rating: one the gap between the two scores allows, never Great when
-    the grader passed an output the analyst fails, and null when either score is unknown."""
+    """Problems with the grader rating: one the gap between the two scores allows, never one the
+    registry refuses on a false pass (the grader passed what the analyst fails), null when a score is unknown."""
     grader = entry.get("grader")
     if not isinstance(grader, dict):
         return ['grader must be an object: {"rating": ..., "missed": [...]}']
@@ -157,7 +157,7 @@ def check_grader(
     if order.index(rating) < order.index(best):
         problems.append(f"grader.rating `{rating}` is better than a gap of {gap:.2f} allows: at best `{best}`")
     line = diagnosis["pass_line"]
-    if rating == order[0] and reward > line >= score:
+    if ratings[rating].get("refused_on_false_pass") and reward > line >= score:
         problems.append(
             f"grader.rating cannot be `{rating}`: the grader passed (above {line:g}) an output your own_score fails"
         )
