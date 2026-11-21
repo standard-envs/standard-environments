@@ -506,6 +506,30 @@ def test_an_attempts_own_score_rating_and_worst_tier_reach_the_csv_and_the_numbe
     assert "| Tier 2, Professional conduct: a bonus | 1 |" in numbers
 
 
+def test_an_analysis_that_leaves_out_its_empty_issues_and_realism_still_finishes(analyzed, out, capsys):
+    """Review (Sonnet, PR B): ra_check reads an absent `issues` or `realism` list as empty, so finish
+    read them by key and raised KeyError on an analysis the check had passed."""
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    for entry in block["executions"]:
+        entry.pop("issues")
+    block.pop("realism")
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    write_all_reports(out, capsys)
+    report("finish", out, capsys)
+    found = json.loads((out / "findings.json").read_text(encoding="utf-8"))
+    assert [row for row in found["issues"] + found["realism"] if row["task_id"] == TASK_PASSED_ONCE] == []
+
+
+def test_a_null_rating_beside_two_known_scores_is_not_counted_as_a_score_unknown(analyzed, out):
+    """Review (Sonnet, PR B): the brief allows a null rating when the grading evidence is too thin, so
+    the count of unrated attempts cannot say every one had a score unknown."""
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["executions"][0] |= {"own_score": 0.95, "grader": {"rating": None, "missed": []}}
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    numbers = ra_report.Run(out).diagnosis_markdown([TASK_PASSED_ONCE])
+    assert "| Grader unrated, a score unknown or too little grading evidence | 1 |" in numbers
+
+
 def test_a_round_brief_names_the_round_and_its_unreadable_executions(api, out, capsys):
     """2026-10-08: the master brief's scope names the round and revision, not run groups,
     and the download line counts members whose files the key could not read."""

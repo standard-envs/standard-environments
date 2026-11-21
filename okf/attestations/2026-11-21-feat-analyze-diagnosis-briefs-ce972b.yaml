@@ -40,3 +40,10 @@
   status: pass
   method: "Read the snapshot passage on --replan and --trim and the 0.18.0 paragraph against snapshot.py (trim, trimmed_round, write_pointer, write_case_scan) and ra-2f4c470b's plan.json; other sections not reverified."
   details: "--trim cuts a round case to n members, each primary capability in turn, both reward ends first; ra-2f4c470b keeps 10 of 240 and runs 3 helpers."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/feat-analyze-diagnosis-briefs"
+  at: "2026-11-21T23:13:13Z"
+  kind: reread
+  status: pass
+  method: "Read the suggestions decision against ra_compare.py's comparison brief after the review fixes; other sections not reverified."
+  details: "The comparison brief asks for no prompt changes, recommendation verdicts or efficiency tradeoffs."

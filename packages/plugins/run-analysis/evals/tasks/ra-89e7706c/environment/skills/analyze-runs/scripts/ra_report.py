@@ -231,7 +231,7 @@ class Run:
                 ),
                 f"| No failure named | {tiers[None]} |",
                 *(f"| Grader rated {row['label']} | {ratings[k]} |" for k, row in registry["ratings"].items()),
-                f"| Grader unrated, a score unknown | {ratings[None]} |",
+                f"| Grader unrated, a score unknown or too little grading evidence | {ratings[None]} |",
                 f"| Mean gap between the grader's score and the analyst's | {mean} |",
                 "",
                 "| Tasks by their worst failure across attempts | Tasks |",
@@ -308,7 +308,7 @@ class Run:
                 continue
             unit = self.units[unit_id]
             for e in unit["executions"]:
-                for item in self.judged[e["execution_id"]]["issues"]:
+                for item in self.judged[e["execution_id"]].get("issues", []):
                     kind = registry["issues"][item["kind"]]
                     row = issues.setdefault(
                         (e["task_id"], item["owner"], item["kind"]),
@@ -323,8 +323,10 @@ class Run:
                     merge_into(row, item, unit["configuration"])
                     row["executions"] += [e["execution_id"]] if e["execution_id"] not in row["executions"] else []
             # The tasks on one page give the agent the same files, so a realism miss is each one's.
+            # Review (Sonnet, PR B) asked to filter these rows by group; it does not hold: a page sits
+            # with its first task's group (units_of) in every group table, so its findings do too.
             for task_id in unit["task_ids"]:
-                for item in self.blocks[unit_id]["realism"]:
+                for item in self.blocks[unit_id].get("realism", []):
                     point = registry["realism"][item["point"]]
                     row = realism.setdefault(
                         (task_id, item["point"]),

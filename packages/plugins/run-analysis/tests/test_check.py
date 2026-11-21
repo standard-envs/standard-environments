@@ -266,6 +266,17 @@ def test_a_rating_needs_both_scores_and_null_is_always_allowed():
     assert "grader must be an object" in " ".join(ra_check.check_grader({}, 0.7, 0.7, diagnosis))
 
 
+def test_a_rating_or_realism_point_written_as_a_list_is_named_not_raised(tmp_path):
+    """Review (Sonnet, PR B): a list where a registry key belongs reached a dict membership test and
+    raised TypeError, so the analyst got a traceback instead of the problem to fix."""
+    diagnosis = ra_common.diagnosis()
+
+    rating = ra_check.check_grader({"grader": {"rating": ["good"], "missed": []}}, 0.7, 0.7, diagnosis)
+    assert rating == [f"grader.rating must be one of: {', '.join(diagnosis['ratings'])}, or null"]
+    realism = ra_check.check_realism({"realism": [{"point": ["stacked_prompt"], "finding": "x"}]}, diagnosis, tmp_path)
+    assert realism[0] == f"realism 1: point must be one of: {', '.join(diagnosis['realism'])}"
+
+
 @pytest.mark.parametrize("value", [1.5, -0.1, 0.333, "0.5", True, "missing"])
 def test_own_score_is_a_two_decimal_fraction_or_null(value):
     """The Output Score runs 0.00 to 1.00; anything else is named, and null means unscorable."""

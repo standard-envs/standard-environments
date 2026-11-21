@@ -147,7 +147,7 @@ def check_grader(
     rating = grader.get("rating")
     if rating is None:
         return problems
-    if rating not in ratings:
+    if not isinstance(rating, str) or rating not in ratings:
         return [*problems, f"grader.rating must be one of: {', '.join(ratings)}, or null"]
     if score is None or reward is None:
         return [*problems, "grader.rating must be null while own_score or the grader's score is unknown"]
@@ -193,7 +193,8 @@ def check_realism(block: dict[str, Any], diagnosis: dict[str, Any], out: Path) -
     points = diagnosis["realism"]
     problems: list[str] = []
     for number, miss in enumerate(realism, start=1):
-        if miss.get("point") not in points:
+        point = miss.get("point")
+        if not isinstance(point, str) or point not in points:
             problems.append(f"realism {number}: point must be one of: {', '.join(points)}")
         if not _text(miss.get("finding")):
             problems.append(f"realism {number}: finding must be one sentence")
