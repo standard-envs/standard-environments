@@ -4147,6 +4147,10 @@ async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_row
         def provider_for_harness(self, name: str) -> ModelProvider | None:
             return None
 
+        def reading(self, _stored_account):
+            """This service: the fake lists no stored account."""
+            return self
+
         async def catalog(self, provider_id, *, credential=None, freshness=None):
             fetched.append(
                 (provider_id, credential.credential_id if credential else None)
@@ -4225,6 +4229,10 @@ async def test_a_revocation_during_the_catalog_fetch_yields_an_unusable_catalog(
     class FakeCatalogs:
         def provider_for_harness(self, name: str):
             return None
+
+        def reading(self, _stored_account):
+            """This service: the fake lists no stored account."""
+            return self
 
         async def catalog(self, provider_id, *, credential=None, freshness=None):
             return ModelCatalog(

@@ -58,6 +58,7 @@ __all__ = [
     "UNVERSIONED",
     "CredentialScope",
     "ListingVersionRefused",
+    "StoredAccountCatalogs",
     "listing_key",
     "user_listed_catalog",
     "enumeration_credential",
@@ -197,6 +198,26 @@ async def user_listed_catalog(
     )
 
 
+class StoredAccountCatalogs:
+    """Each credential's group list as `user_cli_models` holds it, read on a request's
+    own session, one read at a time since a session runs one statement at once."""
+
+    def __init__(self, session: AsyncSession) -> None:
+        """Read the lists on *session*."""
+        self._session = session
+        self._turn = asyncio.Lock()
+
+    async def read(
+        self, provider: ModelProvider, credential: ModelCredentialRef
+    ) -> ModelCatalog | None:
+        """The stored list of *credential*'s group, or None if it is gone."""
+        async with self._turn:
+            row = await self._session.get(UserCredential, credential.credential_id)
+            if row is None:
+                return None
+            return await user_listed_catalog(self._session, provider, row, version=None)
+
+
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:
     return ModelCredentialRef(
         credential_id=credential.credential_id,
@@ -273,7 +294,7 @@ async def selected_account_catalog(
     `USER_LISTED` row reads that sign-in's stored list at `version` instead."""
     if provider.catalog_source is CatalogSource.USER_LISTED:
         return await user_listed_catalog(session, provider, selected, version=version)
-    catalog = await service.catalog(
+    catalog = await service.reading(StoredAccountCatalogs(session)).catalog(
         provider.id,
         credential=credential_ref(selected),
         freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE,
@@ -371,7 +392,7 @@ async def surface_catalogs(
         if provider.catalog_source is CatalogSource.USER_LISTED
         and provider.id not in exclude
     }
-    catalogs = await service.catalogs(
+    catalogs = await service.reading(StoredAccountCatalogs(session)).catalogs(
         surface,
         credentials=scope.refs,
         freshness=freshness,
@@ -421,6 +442,7 @@ async def single_provider_catalog(
     """One provider's catalog, credential-scoped and revocation-checked --
     `surface_catalogs`'s single-provider sibling (ticket 169)."""
     provider = service.providers[provider_id]
+    service = service.reading(StoredAccountCatalogs(session))
     credentials = await list_credentials(session, user_id=user_id)
     scope = credential_scope({provider_id: provider}, credentials)
     ref = scope.refs.get(provider_id)
@@ -483,11 +505,10 @@ async def credential_models_catalog(
     service: ModelCatalogService,
     credential: UserCredential,
     *,
-    freshness: FreshnessRequirement = FreshnessRequirement.ADMISSION_FRESH,
+    freshness: FreshnessRequirement = FreshnessRequirement.DISPLAY_ALLOW_STALE,
 ) -> ModelCatalog:
-    """One credential's own priced account catalog (424): fetched once per
-    credential, independent of the roster's per-agent `choices` embedding.
-    Admission-fresh so a listing never shows prices launch would re-price."""
+    """One credential's own priced account catalog (424), read from its group's stored
+    list, independent of the roster's per-agent `choices` embedding."""
     provider = provider_for_credential(service, credential)
     # An unusable credential is refused before its key goes anywhere.
     reason = (
@@ -511,8 +532,7 @@ async def credential_models_catalog(
         )
     if provider.catalog_source is CatalogSource.USER_LISTED:
         return await user_listed_catalog(session, provider, credential, version=None)
-    # Review (PR 2388): this live reader can show cached models after Refresh;
-    # 2a extends the gap to direct OpenAI, and T14 owns the stored-reader change.
+    service = service.reading(StoredAccountCatalogs(session))
     for _ in range(_LISTING_FOLLOWS):
         listed = credential.secret_ref
         catalog = (

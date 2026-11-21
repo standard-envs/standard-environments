@@ -4,13 +4,14 @@ Each fetches the provider's listing endpoint, platform key first, TTL-cached."""
 from __future__ import annotations
 
 import asyncio
+import copy
 import json
 import time
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 from weakref import WeakValueDictionary
 
@@ -41,6 +42,9 @@ from ge_core.ports.model_gateway import (
     ModelPrice,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
+
+if TYPE_CHECKING:
+    from ge_core.adapters.model_catalogs import StoredAccountCatalog, StoredCatalog
 
 __all__ = [
     "AnthropicModelsCatalog",
@@ -151,12 +155,15 @@ class _CachedHttpCatalog:
         refresh_seconds: int = DEFAULT_REFRESH_SECONDS,
         transport: httpx.AsyncClient | None = None,
         platform_key: str | None = None,
+        stored: StoredCatalog | None = None,
     ) -> None:
         self._provider = provider
         self._store = secret_store
         self._refresh_seconds = refresh_seconds
         self._transport = transport
         self._platform_key = platform_key
+        self._stored = stored
+        self._stored_account: StoredAccountCatalog | None = None
         self._cache: dict[str, _Cached] = {}
         self._flights: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self._generation = 0
@@ -164,6 +171,18 @@ class _CachedHttpCatalog:
     @property
     def has_platform_key(self) -> bool:
         return self._platform_key is not None
+
+    @property
+    def has_stored_list(self) -> bool:
+        """Whether the platform key's list is a stored row a sync keeps."""
+        return self._platform_key is not None and self._stored is not None
+
+    def reading(self, stored_account: StoredAccountCatalog) -> _CachedHttpCatalog:
+        """A view of this adapter whose page reads of a credential's list take
+        *stored_account*; the view shares this adapter's cache and key."""
+        view = copy.copy(self)
+        view._stored_account = stored_account
+        return view
 
     def clear_cache(self) -> None:
         """ "Refresh now" (191): drop the cache and outdate any fetch in flight."""
@@ -182,14 +201,54 @@ class _CachedHttpCatalog:
         the cache: the caller stores the result where every process reads it."""
         return await self._enumerate(secret, credential_id, kind)
 
+    def _uses_credential(
+        self, credential: ModelCredentialRef | None, *, prefer_credential: bool
+    ) -> bool:
+        """Whether a read lists *credential*'s own account, not the platform key's."""
+        return (
+            credential is not None
+            and credential.kind in self._provider.catalog_credential_kinds
+            and (self._platform_key is None or prefer_credential)
+        )
+
+    async def _stored_display(
+        self,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+        *,
+        prefer_credential: bool,
+    ) -> ModelCatalog | None:
+        """A page read's stored list at any age (Code rule 13), or None when the read
+        lists live: admission, or a reader built with no stored list."""
+        if freshness is not FreshnessRequirement.DISPLAY_ALLOW_STALE:
+            return None
+        if self._uses_credential(credential, prefer_credential=prefer_credential):
+            assert credential is not None
+            if self._stored_account is None:
+                return None
+            return await self._stored_account.read(
+                self._provider, credential
+            ) or self._unavailable(
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE, credential.credential_id
+            )
+        if self._stored is None or self._platform_key is None:
+            return None
+        return await self._stored.read() or self._unavailable(
+            CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+        )
+
     async def list_models(
         self,
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
-        return await self._list(
-            credential, freshness, prefer_credential=self._PREFER_SUPPLIED_CREDENTIAL
+        prefer = self._PREFER_SUPPLIED_CREDENTIAL
+        stored = await self._stored_display(
+            credential, freshness, prefer_credential=prefer
         )
+        if stored is not None:
+            return stored
+        return await self._list(credential, freshness, prefer_credential=prefer)
 
     async def list_account_models(
         self,
@@ -203,6 +262,11 @@ class _CachedHttpCatalog:
             return self._unavailable(
                 CatalogUnavailableReason.CREDENTIAL_UNUSABLE, credential.credential_id
             )
+        stored = await self._stored_display(
+            credential, freshness, prefer_credential=True
+        )
+        if stored is not None:
+            return stored
         catalog = await self._list(credential, freshness, prefer_credential=True)
         if (
             catalog.freshness is CatalogFreshness.FRESH
@@ -223,11 +287,8 @@ class _CachedHttpCatalog:
         prefer_credential: bool,
     ) -> ModelCatalog:
         # The provider row says which credential kinds may enumerate (192).
-        accepted_kinds = self._provider.catalog_credential_kinds
-        use_credential = (
-            credential is not None
-            and credential.kind in accepted_kinds
-            and (self._platform_key is None or prefer_credential)
+        use_credential = self._uses_credential(
+            credential, prefer_credential=prefer_credential
         )
         if use_credential:
             assert credential is not None

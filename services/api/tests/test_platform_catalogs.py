@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import cast
 from uuid import uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -32,6 +34,7 @@ from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
     unavailable_catalog,
 )
+from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -966,3 +969,82 @@ async def test_the_admins_refresh_of_a_gateway_provider_with_no_gateway_answers_
     assert "deepseek: no LiteLLM gateway is configured" in response.text
     assert await platform_catalogs.stored_gateway_models(session, "deepseek") is None
     assert wakes == []
+
+
+class _NoSecrets:
+    """A secret store a platform-key read never opens."""
+
+    async def get(self, ref: str) -> str:
+        """Refuse: the adapter holds a platform key, so no read opens the store."""
+        raise AssertionError(f"platform reads need no stored secret: {ref}")
+
+
+def _openai_service(sessions, asked: list[str], *, listed: str):
+    """The real OpenAI adapter with a platform key and a stored row, over a fake
+    provider that lists *listed* and records each ask."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record the ask and list the one model."""
+        asked.append(str(request.url))
+        body = {"object": "list", "data": [{"id": listed}]}
+        return httpx.Response(200, json=body)
+
+    adapter = functools.partial(
+        OpenAIModelsCatalog,
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+    return build_model_catalog_service(
+        _Gateway(),
+        secret_store=_NoSecrets(),
+        http_adapters={"openai": adapter},
+        catalog_keys={CredentialProvider.OPENAI: "sk-platform-key"},
+        stored=stored_platform_catalogs(sessions),
+    )
+
+
+def _openai_row(*ids: str) -> ModelCatalog:
+    """A stored OpenAI snapshot of *ids*, as a sync writes it."""
+    return replace(
+        _catalog(_T0, *ids),
+        provider=CredentialProvider.OPENAI,
+        endpoint="https://api.openai.com/v1/models",
+    )
+
+
+async def test_a_platform_key_page_read_takes_the_stored_row_and_asks_no_one(
+    session,
+) -> None:
+    """T14: a platform-keyed provider's page read is its stored row, so a list a sync
+    replaced shows at once and the provider is not asked (main kept the first fetch)."""
+    sessions = worker_sessions(session)
+    asked: list[str] = []
+    service = _openai_service(sessions, asked, listed="gpt-5.4")
+    await store_platform_catalog(session, "openai", _openai_row("gpt-5.5"))
+
+    served = await service.catalog(
+        "openai", freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert ([m.provider_model_id for m in served.models], asked) == (["gpt-5.5"], [])
+
+
+async def test_a_refresh_stores_a_platform_keyed_providers_live_list(
+    session, wakes
+) -> None:
+    """T14: a sync fetches a platform-keyed provider live and stores it, so an admin's
+    Refresh reaches every page read."""
+    sessions = worker_sessions(session)
+    asked: list[str] = []
+    service = _openai_service(sessions, asked, listed="gpt-5.5")
+    await store_platform_catalog(session, "openai", _openai_row("gpt-5.4"))
+
+    changed = await refresh_platform_catalogs(sessions, service, ["openai"])
+    served = await service.catalog(
+        "openai", freshness=FreshnessRequirement.DISPLAY_ALLOW_STALE
+    )
+
+    assert (changed, [m.provider_model_id for m in served.models], len(asked)) == (
+        ("openai",),
+        ["gpt-5.5"],
+        1,
+    )
