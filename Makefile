@@ -88,7 +88,7 @@ install-hooks:
 # length or rate; it only has to sit under GitHub's 361 s idle cutoff, which carries its
 # measured date in scripts/ssh_keepalive.sh.
 # Without a clone command, ask each push URL twice: without GIT_SSH_COMMAND, then with
-# it. OpenSSH as GIT_SSH is not a clone command. A ControlMaster with a ControlPath warns.
+# it. A missing perl fails the target; a ControlMaster with a ControlPath warns.
 	@keepalive="$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh"; \
 		configured=$$(git config --get core.sshCommand || true); \
 		custom=; \
@@ -98,14 +98,22 @@ install-hooks:
 		esac; \
 		missing=; \
 		refused=; \
+		check() { \
+			sh "$$keepalive" "$$@"; status=$$?; \
+			[ "$$status" -ne 2 ] || exit 2; \
+			return $$status; \
+		}; \
 		nl=$$(printf '\n_'); IFS=$${nl%_}; set -f; \
 		for remote in $$(git remote); do \
 			for url in $$(git remote get-url --push --all "$$remote" 2>/dev/null); do \
 				if [ -z "$$configured" ] && [ -z "$$custom" ]; then \
-					(unset GIT_SSH_COMMAND; sh "$$keepalive" "$$url") || missing=$$url; \
+					status=0; \
+					(unset GIT_SSH_COMMAND; sh "$$keepalive" "$$url") || status=$$?; \
+					[ "$$status" -ne 2 ] || exit 2; \
+					[ "$$status" -eq 0 ] || missing=$$url; \
 				fi; \
-				[ -z "$${GIT_SSH_COMMAND+set}" ] || sh "$$keepalive" "$$url" || refused=$$url; \
-				sh "$$keepalive" --control "$$url"; \
+				[ -z "$${GIT_SSH_COMMAND+set}" ] || check "$$url" || refused=$$url; \
+				check --control "$$url"; \
 			done; \
 		done; \
 		if [ -n "$$missing" ]; then \

@@ -36,7 +36,13 @@ if [ -z "${GE_PRE_PUSH_PYTHON-}" ]; then
   # Review (pre-push), shown invalid: refusing before a gate is chosen also stops a
   # docs-only push, but the fix is one `make install-hooks` per clone, and the plan
   # approved a first-stage check so a clone's every SSH push gets the same answer.
-  if ! sh "$tooling/ssh_keepalive.sh" "${2-}"; then
+  # `set -e` would exit on the script's status before the refusal below could name it.
+  status=0
+  sh "$tooling/ssh_keepalive.sh" "${2-}" || status=$?
+  if [ "$status" -eq 2 ]; then
+    exit 1
+  fi
+  if [ "$status" -ne 0 ]; then
     configured=$(git config --get core.sshCommand || true)
     ahead="ahead of any ServerAliveInterval it has"
     if [ -n "${GIT_SSH_COMMAND+set}" ]; then

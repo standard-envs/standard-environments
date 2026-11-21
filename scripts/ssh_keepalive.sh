@@ -5,8 +5,8 @@ set -eu
 
 # GitHub closed an idle SSH push after 361 s, measured 2026-11-21 (#2496).
 cutoff=361
-# Locking-wrapper stall (#2516, 2026-11-21): ssh -G took 0.008-0.010s, and the
-# wrapper's lock held the probe for the whole connection.
+# Locking-wrapper stall (#2516, 2026-11-21): ssh -G took 0.008-0.010s, and a
+# wrapper's lock held the probe; TERM at this deadline, then KILL 1s later.
 probe_deadline=5
 host=
 port=
@@ -77,21 +77,33 @@ else
 fi
 base=${first##*/}
 # GIT_SSH_VARIANT overrides ssh.variant. An empty value is set, and git treats it as ssh.
+# Review (pre-push), shown invalid: git matches these names only in lowercase.
+# GIT_SSH_VARIANT=Simple is not simple: git sends OpenSSH's -o SendEnv and no
+# -G (measured 2026-11-21). Lowercasing it would skip a probe that ssh still
+# answers. PLINK and Auto are unknown values of that same kind, not plink or auto.
 if [ -n "${GIT_SSH_VARIANT+set}" ]; then
   variant=${GIT_SSH_VARIANT:-ssh}
 else
   variant=$(git config --get ssh.variant || true)
 fi
 
+# The deadline is a perl process. A missing perl is its own error, not "no keepalive".
+require_perl() {
+  command -v perl >/dev/null 2>&1 || {
+    echo "ssh_keepalive: perl is not on PATH, so the probe cannot be bounded" >&2
+    exit 2
+  }
+}
+
 # Print the remote host's ssh -G output. --exec runs the next argument as one
 # program path; an interval argument is read with -F /dev/null.
 run_g() {
   program=$1
-  named=${2-}
   if [ "$program" = --exec ]; then
-    set -- "$2"
     named=${3-}
+    set -- "$2"
   else
+    named=${2-}
     set -- sh -c "$program \"\$@\"" ssh
   fi
   if [ -n "$named" ]; then
@@ -102,7 +114,8 @@ run_g() {
     set -- "$@" -p "$port"
   fi
   set -- "$@" -- "$host"
-  # The probe is its own process group so the deadline can kill and reap it.
+  # The probe is its own process group. TERM at the deadline, then KILL, so a
+  # program that ignores TERM cannot hold the push (#2516).
   perl -MPOSIX -e '
 use POSIX qw(setpgid);
 my $deadline = shift @ARGV;
@@ -115,7 +128,16 @@ if ($pid == 0) {
     exec @ARGV or die "exec: $!\n";
 }
 setpgid($pid, $pid);
-local $SIG{ALRM} = sub { kill "TERM", -$pid };
+my $phase = 0;
+local $SIG{ALRM} = sub {
+    if ($phase == 0) {
+        $phase = 1;
+        kill "TERM", -$pid;
+        alarm 1;
+    } else {
+        kill "KILL", -$pid;
+    }
+};
 alarm $deadline;
 waitpid($pid, 0);
 alarm 0;
@@ -135,12 +157,9 @@ ask() {
 # Warn when ControlMaster is on and a ControlPath is set. A running master
 # keeps the ServerAliveInterval it was started with (#2516).
 warn_control() {
-  case $variant in
-    plink | putty | tortoiseplink) return 0 ;;
-  esac
-  case $base in
-    plink | putty | tortoiseplink) return 0 ;;
-  esac
+  # The warning reads ssh -G, so a variant the keepalive check does not probe is not asked.
+  [ -n "$probe" ] || return 0
+  require_perl
   if [ -n "$exec_one" ]; then
     raw=$(run_g --exec "$command") || true
   else
@@ -158,11 +177,6 @@ warn_control() {
   echo "a running ControlMaster for $host keeps its own ServerAliveInterval; restart that master with ServerAliveInterval set" >&2
 }
 
-if [ "$warn_only" = 1 ]; then
-  warn_control
-  exit 0
-fi
-
 probe=1
 case $variant in
   "" | auto)
@@ -172,8 +186,14 @@ case $variant in
     ;;
   simple | plink | putty | tortoiseplink) probe= ;;
 esac
+if [ "$warn_only" = 1 ]; then
+  warn_control
+  exit 0
+fi
+
 interval=
 if [ -n "$probe" ]; then
+  require_perl
   if [ -n "$exec_one" ]; then
     interval=$(ask --exec "$command") || true
   else
@@ -184,12 +204,19 @@ fi
 # their text and OpenSSH's config, so plink is refused when neither names an interval
 # and passed when one does, whatever its own keepalive. No dev host runs plink or putty
 # (mise.lock serves only linux-x64 and macos-arm64).
+# Review (pre-push), shown invalid: a deadline kill of probed ssh stays empty.
+# The runbook keeps that answer so a slow ssh -G is not replaced by -F /dev/null,
+# which would drop the config the probe was reading. A named interval reaches the
+# gate when the command is not judged as ssh.
 case ${probe:-0}:$base in
   1: | 1:ssh) ;;
   *)
-    [ -n "$interval" ] || interval=$(ask ssh "$(printf '%s\n' "$command" |
-      grep -Eio "serveraliveinterval[[:space:]=]+[^[:space:]\"']+" |
-      sed -n '1s/^[A-Za-z]*[[:space:]=]*//p')") || true
+    [ -n "$interval" ] || {
+      require_perl
+      interval=$(ask ssh "$(printf '%s\n' "$command" |
+        grep -Eio "serveraliveinterval[[:space:]=]+[^[:space:]\"']+" |
+        sed -n '1s/^[A-Za-z]*[[:space:]=]*//p')") || true
+    }
     ;;
 esac
 [ "${interval:-0}" -gt 0 ] && [ "$interval" -lt "$cutoff" ]

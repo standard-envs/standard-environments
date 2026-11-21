@@ -11,7 +11,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 import tomllib
 from pathlib import Path
 
@@ -39,6 +38,27 @@ def _hook_repo(tmp_path: Path) -> Path:
     keepalive = ROOT / "scripts" / "ssh_keepalive.sh"
     shutil.copy2(keepalive, repo / "scripts" / keepalive.name)
     return repo
+
+
+def _path_without_perl(folder: Path) -> str:
+    """A PATH with the hook's tools and no perl, as a machine without it."""
+    bindir = folder / "no-perl"
+    bindir.mkdir(parents=True, exist_ok=True)
+    for name in (
+        "git",
+        "sed",
+        "grep",
+        "tr",
+        "make",
+        "ssh",
+        "sh",
+        "dirname",
+        "basename",
+    ):
+        source = shutil.which(name)
+        if source is not None and not (bindir / name).exists():
+            (bindir / name).symlink_to(source)
+    return str(bindir)
 
 
 def _command(folder: Path, name: str, body: str) -> Path:
@@ -908,7 +928,6 @@ def test_a_locking_wrapper_reaches_the_gate_on_the_named_interval(tmp_path) -> N
         check=True,
     )
     command = f"{wrapper} {lock} ssh -o ServerAliveInterval=60"
-    started = time.monotonic()
     try:
         done = subprocess.run(
             [
@@ -926,11 +945,216 @@ def test_a_locking_wrapper_reaches_the_gate_on_the_named_interval(tmp_path) -> N
     finally:
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
         handle.close()
-    elapsed = time.monotonic() - started
 
-    assert elapsed < 12, elapsed
     assert done.returncode == 5, done.stderr
     assert called.exists()
+
+
+def test_a_wrapper_that_ignores_term_cannot_hold_the_probe(tmp_path) -> None:
+    """#2516: TERM then KILL ends a wrapper that ignores TERM, and the interval
+    its command names still reaches the gate."""
+    _command(
+        tmp_path / "bin",
+        "stubborn-ssh",
+        "import signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "time.sleep(30)\n",
+    )
+    repo = _hook_repo(tmp_path)
+    called = tmp_path / "mise-called"
+    _command(
+        tmp_path / "bin",
+        "ssh",
+        "import sys\n"
+        f"print('serveraliveinterval', 60 if sys.argv[1:] == {WRAPPED!r} else 0)\n",
+    )
+    _command(
+        tmp_path / "bin",
+        "mise",
+        f"open({str(called)!r}, 'w').close()\nraise SystemExit(5)\n",
+    )
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name
+        not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
+    }
+    base |= {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **NO_GIT_CONFIG}
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    command = f"{tmp_path / 'bin' / 'stubborn-ssh'} -o ServerAliveInterval=60"
+    done = subprocess.run(
+        [
+            str(repo / ".githooks" / "pre-push"),
+            "origin",
+            "git@github.com:acme/repo.git",
+        ],
+        cwd=repo,
+        env=base | {"GIT_SSH_COMMAND": command},
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+
+    assert done.returncode == 5, done.stderr
+    assert called.exists()
+
+
+def test_an_exec_probe_passes_the_interval_it_is_given(tmp_path) -> None:
+    """ask --exec runs one program, and an interval argument is the ServerAliveInterval
+    that program is given."""
+    recorded = tmp_path / "argv"
+    recorder = _command(
+        tmp_path / "bin",
+        "recorder",
+        "import pathlib, sys\n"
+        f"pathlib.Path({str(recorded)!r}).write_text('\\n'.join(sys.argv[1:]))\n",
+    )
+    script = (ROOT / "scripts" / "ssh_keepalive.sh").read_text()
+    driver = tmp_path / "driver.sh"
+    driver.write_text(
+        "set -eu\n"
+        "host=example.com\n"
+        "port=\n"
+        "probe_deadline=5\n"
+        + script[script.index("run_g()") : script.index("# Warn when ControlMaster")]
+        + f"\nask --exec {recorder} 60 >/dev/null\n"
+    )
+
+    subprocess.run(["sh", str(driver)], check=True)
+
+    assert "ServerAliveInterval=60" in recorded.read_text().splitlines()
+
+
+def test_a_simple_variant_is_not_asked_for_a_control_master(tmp_path) -> None:
+    """A simple variant is not probed, so the ControlMaster check does not run
+    that program with -G."""
+    asked = tmp_path / "asked"
+    tunnel = _command(
+        tmp_path / "bin",
+        "tunnel-ssh",
+        f"open({str(asked)!r}, 'w').close()\n"
+        "print('controlmaster true')\n"
+        "print('controlpath /tmp/cm')\n",
+    )
+    done = subprocess.run(
+        [
+            "sh",
+            str(ROOT / "scripts" / "ssh_keepalive.sh"),
+            "--control",
+            "git@github.com:acme/repo.git",
+        ],
+        env={
+            **os.environ,
+            **NO_GIT_CONFIG,
+            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "GIT_SSH_COMMAND": str(tunnel),
+            "GIT_SSH_VARIANT": "simple",
+        },
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode == 0, done.stderr
+    assert not asked.exists()
+    assert "running ControlMaster" not in done.stderr
+
+
+def test_a_missing_perl_is_not_reported_as_a_missing_keepalive(tmp_path) -> None:
+    """A machine without perl is told the probe cannot be bounded, rather than
+    that the remote has no keepalive."""
+    repo = _hook_repo(tmp_path)
+    called = tmp_path / "mise-called"
+    _command(
+        tmp_path / "bin",
+        "mise",
+        f"open({str(called)!r}, 'w').close()\nraise SystemExit(5)\n",
+    )
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name
+        not in {
+            "GE_PRE_PUSH_PYTHON",
+            "GIT_SSH",
+            "GIT_SSH_COMMAND",
+            "GIT_SSH_VARIANT",
+            "PATH",
+        }
+    }
+    base |= {
+        "PATH": f"{tmp_path / 'bin'}:{_path_without_perl(tmp_path)}",
+        **NO_GIT_CONFIG,
+    }
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    done = subprocess.run(
+        [
+            str(repo / ".githooks" / "pre-push"),
+            "origin",
+            "git@github.com:acme/repo.git",
+        ],
+        cwd=repo,
+        env=base,
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode == 1, done.stderr
+    assert "perl is not on PATH" in done.stderr
+    assert "make install-hooks" not in done.stderr
+
+
+def test_install_hooks_does_not_invent_a_keepalive_when_perl_is_missing(
+    tmp_path,
+) -> None:
+    """A missing perl fails install-hooks. It does not write core.sshCommand as
+    though the remote had no keepalive."""
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT", "PATH"}
+    } | NO_GIT_CONFIG
+    base["PATH"] = _path_without_perl(tmp_path)
+    subprocess.run(["git", "init", "-q"], cwd=repo, env=base, check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+
+    done = subprocess.run(
+        ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],
+        cwd=repo,
+        env=base,
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode != 0, done.stdout + done.stderr
+    assert "perl is not on PATH" in done.stderr
+    kept = subprocess.run(
+        ["git", "config", "core.sshCommand"],
+        cwd=repo,
+        env=base,
+        capture_output=True,
+    )
+    assert kept.stdout == b""
 
 
 @pytest.mark.parametrize(

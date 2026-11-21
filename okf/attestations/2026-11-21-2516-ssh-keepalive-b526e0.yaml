@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh, .githooks/pre-push and the Makefile install-hooks target; the rest of the runbook was not read"
   details: "The paragraph now covers percent-decoded URL hosts, the 5s locking-wrapper deadline (#2516, 2026-11-21), ssh.variant and GIT_SSH_VARIANT, GIT_SSH judged as OpenSSH or asked for -G, and the ControlMaster warning from install-hooks."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T20:10:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh, .githooks/pre-push and the Makefile install-hooks target after the review fixes; the rest of the runbook was not read"
+  details: "The paragraph now says the probe gets TERM at 5s and KILL one second later, a missing perl exits 2 instead of a missing-keepalive result, and the ControlMaster warning asks only when the probe would run."

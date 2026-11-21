@@ -118,9 +118,13 @@ sends none and is refused. An interval counts only above zero and under that 361
 so `ServerAliveInterval=600` is refused too. A command whose first word is not `ssh`, such
 as `env ssh -F <file>`, is asked for `-G` itself when the variant says to, so the file it
 selects decides. git never asks `plink`, `putty` or `tortoiseplink`, and neither does the
-check. The probe is killed and reaped at 5 s (locking-wrapper stall, #2516, 2026-11-21:
-`ssh -G` took 0.008-0.010 s, and a wrapper holding its lock never returned). A probed `ssh`
-keeps that answer, including an empty one when the deadline kills it. Any other empty
+check. The probe's process group is sent TERM at 5 s and KILL one second later if it is still
+running (locking-wrapper stall, #2516, 2026-11-21: `ssh -G` took 0.008-0.010 s, and a
+wrapper holding its lock never returned), so a program that ignores TERM cannot hold the
+push. The deadline is a perl process; when perl is not on PATH the script says so and
+exits 2, and the hook and `make install-hooks` stop on that instead of treating it as a
+missing keepalive. A probed `ssh` keeps that answer, including an empty one when the
+deadline kills it. Any other empty
 answer is read by plain `ssh -G` with the first `ServerAliveInterval` the command's text
 names and `-F /dev/null`, so OpenSSH reads its units (`10m` is 600 s and is refused). With
 no interval in the text, OpenSSH's own config decides: on a host whose ssh reports 0,
@@ -135,10 +139,11 @@ script about every remote's push URL, without the shell's own `GIT_SSH_COMMAND` 
 outranks `core.sshCommand` and may be unset in the next shell). It sets `core.sshCommand`
 to `ssh -o ServerAliveInterval=60` only when one URL has no keepalive, the clone has no
 `core.sshCommand`, and no `GIT_SSH` other than OpenSSH is set. A custom `GIT_SSH` is left
-in place. It warns when the resolved host's `controlmaster` is on (`true`, `auto`,
-`ask` or `autoask`) and `controlpath` is set and not `none`: a running ControlMaster keeps its own
-ServerAliveInterval, so that master has to be restarted with one set, and the target never
-sets `ControlPath=none`. When the shell's own `GIT_SSH_COMMAND` still has no keepalive, the
+in place. It warns when the probe would run and the resolved host's `controlmaster` is on (`true`,
+`auto`, `ask` or `autoask`) and `controlpath` is set and not `none`: a running ControlMaster
+keeps its own ServerAliveInterval, so that master has to be restarted with one set, and the
+target never sets `ControlPath=none`. A `simple`, `plink`, `putty` or `tortoiseplink` variant
+is not asked for `-G` by that warning. When the shell's own `GIT_SSH_COMMAND` still has no keepalive, the
 target warns that it outranks `core.sshCommand` and names the same fix as the hook's
 refusal. The target does not cover a push to a URL that is no remote; that push's refusal
 gives the `git config` command above. A keepalive ssh_config already gives stays,
