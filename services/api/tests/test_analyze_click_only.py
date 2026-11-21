@@ -3,6 +3,8 @@ end launches no analysis."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 import sqlalchemy as sa
 from test_analyze_board import _scored
@@ -45,6 +47,13 @@ async def test_no_group_can_be_watched(client, session, users, lane) -> None:  #
 async def test_no_route_serves_a_watch(api_app) -> None:  # noqa: ANN001
     """No served path ends in /watch, so the 404s above are the routes' absence."""
     assert not [path for path in api_app.openapi()["paths"] if path.endswith("/watch")]
+
+
+def test_the_run_end_launcher_module_is_gone() -> None:
+    """The module that started an analysis when a watched run ended went with the
+    watch routes, and nothing may bring it back unused."""
+    removed = "services/api/src/ge_api/services/watched_groups.py"
+    assert not (Path(__file__).resolve().parents[3] / removed).exists()
 
 
 async def test_the_watched_table_outlives_its_readers_by_one_release(session) -> None:  # noqa: ANN001
