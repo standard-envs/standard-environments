@@ -528,6 +528,8 @@ class DirectOpenRouterGateway(ModelGateway):
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
     ) -> ModelCatalog:
+        """List the models: a keyless read goes live and holds nothing, a key's read is
+        cached and shared per key."""
         #: ``None`` reaches here only for a row the catalog service already
         #: proved public (193); anything else fetches by real credential.
         if credential is not None and (
@@ -750,6 +752,7 @@ class DirectOpenRouterGateway(ModelGateway):
         credential: ModelCredentialRef | None,
         generation: int,
     ) -> tuple[ModelCatalog, int]:
+        """Fetch and normalize the provider's list, stamped when its request is sent."""
         headers: dict[str, str] = {}
         if credential is not None:
             try:

@@ -159,19 +159,12 @@ async def _ask_unsourced_listings(
         return
 
 
-# Review: splitting this pass out of `main.py` for its length is declined; no rule sets
-# a limit, and its sibling start passes (`_ask_unsourced_listings`,
-# `_drain_automatic_retries`) live here too (Code rule 1).
 async def _sync_platform_catalogs_at_start(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
     """Store each public provider list at start; a failure is logged and tried after
     `_backoff_delay` until it succeeds or stops."""
-    # Review: no shared retry helper (it would edit `_ask_unsourced_listings` and the
-    # timer rows, Code rules 1, 3), and no cap: the 30 s ceiling is main's
-    # `_backoff_delay`, a failure-only wait (Code rule 11) that every start pass shares,
-    # and this PR adds no constant.
     attempt = 0
     while True:
         try:

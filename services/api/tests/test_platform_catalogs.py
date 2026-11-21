@@ -297,6 +297,26 @@ async def test_a_refresh_stores_the_live_list_and_wakes_once_per_change(
     assert set(gateway.asked) == {FreshnessRequirement.ADMISSION_FRESH}
 
 
+async def test_a_refresh_that_changes_only_the_endpoint_reports_and_wakes(
+    session, wakes
+) -> None:
+    """The same models behind a new endpoint is a change: it is stored and sent once."""
+    sessions = worker_sessions(session)
+    gateway = _Gateway(_catalog(_T0, "acme/alpha"))
+    service = _service(sessions, gateway)
+    assert await refresh_platform_catalogs(sessions, service) == ("openrouter",)
+
+    moved = "https://openrouter.example/api/v1"
+    gateway.catalog = replace(
+        _catalog(_T0 + timedelta(hours=1), "acme/alpha"), endpoint=moved
+    )
+
+    assert await refresh_platform_catalogs(sessions, service) == ("openrouter",)
+    row = await session.get(PlatformCatalog, "openrouter")
+    assert row is not None and row.endpoint == moved
+    assert wakes == ["platform_models", "platform_models"]
+
+
 async def test_a_live_list_with_no_model_fails_the_pass_and_says_why(
     session, wakes
 ) -> None:
