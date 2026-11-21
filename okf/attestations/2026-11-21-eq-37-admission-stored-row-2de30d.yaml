@@ -43,3 +43,10 @@
   status: unknown
   method: "Dependency-only: Searched the body for openrouter, catalog, platform_catalog, stored list, test_jobs_api, fixture and gateway; the only hits are dev_header fixtures and publication trust, which the change does not touch. The body was not otherwise re-read."
   details: "test_jobs_api.py gains a helper that stores a fresh OpenRouter public list, called where a test installs an OpenRouter gateway double; no WorkOS setup step or dev_header fixture changes."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-37-admission-stored-row"
+  at: "2026-11-21T18:32:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for openrouter, catalog, stored list, rollback, fan-out and refus; the rollback hits describe a retry's 409 and the recovery matrix's savepoints, which the change does not touch. The body was not otherwise re-read."
+  details: "test_run_groups_api_intent.py stores a fresh OpenRouter public list before the late-refusal comparison test, as the worker leaves it; its assertions are unchanged and no credential or retry rule changes."
