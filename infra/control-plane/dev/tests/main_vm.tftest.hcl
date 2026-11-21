@@ -447,7 +447,7 @@ run "every_production_alert_reaches_the_operator" {
 
   assert {
     condition = alltrue([
-      for reason in ["credential_configuration", "credential_unusable", "owner_inactive", "environment_configuration"] :
+      for reason in ["credential_configuration", "credential_unusable", "owner_inactive", "environment_configuration", "task_secret_missing"] :
       strcontains(
         google_monitoring_alert_policy.job_failures["ge-dev-main"].conditions[0].condition_threshold[0].filter,
         "metric.label.reason != \"${reason}\"",
