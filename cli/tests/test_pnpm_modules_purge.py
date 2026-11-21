@@ -36,12 +36,12 @@ def _pnpm(project: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _workspaces() -> list[Path] | None:
-    """Every pnpm root this checkout's git tracks, so a new root is held to the same
-    install, read past a hook's GIT_INDEX_FILE or GIT_DIR; None when git cannot list."""
+def _workspaces(root: Path = ROOT) -> list[Path] | None:
+    """Every pnpm root *root*'s git tracks, so a new root is held to the same install,
+    read past a hook's GIT_INDEX_FILE or GIT_DIR; None when git cannot list."""
     listed = subprocess.run(
-        ["git", "ls-files", "*pnpm-workspace.yaml"],
-        cwd=ROOT,
+        ["git", "ls-files", "-z", "*pnpm-workspace.yaml"],
+        cwd=root,
         env={k: v for k, v in os.environ.items() if k not in _REPOSITORY_ENV},
         check=False,
         capture_output=True,
@@ -49,7 +49,7 @@ def _workspaces() -> list[Path] | None:
     )
     if listed.returncode:
         return None
-    paths = (Path(p) for p in listed.stdout.split())
+    paths = (Path(p) for p in listed.stdout.split("\0"))
     return sorted(p for p in paths if p.name == "pnpm-workspace.yaml")
 
 
@@ -140,13 +140,13 @@ def test_root_discovery_ignores_inherited_repository_variables(
     monkeypatch.setenv("GIT_DIR", str(tmp_path / "no-repository"))
     clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     listed = subprocess.run(
-        ["git", "ls-files", "*pnpm-workspace.yaml"],
+        ["git", "ls-files", "-z", "*pnpm-workspace.yaml"],
         cwd=ROOT,
         env=clean,
         check=True,
         capture_output=True,
         text=True,
-    ).stdout.split()
+    ).stdout.split("\0")
     index = tmp_path / "index"
     subprocess.run(
         ["git", "read-tree", "--empty"],
@@ -159,3 +159,19 @@ def test_root_discovery_ignores_inherited_repository_variables(
     tracked = sorted(Path(p) for p in listed if Path(p).name == "pnpm-workspace.yaml")
     assert tracked
     assert _workspaces() == tracked
+
+
+def test_root_discovery_reads_paths_with_spaces(tmp_path: Path) -> None:
+    """A tracked root whose directory name holds a space is listed whole, not cut at
+    the space into a path that names no root."""
+    clean = {k: v for k, v in os.environ.items() if k not in _REPOSITORY_ENV}
+    subprocess.run(["git", "init", "-q", str(tmp_path)], env=clean, check=True)
+    for root in ("a b", "web"):
+        (tmp_path / root).mkdir()
+        (tmp_path / root / "pnpm-workspace.yaml").write_text("packages: []\n")
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, env=clean, check=True)
+
+    assert _workspaces(tmp_path) == [
+        Path("a b/pnpm-workspace.yaml"),
+        Path("web/pnpm-workspace.yaml"),
+    ]
