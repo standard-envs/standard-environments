@@ -292,8 +292,8 @@ class ListingProviderUnavailable(RuntimeError):
 
 
 async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
-    """One sweep: lease up to `limit` requests and list them concurrently.
-    Returns how many listings ran; the caller decides whether this host lists."""
+    """List up to `limit` requests; return the count, or raise
+    `ListingProviderUnavailable` when a provider failure needs a retry."""
     # A listing killed mid-run leaves its seeded sign-in; nothing else sweeps them
     await asyncio.to_thread(sweep_homes, deps.home_root)
     async with deps.sessions() as session, session.begin():

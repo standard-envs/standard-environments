@@ -7,7 +7,7 @@ vi.mock("@/data/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/data/client")>();
   return { ...actual, fetchOpenRouterModelSearch: vi.fn(actual.fetchOpenRouterModelSearch) };
 });
-import { ApiRequestError, fetchOpenRouterModelSearch } from "@/data/client";
+import { ApiRequestError, fetchOpenRouterModelSearch, type CredentialModelListing } from "@/data/client";
 
 
 afterEach(() => {
@@ -36,6 +36,7 @@ import {
 } from "./agent-selector.test-support";
 import { modelsFrom, verdictOf } from "@/data/roster.test-support";
 import { LISTING_DEADLINE_MS, cardRowKey } from "@/lib/harness-versions";
+import { rosterWithListings } from "@/lib/harness-routing";
 import { emitChange, FakeSource, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 const NO_ROWS: ReadonlyMap<string, AgentRosterEntry> = new Map();
@@ -3610,7 +3611,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     expect(screen.getByText(/Main Sub · byo_oauth credential/)).toBeVisible();
   });
 
-  it("keeps stored key models selectable and shows a refresh failure", async () => {
+  it("keeps stored key models selectable and shows a refresh failure after the parent merges listings", async () => {
     const user = userEvent.setup();
     const onChange = vi.fn();
     const warned: AgentRosterEntry = {
@@ -3624,14 +3625,32 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
         },
       }],
     };
-    render(
-      <AgentSelector
-        {...selectorRoster([warned])}
-        targets={[{ harness: "codex" }]}
-        onTargetsChange={onChange}
-        credentials={vault}
-      />,
-    );
+    const loadCredentialModels = vi.fn(async (): Promise<CredentialModelListing> => ({
+      items: [{
+        ...model("claude-fable-5"),
+        provider: "cheaperinference",
+        harborModelName: "cheaperinference/claude-fable-5",
+      }],
+      total: 1,
+      freshness: "fresh",
+      reason: "provider_rate_limited",
+    }));
+    /** Mirrors the launchers' listing callback and merged roster fed back to the picker. */
+    function ListingParent() {
+      const [listings, setListings] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
+      return (
+        <AgentSelector
+          {...selectorRoster(rosterWithListings([warned], listings))}
+          targets={[{ harness: "codex" }]}
+          onTargetsChange={onChange}
+          credentials={vault}
+          loadCredentialModels={loadCredentialModels}
+          onCredentialListingsChange={setListings}
+        />
+      );
+    }
+    render(<ListingParent />);
+    await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(1));
     const option = within(route()).getByRole("option", { name: /CheaperInference · main key/ });
     expect(option).not.toBeDisabled();
     await user.selectOptions(route(), option);

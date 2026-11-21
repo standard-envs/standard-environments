@@ -721,8 +721,8 @@ async def record_listing(
     listed_with: UUID | None = None,
     refused: Iterable[UUID] = (),
 ) -> None:
-    """Store `group`'s list at `version` (a failure keeps a good one) and drop a
-    claim's request; `refused` joins `unusable` and `listed_with` leaves it."""
+    """Store the result, retaining retryable claims and clearing completed ones;
+    `refused` joins `unusable` and `listed_with` leaves it."""
     row = await _locked_row(
         session, user_id=group.user_id, harness=group.harness, create=True
     )

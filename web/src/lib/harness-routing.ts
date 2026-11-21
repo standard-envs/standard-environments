@@ -85,7 +85,7 @@ export function rosterWithListings(
         ...route,
         catalog: {
           ...route.catalog,
-          reason: undefined,
+          reason: listing.reason,
           freshness: "fresh" as const,
           choices: models.filter((model) => model.available).map((model) => model.providerModelId),
           models,

@@ -738,8 +738,7 @@ export function AgentSelector({
       inFlight.clear();
     };
   }, []);
-  // The clock advances at a record's expiry, so a fresh listing whose prices
-  // aged out is published stale while its refresh is in flight (Codex r8).
+  // The clock marks aged listings stale; an event or newer roster read asks again.
   const credentialListings = useMemo(
     () =>
       new Map(
