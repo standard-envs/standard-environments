@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
 import os
@@ -42,6 +43,59 @@ HOOK_TOOLING_FILES = (
     "polling_parser_install.py",
     "ssh_keepalive.sh",
 )
+GE_CORE_SRC = Path(__file__).parents[2] / "packages/ge-core/src"
+
+
+def _ge_core_imports(source: Path) -> set[str]:
+    """The `ge_core` modules *source* imports, leaving out `except` fallbacks."""
+    found: set[str] = set()
+    nodes: list[ast.AST] = [ast.parse(source.read_text())]
+    while nodes:
+        node = nodes.pop()
+        if isinstance(node, ast.ExceptHandler):
+            continue
+        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
+            found.add(node.module)
+            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+        elif isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        nodes.extend(ast.iter_child_nodes(node))
+    return {name for name in found if name.split(".")[0] == "ge_core"}
+
+
+def _ge_core_file(module: str) -> Path | None:
+    """The file of dotted *module* under ge-core, or None where it names no module."""
+    path = GE_CORE_SRC.joinpath(*module.split("."))
+    options = (path.with_suffix(".py"), path / "__init__.py")
+    return next((option for option in options if option.is_file()), None)
+
+
+def _copy_ge_core(checkout: Path) -> None:
+    """Copy the `ge_core` files the hook tooling imports into *checkout*, where the
+    hook's bare interpreter looks for them, as it does in a real checkout."""
+    scripts = Path(__file__).parents[2] / "scripts"
+    pending: set[str] = set()
+    for name in HOOK_TOOLING_FILES:
+        if name.endswith(".py"):
+            pending |= _ge_core_imports(scripts / name)
+    files: set[Path] = set()
+    while pending:
+        source = _ge_core_file(pending.pop())
+        if source is None or source in files:
+            continue
+        files.add(source)
+        # An `__init__` is copied but its imports are not followed: ge_core's loads
+        # `config` only on first use.
+        if source.name != "__init__.py":
+            pending |= _ge_core_imports(source)
+    for source in files.copy():
+        for parent in source.relative_to(GE_CORE_SRC).parents:
+            if (init := GE_CORE_SRC / parent / "__init__.py").is_file():
+                files.add(init)
+    for source in files:
+        target = checkout / "packages/ge-core/src" / source.relative_to(GE_CORE_SRC)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
 
 
 def _load_suite_lock():
@@ -871,6 +925,7 @@ def _hook_make_calls_for_change(
             Path(__file__).parents[2] / "scripts" / script, scripts_dir / script
         )
     shutil.copytree(Path(__file__).parents[2] / "scripts/lanes", scripts_dir / "lanes")
+    _copy_ge_core(repo)
     shutil.copy2(Path(__file__).parents[2] / "Makefile", repo / "Makefile")
     paths = (relative_paths,) if isinstance(relative_paths, str) else relative_paths
     changed_files = [repo / relative_path for relative_path in paths]
@@ -1905,6 +1960,7 @@ def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     for script in HOOK_TOOLING_FILES:
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
+    _copy_ge_core(tooling)
     repo = tmp_path / "repo"
     repo.mkdir()
     git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
@@ -2038,6 +2094,7 @@ def test_pre_push_runs_the_shared_contracts_on_an_older_pushed_tree(
     for script in HOOK_TOOLING_FILES:
         shutil.copy2(root / "scripts" / script, tooling / "scripts" / script)
     shutil.copytree(root / "scripts/lanes", tooling / "scripts/lanes")
+    _copy_ge_core(tooling)
     (tooling / "Makefile").write_text("contracts:\n\tge-okf validate okf/\n")
     repo = tmp_path / "repo"
     repo.mkdir()
