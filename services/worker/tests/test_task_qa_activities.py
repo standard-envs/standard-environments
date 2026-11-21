@@ -31,9 +31,10 @@ from test_plugin_run_activities import (
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
-from ge_api.analysis_targets import PluginLaunch
+from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
+    AnalysisEvent,
     AnalysisRolePick,
     PluginRunGatewayRoute,
     PluginSettings,
@@ -297,6 +298,50 @@ async def test_a_tombstone_whose_marks_fail_is_not_written(
 PAYER = "plugin-payer"
 #: A shipped plugin with roles after the first, whose launch writes a pick and a route.
 MULTI_ROLE_PLUGIN, LATER_ROLE = "alert-triage", "executor"
+#: The payer's key per case: the executor runs claude-code, the chat runs codex.
+PAYER_KEYS = {
+    "run-role": (CredentialProvider.ANTHROPIC, "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3),
+    "chat": (CredentialProvider.OPENAI, "sk-proj-" + "Mn9Wv3K" * 7),
+}
+
+
+async def _as_alert_triage_run(db, analysis_id, executor_key) -> None:  # noqa: ANN001
+    """Turn the seeded run into the alert-triage event run admission writes: triage on
+    langgraph over the Anthropic protocol, the executor's pick and route on its key."""
+    root = plugins_root()
+    assert root is not None
+    analysis = await db.get(Analysis, analysis_id)
+    version = run_plugin(MULTI_ROLE_PLUGIN, root).version
+    analysis.producer = f"{MULTI_ROLE_PLUGIN}@{version}"
+    analysis.target_kind, analysis.public_inputs = AnalysisTarget.EVENT, False
+    analysis.agent = "langgraph"
+    db.add(
+        AnalysisEvent(
+            analysis_id=analysis_id,
+            plugin=MULTI_ROLE_PLUGIN,
+            event_key="m1",
+            verdict={},
+        )
+    )
+    first = await db.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
+    first.protocol = "anthropic_compatible"
+    db.add(
+        AnalysisRolePick(
+            analysis_id=analysis_id,
+            role=LATER_ROLE,
+            agent="claude-code",
+            model="anthropic/claude-sonnet-5-5",
+            picked_model="claude-sonnet-5-5",
+            credential_id=executor_key.credential_id,
+        )
+    )
+    later = _route_row(analysis_id, executor_key, FakeGateway(), LATER_ROLE)
+    later.provider = CredentialProvider.ANTHROPIC
+    later.protocol = "anthropic_compatible"
+    later.model = later.upstream_model = "anthropic/claude-sonnet-5-5"
+    later.cli_model = "claude-sonnet-5-5"
+    later.deployment_alias = "ge-own-test-claude-sonnet-5-5"
+    db.add(later)
 
 
 @pytest.mark.parametrize("paid", ["run-role", "chat"])
@@ -306,6 +351,7 @@ async def test_a_tombstone_marks_what_the_deleted_account_only_pays_for(
     """An account that neither submitted nor owns a row still stops it by paying for it:
     through a later role's pick on a run, or through the credential of a chat."""
     analysis_id, session_id, _service = await _running_pair(sessions, store)
+    provider, secret = PAYER_KEYS[paid]
     async with sessions() as db, db.begin():
         db.add(User(user_id=PAYER, role=Role.DEV, is_active=True))
         await db.flush()
@@ -313,27 +359,13 @@ async def test_a_tombstone_marks_what_the_deleted_account_only_pays_for(
             db,
             store,
             user_id=PAYER,
-            provider=CredentialProvider.OPENAI,
+            provider=provider,
             kind=CredentialKind.API_KEY,
-            secret="sk-proj-" + "Mn9Wv3K" * 7,
+            secret=secret,
             salt=SALT,
         )
         if paid == "run-role":
-            root = plugins_root()
-            assert root is not None
-            version = run_plugin(MULTI_ROLE_PLUGIN, root).version
-            analysis = await db.get(Analysis, analysis_id)
-            analysis.producer = f"{MULTI_ROLE_PLUGIN}@{version}"
-            db.add(
-                AnalysisRolePick(
-                    analysis_id=analysis_id,
-                    role=LATER_ROLE,
-                    agent="codex",
-                    model="openai/gpt-6-luna",
-                    credential_id=credential.credential_id,
-                )
-            )
-            db.add(_route_row(analysis_id, credential, FakeGateway(), LATER_ROLE))
+            await _as_alert_triage_run(db, analysis_id, credential)
         else:
             row = await db.get(TaskQaSession, session_id)
             row.credential_id = credential.credential_id
