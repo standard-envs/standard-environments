@@ -4164,8 +4164,9 @@ async def test_a_downloaded_trajectory_masks_the_runs_opaque_credential(
 async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     client, api_app, session, users, tmp_path
 ) -> None:
-    """A credential bound does not replace a larger, nonmatching ATIF document."""
+    """A large production-shaped ATIF download keeps its metadata and steps."""
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.benchmark_agents.artifacts import messages_to_atif
 
     credential = json.dumps(
         {"refresh_token": "saved-composite-token", "account": "acct-1"}
@@ -4181,17 +4182,27 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     trajectory = (
         Path(str(trial.trial_uri).removeprefix("file://")) / "agent" / "trajectory.json"
     )
-    document = {
-        "schema_version": "ATIF-v1.7",
-        "agent": {"name": "codex", "version": "1.0"},
-        "metadata": {"task": "clean long run"},
-        "steps": [
+    document = messages_to_atif(
+        [
             {
-                "step_id": 1,
-                "source": "agent",
-                "message": "ordinary content " + "x" * (len(credential) + 500),
+                "role": "assistant",
+                "content": "ordinary content " + "x" * (len(credential) + 500),
             }
         ],
+        name="codex",
+        model="test-model",
+        revision="1.0",
+        session="session-2449",
+        status="completed",
+        usage={},
+    )
+    document = {
+        "steps": document["steps"],
+        "agent": document["agent"],
+        "session_id": document["session_id"],
+        "extra": document["extra"],
+        "final_metrics": document["final_metrics"],
+        "schema_version": document["schema_version"],
     }
     trajectory.write_text(json.dumps(document))
 

@@ -2038,7 +2038,10 @@ def open_artifact_download(
             media_type="application/json",
             filename=download_filename(resolved.trial_id, entry.name),
             chunks=_FileChunks(
-                opened, _scrubbed_json_file_chunks(opened, resolved.scrubber)
+                opened,
+                _scrubbed_json_file_chunks(
+                    opened, resolved.scrubber, preserve_atif_structure=True
+                ),
             ),
         )
     if entry.kind == "output-file":
@@ -2925,7 +2928,10 @@ def _decoded_chunks(opened: _Opened, *, document: bool = True) -> Iterator[str]:
 
 
 def _scrubbed_json_file_chunks(
-    opened: _Opened, scrubber: Callable[[str], str]
+    opened: _Opened,
+    scrubber: Callable[[str], str],
+    *,
+    preserve_atif_structure: bool = False,
 ) -> Generator[str, None, None]:
     """Stream one JSON file through the structured scrub, holding one value at a time.
 
@@ -2934,7 +2940,9 @@ def _scrubbed_json_file_chunks(
         pending: list[str] = []
         size = 0
         tokens = _JsonTokens(_decoded_chunks(opened))
-        for piece in _scrubbed_json_tokens(tokens, scrubber):
+        for piece in _scrubbed_json_tokens(
+            tokens, scrubber, preserve_atif_structure=preserve_atif_structure
+        ):
             pending.append(piece)
             size += len(piece)
             if size >= _FLUSH_CHARS:
@@ -3091,17 +3099,31 @@ class _CompositeCandidate:
     weight: int  # the hold weight read before its opener
     length: int  # the canonical characters read before its opener
     members: dict[str, int] | None  # an object's canonical member lengths by key
+    depth: int  # its depth in the JSON document
+    structural: bool  # an ATIF container that cannot be a saved credential
     member_start: int = 0  # the canonical characters read before its current member
     key: str | None = None  # an object's current member key
+
+
+@dataclass(slots=True)
+class _CompositeFrame:
+    """The path and current key for one JSON container."""
+
+    path: tuple[str, ...]
+    is_object: bool
+    key: str | None = None
 
 
 # This single-use matcher shares `_JsonTokens` and `_json_events` with artifact readers.
 # Keeping it here avoids a new module boundary for one caller.
 def _composite_events(
-    events: Iterator[tuple[str, str, Any]], scrubber: Callable[[str], str]
+    events: Iterator[tuple[str, str, Any]],
+    scrubber: Callable[[str], str],
+    *,
+    preserve_atif_structure: bool = False,
 ) -> Iterator[tuple[str, str, Any]]:
-    """Match credentials, failing closed on ambiguity or non-ATIF overflow.
-    Preserve ATIF structure while matching nested credentials.
+    """Match credentials and fail closed on ambiguity or over-bound candidates.
+    Preserve structural ATIF containers while matching nested credentials.
     """
     lengths_of = getattr(scrubber, "composite_lengths", None)
     match = getattr(scrubber, "scrub_composite", None)
@@ -3109,7 +3131,6 @@ def _composite_events(
         yield from events
         return
     # This data-derived span is the longest registered composite credential.
-    # Non-ATIF candidates beyond it fail closed before their content is emitted.
     span = max(lengths)
     held: list[tuple[str, str, Any]] = []  # buffered events, indexed from held_start
     held_start = first = weight = length = 0  # absolute index of `held[0]`
@@ -3118,7 +3139,43 @@ def _composite_events(
     masked_starts: deque[int] = deque()  # match starts in document order
     fail_closed_marker = "[redacted:credential]"
     skip_depth = 0
-    atif_document = False
+    frames: list[_CompositeFrame] = []
+
+    def path_for_open() -> tuple[str, ...]:
+        """The field path of the next container."""
+        if not frames:
+            return ()
+        parent = frames[-1]
+        if parent.is_object:
+            return (*parent.path, parent.key if parent.key is not None else "")
+        return (*parent.path, "[]")
+
+    def is_atif_structure(token: str, path: tuple[str, ...]) -> bool:
+        """Whether this direct trajectory container is structural ATIF data."""
+        return preserve_atif_structure and (
+            (
+                token == "{"
+                and path
+                in {
+                    (),
+                    ("agent",),
+                    ("agent", "tool_definitions", "[]"),
+                    ("extra",),
+                    ("final_metrics",),
+                    ("steps", "[]"),
+                    ("steps", "[]", "tool_calls", "[]"),
+                }
+            )
+            or (
+                token == "["
+                and path
+                in {
+                    ("agent", "tool_definitions"),
+                    ("steps",),
+                    ("steps", "[]", "tool_calls"),
+                }
+            )
+        )
 
     def flush_before(stop: int) -> Iterator[tuple[str, str, Any]]:
         """Emit buffered events before the container being failed closed."""
@@ -3156,19 +3213,16 @@ def _composite_events(
     for index, (role, token, value) in enumerate(events):
         if skip_depth:
             skip_depth += int(role == "open") - int(role == "close")
+            if role == "key" and frames:
+                frames[-1].key = value
+            elif role == "open":
+                frames.append(_CompositeFrame(path_for_open(), token == "{"))
+            elif role == "close" and frames:
+                frames.pop()
             if skip_depth == 0:
                 clear_skipped(index + 1)
             continue
         top = candidates[-1] if candidates else None
-        if (
-            role == "value"
-            and len(candidates) == 1
-            and candidates[0].start == 0
-            and candidates[0].key == "schema_version"
-            and isinstance(value, str)
-            and value.startswith("ATIF-")
-        ):
-            atif_document = True
         if (
             role == "key"
             and top is not None
@@ -3176,7 +3230,7 @@ def _composite_events(
             and value in top.members
         ):
             start = candidates[0].start
-            skip_depth = len(candidates)
+            skip_depth = len(frames) - candidates[0].depth + 1
             yield from flush_before(start)
             yield "masked", "", fail_closed_marker
             clear_skipped(index + 1)
@@ -3193,30 +3247,52 @@ def _composite_events(
         if top is not None and role in (",", "close"):
             end_member(top)
         if role == "open":
+            path = path_for_open()
             candidates.append(
-                _CompositeCandidate(index, weight, length, {} if token == "{" else None)
+                _CompositeCandidate(
+                    index,
+                    weight,
+                    length,
+                    {} if token == "{" else None,
+                    len(frames) + 1,
+                    is_atif_structure(token, path),
+                )
             )
-        # Count dropped duplicates and both token sizes so the hold bound
-        # cannot be bypassed.
-        weight += max(len(token), size)
+        # Count dropped duplicate members, but use the form retained for matching.
+        weight += size
         length += size
         # Kept without its raw text, which can be any length for the same value.
         held.append((role, token if role in ("open", "close") else "", value))
         if role == "key" and top is not None:
             top.key = value
+        if role == "key" and frames:
+            frames[-1].key = value
         elif role in ("open", ",") and candidates:
             candidates[-1].member_start = length
         if candidates and weight - candidates[0].weight > span:
-            if atif_document:
-                # Stream over-bound ATIF structure and keep matching nested composites.
-                while candidates and weight - candidates[0].weight > span:
+            failed_closed = False
+            while candidates and weight - candidates[0].weight > span:
+                if candidates[0].structural:
                     candidates.popleft()
-            else:
+                    continue
                 start = candidates[0].start
-                skip_depth = len(candidates) - int(role == "close")
+                skip_depth = (
+                    len(frames)
+                    - candidates[0].depth
+                    + 1
+                    + int(role == "open")
+                    - int(role == "close")
+                )
                 yield from flush_before(start)
                 yield "masked", "", fail_closed_marker
                 clear_skipped(index + 1)
+                failed_closed = True
+                break
+            if failed_closed:
+                if role == "open":
+                    frames.append(_CompositeFrame(path_for_open(), token == "{"))
+                elif role == "close" and frames:
+                    frames.pop()
                 continue
         if role == "close" and candidates:
             closed = candidates.pop()
@@ -3243,6 +3319,10 @@ def _composite_events(
         if consumed and consumed * 2 >= len(held):
             del held[:consumed]
             held_start = first
+        if role == "open":
+            frames.append(_CompositeFrame(path_for_open(), token == "{"))
+        elif role == "close" and frames:
+            frames.pop()
 
 
 def _held_value(held: list[tuple[str, str, Any]]) -> Any:
@@ -3269,7 +3349,10 @@ def _held_value(held: list[tuple[str, str, Any]]) -> Any:
 
 
 def _scrubbed_json_tokens(
-    tokens: Iterable[str], scrubber: Callable[[str], str]
+    tokens: Iterable[str],
+    scrubber: Callable[[str], str],
+    *,
+    preserve_atif_structure: bool = False,
 ) -> Iterator[str]:
     """Re-emit JSON tokens under `scrub_structure`'s key context, a scalar at a time.
 
@@ -3287,7 +3370,9 @@ def _scrubbed_json_tokens(
             return frame.containing
         return frame.key
 
-    for role, token, value in _composite_events(_json_events(tokens), scrubber):
+    for role, token, value in _composite_events(
+        _json_events(tokens), scrubber, preserve_atif_structure=preserve_atif_structure
+    ):
         if role == "masked":
             # A registered JSON credential matches whole first, as in the parsed path.
             yield json.dumps(value, ensure_ascii=False)

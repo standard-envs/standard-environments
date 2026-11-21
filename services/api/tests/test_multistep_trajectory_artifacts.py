@@ -1097,10 +1097,98 @@ def test_a_long_atif_stream_still_masks_a_nested_saved_login():
     }
     tokens = trial_artifacts._JsonTokens([json.dumps(document)])
 
-    streamed = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(tokens, run, preserve_atif_structure=True)
+    )
     parsed = "".join(trial_artifacts._scrubbed_json_chunks(document, run))
 
     assert json.loads(streamed) == json.loads(parsed)
+    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+
+
+def test_a_unicode_escaped_saved_login_stays_matchable_in_atif():
+    """Equivalent escaped JSON spelling still matches the registered login."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    login = json.dumps(SAVED_LOGIN).replace("a", r"\u0061")
+    text = '{"schema_version":"ATIF-v1.7","steps":[{"observation":' + login + "}] }"
+    document = json.loads(text)
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([text]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+    parsed = "".join(trial_artifacts._scrubbed_json_chunks(document, run))
+
+    assert len(login) > max(run.composite_lengths())
+    assert json.loads(streamed) == json.loads(parsed)
+    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+
+
+def test_a_long_duplicate_candidate_inside_atif_fails_closed():
+    """An over-bound nested credential candidate cannot lose duplicate detection."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    ((scope, entry),) = SAVED_LOGIN.items()
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    padding = "x" * (max(run.composite_lengths()) + 1)
+    fields = [f"{json.dumps('first_name')}: {json.dumps(padding)}"]
+    fields.extend(
+        f"{json.dumps(key)}: {json.dumps(value)}"
+        for key, value in entry.items()
+        if key != "first_name"
+    )
+    fields.append(f"{json.dumps('first_name')}: {json.dumps(entry['first_name'])}")
+    login = "{" + json.dumps(scope) + ": {" + ", ".join(fields) + "}}"
+    text = (
+        '{"schema_version":"ATIF-v1.7","steps":[{"step_id":1,'
+        '"source":"agent","observation":' + login + "}]}"
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([text]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed)["steps"][0]["observation"] == "[redacted:credential]"
+    assert "someone@example.com" not in streamed and "41fa0659" not in streamed
+
+
+def test_an_over_bound_atif_candidate_crossing_on_nested_open_fails_closed():
+    """An opening token over the hold span cannot expose the candidate's tail."""
+    from ge_api.services import trial_artifacts
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN)])
+    padding = max(run.composite_lengths()) - 19
+    assert padding > 0
+    text = (
+        '{"schema_version":"ATIF-v1.7","steps":[{"step_id":1,'
+        '"source":"agent","observation":{"pad":"'
+        + "x"
+        * padding
+        + '","nested":{},"email":"someone@example.com",'
+        '"user_id":"41fa0659"}}]}'
+    )
+
+    streamed = "".join(
+        trial_artifacts._scrubbed_json_tokens(
+            trial_artifacts._JsonTokens([text]),
+            run,
+            preserve_atif_structure=True,
+        )
+    )
+
+    assert json.loads(streamed)["steps"][0]["observation"] == "[redacted:credential]"
     assert "someone@example.com" not in streamed and "41fa0659" not in streamed
 
 
@@ -1257,10 +1345,8 @@ def test_a_streamed_trajectory_checks_only_a_matching_container_length(monkeypat
     assert materialized == 1
 
 
-def test_a_streamed_trajectory_matches_wide_siblings_in_linear_time():
-    """Four times as many sibling logins stay below eight times the CPU work."""
-    import time
-
+def test_a_streamed_trajectory_matches_wide_siblings_once(monkeypatch):
+    """A wide sibling list checks each saved JSON candidate exactly once."""
     from ge_api.services import trial_artifacts
     from ge_core.scrubber import Scrubber
 
@@ -1273,29 +1359,24 @@ def test_a_streamed_trajectory_matches_wide_siblings_in_linear_time():
     )
     run = Scrubber([small_secret, large_secret, wider_secret])
 
-    def spent(siblings: int) -> float:
-        """Return the median CPU time for a trajectory with *siblings* matches."""
-        document = "[" + ",".join([json.dumps(small)] * siblings + [large_secret]) + "]"
+    siblings = 8_000
+    document = "[" + ",".join([json.dumps(small)] * siblings + [large_secret]) + "]"
+    materialized = 0
+    held_value = trial_artifacts._held_value
 
-        def streamed() -> str:
-            """Run the saved-login matcher over the same buffered document."""
-            tokens = trial_artifacts._JsonTokens([document])
-            return "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
+    def count_materialized(held):
+        """Count candidate values materialized by the composite matcher."""
+        nonlocal materialized
+        materialized += 1
+        return held_value(held)
 
-        output = streamed()
-        samples = []
-        for _ in range(3):
-            start = time.process_time()
-            output = streamed()
-            samples.append(time.process_time() - start)
-        parsed = json.loads(output)
-        assert len(parsed) == siblings + 1
-        assert parsed == ["[redacted:credential]"] * (siblings + 1)
-        return sorted(samples)[1]
+    monkeypatch.setattr(trial_artifacts, "_held_value", count_materialized)
+    tokens = trial_artifacts._JsonTokens([document])
+    output = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
 
-    shallow, deep = spent(2000), spent(8000)
-
-    assert deep < 8 * shallow, (shallow, deep)
+    parsed = json.loads(output)
+    assert parsed == ["[redacted:credential]"] * (siblings + 1)
+    assert materialized == siblings + 1
 
 
 def test_a_streamed_scrub_holds_no_more_than_a_saved_json_login():
