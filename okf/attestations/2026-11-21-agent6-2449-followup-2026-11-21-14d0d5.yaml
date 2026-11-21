@@ -1,0 +1,63 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent6"
+  at: "2026-11-21T16:33:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
+  details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/agent6"
+  at: "2026-11-21T16:33:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
+  details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/agent6"
+  at: "2026-11-21T16:33:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
+  details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent6"
+  at: "2026-11-21T16:33:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
+  details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent6"
+  at: "2026-11-21T16:33:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
+  details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-11-21T16:33:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
+  details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/agent6"
+  at: "2026-11-21T16:33:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
+  details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent6"
+  at: "2026-11-21T16:33:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
+  details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent6"
+  at: "2026-11-21T16:33:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ge-okf impact report for dependency-only names; did not reread these nine dependent note bodies."
+  details: "run-submission, trial artifact docs seed, and trial_artifacts dependencies were named by impact."

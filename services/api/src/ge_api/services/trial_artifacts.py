@@ -3124,36 +3124,69 @@ class _CompositeCandidate:
 
 @dataclass(slots=True)
 class _CompositeFrame:
-    """The path and current key for one JSON container."""
+    """The path, schema role, and current key for one JSON container."""
 
     path: tuple[str, ...] | None
     is_object: bool
+    schema_kind: str | None = None
     key: str | None = None
     seen_keys: dict[str, int] | None = None
     seen_key_length: int = 0
 
 
-_ATIF_OBJECT_PATHS = frozenset(
+_ATIF_SCHEMA_ROOT_PATHS = frozenset(
     {
-        (),
-        ("agent",),
-        ("agent", "extra"),
-        ("agent", "tool_definitions", "[]"),
-        ("agent", "tool_definitions", "[]", "function"),
-        ("extra",),
-        ("final_metrics",),
-        ("steps", "[]"),
-        ("steps", "[]", "extra"),
-        ("steps", "[]", "extra", "tool_call_details"),
-        ("steps", "[]", "extra", "tool_call_details", "*"),
-        ("steps", "[]", "metrics"),
-        ("steps", "[]", "metrics", "extra"),
-        ("steps", "[]", "observation"),
-        ("steps", "[]", "observation", "results", "[]"),
-        ("steps", "[]", "observation", "results", "[]", "extra"),
-        ("steps", "[]", "tool_calls", "[]"),
-        ("steps", "[]", "tool_calls", "[]", "extra"),
+        ("agent", "tool_definitions", "[]", "parameters"),
+        ("agent", "tool_definitions", "[]", "function", "parameters"),
     }
+)
+_ATIF_SCHEMA_CHILD_KINDS = {
+    "$defs": "map",
+    "additionalItems": "schema",
+    "additionalProperties": "schema",
+    "allOf": "array",
+    "anyOf": "array",
+    "contains": "schema",
+    "contentSchema": "schema",
+    "definitions": "map",
+    "dependentSchemas": "map",
+    "else": "schema",
+    "if": "schema",
+    "items": "schema_or_array",
+    "not": "schema",
+    "oneOf": "array",
+    "patternProperties": "map",
+    "prefixItems": "array",
+    "properties": "map",
+    "propertyNames": "schema",
+    "then": "schema",
+    "unevaluatedItems": "schema",
+    "unevaluatedProperties": "schema",
+}
+_ATIF_OBJECT_PATHS = (
+    frozenset(
+        {
+            (),
+            ("agent",),
+            ("agent", "extra"),
+            ("agent", "tool_definitions", "[]"),
+            ("agent", "tool_definitions", "[]", "function"),
+            ("extra",),
+            ("final_metrics",),
+            ("steps", "[]"),
+            ("steps", "[]", "extra"),
+            ("steps", "[]", "extra", "tool_call_details"),
+            ("steps", "[]", "extra", "tool_call_details", "*"),
+            ("steps", "[]", "metrics"),
+            ("steps", "[]", "metrics", "extra"),
+            ("steps", "[]", "observation"),
+            ("steps", "[]", "observation", "results", "[]"),
+            ("steps", "[]", "observation", "results", "[]", "extra"),
+            ("steps", "[]", "tool_calls", "[]"),
+            ("steps", "[]", "tool_calls", "[]", "extra"),
+        }
+    )
+    | _ATIF_SCHEMA_ROOT_PATHS
 )
 _ATIF_ARRAY_PATHS = frozenset(
     {
@@ -3163,9 +3196,8 @@ _ATIF_ARRAY_PATHS = frozenset(
         ("steps", "[]", "tool_calls"),
     }
 )
-# 2026-11-21 measured: an 8,000-level 16,001-byte stream
-# used about 257 MB with full paths.
-# Review (PR 2449): Code rule 12 requires the measured date beside this bound.
+# 2026-11-21: full paths used about 257 MB for an 8,000-level,
+# 16,001-byte stream; only the known ATIF path depth is retained.
 _MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
 
 
@@ -3210,8 +3242,37 @@ def _composite_events(
             return (*parent.path, parent.key if parent.key is not None else "")
         return (*parent.path, "[]")
 
-    def is_atif_structure(token: str, path: tuple[str, ...] | None) -> bool:
+    def schema_kind_for_open(path: tuple[str, ...] | None, token: str) -> str | None:
+        """Classify JSON Schema containers without treating schema values as
+        structure."""
+        if path in _ATIF_SCHEMA_ROOT_PATHS and token == "{":
+            return "schema"
+        if not frames:
+            return None
+        parent = frames[-1]
+        if parent.schema_kind == "map" and parent.is_object:
+            return "schema" if token == "{" else None
+        if parent.schema_kind == "array" and not parent.is_object:
+            return "schema" if token == "{" else None
+        if parent.schema_kind != "schema" or not parent.is_object:
+            return None
+        kind = _ATIF_SCHEMA_CHILD_KINDS.get(parent.key or "")
+        if kind == "schema_or_array":
+            return {"{": "schema", "[": "array"}.get(token)
+        if (kind == "schema" or kind == "map") and token == "{":
+            return kind
+        if kind == "array" and token == "[":
+            return "array"
+        return None
+
+    def is_atif_structure(
+        token: str, path: tuple[str, ...] | None, schema_kind: str | None
+    ) -> bool:
         """Whether this direct trajectory container is structural ATIF data."""
+        if schema_kind is not None:
+            return (token == "{" and schema_kind in {"map", "schema"}) or (
+                token == "[" and schema_kind == "array"
+            )
         if path is None:
             return False
         if token == "[":
@@ -3254,8 +3315,7 @@ def _composite_events(
 
     def install_mask(start: int, end: int, marker: str) -> None:
         """Replace nested masks, then install a covering range in document order."""
-        # Review (PR 2449): the deferred duplicate-range scan is gone.
-        # Duplicate masks install at close.
+        # A covering match supersedes nested credential matches within its range.
         while masked_starts and masked_starts[-1] > start:
             del masked[masked_starts.pop()]
         masked[start] = (end, marker)
@@ -3293,24 +3353,23 @@ def _composite_events(
             if role == "key" and frames:
                 frames[-1].key = value
             elif role == "open":
-                frames.append(_CompositeFrame(path_for_open(), token == "{"))
+                open_path = path_for_open()
+                schema_kind = schema_kind_for_open(open_path, token)
+                frames.append(_CompositeFrame(open_path, token == "{", schema_kind))
             elif role == "close" and frames:
                 frames.pop()
             if skip_depth == 0:
                 clear_skipped(index + 1)
             continue
+        open_path = path_for_open() if role == "open" else None
+        schema_kind = schema_kind_for_open(open_path, token) if role == "open" else None
         duplicate_scalar = pending_duplicate_value and role == "value"
         if pending_duplicate_value and role in ("open", "value"):
             pending_duplicate_value = False
             if role == "open":
                 yield "masked", "", fail_closed_marker
                 skip_depth = 1
-                frames.append(
-                    _CompositeFrame(
-                        path_for_open(),
-                        token == "{",
-                    )
-                )
+                frames.append(_CompositeFrame(open_path, token == "{", schema_kind))
                 continue
         top = candidates[-1] if candidates else None
         frame = frames[-1] if frames and frames[-1].is_object else None
@@ -3335,12 +3394,11 @@ def _composite_events(
                 pending_duplicate_value = True
             else:
                 candidate.duplicate = True
-        open_path = path_for_open() if role == "open" else None
-        structural = role == "open" and is_atif_structure(token, open_path)
+        structural = role == "open" and is_atif_structure(token, open_path, schema_kind)
         if role == "key":
             size = canonical_json_length(value) if candidates else 0
         elif role == "value":
-            # Review (PR 2449): values without open candidates skip canonical sizing.
+            # With no open candidate, this scalar cannot form a composite match.
             if candidates:
                 try:
                     size = canonical_json_length(value)
@@ -3408,7 +3466,7 @@ def _composite_events(
                 break
             if failed_closed:
                 if role == "open":
-                    frames.append(_CompositeFrame(path_for_open(), token == "{"))
+                    frames.append(_CompositeFrame(open_path, token == "{", schema_kind))
                 elif role == "close" and frames:
                     frames.pop()
                 continue
@@ -3447,6 +3505,7 @@ def _composite_events(
                 _CompositeFrame(
                     open_path,
                     token == "{",
+                    schema_kind,
                 )
             )
         elif role == "close" and frames:

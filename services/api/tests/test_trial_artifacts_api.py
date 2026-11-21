@@ -4230,12 +4230,50 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
                     "duplicate_saved_login": None,
                     "parameters": {
                         "type": "object",
-                        "properties": {"path": {"type": "string"}},
+                        "description": "x" * (span + 500),
+                        "default": oversized_login,
+                        "properties": {
+                            "request": {
+                                "type": "object",
+                                "description": "x" * (span + 500),
+                                "default": saved_login,
+                                "properties": {"path": {"type": "string"}},
+                            }
+                        },
+                        "allOf": [
+                            {
+                                "properties": {
+                                    "filter": {
+                                        "type": "object",
+                                        "default": saved_login,
+                                    }
+                                }
+                            }
+                        ],
                     },
                 },
-            }
+            },
+            {
+                "type": "function",
+                "name": "search_files",
+                "description": "Search the task files.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {
+                            "type": "object",
+                            "description": "x" * (span + 500),
+                            "default": saved_login,
+                        }
+                    },
+                },
+            },
         ],
     )
+    document["steps"][0]["tool_calls"][0]["extra"] = {
+        "raw_payload": "x" * (span + 500),
+        "saved_login": saved_login,
+    }
     document["agent"]["extra"] = {"cwd": "x" * (len(credential) + 500)}
     document["steps"][0]["metrics"] = {
         "prompt_tokens": 123,
@@ -4286,6 +4324,19 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     expected_function["saved_login"] = "[redacted:credential]"
     expected_function["oversized_saved_login"] = "[redacted:credential]"
     expected_function["duplicate_saved_login"] = "[redacted:credential]"
+    expected_function["parameters"]["default"] = "[redacted:credential]"
+    expected_function["parameters"]["properties"]["request"]["default"] = (
+        "[redacted:credential]"
+    )
+    expected_function["parameters"]["allOf"][0]["properties"]["filter"]["default"] = (
+        "[redacted:credential]"
+    )
+    expected_document["agent"]["tool_definitions"][1]["parameters"]["properties"][
+        "query"
+    ]["default"] = "[redacted:credential]"
+    expected_document["steps"][0]["tool_calls"][0]["extra"]["saved_login"] = (
+        "[redacted:credential]"
+    )
     expected_document["steps"][0]["extra"]["tool_call_details"]["call-1"][
         "saved_login"
     ] = "[redacted:credential]"
