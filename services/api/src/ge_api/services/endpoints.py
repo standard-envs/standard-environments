@@ -1181,12 +1181,14 @@ async def refresh_endpoint(
             resolver,
             transport,
         )
-    # The relay plugin owns a relay endpoint's connection state; a transition
-    # that committed while the probe ran is newer than the probe and wins.
+    # The relay plugin owns a relay endpoint's connection state; a transition that
+    # committed while the probe ran wins, and the row lock holds later ones to commit.
     settled = False
     if endpoint.access is EndpointAccess.RELAY:
         await session.refresh(
-            endpoint, ["status", "last_seen_at", "relay_run_id", "probed_at"]
+            endpoint,
+            ["status", "last_seen_at", "relay_run_id", "probed_at"],
+            with_for_update=True,
         )
         settled = endpoint.last_seen_at is not None and endpoint.last_seen_at > now
         reconnected = endpoint.probed_at is not None and endpoint.probed_at > now

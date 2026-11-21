@@ -848,8 +848,8 @@ async def progress(
         # progress, not this alias's, so nothing here is reportable.
         return StudioProgressView(state="idle", job=None, progress=None)
     default_transport = transport or HttpxEndpointTransport()
-    # Review (one deadline for all three reads): each read gets the probe's bound,
-    # as `_snapshot_deadline` says; the bound exists to end a read that never ends.
+    # Review (should one deadline cover all three reads? no): each read gets its own
+    # probe bound from `_snapshot_deadline`, which exists to end a read that never ends.
     async with _studio_deadline(_snapshot_deadline()):
         target = await _target(session, store, settings, resolver, endpoint)
     try:

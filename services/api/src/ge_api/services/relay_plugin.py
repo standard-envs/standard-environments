@@ -75,10 +75,11 @@ async def decide(
     session: AsyncSession, store: SecretStore, request: PluginRequest
 ) -> PluginResponse:
     """The plugin verdict for one frps operation."""
-    now = datetime.now(UTC)
     endpoint = await _authenticated(session, store, request)
     if endpoint is None:
         return reject("unknown relay user or token")
+    # Dated after the awaited lookup, so a probe started meanwhile is older than a bind.
+    now = datetime.now(UTC)
     if request.op in (PluginOp.NEW_WORK_CONN, PluginOp.NEW_USER_CONN):
         return accept()
     if request.op is PluginOp.LOGIN:

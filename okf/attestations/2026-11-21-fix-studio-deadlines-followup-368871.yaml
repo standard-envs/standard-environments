@@ -16,3 +16,9 @@
   kind: reread
   status: pass
   method: "Reread the refresh paragraph against refresh_endpoint (post-probe relay re-read includes probed_at and fails a probe a reconnect overtook; probed_at never moves back), the load's EndpointRefused branch (superseded with no catalog fails the job) and unload's ProbeSuperseded catch."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T22:49:44Z"
+  kind: reread
+  status: pass
+  method: "Reread the refresh paragraph against refresh_endpoint's relay re-read (session.refresh with_for_update=True) and relay_plugin.decide (now taken after _authenticated, NEW_PROXY dating probed_at)."

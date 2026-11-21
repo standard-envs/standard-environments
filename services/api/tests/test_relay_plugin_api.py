@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -651,3 +651,85 @@ async def test_a_relay_user_that_is_not_eight_hex_never_reaches_a_row(
     # The same token under the endpoint's real short id is accepted.
     ok = await client.post(plugin, json=_op("Login", user=user, metas={"token": token}))
     assert ok.json()["reject"] is False
+
+
+async def test_a_bind_is_dated_after_its_connector_authenticates(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reconnect stamp follows the awaited token lookup, so a probe that started
+    while the lookup ran is older than the bind and yields to it."""
+    from ge_api.services import relay_plugin
+
+    user, token, port = await _registered(client, users["contributor"])
+    real_authenticated = relay_plugin._authenticated
+    looked_up: list[datetime] = []
+
+    async def authenticated(*args, **kwargs):
+        """The real lookup, noting when it returned."""
+        endpoint = await real_authenticated(*args, **kwargs)
+        looked_up.append(datetime.now(UTC))
+        return endpoint
+
+    monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind)).json()[
+        "reject"
+    ] is False
+    headers = as_user(users["contributor"])
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    stamp = await session.scalar(
+        sa.select(ModelEndpoint.probed_at).where(
+            ModelEndpoint.endpoint_id == UUID(row["endpoint_id"])
+        )
+    )
+    assert stamp is not None and stamp >= looked_up[-1]
+
+
+async def test_a_relay_refresh_locks_the_row_it_rereads(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """The post-probe re-read takes the row lock, so a reconnect cannot commit between
+    that read and the refresh's write and then be overwritten by it."""
+    server = _OneModelServer()
+    api_app.state.endpoint_transport = server
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        """Keep each SQL statement the refresh sends."""
+        statements.append(statement)
+
+    engine = (await session.connection()).sync_engine
+    try:
+        user, token, port = await _registered(client, users["contributor"])
+        headers = as_user(users["contributor"])
+        bind = _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+        assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind)).json()[
+            "reject"
+        ] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        sa.event.listen(engine, "before_cursor_execute", record)
+        refresh = f"/settings/endpoints/{row['endpoint_id']}/refresh"
+        assert (await client.post(refresh, headers=headers)).status_code == 200
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+        api_app.state.endpoint_transport = None
+    assert any("FROM model_endpoints" in s and "FOR UPDATE" in s for s in statements), (
+        statements
+    )
