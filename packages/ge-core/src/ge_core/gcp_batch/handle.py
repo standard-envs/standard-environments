@@ -188,7 +188,8 @@ class GcpBatchHandle(BaseModel):
 
     @property
     def agent_only(self) -> bool:
-        """The agent phase is the job's only one: graded in place, or settled there."""
+        """The agent phase is the job's only one: it graded in place, or it had no agent
+        output and settled the job, which then places no grader VM."""
         return self.graded_in_place or self.settled_at_agent
 
     @model_validator(mode="after")
@@ -220,8 +221,8 @@ class GcpBatchHandle(BaseModel):
         return self
 
     def grading_phase(self) -> BatchPhase:
-        """The phase whose tree is the job's result: the grader's, or the agent's
-        when that phase is the job's only one."""
+        """The phase whose tree is the job's result: the grader's, or the agent's when
+        that phase is the job's only one, as a settled-at-agent job places no grader."""
         return BatchPhase.AGENT if self.agent_only else BatchPhase.GRADER
 
     def live(self) -> PhaseRecord:
