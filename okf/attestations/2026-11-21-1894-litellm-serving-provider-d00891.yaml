@@ -1,0 +1,77 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Compared changed manifest and lock entries with the dependency references in the named notes. Searched the notes for LiteLLM, Pydantic, the AWS SDK and MCP. Did not re-read their unrelated architecture, runbooks or historical checks."
+  details: "The LiteLLM pin and fixed cutoff move to 1.109.0 in the workspace and gateway. Pydantic splits at Python 3.15 and the gateway resolves the required AWS SDK and MCP versions. The 14-day default, Harbor fork pin and historical Aikido observations are unchanged."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "codex/lane3"
+  at: "2026-11-21T01:12:35Z"
+  kind: reread
+  status: pass
+  method: "Read Failures and limits and Retained evidence and API against the Singleshot and direct-port test diffs. Did not rerun the retained September qualification trials."
+  details: "The added tests cover retained serving-provider counts and provider precedence. The September trial IDs, results and final-answer behavior stand."

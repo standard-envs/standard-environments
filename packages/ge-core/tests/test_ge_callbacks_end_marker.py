@@ -150,8 +150,9 @@ def _on_the_wire(config, kwargs: dict) -> list[str]:
     _, messages, params = AnthropicCacheControlHook().get_chat_completion_prompt(
         model, messages, params, None, None, {}
     )
+    optional = {key: value for key, value in params.items() if key not in deployment}
     body = config().transform_request(
-        model, messages, {"max_tokens": 16, **params}, deployment, {}
+        model, messages, {"max_tokens": 16, **optional}, deployment, {}
     )
     return _marker_paths(body)
 
