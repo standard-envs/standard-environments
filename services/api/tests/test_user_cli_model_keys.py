@@ -1,0 +1,309 @@
+"""`user_cli_models` for a direct API-key row: each key of one user keeps its own list,
+request and refusal on the one row (T14b), where a CLI row keeps one per kind."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import User, UserCredential
+from ge_api.services.user_cli_models import (
+    ListingGroup,
+    claim_listings,
+    drop_listing_group,
+    forget_sign_in,
+    read_listing,
+    record_listing,
+    request_listing,
+    request_sign_in_listings,
+    request_unlisted_groups,
+)
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.user import Role
+
+A = UUID("51d63db1-0000-4000-8000-00000000000a")
+B = UUID("692658b7-0000-4000-8000-00000000000b")
+KEY = CredentialKind.API_KEY
+OPENAI = "openai"
+MODELS = [
+    {
+        "id": "gpt-6.1-sol",
+        "harbor_model_name": "openai/gpt-6.1-sol",
+        "display_name": "GPT-6.1-Sol",
+        "efforts": ["low"],
+        "default_effort": "low",
+    },
+    {
+        "id": "gpt-6-astra",
+        "harbor_model_name": "openai/gpt-6-astra",
+        "display_name": "GPT-6-Astra",
+        "efforts": ["low"],
+        "default_effort": "low",
+    },
+]
+
+
+def _own(user_id: str, key: UUID) -> ListingGroup:
+    """The group of the one OpenAI key `key`, which the direct row lists on its own."""
+    return ListingGroup(user_id=user_id, harness=OPENAI, kind=KEY, sign_in=key)
+
+
+async def _user(session: AsyncSession) -> str:
+    """Insert a contributor and return its id."""
+    session.add(User(user_id="lister", role=Role.CONTRIBUTOR))
+    await session.flush()
+    return "lister"
+
+
+async def _key(session: AsyncSession, user_id: str, key: UUID) -> None:
+    """Insert `key` as a live OpenAI API key of the user."""
+    session.add(
+        UserCredential(
+            credential_id=key,
+            user_id=user_id,
+            provider=CredentialProvider.OPENAI,
+            kind=KEY,
+            label=str(key),
+            secret_ref=f"file:{key}",
+            fingerprint=str(key),
+            hint="sk-…",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+
+async def _list(
+    session: AsyncSession,
+    user_id: str,
+    key: UUID,
+    models: list[dict] | None = None,
+    *,
+    refused: bool = False,
+) -> None:
+    """Store `key`'s listing as the sweep does: a good list names its lister, and a
+    refusal marks the key unusable."""
+    await record_listing(
+        session,
+        group=_own(user_id, key),
+        version="*",
+        models=[] if refused else MODELS if models is None else models,
+        reason="credential_unusable" if refused else None,
+        reported_version=None,
+        listed_with=None if refused else key,
+        refused=[key] if refused else [],
+    )
+
+
+async def _ask(session: AsyncSession, user_id: str, key: UUID) -> bool:
+    """Ask for a listing of the one key `key`."""
+    return await request_listing(
+        session,
+        user_id=user_id,
+        harness=OPENAI,
+        kind=KEY,
+        version="*",
+        asked=key,
+        sign_in=key,
+    )
+
+
+async def test_two_keys_of_a_direct_row_keep_their_own_lists(session) -> None:
+    """Two OpenAI keys list different models: each is stored under its own id, and
+    neither listing replaces the other."""
+    user_id = await _user(session)
+    await _list(session, user_id, A, MODELS)
+    await _list(session, user_id, B, MODELS[:1])
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+
+    assert row is not None
+    assert {key: e["models"] for key, e in row.versions["*"].items()} == {
+        str(A): MODELS,
+        str(B): MODELS[:1],
+    }
+    assert row.versions["*"][str(B)]["listed_with"] == str(B)
+
+
+async def test_asking_for_a_direct_key_queues_that_key_alone(session) -> None:
+    """A second key's ask is its own request, and asking twice for one key waits once."""
+    user_id = await _user(session)
+
+    asked = [await _ask(session, user_id, key) for key in (A, B, A)]
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert asked == [True, True, False]
+    assert [(r["sign_in"], r["asked"]) for r in row.requested] == [
+        (str(A), [str(A)]),
+        (str(B), [str(B)]),
+    ]
+
+
+async def test_a_claim_of_a_direct_key_lists_it_and_drops_only_its_request(
+    session,
+) -> None:
+    """The claim names the key it lists, and the record of its list leaves the other
+    key's request queued."""
+    user_id = await _user(session)
+    await _ask(session, user_id, A)
+    await _ask(session, user_id, B)
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+
+    await record_listing(
+        session,
+        group=claim,
+        version="*",
+        models=MODELS,
+        reason=None,
+        reported_version=None,
+        listed_with=claim.sign_in,
+    )
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert claim.sign_in == A
+    assert [request["sign_in"] for request in row.requested] == [str(B)]
+    assert set(row.versions["*"]) == {str(A)}
+
+
+async def test_a_refusal_of_one_direct_key_leaves_the_other_keys_list(session) -> None:
+    """A key its provider refused is marked in its own entry; the other key's list is
+    untouched, and the refused key keeps the list it had."""
+    user_id = await _user(session)
+    await _list(session, user_id, A)
+    await _list(session, user_id, B, MODELS[:1])
+    before = (await read_listing(session, user_id=user_id, harness=OPENAI)).versions
+    other = before["*"][str(B)]
+
+    await _list(session, user_id, A, refused=True)
+
+    after = (await read_listing(session, user_id=user_id, harness=OPENAI)).versions
+    assert after["*"][str(A)]["unusable"] == [str(A)]
+    assert after["*"][str(A)]["models"] == MODELS
+    assert after["*"][str(B)] == other
+
+
+async def test_dropping_a_direct_key_keeps_the_others(session) -> None:
+    """A key with no live sign-in loses its list and request; the other key's stay."""
+    user_id = await _user(session)
+    await _key(session, user_id, B)
+    await _list(session, user_id, A)
+    await _list(session, user_id, B, MODELS[:1])
+    await _ask(session, user_id, A)
+    await _ask(session, user_id, B)
+
+    await drop_listing_group(
+        session, user_id=user_id, harness=OPENAI, kind=KEY, sign_in=A
+    )
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert set(row.versions["*"]) == {str(B)}
+    assert [request["sign_in"] for request in row.requested] == [str(B)]
+
+
+async def test_a_live_direct_key_is_not_dropped(session) -> None:
+    """The recheck under the row's lock keeps a key that went live after the sweep's
+    first look."""
+    user_id = await _user(session)
+    await _key(session, user_id, A)
+    await _list(session, user_id, A)
+
+    await drop_listing_group(
+        session, user_id=user_id, harness=OPENAI, kind=KEY, sign_in=A
+    )
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert set(row.versions["*"]) == {str(A)}
+
+
+async def test_revoking_a_direct_key_forgets_only_its_list(session) -> None:
+    """A revoked key's list and request go; the user's other key keeps both."""
+    user_id = await _user(session)
+    await _key(session, user_id, A)
+    await _key(session, user_id, B)
+    await _list(session, user_id, A)
+    await _list(session, user_id, B, MODELS[:1])
+    await _ask(session, user_id, A)
+    await _ask(session, user_id, B)
+    await session.execute(
+        sa.update(UserCredential)
+        .where(UserCredential.credential_id == A)
+        .values(revoked_at=datetime.now(UTC))
+    )
+    await session.flush()
+
+    await forget_sign_in(
+        session,
+        user_id=user_id,
+        credential_id=A,
+        provider=CredentialProvider.OPENAI,
+        kind=KEY,
+    )
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert set(row.versions["*"]) == {str(B)}
+    assert [request["sign_in"] for request in row.requested] == [str(B)]
+
+
+async def test_replacing_a_direct_key_clears_its_refusal_and_keeps_its_list(
+    session,
+) -> None:
+    """A replaced key reads its old list until the listing it queues lands, and is no
+    longer marked refused."""
+    user_id = await _user(session)
+    await _key(session, user_id, A)
+    await _list(session, user_id, A)
+    await _list(session, user_id, A, refused=True)
+
+    await forget_sign_in(
+        session,
+        user_id=user_id,
+        credential_id=A,
+        provider=CredentialProvider.OPENAI,
+        kind=KEY,
+    )
+
+    entry = (await read_listing(session, user_id=user_id, harness=OPENAI)).versions[
+        "*"
+    ][str(A)]
+    assert (entry["models"], entry["unusable"]) == (MODELS, [])
+
+
+async def test_a_sign_in_event_queues_its_own_key_on_the_direct_row(session) -> None:
+    """Adding or refreshing a key queues that key's request on the direct row, one per
+    key, so the sweep lists each with its own secret."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+        await request_sign_in_listings(
+            session,
+            user_id=user_id,
+            credential_id=key,
+            provider=CredentialProvider.OPENAI,
+            kind=KEY,
+        )
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert [(r["sign_in"], r["asked"]) for r in row.requested] == [
+        (str(A), [str(A)]),
+        (str(B), [str(B)]),
+    ]
+
+
+async def test_the_start_pass_queues_each_unlisted_direct_key_once(session) -> None:
+    """After a deploy, a key with no list is queued on its own and a listed key is
+    not; a second pass queues nothing."""
+    user_id = await _user(session)
+    await _key(session, user_id, A)
+    await _key(session, user_id, B)
+    await _list(session, user_id, A)
+
+    queued = await request_unlisted_groups(session, baked={OPENAI: "*"})
+    again = await request_unlisted_groups(session, baked={OPENAI: "*"})
+
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert (queued, again) == (1, 0)
+    assert [request["sign_in"] for request in row.requested] == [str(B)]

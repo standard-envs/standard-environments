@@ -1303,6 +1303,8 @@ async def seed_cli_listing(
     from ge_api.db.tables import HarnessReleaseRow, UserCredential
     from ge_api.services.user_cli_models import (
         ListingGroup,
+        asks_for,
+        listing_sign_in,
         read_listing,
         record_listing,
     )
@@ -1349,20 +1351,22 @@ async def seed_cli_listing(
     # group's one waiting request and the record that drops it (given no claim,
     # `record_listing` drops none). Keeping unleased ones leaves registration's request
     # queued, which no finished sweep does; 7 of this fixture's 40 callers then fail.
+    group = ListingGroup(
+        user_id=credential.user_id,
+        harness=harness,
+        kind=credential.kind,
+        sign_in=listing_sign_in(harness, credential.credential_id),
+    )
     held = await read_listing(session, user_id=credential.user_id, harness=harness)
     if held is not None:
         held.requested = [
-            pending
-            for pending in held.requested
-            if pending.get("kind") != credential.kind.value
+            pending for pending in held.requested if not asks_for(pending, group)
         ]
         # Flushed, since the locked re-read below overwrites unflushed attributes.
         await session.flush()
     await record_listing(
         session,
-        group=ListingGroup(
-            user_id=credential.user_id, harness=harness, kind=credential.kind
-        ),
+        group=group,
         version=version,
         models=[model_to_json(model) for model in models],
         reason=reason,

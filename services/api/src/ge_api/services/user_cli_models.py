@@ -4,7 +4,7 @@ Sign-in events and the start pass queue listings, which the sweep claims and rec
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -26,6 +26,7 @@ from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 __all__ = [
+    "asks_for",
     "LISTING_TIMED_OUT",
     "UNVERSIONED",
     "ListingClaim",
@@ -36,11 +37,13 @@ __all__ = [
     "drop_listing_group",
     "forget_sign_in",
     "group_entries",
+    "group_key",
     "last_attempt",
     "last_listed_with",
     "legacy_request_sign_ins",
     "listing_groups",
     "listing_key",
+    "listing_sign_in",
     "next_listing_delay",
     "read_listing",
     "record_listing",
@@ -62,11 +65,19 @@ class ListingVersionRefused(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class ListingGroup:
-    """One user's list of one CLI for one credential kind, shared by its sign-ins."""
+    """One user's list of one CLI for one credential kind, shared by its sign-ins, or
+    for one key when the row lists each on its own (`ListingRow.per_credential`)."""
 
     user_id: str
     harness: str
     kind: CredentialKind
+    #: The one key a per-credential row lists; None for a kind's shared group.
+    sign_in: UUID | None = field(default=None, kw_only=True)
+
+    @property
+    def key(self) -> str:
+        """The `versions` key of this group's entries."""
+        return group_key(self.kind, self.sign_in)
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,6 +111,17 @@ def listing_groups(
             key=listing_provider_id,
         )
     )
+
+
+def listing_sign_in(harness: str, credential_id: UUID) -> UUID | None:
+    """`credential_id` when `harness` lists each key on its own, else None."""
+    row = listing_row(harness)
+    return credential_id if row is not None and row.per_credential else None
+
+
+def group_key(kind: CredentialKind, sign_in: UUID | None) -> str:
+    """The `versions` key of a group's entries: its kind, or its one key's id."""
+    return kind.value if sign_in is None else str(sign_in)
 
 
 async def listing_key(
@@ -267,11 +289,17 @@ def _kept_list(
     return max(good, key=lambda item: item[1]["listed_at"], default=None)
 
 
+def asks_for(request: Mapping[str, Any], group: ListingGroup) -> bool:
+    """True when `request` asks for `group`: its kind and, per key, its key."""
+    own = None if group.sign_in is None else str(group.sign_in)
+    return request.get("kind") == group.kind.value and request.get("sign_in") == own
+
+
 def _holds(request: dict[str, Any], claim: ListingClaim) -> bool:
     """True when `request` is the one `claim` leased. A re-claim raises its attempts and
     an ask made meanwhile is a new request, so an earlier claim matches neither."""
     return (
-        request.get("kind") == claim.kind.value
+        asks_for(request, claim)
         and request["requested_at"] == claim.requested_at
         and request["attempts"] == claim.attempts
     )
@@ -298,9 +326,12 @@ def _grouped(
     user_id: str,
     kinds: Mapping[tuple[str, str], str],
     now: datetime,
+    *,
+    per_credential: bool = False,
 ) -> list[dict[str, Any]]:
     """`requested` with each older release's per-sign-in request moved to that sign-in's
-    kind, joining its waiting request unless still leased; missing rows are dropped."""
+    kind, joining its waiting request unless still leased; missing rows are dropped.
+    On a per-credential row each such kind-wide request becomes one request per key."""
     grouped = [request for request in requested if "kind" in request]
     for request in requested:
         sign_in = _legacy_sign_in(request)
@@ -335,7 +366,18 @@ def _grouped(
                 "attempts": request["attempts"],
             }
         )
+    if per_credential:
+        return [one for request in grouped for one in _per_key(request)]
     return grouped
+
+
+def _per_key(request: dict[str, Any]) -> list[dict[str, Any]]:
+    """A per-credential row's request as one request per key. An older API's kind-wide
+    one names its keys in `asked`; one naming none is dropped, and the start pass
+    queues each key left unlisted."""
+    if "sign_in" in request:
+        return [request]
+    return [{**request, "sign_in": key, "asked": [key]} for key in request["asked"]]
 
 
 def last_attempt(entry: dict[str, Any]) -> datetime:
@@ -344,16 +386,16 @@ def last_attempt(entry: dict[str, Any]) -> datetime:
 
 
 def _without_group(
-    row: UserCliModels, kind: str
+    row: UserCliModels, group: ListingGroup
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """The row's versions and requests with the `kind` group's removed."""
+    """The row's versions and requests with `group`'s removed."""
     versions = {
-        listed: {name: entry for name, entry in groups.items() if name != kind}
+        listed: {name: entry for name, entry in groups.items() if name != group.key}
         for listed, groups in row.versions.items()
     }
     return (
         {listed: groups for listed, groups in versions.items() if groups},
-        [request for request in row.requested if request.get("kind") != kind],
+        [request for request in row.requested if not asks_for(request, group)],
     )
 
 
@@ -395,17 +437,20 @@ async def request_listing(
     kind: CredentialKind,
     version: str,
     asked: UUID | None = None,
+    sign_in: UUID | None = None,
 ) -> bool:
-    """Queue a listing of the user's `kind` group, tried with `asked` first; False
-    when one already waits, which then tries `asked` too. Locks the row."""
+    """Queue a listing of the user's `kind` group, or of the one key `sign_in`, tried
+    with `asked` first; False when one already waits, which then tries `asked` too.
+    Locks the row."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
     assert row is not None
     mine = [] if asked is None else [str(asked)]
+    group = ListingGroup(user_id=user_id, harness=harness, kind=kind, sign_in=sign_in)
     waiting = next(
         (
             request
             for request in row.requested
-            if request.get("kind") == kind.value and request["claimed_until"] is None
+            if asks_for(request, group) and request["claimed_until"] is None
         ),
         None,
     )
@@ -427,6 +472,7 @@ async def request_listing(
             *row.requested,
             {
                 "kind": kind.value,
+                **({} if sign_in is None else {"sign_in": str(sign_in)}),
                 "asked": mine,
                 "version": version,
                 "requested_at": now.isoformat(),
@@ -452,8 +498,11 @@ async def request_sign_in_listings(
     asked: list[tuple[str, str]] = []
     for row in listing_groups(provider, kind):
         harness = listing_provider_id(row)
+        own = listing_sign_in(harness, credential_id)
         held = await read_listing(session, user_id=user_id, harness=harness)
-        entries = group_entries({} if held is None else held.versions, kind.value)
+        entries = group_entries(
+            {} if held is None else held.versions, group_key(kind, own)
+        )
         # The launcher waits on the release its card's list came from, as before.
         version = (
             max(entries, key=lambda listed: entries[listed]["listed_at"])
@@ -469,6 +518,7 @@ async def request_sign_in_listings(
             kind=kind,
             version=version,
             asked=credential_id,
+            sign_in=own,
         )
         asked.append((harness, version))
     return asked
@@ -502,30 +552,42 @@ async def request_unlisted_groups(
             # holds, and an API write to one waits for that commit (ADR-0012).
             for user_id, live in owners.items():
                 held = await read_listing(session, user_id=user_id, harness=harness)
-                # A migrated refusal can cover only some live sign-ins. The claim
-                # folds legacy per-sign-in requests into the group's request.
-                if held is not None and any(
-                    r.get("kind") == kind.value for r in held.requested
-                ):
-                    continue
-                if (
-                    held is not None
-                    and _tried(held.versions, kind.value, version, live)
-                    and not _catalog_fields_pending(row, held, kind.value, version)
-                ):
-                    continue
-                # Review (2026-11-18), shown invalid: the read above takes no lock,
-                # so a refresh that finishes before `request_listing` locks the row
-                # leaves one more listing queued for the group; locking each row read
-                # would keep it locked until the start pass's one commit.
-                await request_listing(
-                    session,
-                    user_id=user_id,
-                    harness=harness,
-                    kind=kind,
-                    version=version,
+                # A per-credential row is one group per key, a CLI row one per kind.
+                keys = (
+                    [(UUID(sign_in), {sign_in}) for sign_in in sorted(live)]
+                    if listed.per_credential
+                    else [(None, live)]
                 )
-                queued += 1
+                for own, members in keys:
+                    group = ListingGroup(
+                        user_id=user_id, harness=harness, kind=kind, sign_in=own
+                    )
+                    # A migrated refusal can cover only some live sign-ins. The claim
+                    # folds legacy per-sign-in requests into the group's request.
+                    if held is not None and any(
+                        asks_for(r, group) for r in held.requested
+                    ):
+                        continue
+                    if (
+                        held is not None
+                        and _tried(held.versions, group.key, version, members)
+                        and not _catalog_fields_pending(row, held, group.key, version)
+                    ):
+                        continue
+                    # Review (2026-11-18), shown invalid: the read above takes no lock,
+                    # so a refresh that finishes before `request_listing` locks the row
+                    # leaves one more listing queued for the group; locking each row
+                    # read would keep it locked until the start pass's one commit.
+                    await request_listing(
+                        session,
+                        user_id=user_id,
+                        harness=harness,
+                        kind=kind,
+                        version=version,
+                        asked=own,
+                        sign_in=own,
+                    )
+                    queued += 1
     return queued
 
 
@@ -553,22 +615,20 @@ async def record_listing(
         # dropped, so it cannot change what a newer claim stored.
         return
     now = await database_now(session)
-    kind = group.kind.value
+    key = group.key
     lister = None if listed_with is None else str(listed_with)
     # Review (2026-11-18), shown invalid: a refused sign-in leaves `unusable` only by
     # listing, replacement or revocation (2026-11-17 ruling); a later failure for
     # another reason is no verdict on its key, and dropping it would admit launches
     # with a key its provider last refused.
     unusable = {
-        sign_in
-        for sign_in in unusable_sign_ins(row.versions, kind)
-        if sign_in != lister
+        sign_in for sign_in in unusable_sign_ins(row.versions, key) if sign_in != lister
     } | {str(sign_in) for sign_in in refused}
-    kept = _kept_list(row.versions, version, kind)
+    kept = _kept_list(row.versions, version, key)
     tried = bound_catalog_fields(group.harness)
     if reason is not None and kept is not None:
         entry = _checked(kept[1], now, version, unusable, tried)
-        row.versions = _with_entry(row.versions, kept[0], kind, entry)
+        row.versions = _with_entry(row.versions, kept[0], key, entry)
     else:
         entry = _entry(
             models=models,
@@ -580,14 +640,14 @@ async def record_listing(
             unusable=unusable,
             tried_catalog_fields=tried,
         )
-        row.versions = _with_entry(row.versions, version, kind, entry)
+        row.versions = _with_entry(row.versions, version, key, entry)
     if claim is not None:
         row.requested = [r for r in row.requested if not _holds(r, claim)]
     elif reason is None:
         row.requested = [
             r
             for r in row.requested
-            if not (r.get("kind") == kind and r["version"] == version)
+            if not (asks_for(r, group) and r["version"] == version)
         ]
     row.updated_at = now
     await session.flush()
@@ -702,7 +762,14 @@ async def claim_listings(
         kept: list[dict[str, Any]] = []
         failed: list[dict[str, Any]] = []
         claimed_row = False
-        for request in _grouped(row.requested, row.user_id, kinds, now):
+        listed = listing_row(row.harness)
+        for request in _grouped(
+            row.requested,
+            row.user_id,
+            kinds,
+            now,
+            per_credential=listed is not None and listed.per_credential,
+        ):
             leased = request["claimed_until"]
             if (
                 claimed_row
@@ -726,6 +793,9 @@ async def claim_listings(
                         user_id=row.user_id,
                         harness=row.harness,
                         kind=CredentialKind(request["kind"]),
+                        sign_in=(
+                            UUID(request["sign_in"]) if "sign_in" in request else None
+                        ),
                         version=request["version"],
                         attempts=attempts,
                         requested_at=request["requested_at"],
@@ -736,7 +806,7 @@ async def claim_listings(
         versions = dict(row.versions)
         tried = bound_catalog_fields(row.harness)
         for request in failed:
-            group = request["kind"]
+            group = request.get("sign_in") or request["kind"]
             last = _kept_list(versions, request["version"], group)
             if last is not None:
                 refused = unusable_sign_ins(versions, group)
@@ -812,24 +882,28 @@ async def _has_live_sign_in(
     user_id: str,
     provider: CredentialProvider,
     kind: CredentialKind,
+    credential_id: UUID | None = None,
 ) -> bool:
-    """Whether the user holds a live sign-in of `provider`'s `kind` group."""
-    return bool(
-        await session.scalar(
-            sa.select(
-                sa.exists().where(
-                    UserCredential.user_id == user_id,
-                    UserCredential.provider == provider,
-                    UserCredential.kind == kind,
-                    UserCredential.revoked_at.is_(None),
-                )
-            )
-        )
-    )
+    """Whether the user holds a live sign-in of `provider`'s `kind` group, or, given
+    `credential_id`, that one is live."""
+    live = [
+        UserCredential.user_id == user_id,
+        UserCredential.provider == provider,
+        UserCredential.kind == kind,
+        UserCredential.revoked_at.is_(None),
+    ]
+    if credential_id is not None:
+        live.append(UserCredential.credential_id == credential_id)
+    return bool(await session.scalar(sa.select(sa.exists().where(*live))))
 
 
 async def drop_listing_group(
-    session: AsyncSession, *, user_id: str, harness: str, kind: CredentialKind
+    session: AsyncSession,
+    *,
+    user_id: str,
+    harness: str,
+    kind: CredentialKind,
+    sign_in: UUID | None = None,
 ) -> None:
     """Drop a group's lists and requests unless a live sign-in is found under its row's
     `FOR UPDATE` lock, so one added after the sweep's check keeps its request."""
@@ -839,9 +913,12 @@ async def drop_listing_group(
     listed = listing_row(harness)
     assert listed is not None, f"{harness} has no listing row"
     provider = MODEL_PROVIDERS[listed.provider_id].credential_provider
-    if await _has_live_sign_in(session, user_id=user_id, provider=provider, kind=kind):
+    if await _has_live_sign_in(
+        session, user_id=user_id, provider=provider, kind=kind, credential_id=sign_in
+    ):
         return
-    versions, requested = _without_group(row, kind.value)
+    group = ListingGroup(user_id=user_id, harness=harness, kind=kind, sign_in=sign_in)
+    versions, requested = _without_group(row, group)
     if versions != row.versions or requested != row.requested:
         row.versions = versions
         row.requested = requested
@@ -858,13 +935,20 @@ async def forget_sign_in(
     kind: CredentialKind,
 ) -> None:
     """Take a revoked or replaced sign-in out of its groups' `unusable` and `asked`;
-    a group with no live sign-in left loses its lists and requests. Locks by harness."""
+    a group with no live sign-in left loses its lists and requests, and a revoked
+    key loses its own. Locks by harness."""
     key = str(credential_id)
-    group = kind.value
     # Register, replace and revoke each hold the secret registry lock until commit,
     # so no sign-in joins the group between this read and the row locks below.
     live = await _has_live_sign_in(
         session, user_id=user_id, provider=provider, kind=kind
+    )
+    key_live = await _has_live_sign_in(
+        session,
+        user_id=user_id,
+        provider=provider,
+        kind=kind,
+        credential_id=credential_id,
     )
     rows = await session.scalars(
         sa.select(UserCliModels)
@@ -879,7 +963,11 @@ async def forget_sign_in(
         .execution_options(populate_existing=True)
     )
     for row in rows:
-        if not live:
+        own = listing_sign_in(row.harness, credential_id)
+        group = ListingGroup(
+            user_id=user_id, harness=row.harness, kind=kind, sign_in=own
+        )
+        if not (live if own is None else key_live):
             versions, requested = _without_group(row, group)
         else:
             versions = {
@@ -888,7 +976,7 @@ async def forget_sign_in(
                         **entry,
                         "unusable": [s for s in entry["unusable"] if s != key],
                     }
-                    if name == group
+                    if name == group.key
                     else entry
                     for name, entry in groups.items()
                 }
@@ -896,7 +984,7 @@ async def forget_sign_in(
             }
             requested = [
                 {**request, "asked": [s for s in request["asked"] if s != key]}
-                if request.get("kind") == group
+                if asks_for(request, group)
                 else request
                 for request in row.requested
             ]
