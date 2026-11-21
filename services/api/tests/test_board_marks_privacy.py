@@ -16,7 +16,7 @@ from test_dataset_reads_api import CURATOR, READER, _run, _score
 from test_fork_run_returns import _fork
 from test_leaderboard_model_lifetime import _setup
 from test_leaderboard_model_refresh import _current, _settings
-from test_watched_groups import _slot
+from test_run_ends import _slot
 
 from ge_api.db.tables import (
     AnalyzeDatasetJudgeStats,
@@ -33,8 +33,8 @@ from ge_api.db.tables import (
 from ge_api.services import analyze_parts
 from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import mark_family_boards
+from ge_api.services.run_ends import ask_after_retry_decisions
 from ge_api.services.score_projection import QUEUE_COLUMNS, drain
-from ge_api.services.watched_groups import ask_after_retry_decisions
 from ge_api.testing import as_user, drain_score_queue, stored_setup, worker_sessions
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus

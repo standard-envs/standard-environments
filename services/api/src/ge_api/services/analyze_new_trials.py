@@ -41,13 +41,13 @@ async def _read_by_reports(
 
 
 async def _launchable(
-    session: AsyncSession, principal: Principal, trials: list[UUID], own_only: bool
+    session: AsyncSession, principal: Principal, trials: list[UUID]
 ) -> list[tuple[UUID, UUID]]:
     """The (trial, job) pairs of *trials* in runs a launch by *principal* may name:
-    their own, or any an admin reads unless *own_only*, as `resolve_target` allows."""
+    their own, or any an admin reads, as `resolve_target` allows."""
     owned = (
         job_evidence_allowed(principal)
-        if principal.is_admin and not own_only
+        if principal.is_admin
         else JobSubmission.submitted_by == principal.user_id
     )
     rows = await session.execute(
@@ -63,17 +63,13 @@ async def _launchable(
 
 
 async def new_trials(
-    session: AsyncSession,
-    principal: Principal,
-    covered: list[UUID],
-    *,
-    own_only: bool = False,
+    session: AsyncSession, principal: Principal, covered: list[UUID]
 ) -> dict[str, list[UUID]]:
     """The *covered* trials no report *principal* reads has read, and the runs and
-    trials of those a launch of theirs may name, only their own with *own_only*."""
+    trials of those a launch of theirs may name."""
     read = await _read_by_reports(session, principal, covered)
     fresh = sorted(set(covered) - read)
-    launchable = await _launchable(session, principal, fresh, own_only) if fresh else []
+    launchable = await _launchable(session, principal, fresh) if fresh else []
     return {
         "trial_ids": fresh,
         "launch_job_ids": sorted({job for _, job in launchable}),

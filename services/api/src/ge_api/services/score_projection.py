@@ -879,8 +879,8 @@ async def project_before_locks(
 ) -> set[UUID]:
     """Project queued families and settled asks before a path marks or locks campaigns;
     *owners* join the owner lock, *defer* returns the jobs the caller follows."""
-    # Imported here because the watched-run module reaches this one through the boards.
-    from ge_api.services.watched_groups import ask_settled_now
+    # Imported here because the run-ends module reaches this one through the boards.
+    from ge_api.services.run_ends import ask_settled_now
 
     deferred: set[UUID] = set()
     if session.info.get(DRAINING_KEY) or session.info.get(SETTLING_KEY):
@@ -1039,7 +1039,7 @@ async def _fail(
 
 async def _decide(session: AsyncSession, plan: _Plan, laps: dict[str, float]) -> None:
     """Read what a family's rows ask of runs and boards, writing nothing."""
-    from ge_api.services.watched_groups import run_families, run_jobs, runs_ended
+    from ge_api.services.run_ends import run_families, run_jobs, runs_ended
 
     rows, (org, name) = plan.rows, (plan.rows[0].task_org, plan.rows[0].task_name)
     # A removal or any family-wide row marks the family's boards, an insert's too: it
@@ -1073,7 +1073,6 @@ async def _project_and_mark(
     from ge_api.services.analyze_parts import SCORE
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
-    from ge_api.services.watched_groups import finished_watched_owners
 
     rows, jobs = plan.rows, plan.jobs
     with _lap(laps, "projection"):
@@ -1112,21 +1111,13 @@ async def _project_and_mark(
             owners = await mark_family_boards(
                 session, plan.marks, jobs=jobs | plan.finished
             )
-    watched = (
-        []
-        if plan.marks_family
-        else await finished_watched_owners(
-            session, {(org, name)}, jobs, bool(jobs) and not plan.going
-        )
-    )
     # Review (PR 1381), kept: a start that fails after this commit loses the ask until
     # the next event. Production logged none in the 30 days to 2026-11-01, and holding
     # the row until Temporal answers needs a second commit.
     # Review (#1525, cap this fan-out) does not hold: this is the pass a reader already
     # started, one per owner at a time. Production holds 14 saved groups, at most 6 on a
     # benchmark (2026-11-06), and a cap needs a measured reason.
-    if asked := {*owners, *watched}:
-        request_rebuilds(session, asked, run_finished=bool(plan.closed))
+    request_rebuilds(session, owners, run_finished=bool(plan.closed))
     await _dequeue(session, [row.queue_id for row in rows])
 
 
@@ -1163,7 +1154,7 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     from ge_api.services.analyze_stats import lock_family_owners
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
-    from ge_api.services.watched_groups import (
+    from ge_api.services.run_ends import (
         ask_settled_now,
         run_families,
         settled_runs,

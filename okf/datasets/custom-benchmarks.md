@@ -650,9 +650,8 @@ load of their code closes See more and the next opening loads it again; an openi
 loads again when it fails, if See more is still open. A hidden table gives each chart's figures to a screen reader, and
 when `paint` throws, that tile hides its chart box and shows its table in its place until a draw works.
 
-The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
-after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
-back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
+The worker refreshes a listing in its own pass (`refresh_listed`, kind `listing`), which each benchmark pass asks for
+before it rebuilds a board, so a board that keeps breaking cannot hold the page back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
 published; the `analysis` part is gated on the leaderboard's digest, the model page's evidence-part digests,
 and the labels of each member version and the

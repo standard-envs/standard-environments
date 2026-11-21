@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only, selectinload
 
+from ge_api.db.session import ask_at_commit
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -113,6 +114,7 @@ from ge_api.services.run_groups import (
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agent_entries
+from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
 from ge_api.services.visibility import campaign_readable, runnable_to
@@ -3567,10 +3569,6 @@ async def schedule_automatic_run_group_retries(
             )
         )
     await session.flush()
-    # Imported here because a watched group's launch reads this module.
-    from ge_api.db.session import ask_at_commit
-    from ge_api.services.score_projection import project_before_locks
-
     # The replacements queued their families, which project before the asks take owners.
     ask_at_commit(session, settled)
     await project_before_locks(session)

@@ -1,0 +1,41 @@
+"""Analyze runs only when someone starts it: no saved group can be watched, so a run's
+end launches no analysis."""
+
+from __future__ import annotations
+
+import pytest
+from test_analyze_board import _scored
+from test_analyze_board_public import _dataset, _group
+from test_custom_benchmark_rounds_api import ADMIN, OWNER
+from test_run_ends import _saved_group
+
+from ge_api.testing import as_user, drain_score_queue
+
+
+async def _benchmark_watch(client, session) -> tuple[str, str]:  # noqa: ANN001
+    """A saved benchmark group's former watch route, and its owner."""
+    benchmark, _, _ = await _scored(session)
+    await drain_score_queue(session)
+    group = await _saved_group(client, session, benchmark)
+    path = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/groups/{group}"
+    return f"{path}/watch", OWNER
+
+
+async def _dataset_watch(_client, session) -> tuple[str, str]:  # noqa: ANN001
+    """A public dataset group's former watch route, and the admin who keeps it."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    return f"/datasets/{dataset}/leaderboard/groups/{group}/watch", ADMIN
+
+
+@pytest.mark.parametrize(
+    "lane", [_benchmark_watch, _dataset_watch], ids=["benchmark", "dataset"]
+)
+async def test_no_group_can_be_watched(client, session, users, lane) -> None:  # noqa: ANN001
+    """Neither a benchmark's group nor a dataset's has a watch to read or turn on."""
+    url, user = await lane(client, session)
+    headers = as_user(user)
+
+    assert (await client.get(url, headers=headers)).status_code == 404
+    turned_on = await client.put(url, json={"watched": True}, headers=headers)
+    assert turned_on.status_code == 404

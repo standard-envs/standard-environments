@@ -1,0 +1,70 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/analyze-remove-watched-groups"
+  at: "2026-11-21T18:46:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only through a source this PR changed (run_group_retries.py and run_group_summaries.py imports, the WatchedGroup table export, the group bar's watch toggle, the analyze-board, threat-model and Temporal notes). Searched each note for watch, watched_groups, release_paused, run_ends, runs_ended, lock_runs, group-bar and leaderboard-group: no match concerns watched groups or the moved imports (only unrelated uses of watch, and zero-display-sync's source list naming the group bar). The rest of each note was not read."
+  details: "Watched groups removed: no run's end launches an analysis, the watch routes, table and group-bar toggle are gone, and watched_groups.py is now run_ends.py."

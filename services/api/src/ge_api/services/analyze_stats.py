@@ -144,8 +144,8 @@ from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.pass_timing import pass_count, pass_lap
 
-# Review (this import closes a cycle through the retry scheduler) does not hold: that
-# scheduler imports `watched_groups` inside its function, so no module loads in a loop.
+# Review (this import closes a cycle through the retry scheduler) does not hold: the
+# scheduler loads the score projection, which loads neither this module nor it.
 from ge_api.services.run_group_reruns import run_going_on
 from ge_api.services.run_visibility import counted_trials, job_visible_to
 from ge_api.services.score_state import scores_state

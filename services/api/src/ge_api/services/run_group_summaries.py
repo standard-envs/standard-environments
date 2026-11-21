@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import RunGroup, RunGroupSummary, RunGroupSummaryAsk
 from ge_api.schemas import RunGroupRead, RunGroupStockoutMarkRead
 from ge_api.services.ask_consumer import AskQueue, serve_asks
+from ge_api.services.run_ends import release_paused
 from ge_api.services.run_group_retries import (
     newer_version_task_ids,
     owner_principal,
@@ -34,7 +35,6 @@ from ge_api.services.run_groups import (
     group_list_filters,
     stockout_read,
 )
-from ge_api.services.watched_groups import release_paused
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus

@@ -19,7 +19,7 @@ from test_custom_benchmark_rounds_api import (
 )
 from test_dataset_reads_api import _digest, _run, _score
 from test_leaderboard_model_lifetime import _setup
-from test_watched_groups import _slot
+from test_run_ends import _slot
 
 from ge_api.db.tables import (
     AnalyzeBoardTrial,

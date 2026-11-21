@@ -17,8 +17,8 @@ from test_custom_benchmark_rounds_api import (
     _slot_revision,
     _trial,
 )
+from test_run_ends import _slot
 from test_score_projection import _sessions
-from test_watched_groups import _slot
 
 from ge_api.db.tables import (
     PublicBenchmark,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -10,8 +10,8 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from ge_api.services import public_benchmarks
-from ge_api.services.analyze_rebuild import LISTING, rebuild_owner
-from ge_api.services.pass_timing import pass_lap, timed_pass
+from ge_api.services.analyze_rebuild import rebuild_owner
+from ge_api.services.pass_timing import timed_pass
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.workflows.analyze_rebuild import AnalyzeRebuildInput
 
@@ -20,15 +20,9 @@ class AnalyzeRebuildActivities:
     """One pass over an owner's boards, each committed apart; a board that fails keeps
     its mark and fails the pass once the rest are done, and the workflow reruns it."""
 
-    def __init__(
-        self,
-        sessions: Any,
-        launch_watched: Callable[[str, UUID], Awaitable[None]] | None = None,
-    ) -> None:
-        """The worker's sessionmaker, from which each board takes its own commit, and
-        the check of an owner's watched groups, which a pass with no mark ends on."""
+    def __init__(self, sessions: Any) -> None:
+        """The worker's sessionmaker, from which each board takes its own commit."""
         self.sessions = sessions
-        self.launch_watched = launch_watched
 
     @activity.defn(name="analyze_rebuild_pass")
     async def rebuild(self, request: AnalyzeRebuildInput) -> bool:
@@ -43,14 +37,6 @@ class AnalyzeRebuildActivities:
                     await public_benchmarks.ask_pass_listing(self.sessions, owner)
                 rebuilt = await rebuild_owner(self.sessions, request.kind, owner)
                 tally.counts["again"] = int(rebuilt.again)
-                # Review (PR 04, a failed pass still launches watched groups) does not
-                # hold: main did too, a watched group on a marked board raises instead
-                # of launching, and a launched group's digest skips it on the rerun.
-                # A listing's pass only refreshes it and launches no watched group.
-                launch = None if request.kind == LISTING else self.launch_watched
-                if not rebuilt.again and launch is not None:
-                    with pass_lap("watched"):
-                        await launch(request.kind, owner)
                 if rebuilt.failed:
                     raise ApplicationError(
                         "a rebuild step failed and kept its marks",

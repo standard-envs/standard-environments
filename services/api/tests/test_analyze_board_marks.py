@@ -16,7 +16,7 @@ from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import _boards, _scored
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
-from test_watched_groups import _slot
+from test_run_ends import _slot
 
 from ge_api.db import background
 from ge_api.db.tables import (

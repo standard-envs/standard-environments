@@ -324,7 +324,7 @@ async def rebuild_owner(
 
     if kind == LISTING:
         # Review (PR 07, a branch instead of a `BOARD_OWNERS` row) does not hold: a
-        # listing owns no board, mark or watched group, so a row joins every board loop.
+        # listing owns no board or mark, so a row joins every board loop.
         # A failed refresh raises, so its workflow waits and runs it again.
         with pass_lap("listing"):
             await refresh_listed(sessions, owner_id)

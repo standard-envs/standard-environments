@@ -12,7 +12,7 @@ from ge_api.db.base import uuid_array
 
 Stage = Literal["rows", "families", "turns", "owners", "marks", "campaigns", "issues"]
 #: The stages a transaction takes in order, each once: its own rows, score families,
-#: watched-run turns, owners, board marks, campaigns, then issues (the last lock).
+#: run-end turns, owners, board marks, campaigns, then issues (the last lock).
 STAGES: tuple[Stage, ...] = get_args(Stage)
 
 #: The locks this session's open transactions took, as (stage, key, transaction).
@@ -127,7 +127,8 @@ async def lock_families(session: AsyncSession, families: Iterable[Family]) -> No
 
 
 async def lock_runs(session: AsyncSession, runs: Iterable[UUID]) -> None:
-    """Take the watched-run turns of these runs, sorted."""
+    """Take the run-end turns of these runs, sorted."""
+    # The key keeps its old name so processes on both sides of a deploy share a turn.
     await _lock_sorted(session, "turns", (f"watched-run:{run}" for run in runs))
 
 
