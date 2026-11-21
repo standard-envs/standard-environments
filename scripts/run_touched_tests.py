@@ -30,6 +30,7 @@ try:
         child_start,
         forget_child_in_scopes,
         gate_temp_dir,
+        group_alive,
         has_open_scope,
         prune_gate_temp_dirs,
         record_child_in_scopes,
@@ -47,6 +48,7 @@ except ModuleNotFoundError:
         child_start,
         forget_child_in_scopes,
         gate_temp_dir,
+        group_alive,
         has_open_scope,
         prune_gate_temp_dirs,
         record_child_in_scopes,
@@ -304,6 +306,7 @@ def run(command: list[str], **options: Any) -> None:
     if data is not None:
         options.setdefault("stdin", subprocess.PIPE)
     stopped = False
+    child: subprocess.Popen | None = None
     try:
         with child_start() if isolated else contextlib.nullcontext():
             child = subprocess.Popen(command, **options)
@@ -315,7 +318,7 @@ def run(command: list[str], **options: Any) -> None:
         else:
             code = child.wait()
     except BaseException:
-        if child.returncode is None:
+        if child is not None and child.returncode is None:
             stopped = True
             if isolated:
                 # A catchable stop first, so a supervisor such as the bounded suite can
@@ -327,7 +330,13 @@ def run(command: list[str], **options: Any) -> None:
             child.wait()
         raise
     finally:
-        if not stopped:
+        # A wrapper such as make can exit while a recipe it left behind still runs; the
+        # marker goes only when nothing of its group does.
+        if (
+            child is not None
+            and not stopped
+            and (not isolated or not group_alive(child.pid))
+        ):
             forget_child_in_scopes(child.pid)
     if code:
         raise subprocess.CalledProcessError(code, command)

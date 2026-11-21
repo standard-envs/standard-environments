@@ -52,6 +52,7 @@ __all__ = [
     "forget_lane",
     "gate_root",
     "gate_temp_dir",
+    "group_alive",
     "has_open_scope",
     "prune_gate_temp_dirs",
     "record_child",
@@ -461,6 +462,11 @@ def _group_members(group: int) -> set[int]:
     return live
 
 
+def group_alive(group: int) -> bool:
+    """Whether process group *group* still has a live member, its leader included."""
+    return _group_alive(str(group), None)
+
+
 def _group_alive(group_text: str, identity_text: str | None) -> bool:
     """Whether process group *group_text* still holds a live member of the lane that
     named it: a zombie-only group, or a group id another process reused, is dead."""
@@ -498,7 +504,11 @@ def child_start() -> Iterator[None]:
     finally:
         _STARTING[0] -= 1
         if _STARTING[0] == 0 and _HELD:
-            os.kill(os.getpid(), _HELD.pop(0))
+            # Deliver every held stop, not only the first: the rest would otherwise
+            # wait for another child to start.
+            held, _HELD[:] = _HELD[:], []
+            for number in held:
+                os.kill(os.getpid(), number)
 
 
 def record_child(folder: Path, pid: int, group: int | None = None) -> None:
