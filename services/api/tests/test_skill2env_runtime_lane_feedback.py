@@ -351,3 +351,27 @@ async def test_mismatched_creation_receipt_refuses_first_trial(
             await resolve(case, session, task, group, provider, publisher, liveness)
     publisher.assert_not_awaited()
     liveness.assert_not_awaited()
+
+
+@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
+@pytest.mark.parametrize("group", [False, True])
+@pytest.mark.parametrize("receipt", ["malformed", "missing"])
+async def test_unreadable_creation_receipt_refuses_first_trial(
+    admission_case, provider, group, receipt
+):
+    """A creation receipt that is not JSON, or is absent from CAS, is refused before
+    any launch work instead of failing the request."""
+    case = admission_case
+    publisher, liveness = AsyncMock(), AsyncMock(return_value=set())
+    async with case.factory() as session:
+        task = await session.get(Task, case.task_id)
+        origin = await use_creation_receipt(case, session, task)
+        if receipt == "malformed":
+            origin.evidence_digest = (await case.storage.put_bytes(b"{")).digest
+        else:
+            origin.evidence_digest = "sha256:" + "e" * 64
+        await session.flush()
+        with pytest.raises(JobSubmissionRefused, match="no valid Skill2Env receipt"):
+            await resolve(case, session, task, group, provider, publisher, liveness)
+    publisher.assert_not_awaited()
+    liveness.assert_not_awaited()
