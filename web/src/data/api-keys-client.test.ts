@@ -4,7 +4,7 @@ import { createApiKey, fetchApiKeys } from "./api-keys-client";
 
 /** A fetch response stub with the given JSON body and status. */
 function jsonResponse(payload: unknown, status = 200): Response {
-  return { ok: status >= 200 && status < 300, status, json: async () => payload } as Response;
+  return { ok: status >= 200 && status < 300, status, json: /** Resolve to the stubbed body. */ async () => payload } as Response;
 }
 
 const BASE_WIRE = {
@@ -17,10 +17,10 @@ const BASE_WIRE = {
   revoked_at: null,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(/** Restore global fetch after each client test. */ () => vi.unstubAllGlobals());
 
-describe("api-keys-client reaches_models", () => {
-  it("maps reaches_models on fetchApiKeys and defaults false when absent", async () => {
+describe("api-keys-client reaches_models", /** Check reaches_models on both key responses. */ () => {
+  it("maps reaches_models on fetchApiKeys and defaults false when absent", /** List rows that set, clear and omit reaches_models. */ async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValueOnce(
@@ -34,14 +34,14 @@ describe("api-keys-client reaches_models", () => {
 
     const keys = await fetchApiKeys();
 
-    expect(keys.map((key) => [key.prefix, key.reachesModels])).toEqual([
+    expect(keys.map(/** Pair each key's prefix with its readiness. */ (key) => [key.prefix, key.reachesModels])).toEqual([
       ["aaaaaaaaaaaa", true],
       ["bbbbbbbbbbbb", false],
       ["cccccccccccc", false],
     ]);
   });
 
-  it("maps api_key.reaches_models on createApiKey", async () => {
+  it("maps api_key.reaches_models on createApiKey", /** Create a key whose response says it reaches models. */ async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValueOnce(

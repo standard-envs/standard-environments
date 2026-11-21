@@ -155,8 +155,8 @@ async def grant_se_key(
     expires_in_days: int | None,
     byok_enabled: bool,
 ) -> bool:
-    """Mint a just-issued SE key's LiteLLM key while its text exists; False when the
-    mint failed, though a key LiteLLM made unseen is still revoked with the SE key."""
+    """Mint a just-issued SE key's LiteLLM key while its text exists; True only if the
+    key then reaches models; an unseen LiteLLM key is still revoked with the SE key."""
     if lifecycle is None or not byok_enabled:
         return False
     # The row commits before the mint, so a key whose answer was lost is on record.
