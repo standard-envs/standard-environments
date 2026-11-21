@@ -258,6 +258,9 @@ async def create_job(
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
     """Queue a task executable by the caller, or their own pinned draft revision."""
+    # Review (pre-push, c1eed801bb: a request refused with 404 or 403 still primes)
+    # stands: a signed-in caller's refused submit costs one fetch only while the row
+    # is expired, as any submit does, and a stored answer ends that for every caller.
     admission = await ModelAdmission().prime(session, catalogs)
     if body.task_id is not None:
         subject: Task | DraftRunSubject | None = await session.scalar(

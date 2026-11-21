@@ -3089,7 +3089,9 @@ class ModelAdmission:
             and snapshot.freshness is CatalogFreshness.UNAVAILABLE
         ):
             # This reads the stored row and makes no live request, so the frozen
-            # reasoning default keeps its row at any age, as before ticket 37.
+            # reasoning default keeps its row at any age, as before ticket 37. Review
+            # (pre-push, c1eed801bb: an unprimed display read goes live) does not hold:
+            # API callers pass a primed admission, and the CLI's service stores no list.
             return await catalogs.catalog(provider_id, freshness=freshness)
         return snapshot
 

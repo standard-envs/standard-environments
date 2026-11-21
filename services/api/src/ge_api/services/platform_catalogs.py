@@ -147,6 +147,9 @@ async def admission_snapshot(
         logger.error("%s has no stored list; a launch reads it live", provider_id)
         return None
     endpoint, rows, observed_at, now = found
+    # Review (pre-push, c1eed801bb: a row seconds from a day old passes here, then its
+    # price refuses) stands: that refusal is true when made, the next submit refetches,
+    # and a margin would be a limit no incident has measured (Code rule 12).
     if now - observed_at >= PRICE_MAX_AGE:
         logger.error(
             "%s stored list is %s old; a launch reads it live",
@@ -173,8 +176,8 @@ async def refresh_stored_catalog(
     # one clock whatever its own process clock says.
     sent_at = await database_now(session)
     # Review (pre-push, 0297b35e67): committing *session* stands. The fetch needs its
-    # read transaction closed either way, and the one caller, `ModelAdmission.prime`,
-    # runs before the request's first write, so no caller writes are pending here.
+    # read transaction closed either way, and neither caller has a write pending here:
+    # `ModelAdmission.prime` runs before the request's first write, the sync on its own.
     await session.commit()
     # Review (stamp after the gateway's DNS and slot wait) does not hold: that
     # wait sits inside `asyncio.timeout(5)`, so a loser's list is at most 5 s
