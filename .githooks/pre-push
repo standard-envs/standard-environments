@@ -44,7 +44,7 @@ if [ -z "${GE_PRE_PUSH_PYTHON-}" ]; then
     elif [ -n "$configured" ]; then
       fix="put -o ServerAliveInterval=60 in core.sshCommand ($configured) $ahead"
     else
-      fix="run \`make install-hooks\` in $checkout to set core.sshCommand to ssh -o ServerAliveInterval=60"
+      fix="run \`make install-hooks\` in $checkout, which sets core.sshCommand to ssh -o ServerAliveInterval=60 for its remotes, or \`git config core.sshCommand 'ssh -o ServerAliveInterval=60'\` for a URL no remote names"
     fi
     echo "pre-push: $2 is an SSH remote with no ServerAliveInterval under GitHub's idle cutoff; GitHub closes the idle connection while the gate runs, and git then exits 141 without pushing" >&2
     echo "pre-push: $fix, or push over HTTPS" >&2

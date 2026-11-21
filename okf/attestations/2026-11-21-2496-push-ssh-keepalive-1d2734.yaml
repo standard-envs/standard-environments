@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read the SSH keepalive paragraph against the Makefile install-hooks target after round 4; other sections not re-read"
   details: "Paragraph now says install-hooks asks nothing for its write when the clone has its own core.sshCommand or GIT_SSH"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T07:32:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh and .githooks/pre-push after round 5; other sections not re-read"
+  details: "Paragraph now says a command git does not know is asked for -G itself as git does, plink, putty and tortoiseplink never are, OpenSSH's config decides when no interval is named, and the refusal gives the git config command for a URL no remote names"

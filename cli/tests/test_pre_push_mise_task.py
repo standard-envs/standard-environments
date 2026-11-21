@@ -240,9 +240,11 @@ def test_a_refusal_names_the_ssh_setting_git_uses(tmp_path, settings, fix) -> No
     writes only an unset core.sshCommand, so the refusal names the one to change."""
     done, called = _ssh_push(tmp_path, "git@github.com:acme/repo.git", **settings)
 
+    by_hand = "git config core.sshCommand 'ssh -o ServerAliveInterval=60'"
     assert done.returncode == 1
     assert fix in done.stderr
     assert ("make install-hooks" in done.stderr) == (not settings)
+    assert (by_hand in done.stderr) == (not settings)
     assert not called.exists()
 
 
@@ -364,6 +366,48 @@ def test_the_keepalive_the_real_ssh_sends_decides(
 
     assert done.returncode == (5 if reaches_gate else 1), done.stderr
     assert called.exists() == reaches_gate
+
+
+@pytest.mark.parametrize(
+    ("selected", "keepalive_argv", "reaches_gate"),
+    [
+        ("zero_config", GITHUB, False),
+        ("keepalive_config", ["-F", "keepalive_config", *GITHUB], True),
+    ],
+    ids=["selected-file-has-none", "selected-file-has-one"],
+)
+def test_a_command_git_does_not_know_is_asked_for_its_own_config(
+    tmp_path, selected, keepalive_argv, reaches_gate
+) -> None:
+    """Review: git asks `env ssh -F <file>` for `-G` and runs it as OpenSSH, so that
+    file's keepalive decides, not the ssh_config a plain `ssh -G` reads."""
+    done, called = _ssh_push(
+        tmp_path,
+        "git@github.com:acme/repo.git",
+        env={"GIT_SSH_COMMAND": f"env ssh -F {selected}"},
+        keepalive_argv=keepalive_argv,
+    )
+
+    assert done.returncode == (5 if reaches_gate else 1), done.stderr
+    assert called.exists() == reaches_gate
+
+
+def test_plink_is_never_asked_for_ssh_options(tmp_path) -> None:
+    """git never runs plink with `-G`, so neither does the check; plink is judged by
+    its text and the plain ssh's answer."""
+    asked = tmp_path / "plink-asked"
+    _command(tmp_path / "bin", "plink", f"open({str(asked)!r}, 'w').close()\n")
+
+    done, called = _ssh_push(
+        tmp_path,
+        "git@github.com:acme/repo.git",
+        env={"GIT_SSH_COMMAND": "plink"},
+        keepalive_argv=GITHUB,
+    )
+
+    assert done.returncode == 5, done.stderr
+    assert called.exists()
+    assert not asked.exists()
 
 
 @pytest.mark.parametrize(
