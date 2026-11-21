@@ -2686,9 +2686,10 @@ async def _task_with_rubric(
     script: str | None = None,
     vendored_bytes: int = 0,
     rubric_at: str = "tests/rubric/judge.toml",
+    script_at: str = "tests/grade.py",
 ):
-    """One ingested task: a rubric at *rubric_at* naming *judge* (or none), a
-    `tests/grade.py` of *script*, and *vendored_bytes* of `tests/vendor.js`."""
+    """One ingested task: a rubric at *rubric_at* naming *judge* (or none), a file
+    *script_at* of *script*, and *vendored_bytes* of `tests/vendor.js`."""
     root = write_bundle(tmp_path / f"rubric-{judge or 'none'}".replace("/", "-"))
     (root / rubric_at).parent.mkdir(parents=True, exist_ok=True)
     (root / rubric_at).write_text(_rubric_toml(judge))
@@ -2698,7 +2699,8 @@ async def _task_with_rubric(
         for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
             task_toml.write(f'{name} = "${{{name}:-}}"\n')
     if script is not None:
-        (root / "tests" / "grade.py").write_text(script)
+        (root / script_at).parent.mkdir(parents=True, exist_ok=True)
+        (root / script_at).write_text(script)
     if vendored_bytes:
         (root / "tests" / "vendor.js").write_bytes(b"x" * vendored_bytes)
     return (
@@ -2716,13 +2718,21 @@ async def _launch_task_default_judge(
     provider: CredentialProvider = CredentialProvider.ANTHROPIC,
     vendored_bytes: int = 0,
     rubric_at: str = "tests/rubric/judge.toml",
+    script_at: str = "tests/grade.py",
 ):
     """Submit a task with a saved *provider* key as judge and no selector; drive it."""
     from ge_core.ports.model_gateway import ModelTarget
 
     _own_key_price(monkeypatch)
     task = await _task_with_rubric(
-        session, bundle_storage, tmp_path, judge, script, vendored_bytes, rubric_at
+        session,
+        bundle_storage,
+        tmp_path,
+        judge,
+        script,
+        vendored_bytes,
+        rubric_at,
+        script_at,
     )
     runner = FakeRunner(
         job_result([rung_trial("goose", 0.0, task_name=task.qualified_name)])
@@ -2889,6 +2899,29 @@ async def test_a_bundle_file_too_large_to_check_refuses_the_launch_for_good(
     assert runner.submissions == []
     assert job.failure_reason == "credential_unusable"
     assert "tests/vendor.js" in (job.last_error or "")
+
+
+async def test_a_step_grader_script_reading_the_saved_key_refuses_the_launch(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A script under `steps/<step>/tests/` is read like the task's own."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        "openai/gpt-5-mini",
+        script='import os\nkey = os.environ["OPENAI_API_KEY"]\n',
+        provider=CredentialProvider.OPENAI,
+        script_at="steps/validator/tests/grade.py",
+    )
+
+    await session.refresh(job)
+    assert runner.submissions == []
+    assert job.failure_reason == "credential_unusable"
+    assert "steps/validator/tests/grade.py reads OPENAI_API_KEY" in (
+        job.last_error or ""
+    )
 
 
 async def test_grader_files_past_the_expanded_view_budget_refuse_the_launch(

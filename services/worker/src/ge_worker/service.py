@@ -1143,9 +1143,8 @@ class JobService:
             names.extend(rubric_judge_names(files))
         selector = task_default_judge_selector(names, credential.provider.value)
         if selector is None:
-            # Review (#2527): current Reward Kit raises NoJudgeError for a rubric naming
-            # no judge, so the key is not handed over; a vendored 0.1.8 defaulted to
-            # Claude Sonnet 4.6, and the platform cannot route a model no rubric names.
+            # No rubric names a judge: Reward Kit raises NoJudgeError, and no model is
+            # known to route, so the key is not handed over.
             del bindings[CredentialRole.JUDGE]
         return selector
 
