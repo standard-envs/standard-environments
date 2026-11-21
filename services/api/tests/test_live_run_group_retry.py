@@ -111,10 +111,12 @@ RETRY_READ: dict[str, dict[str, str]] = {
 #: field: each reason names its only writers, so a new writer moves it to `RETRY_READ`.
 RETRY_FIXED: dict[str, dict[str, str]] = {
     "job_submissions": {
+        "kind": "enqueue (store.py) and retry clones set it on insert; no later writer",
         "environment": "set at submission; nothing assigns it later",
         "estimated_usd": "set at submission (store.py enqueue, the retry clone)",
         "sandbox_graded_in_place": "set at submission (jobs, retries, harbor_checks)",
         "retry_of_trial_id": "set when a regrade job is created (jobs.py:2221)",
+        "source_agent_job_id": "set on regrade creation; its source FK is RESTRICT",
         "grading_purpose": "set when a regrade job is created (jobs.py:2222)",
         "output_dir": "`record_handle` writes it while the job runs and the read keeps "
         "only succeeded runs' trees; CLI imports' jobs join no group",
@@ -199,7 +201,11 @@ RETRY_ACCESS: dict[str, dict[str, str]] = {
         "owner_only": "an owner-only group shuts an admin out",
     },
 }
-_PLACED = (RETRY_READ, RETRY_FIXED, RETRY_ACCESS, RETRY_LOADED)
+#: Each column written with an already watched column by its production writer.
+RETRY_CO_WRITTEN: dict[str, dict[str, str]] = {
+    "trials": {"trial_name": "harbor_payload"},
+}
+_PLACED = (RETRY_READ, RETRY_FIXED, RETRY_ACCESS, RETRY_LOADED, RETRY_CO_WRITTEN)
 #: Each table's columns with a place, a fact's leading word (`row` for the whole row).
 RETRY_PLACES: dict[str, set[str]] = {
     table: {fact.split()[0] for place in _PLACED for fact in place.get(table, {})}
@@ -674,10 +680,15 @@ def test_the_retry_registry_watches_every_fact_the_retry_read_uses() -> None:
 
 
 def test_each_retry_read_fact_has_one_place() -> None:
-    """A fact the read uses is watched, fixed, loaded or the asker's access, never two:
+    """A fact the read uses has one place, including a co-written watched fact;
     one listed twice would hide a trigger it needs or keep one it does not."""
     places = [
         {(table, column) for table, facts in place.items() for column in facts}
-        for place in (RETRY_READ, RETRY_FIXED, RETRY_ACCESS, RETRY_LOADED)
+        for place in _PLACED
     ]
     assert all(not a & b for a, b in combinations(places, 2))
+    assert all(
+        watched in RETRY_READ.get(table, {})
+        for table, columns in RETRY_CO_WRITTEN.items()
+        for watched in columns.values()
+    )

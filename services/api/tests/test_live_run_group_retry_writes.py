@@ -46,6 +46,7 @@ from ge_api.db.tables import (
     User,
     UserCredential,
 )
+from ge_api.services.results import ingest_trial_result
 from ge_api.services.run_group_retries import read_run_group_operator_retry_state
 from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
 from ge_core.adapters.local_storage import LocalFileStorage
@@ -83,6 +84,42 @@ def _trial_of(job: JobSubmission, task: Task, name: str) -> Trial:
         agent_name="codex",
         harbor_payload={},
         credential_source=CredentialSource.BYO_API_KEY,
+    )
+
+
+def _completed_agent_payload() -> dict[str, Any]:
+    """A recorded successful agent, before its grader produces a reward."""
+    return {
+        "agent_result": {
+            "n_input_tokens": 17,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 12,
+            "cost_usd": None,
+            "rollout_details": None,
+            "metadata": None,
+        },
+        "agent_execution": {
+            "started_at": "2026-08-22T03:33:15.501816Z",
+            "finished_at": "2026-08-22T03:33:15.501885Z",
+        },
+        "exception_info": None,
+    }
+
+
+def _failed_grader_with_shipped_output(seed, job: JobSubmission) -> None:
+    """Record a failed Docker grader and its shipped agent output."""
+    job.status, job.failure_stage = RunStatus.FAILED, "grader"
+    job.output_dir = f"/work/jobs/{job.job_id}"
+    job.retained_output_ref = f"cas:{_digest('agent-output')}:{job.job_id}"
+    job.finished_at = sa.func.now()
+    seed.add(
+        JobProviderPhase(
+            job_id=job.job_id,
+            phase=LOCAL_SHIP_PHASE,
+            provider="docker",
+            external_job_name=str(job.job_id),
+            output_digest=_digest("run-tree"),
+        )
     )
 
 
@@ -883,8 +920,8 @@ async def test_a_watched_column_set_to_its_own_value_wakes_nothing(
 async def test_the_retry_read_uses_no_column_without_a_place(
     isolated_engine, tmp_path: Path
 ) -> None:
-    """A table the read's statements name, or a column they join, filter or order on, is
-    watched, fixed, loaded or access; a Python read off a loaded row is not seen."""
+    """A read column is watched, fixed, co-written, loaded or access; the raising pass
+    also sees Python reads off loaded rows."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     s = await _retry_group(factory)
     async with factory() as seed:
@@ -898,8 +935,10 @@ async def test_the_retry_read_uses_no_column_without_a_place(
         # Slot A failed grading and keeps its agent output: Retry and Regrade both.
         j1 = await seed.get(JobSubmission, s.j1.job_id)
         assert j1 is not None
-        j1.status, j1.failure_stage = RunStatus.FAILED, "grader"
-        j1.retained_output_ref, j1.finished_at = "cas://agent-output", sa.func.now()
+        _failed_grader_with_shipped_output(seed, j1)
+        trial = await seed.get(Trial, s.tr.trial_id)
+        assert trial is not None
+        trial.harbor_payload = _completed_agent_payload()
         # Slot B's run succeeded with a void trial, which a rerun fills.
         j3 = await seed.get(JobSubmission, s.j3.job_id)
         assert j3 is not None
@@ -1006,3 +1045,112 @@ async def test_the_retry_read_uses_no_column_without_a_place(
         if "row" not in RETRY_PLACES[table]
     )
     assert unplaced == []
+
+
+async def test_the_retry_read_withholds_a_trial_without_agent_result(
+    isolated_engine, tmp_path: Path
+) -> None:
+    """Missing agent output is not offered for regrading."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    s = await _retry_group(factory)
+    async with factory.begin() as seed:
+        job = await seed.get(JobSubmission, s.j1.job_id)
+        trial = await seed.get(Trial, s.tr.trial_id)
+        assert job is not None and trial is not None
+        _failed_grader_with_shipped_output(seed, job)
+        trial.harbor_payload = _completed_agent_payload()
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    storage = LocalFileStorage(tmp_path)
+    async with factory() as reader:
+        state = await read_run_group_operator_retry_state(
+            reader, s.group.group_id, owner, storage
+        )
+    assert state.regradable_count == 1
+    async with factory.begin() as seed:
+        trial = await seed.get(Trial, s.tr.trial_id)
+        assert trial is not None
+        payload = dict(trial.harbor_payload)
+        del payload["agent_result"]
+        trial.harbor_payload = payload
+    async with factory() as reader:
+        state = await read_run_group_operator_retry_state(
+            reader, s.group.group_id, owner, storage
+        )
+    assert state.regradable_count == 0
+
+
+async def test_ingest_changes_the_trial_name_with_its_watched_payload(
+    isolated_engine, tmp_path: Path
+) -> None:
+    """A renamed ingested trial wakes retry state and the read checks its new path."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    s = await _retry_group(factory)
+    result = {
+        "id": str(s.tr.trial_id),
+        "trial_name": "kept",
+        "task_name": s.t1.name,
+        **_completed_agent_payload(),
+    }
+    async with factory.begin() as seed:
+        job = await seed.get(JobSubmission, s.j1.job_id)
+        trial = await seed.get(Trial, s.tr.trial_id)
+        assert job is not None and trial is not None
+        _failed_grader_with_shipped_output(seed, job)
+        trial.harbor_payload = dict(result)
+        await seed.flush()
+        await ingest_trial_result(
+            seed,
+            result,
+            job_id=job.job_id,
+            submitted_by=OWNER,
+            _task_id_override=s.t1.task_id,
+        )
+    owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
+    storage = LocalFileStorage(tmp_path)
+    async with factory() as reader:
+        before = await reader.get(Trial, s.tr.trial_id)
+        assert before is not None
+        old_payload = dict(before.harbor_payload)
+        state = await read_run_group_operator_retry_state(
+            reader, s.group.group_id, owner, storage
+        )
+    assert state.regradable_count == 1
+
+    updates: list[str] = []
+
+    def capture_upsert(_conn, _cursor, statement, _parameters, _context, _many):
+        """Capture the trial upsert's update clause."""
+        if "INSERT INTO trials " in statement and "DO UPDATE SET" in statement:
+            updates.append(statement.partition("DO UPDATE SET")[2])
+
+    sa.event.listen(
+        isolated_engine.sync_engine, "before_cursor_execute", capture_upsert
+    )
+    try:
+        async with _heard(isolated_engine) as heard, factory() as writer:
+            await ingest_trial_result(
+                writer,
+                {**result, "trial_name": "../unsafe"},
+                job_id=s.j1.job_id,
+                submitted_by=OWNER,
+                _task_id_override=s.t1.task_id,
+            )
+            await writer.commit()
+            sent = await _sent(writer, heard)
+    finally:
+        sa.event.remove(
+            isolated_engine.sync_engine, "before_cursor_execute", capture_upsert
+        )
+    assert f"run_group_retry:{s.group.group_id}" in sent
+    assert len(updates) == 1
+    assert "trial_name =" in updates[0] and "harbor_payload =" in updates[0]
+    async with factory() as reader:
+        after = await reader.get(Trial, s.tr.trial_id)
+        assert after is not None
+        assert after.trial_name == "../unsafe"
+        assert old_payload["trial_name"] == "kept"
+        assert after.harbor_payload["trial_name"] == "../unsafe"
+        state = await read_run_group_operator_retry_state(
+            reader, s.group.group_id, owner, storage
+        )
+    assert state.regradable_count == 0

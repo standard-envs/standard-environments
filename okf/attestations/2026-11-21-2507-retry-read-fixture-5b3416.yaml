@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/2507-retry-read-fixture"
+  at: "2026-11-21T05:42:00Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-state registry and test-guard sections against the real-ingest, fixture and column-place changes; other subjects were not freshly verified."
+  details: "Documented the trial_name to harbor_payload co-write and its ingest/wake regression; existing trigger behavior is unchanged."
