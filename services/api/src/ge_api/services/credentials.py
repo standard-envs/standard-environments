@@ -492,21 +492,8 @@ async def assert_usable_for_run(
     role: CredentialRole = CredentialRole.AGENT,
     task_default_judge: bool = False,
 ) -> UserCredential:
-    """Ownership and health, checked while the caller is still holding the wire.
-
-    In the judge role, `task_default_judge` says the job names no judge selector.
-
-    Deliberately does **not** touch the `SecretStore`. The two things worth
-    refusing at submission time -- "that is not yours" and "that is dead" --
-    are both answerable from the row, and requiring a store here would push a
-    port into every submission signature for a check that does not use it.
-
-    What it therefore does not catch is material missing behind a live row,
-    which is rare, unfixable by the caller, and caught at launch by
-    `resolve_for_run` anyway. Refusing early on the two common cases and late
-    on the rare one is the right split; refusing late on all three is what
-    makes a contributor discover a typo twenty minutes into a run.
-    """
+    """Ownership, health, not a compute credential and, as judge, a pairing a judge row
+    takes, read from the row alone; `task_default_judge` means no judge selector."""
     credential = await _assert_live(
         session, credential_id=credential_id, user_id=user_id
     )
@@ -521,8 +508,8 @@ async def assert_usable_for_run(
         if serves_judge(credential.provider, credential.kind, task_default=True):
             raise CredentialUnusable(
                 f"{credential.provider.value} credentials can judge only when the "
-                "job names no judge selector; drop REWARDKIT_JUDGE or pick a "
-                "judge-capable credential"
+                "job names no judge selector; pick a judge-capable credential or "
+                "start a new run without REWARDKIT_JUDGE"
             )
         raise CredentialUnusable(
             f"{credential.provider.value} credentials cannot judge this run; "

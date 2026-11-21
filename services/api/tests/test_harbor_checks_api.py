@@ -900,6 +900,50 @@ async def test_a_task_with_no_ai_judge_gets_none(
     assert (run["judge_needed"], run["judge"]) == (False, None)
 
 
+@pytest.mark.parametrize(
+    ("selector", "code"),
+    [(None, 202), ("claude-code", 409)],
+    ids=["no_selector", "named_selector"],
+)
+async def test_a_press_takes_a_google_judge_key_only_with_no_judge_selector(
+    client, session, users, bundle_storage, tmp_path, selector, code
+) -> None:
+    """The press reads its env for the judge key's check, so a Google key judges the
+    task's own judge and is refused beside a selector the press names."""
+    task = await _task(session, bundle_storage, tmp_path, users)
+    await _claude(session, users["contributor"])
+    google = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "google",
+            "kind": "api_key",
+            "label": "gemini",
+            "secret": "key-" + "Zq7Wm2p" * 6,
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert google.status_code == 201, google.text
+    body: dict = {"judge_credential_id": google.json()["credential_id"]}
+    if selector:
+        body["env"] = {"REWARDKIT_JUDGE": selector}
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/harbor-checks",
+        json=body,
+        headers=as_user(users["contributor"]),
+    )
+
+    assert response.status_code == code, response.text
+    if code == 409:
+        assert (
+            "can judge only when the job names no judge selector"
+            in (response.json()["detail"])
+        )
+    else:
+        _, bound = await _job_facts(session, UUID(response.json()["run"]["job_id"]))
+        assert bound[CredentialRole.JUDGE] == UUID(google.json()["credential_id"])
+
+
 def test_a_void_oracle_says_when_its_grader_needed_a_judge_none_could_be() -> None:
     """The Oracle line names the missing judge instead of a bare `void`."""
     from ge_api.services.harbor_checks import UNJUDGED_ORACLE, with_judge_reason

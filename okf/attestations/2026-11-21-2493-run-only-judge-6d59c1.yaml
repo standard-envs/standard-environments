@@ -101,3 +101,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because routers/tasks.py changed (the gate-run request now tells the judge-credential check whether it names a judge selector). Searched both notes for judge credential, quality_check, gate run, assert_usable, serves_judge, REWARDKIT_JUDGE and task_default: the only judge statements are TB6 judge isolation and the Harbor checks pick (ui-lab-consoles lines 467-473), which a pick's own judge-capable CLI credential keeps unchanged. Not read: the remaining lines of each note."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T06:22:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-group retry sentence added to the judge-refusal paragraph (platform-gateway.md) against reresolve_for_retry in services/credentials.py, which checks ownership and health only, and its use for run-group retries and grading regrades in run_group_retries.py; did not re-read the rest of the note."
+  details: "Run-group retries replay the stored judge binding with no judge-role refusal (2026-11-21, issue 2493 round 1): the paragraph now names that one exception instead of saying every job refuses a run-only judge credential."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T06:51:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check because test_jobs_api.py changed. Searched the note for jobs, credential, judge, regrade, retry, fixture and sign-in: the hits are the sign-in and setup-retry steps and the line that users register provider credentials in Settings, Credentials; none describes judge-credential admission, regrade or retry behavior. Not read: the remaining lines of the note."
+  details: "Google judge key tests (2026-11-21, issue 2493 round 1): test_jobs_api.py gains a regrade test, two agent-retry tests and a key helper; no WorkOS setup step changes."

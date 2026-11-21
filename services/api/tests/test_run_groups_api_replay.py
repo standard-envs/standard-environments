@@ -2677,6 +2677,74 @@ async def test_run_group_target_read_projects_judge_selectors(
     }
 
 
+@pytest.mark.parametrize(
+    ("selector", "code"),
+    [(None, 202), ("codex", 409)],
+    ids=["no_selector", "named_selector"],
+)
+async def test_a_run_group_takes_a_google_judge_key_only_with_no_judge_selector(
+    client, session, users, fake_catalogs, selector, code
+) -> None:
+    """A group launch reads its env for the judge key's check, so a Google key judges
+    the task's own judge and is refused beside a selector the launch names."""
+    del fake_catalogs  # codex lists are seeded rows
+    dataset_id, tasks = await _benchmark(session, count=1)
+    agent_credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "google_judge_agent",
+            "secret": "sk-proj-" + "J2xLp9q" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert agent_credential.status_code == 201, agent_credential.text
+    await _listed_codex(
+        session,
+        agent_credential.json()["credential_id"],
+        slugs=[("gpt-5.4-mini", ["low", "medium", "high"])],
+    )
+    google = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "google",
+            "kind": "api_key",
+            "label": "gemini",
+            "secret": "key-" + "Zq7Wm2p" * 6,
+        },
+        headers=as_user(USER),
+    )
+    assert google.status_code == 201, google.text
+    run = {
+        "agents": ["codex"],
+        "models": ["openai/gpt-5.4-mini"],
+        "agent_options": {"reasoning_effort": "high"},
+        "sandbox": {"provider": "docker"},
+        "judge_credential_id": google.json()["credential_id"],
+    }
+    if selector:
+        run["env"] = {"REWARDKIT_JUDGE": selector}
+
+    created = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]},
+            "idempotency_key": f"google-judge-{code}",
+            "run": run,
+        },
+        headers=as_user(USER),
+    )
+
+    assert created.status_code == code, created.text
+    if code == 409:
+        assert (
+            "can judge only when the job names no judge selector"
+            in (created.json()["detail"])
+        )
+
+
 async def test_agent_options_separate_fingerprints_and_alias_the_effort(
     client, session, users, fake_catalogs
 ) -> None:

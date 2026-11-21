@@ -289,6 +289,52 @@ async def test_post_seeds_the_exact_revision_and_idempotently_queues_no_task(
     assert terminal.json()["active_job_status"] is None
 
 
+@pytest.mark.parametrize(
+    ("selector", "code"),
+    [(None, 202), ("claude-code", 409)],
+    ids=["no_selector", "named_selector"],
+)
+async def test_a_draft_gate_takes_a_google_judge_key_only_with_no_judge_selector(
+    client, session, users, selector, code
+) -> None:
+    """The draft gate reads its env for the quality check's judge selection, so a
+    Google key judges the task's own judge and is refused beside a named selector."""
+    draft = await _create_draft(client, users, name=f"google-judge-{code}")
+    quality = await _quality_credential(session, users)
+    google = UserCredential(
+        user_id=users["contributor"],
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        label="gemini",
+        secret_ref=f"test:gemini-{uuid4()}",
+        fingerprint=uuid4().hex,
+        hint="test credential",
+    )
+    session.add(google)
+    await session.flush()
+    request = {
+        **_gate_request(draft["current"]["revision_id"]),
+        "credential_id": str(quality.credential_id),
+        "judge_credential_id": str(google.credential_id),
+    }
+    if selector:
+        request["env"] = {"REWARDKIT_JUDGE": selector}
+
+    response = await client.post(
+        f"/drafts/{draft['draft_id']}/gate",
+        headers=as_user(users["contributor"]),
+        json=request,
+    )
+
+    assert response.status_code == code, response.text
+    if code == 409:
+        assert (
+            "can judge only when the job names no judge selector"
+            in (response.json()["detail"])
+        )
+        assert await _gate_row_counts(session) == (0, 0, 0)
+
+
 async def test_a_judge_naming_no_level_gates_at_its_default_and_replays(
     client, session, users
 ) -> None:

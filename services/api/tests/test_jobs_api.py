@@ -5374,6 +5374,114 @@ async def _openai_key(client, label: str = "openai_key") -> str:
     return str(created.json()["credential_id"])
 
 
+async def _google_key(client, label: str = "google_key") -> str:
+    """Store a Google API key for the contributor; returns its id."""
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "google",
+            "kind": "api_key",
+            "label": label,
+            "secret": "key-" + "Zq7Wm2p" * 6,
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    return str(created.json()["credential_id"])
+
+
+_GOOGLE_NAMED_SELECTOR_REFUSAL = (
+    "google credentials can judge only when the job names no judge selector"
+)
+
+
+@pytest.mark.parametrize(
+    ("source_selector", "status"),
+    [(None, 202), ("claude-code", 409)],
+    ids=["no_selector", "inherited_selector"],
+)
+async def test_a_regrade_takes_a_google_judge_key_only_when_it_inherits_no_selector(
+    client, api_app, session, users, task, tmp_path, source_selector, status
+) -> None:
+    """The regrade's effective env decides: a Google key judges the task's own judge,
+    and is refused beside a selector the regrade inherits from its source."""
+    from ge_api.db.tables import JobEnv
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="google-judge"
+    )
+    if source_selector is not None:
+        source.env = [JobEnv(name="REWARDKIT_JUDGE", value=source_selector)]
+    judge = await _google_key(client, "gemini")
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"judge_credential_id": judge},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == status, response.text
+    if status == 409:
+        assert _GOOGLE_NAMED_SELECTOR_REFUSAL in response.json()["detail"]
+    else:
+        replacement = await session.get(JobSubmission, response.json()["job_id"])
+        assert replacement is not None
+        await session.refresh(replacement, ["credentials"])
+        assert [
+            (row.role, str(row.credential_id)) for row in replacement.credentials
+        ] == [(CredentialRole.JUDGE, judge)]
+
+
+@pytest.mark.parametrize(
+    ("source_selector", "status"),
+    [(None, 202), ("claude-code", 409)],
+    ids=["no_selector", "stored_selector"],
+)
+async def test_an_agent_retry_keeps_a_google_judge_key_only_with_no_stored_selector(
+    client, api_app, session, users, task, tmp_path, source_selector, status
+) -> None:
+    """An agent retry replays the stored env, so a stored Google judge key stays only
+    when that env names no judge selector."""
+    from ge_api.db.tables import JobEnv
+
+    _with_meter(api_app, tmp_path, max_job_usd=None)
+    created = await client.post(
+        "/jobs",
+        json={"task_id": str(task.task_id), "agents": ["nop"]},
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None
+    judge = await _google_key(client, "gemini")
+    source.credentials[:] = [
+        JobCredential(role=CredentialRole.JUDGE, credential_id=UUID(judge))
+    ]
+    if source_selector is not None:
+        source.env = [JobEnv(name="REWARDKIT_JUDGE", value=source_selector)]
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    response = await client.post(
+        f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == status, response.text
+    if status == 409:
+        assert _GOOGLE_NAMED_SELECTOR_REFUSAL in response.json()["detail"]
+    else:
+        replacement = await session.get(JobSubmission, response.json()["job_id"])
+        assert replacement is not None
+        await session.refresh(replacement, ["credentials"])
+        assert [
+            (row.role, str(row.credential_id)) for row in replacement.credentials
+        ] == [(CredentialRole.JUDGE, judge)]
+
+
 async def _compute_token(client, monkeypatch, secret_suffix: str) -> str:
     """Store a Hugging Face token without calling Hugging Face; returns its id."""
 
@@ -9694,6 +9802,48 @@ async def test_agent_retry_keeps_a_credential_backed_judge_on_a_gateway_run(
     assert replacement.credential_for(CredentialRole.AGENT) is None
     assert replacement.gateway_route is not None
     assert replacement.gateway_route.model == source.gateway_route.model
+
+
+async def test_agent_retry_keeps_a_google_judge_key_on_a_gateway_run(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A gateway run takes a Google judge key at submit and keeps it on retry while
+    the run names no judge selector."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_gateway_registry(api_app, smoke_proven=True)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+    headers = as_user("dev-contributor")
+    judge = await _google_key(client, "gemini")
+    created = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [{"harness": "goose", "provider_model_id": "openai/gpt-4.1"}],
+            "gateway": "litellm",
+            "judge_credential_id": judge,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 202, created.text
+    source = await session.get(JobSubmission, created.json()["job_id"])
+    assert source is not None and source.gateway_route is not None
+    assert source.credential_for(CredentialRole.JUDGE) == UUID(judge)
+    source.status = RunStatus.FAILED
+    source.failure_stage = "agent"
+    source.failure_reason = "runner_transport"
+    source.failure_retryable = True
+    source.finished_at = datetime.now(UTC)
+    await session.flush()
+
+    retried = await client.post(f"/jobs/{source.job_id}/retry-agent", headers=headers)
+
+    assert retried.status_code == 202, retried.text
+    replacement = await session.get(JobSubmission, UUID(retried.json()["job_id"]))
+    assert replacement is not None
+    assert replacement.credential_for(CredentialRole.JUDGE) == UUID(judge)
 
 
 async def test_agent_retry_refuses_when_the_gateway_route_cannot_be_rebuilt(

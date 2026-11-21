@@ -7429,7 +7429,9 @@ async def test_a_meta_key_cannot_stand_in_as_another_judges_credential(
             "key-" + "Zq7Wm2p" * 6,
             {"REWARDKIT_JUDGE": "claude-code"},
             409,
-            "google credentials can judge only when the job names no judge selector",
+            "google credentials can judge only when the job names no judge selector; "
+            "pick a judge-capable credential or start a new run without "
+            "REWARDKIT_JUDGE",
         ),
         ("google", "key-" + "Zq7Wm2p" * 6, {}, 202, ""),
     ],
@@ -7489,10 +7491,17 @@ async def test_a_google_key_judges_only_the_task_default_judge(
     assert response.status_code == status, response.text
     if status == 409:
         assert refusal in response.json()["detail"]
+    else:
+        job = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+        assert job is not None
+        assert job.credential_for(CredentialRole.JUDGE) == UUID(
+            judge_key.json()["credential_id"]
+        )
 
 
-#: Pairs a registry row stores a credential for with no row serving the judge surface.
-_RUN_ONLY_PAIRS = sorted(
+#: Pairs a registry row stores with no row serving the judge surface; Google's key
+#: also judges with no selector (`_TASK_JUDGE_PAIR`), so it is not run-only.
+_PAIRS_WITHOUT_JUDGE_SURFACE = sorted(
     {
         (row.credential_provider, kind)
         for row in MODEL_PROVIDERS.values()
@@ -7509,7 +7518,7 @@ _RUN_ONLY_PAIRS = sorted(
 
 
 #: The login files `agent login` and `grok login` write; every API key is a bare string.
-_RUN_ONLY_SIGN_INS = {
+_SIGN_INS = {
     (CredentialProvider.CURSOR, CredentialKind.OAUTH_SUBSCRIPTION): (
         '{"accessToken":"header.payload.signature","refreshToken":"refresh.payload.sig"}'
     ),
@@ -7521,7 +7530,7 @@ _RUN_ONLY_SIGN_INS = {
 _TASK_JUDGE_PAIR = (CredentialProvider.GOOGLE, CredentialKind.API_KEY)
 
 
-async def _register_run_only(
+async def _register_pair(
     session: AsyncSession,
     secret_store,
     user_id: str,
@@ -7535,24 +7544,28 @@ async def _register_run_only(
         provider=pair[0],
         kind=pair[1],
         label="run_only",
-        secret=_RUN_ONLY_SIGN_INS.get(pair, "key-" + "Zq7Wm2p" * 6),
+        secret=_SIGN_INS.get(pair, "key-" + "Zq7Wm2p" * 6),
         salt=SALT,
     )
 
 
 @pytest.mark.parametrize(
-    "pair", _RUN_ONLY_PAIRS, ids=lambda pair: "-".join(map(str, pair))
+    "pair", _PAIRS_WITHOUT_JUDGE_SURFACE, ids=lambda pair: "-".join(map(str, pair))
 )
-async def test_no_run_only_credential_can_judge_beside_a_named_selector(
+async def test_a_pair_with_no_judge_surface_cannot_judge_beside_a_named_selector(
     session: AsyncSession, users: dict[str, str], secret_store, pair
 ) -> None:
     """Every provider and kind the registry serves only as an agent route is
     refused in the judge role beside a named judge, and still runs an agent."""
-    assert (CredentialProvider.META, CredentialKind.API_KEY) in _RUN_ONLY_PAIRS
-    assert _TASK_JUDGE_PAIR in _RUN_ONLY_PAIRS
-    stored = await _register_run_only(session, secret_store, users["contributor"], pair)
+    assert (
+        CredentialProvider.META,
+        CredentialKind.API_KEY,
+    ) in _PAIRS_WITHOUT_JUDGE_SURFACE
+    assert _TASK_JUDGE_PAIR in _PAIRS_WITHOUT_JUDGE_SURFACE
+    stored = await _register_pair(session, secret_store, users["contributor"], pair)
     refusal = (
-        "can judge only when the job names no judge selector"
+        "can judge only when the job names no judge selector; pick a judge-capable "
+        "credential or start a new run without REWARDKIT_JUDGE"
         if pair == _TASK_JUDGE_PAIR
         else "cannot judge this run"
     )
@@ -7571,7 +7584,7 @@ async def test_no_run_only_credential_can_judge_beside_a_named_selector(
 
 @pytest.mark.parametrize(
     "pair",
-    [pair for pair in _RUN_ONLY_PAIRS if pair != _TASK_JUDGE_PAIR],
+    [pair for pair in _PAIRS_WITHOUT_JUDGE_SURFACE if pair != _TASK_JUDGE_PAIR],
     ids=lambda pair: "-".join(map(str, pair)),
 )
 async def test_only_a_google_key_can_judge_with_no_judge_selector(
@@ -7579,7 +7592,7 @@ async def test_only_a_google_key_can_judge_with_no_judge_selector(
 ) -> None:
     """With no judge selector the task's own judge runs, which reads no Cursor, Meta
     or xAI credential, so those stay refused."""
-    stored = await _register_run_only(session, secret_store, users["contributor"], pair)
+    stored = await _register_pair(session, secret_store, users["contributor"], pair)
     with pytest.raises(CredentialUnusable, match="cannot judge this run"):
         await assert_usable_for_run(
             session,
@@ -7594,7 +7607,7 @@ async def test_a_google_key_can_be_the_judge_credential_with_no_judge_selector(
     session: AsyncSession, users: dict[str, str], secret_store
 ) -> None:
     """The task's own LiteLLM judge may read a Google key, so the job is not refused."""
-    stored = await _register_run_only(
+    stored = await _register_pair(
         session, secret_store, users["contributor"], _TASK_JUDGE_PAIR
     )
     judge = await assert_usable_for_run(
@@ -7605,6 +7618,90 @@ async def test_a_google_key_can_be_the_judge_credential_with_no_judge_selector(
         task_default_judge=True,
     )
     assert judge.credential_id == stored.credential_id
+
+
+@pytest.mark.parametrize(
+    ("selector", "with_quality"),
+    [(None, False), (None, True), ("claude-code", False), ("claude-code", True)],
+    ids=["no_selector", "no_selector_quality", "named", "named_quality"],
+)
+async def test_the_gate_takes_a_google_judge_key_only_with_no_judge_selector(
+    session: AsyncSession, users: dict[str, str], secret_store, selector, with_quality
+) -> None:
+    """The gate reads its env for the judge's own check and for the quality check's
+    judge selection, so each refuses a Google key beside a named selector."""
+    from ge_api.services.gate import enqueue_gate_run
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    task = await _stored_task(session, users)
+    google = await _register_pair(
+        session, secret_store, users["contributor"], _TASK_JUDGE_PAIR
+    )
+    claude = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="claude_code_subscription",
+        secret=FAKE_ANTHROPIC_OAUTH,
+        salt=SALT,
+    )
+    enqueue = enqueue_gate_run(
+        session,
+        task,
+        meter=NoopCostMeter(MeterSettings()),
+        submitted_by=users["contributor"],
+        judge_credential_id=google.credential_id,
+        quality_credential_id=claude.credential_id if with_quality else None,
+        env={"REWARDKIT_JUDGE": selector} if selector else None,
+    )
+
+    if selector:
+        with pytest.raises(CredentialUnusable, match="can judge only when the job"):
+            await enqueue
+    else:
+        job = await enqueue
+        assert job.credential_for(CredentialRole.JUDGE) == google.credential_id
+
+
+async def test_the_gate_route_keeps_its_quality_check_beside_a_google_judge_key(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """The route drops the check's credential when the judge key is refused, so a lost
+    `task_default_judge` shows as no quality credential."""
+    from ge_api.db.tables import ValidityGateRun
+
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    claude = await client.post("/settings/credentials", json=_body(), headers=headers)
+    google = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "google",
+            "kind": "api_key",
+            "label": "gemini",
+            "secret": "key-" + "Zq7Wm2p" * 6,
+        },
+        headers=headers,
+    )
+    assert google.status_code == 201, google.text
+
+    response = await client.post(
+        f"/tasks/{task.task_id}/gate",
+        json={
+            "estimated_usd": 0.0,
+            "credential_id": claude.json()["credential_id"],
+            "judge_credential_id": google.json()["credential_id"],
+        },
+        headers=headers,
+    )
+
+    assert response.status_code == 202, response.text
+    run = await session.get(ValidityGateRun, UUID(response.json()["job_id"]))
+    assert run is not None
+    assert str(run.quality_credential_id) == claude.json()["credential_id"]
 
 
 async def test_a_judge_capable_key_is_still_usable_as_the_judge_credential(
