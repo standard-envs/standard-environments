@@ -22,6 +22,8 @@ __all__ = [
     "DEFAULT_JUDGE_EFFORT",
     "MODEL_JUDGE_EFFORT_ENV",
     "MODEL_JUDGE_EFFORT_VALUES",
+    "MUSE_CODE_EFFORT_VALUES",
+    "MUSE_MODEL_ID_PATTERN",
     "GOOGLE_MODEL_ID_PATTERN",
     "GROK_EFFORT_VALUES",
     "GROK_MODEL_ID_PATTERN",
@@ -40,6 +42,7 @@ __all__ = [
     "is_codex_judge_model",
     "is_cursor_model_id",
     "is_google_model_id",
+    "is_muse_model_id",
     "is_grok_model_id",
     "is_cheaperinference_model_id",
     "is_cheaperinference_judge_route",
@@ -105,6 +108,10 @@ AGY_EFFORT_BASE_PATTERN = r"^(gemini|gpt-oss)-"
 #: One bounded lowercase slug after Google strips its ``models/`` prefix
 #: (``gemini-3.1-pro``).
 GOOGLE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]{0,64}$"
+
+#: A Muse Code model id, entered free-form (no catalog): a lowercase slug the CLI
+#: takes as one argv element, with no length cap (rule 12).
+MUSE_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9._:-]*$"
 CHEAPERINFERENCE_MODEL_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 
 #: One bounded lowercase slug (460), as DeepSeek's live `/models` lists them.
@@ -118,6 +125,10 @@ CURSOR_MODEL_ID_PATTERN = r"^[a-z0-9][a-z0-9.-]*$"
 #: What grok-build's `--reasoning-effort` accepts (harbor-patches grok_build.py).
 GROK_EFFORT_VALUES = frozenset(
     {"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+)
+#: What muse-code's `--reasoning-effort` accepts (muse_code.py's Literal).
+MUSE_CODE_EFFORT_VALUES = frozenset(
+    {"minimal", "low", "medium", "high", "xhigh", "ultra"}
 )
 #: What `claude --effort` accepts (2.1.322 `--help`), for the claude-code judge.
 CLAUDE_CODE_EFFORT_VALUES = frozenset({"low", "medium", "high", "xhigh", "max"})
@@ -156,6 +167,7 @@ _SELF_HOSTED_MODEL = re.compile(SELF_HOSTED_MODEL_PATTERN)
 _OUTSIDE_SELF_HOSTED_MODEL = re.compile(r"[^A-Za-z0-9._:/-]")
 _OPENAI_MODEL_ID = re.compile(OPENAI_MODEL_ID_PATTERN)
 _GOOGLE_MODEL_ID = re.compile(GOOGLE_MODEL_ID_PATTERN)
+_MUSE_MODEL_ID = re.compile(MUSE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_MODEL_ID = re.compile(CHEAPERINFERENCE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_JUDGE_ROUTE = re.compile(CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN)
 _OWN_KEY_JUDGE_ROUTE = re.compile(OWN_KEY_JUDGE_ROUTE_PATTERN)
@@ -242,6 +254,11 @@ def is_openai_model_id(value: str) -> bool:
 def is_google_model_id(value: str) -> bool:
     """Admissible Google model id from its live `/v1beta/models` catalog."""
     return bool(_GOOGLE_MODEL_ID.fullmatch(value)) and "sk-" not in value
+
+
+def is_muse_model_id(value: str) -> bool:
+    """Admissible Muse Code model id (free-form; no catalog)."""
+    return bool(_MUSE_MODEL_ID.fullmatch(value)) and "sk-" not in value
 
 
 def is_cheaperinference_model_id(value: str) -> bool:

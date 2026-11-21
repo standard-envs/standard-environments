@@ -1,8 +1,7 @@
 """The provider table: one row per model provider, every surface derives.
 
-Adding a provider is one row here plus its catalog adapter (ticket 138.A).
-Selector registries, settings catalogs, the judge endpoint, the agent roster
-and the DB CHECK parity test all read these rows rather than restating them.
+Adding a provider is one row here, plus its catalog adapter unless shape-admitted
+(ticket 138.A); every registry below reads these rows rather than restating them.
 """
 
 from __future__ import annotations
@@ -25,6 +24,7 @@ from ge_core.models.model_shapes import (
     GROK_EFFORT_VALUES,
     MODEL_JUDGE_EFFORT_ENV,
     MODEL_JUDGE_EFFORT_VALUES,
+    MUSE_CODE_EFFORT_VALUES,
     OWN_KEY_JUDGE_WRAPPER,
     agy_model_efforts,
     gateway_selection_id,
@@ -37,6 +37,7 @@ from ge_core.models.model_shapes import (
     is_deepseek_model_id,
     is_google_model_id,
     is_grok_model_id,
+    is_muse_model_id,
     is_openai_model_id,
     is_openrouter_judge_route,
     is_own_key_judge_route,
@@ -594,6 +595,22 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harbor_model_prefix="cursor",
                 harness="cursor-cli",
                 admits=is_cursor_model_id,
+            ),
+            ModelProvider(
+                id="muse",
+                label="muse — Muse Code CLI",
+                access_mode=AccessMode.API_KEY,
+                credential_provider=CredentialProvider.META,
+                credential_kinds=(CredentialKind.API_KEY,),
+                catalog_source=CatalogSource.SHAPE_ADMITTED,
+                #: Run only: no RewardKit judge drives muse-code yet.
+                surfaces=_RUN_ONLY,
+                judge_selector=JudgeSelector.CLI_NAME,
+                harbor_model_prefix="meta",
+                harness="muse-code",
+                admits=is_muse_model_id,
+                effort_env="MUSE_CODE_REASONING_EFFORT",
+                effort_values=MUSE_CODE_EFFORT_VALUES,
             ),
             ModelProvider(
                 id="self-hosted",

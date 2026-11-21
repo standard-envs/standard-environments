@@ -175,6 +175,11 @@ class CredentialProvider(StrEnum):
     #: Cursor's CLI. An API key is `CURSOR_API_KEY`; a browser login is the JSON
     #: `agent login` writes, seeded at `~/.config/cursor/auth.json` on Linux.
     CURSOR = "cursor"
+    #: Meta's Muse Code CLI. An API key is `META_API_KEY`; the CLI reads no
+    #: login file, so there is no OAuth path (muse_code.py). Like the other
+    #: native API-key providers it is shape-checked at save and live-checked
+    #: at run time, not probed: no Meta probe endpoint is recorded yet.
+    META = "meta"
     #: A user-run model server reached through the gateway (ticket 144). Never a
     #: vault row: the endpoint owns its secrets, so `env_for` refuses every kind.
     SELF_HOSTED = "self_hosted"
@@ -204,6 +209,7 @@ PROVIDER_DISPLAY_NAMES: dict[CredentialProvider, str] = {
     CredentialProvider.ANTIGRAVITY: "Antigravity",
     CredentialProvider.XAI: "xAI",
     CredentialProvider.CURSOR: "Cursor",
+    CredentialProvider.META: "Meta",
     CredentialProvider.SELF_HOSTED: "Self-hosted server",
     CredentialProvider.HUGGINGFACE: "Hugging Face",
 }
@@ -483,6 +489,10 @@ class CredentialNotMaterialisable(Exception):
             "the Antigravity CLI has no API-key or service-account path at "
             "all -- only an OAuth token file (harbor's antigravity_cli.py: "
             "216-231) -- so there is no key for this pair to carry"
+        ),
+        ("meta", "oauth_subscription"): (
+            "the Muse Code CLI reads only META_API_KEY (muse_code.py) and no "
+            "login file, so there is no OAuth path to carry"
         ),
         **{
             ("self_hosted", kind): (
@@ -805,6 +815,10 @@ PROVIDER_ENV_SURFACE: frozenset[str] = frozenset(
         "CURSOR_API_KEY",
         "CURSOR_AUTH_JSON",
         "CURSOR_AUTH_JSON_PATH",
+        # muse-code: the key run() reads, and the base URL run() would otherwise
+        # inherit from a shell (native-only, so it is unset, never set).
+        "META_API_KEY",
+        "MUSE_CODE_BASE_URL",
     }
 )
 
@@ -825,6 +839,7 @@ PROVIDER_CREDENTIAL_ENV_NAMES: frozenset[str] = frozenset(
         "GROK_AUTH_JSON",
         "CURSOR_API_KEY",
         "CURSOR_AUTH_JSON",
+        "META_API_KEY",
     }
 )
 
@@ -1011,6 +1026,15 @@ def env_for(
             return CredentialMaterial(
                 env={"CURSOR_AUTH_JSON": secret},
                 unset=frozenset({"CURSOR_API_KEY", "CURSOR_AUTH_JSON_PATH"}),
+                source=source,
+            )
+
+        case (CredentialProvider.META, CredentialKind.API_KEY):
+            # muse_code.py run() reads META_API_KEY and has no OAuth path. Its
+            # base URL is native-only for now, so an inherited override is removed.
+            return CredentialMaterial(
+                env={"META_API_KEY": secret},
+                unset=frozenset({"MUSE_CODE_BASE_URL"}),
                 source=source,
             )
 

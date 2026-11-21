@@ -175,6 +175,24 @@ async def test_credential_options_include_deepseek(
     }
 
 
+async def test_credential_options_include_meta(
+    client: httpx.AsyncClient, users: dict[str, str]
+) -> None:
+    """Muse Code is an API-key path under its own Meta provider (2390)."""
+    response = await client.get(
+        "/settings/credential-options", headers=as_user(users["contributor"])
+    )
+    assert response.status_code == 200
+    meta = next(item for item in response.json() if item["provider"] == "meta")
+    assert meta == {
+        "provider": "meta",
+        "label": "Meta",
+        "kinds": ["api_key"],
+        "delivery": "native",
+        "task_secret_env": [],
+    }
+
+
 async def test_cheaperinference_kill_switch_hides_and_refuses_new_custody(
     client: httpx.AsyncClient,
     api_app,
@@ -3928,6 +3946,124 @@ def test_every_provider_kind_pair_remains_role_isolated() -> None:
             judge_child = judge.apply({})
             assert agent_child == agent.env
             assert judge_child == judge.env
+
+
+async def test_a_meta_key_materializes_for_a_run(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """A saved Meta API key reaches a muse-code run as META_API_KEY; the same
+    material feeds every registered lane (docker, gke, gcpbatch)."""
+    secret = "meta_" + "Ab3" * 12
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.META,
+        kind=CredentialKind.API_KEY,
+        label="muse key",
+        secret=secret,
+        salt=SALT,
+    )
+    material = await resolve_for_run(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+    )
+    assert material.apply({}) == {"META_API_KEY": secret}
+    assert material.apply({"MUSE_CODE_BASE_URL": "https://attacker.invalid"}) == {
+        "META_API_KEY": secret
+    }
+
+
+async def test_a_muse_code_launch_admits_a_shape_admitted_model(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """muse-code's free-text model is admitted by shape, not a catalog (2390)."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "api_key",
+            "label": "muse_key",
+            "secret": "meta_" + "Ab3" * 12,
+        },
+        headers=headers,
+    )
+    assert registered.status_code == 201, registered.text
+    launch = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-3"],
+            "agent_options": {"reasoning_effort": "high"},
+        },
+        headers=headers,
+    )
+    assert launch.status_code == 202, launch.text
+
+    for refused in ("muse-3", "openrouter/muse-3"):
+        bad = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "agents": ["muse-code"],
+                "models": [refused],
+                "agent_options": {"reasoning_effort": "high"},
+            },
+            headers=headers,
+        )
+        assert bad.status_code == 409, bad.text
+        assert "models not allowed for credential" in bad.json()["detail"]
+
+
+async def test_a_meta_key_admits_a_prefixed_muse_model_by_shape(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """Muse models have no catalog: `meta/<slug>` is admitted by its reviewed shape,
+    and a bare slug or another prefix is refused (2390)."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services.jobs import (
+        JobSubmissionRefused,
+        validate_models_for_selected_credential,
+    )
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+    from ge_core.models.credential import CredentialRole
+
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "api_key",
+            "label": "muse_key",
+            "secret": "meta_" + "Ab3" * 12,
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert registered.status_code == 201, registered.text
+    credential = await session.get(
+        UserCredential, UUID(registered.json()["credential_id"])
+    )
+    assert credential is not None
+
+    async def check(model: str) -> None:
+        """Run the submit-time model check for one Muse Code model name."""
+        await validate_models_for_selected_credential(
+            session,
+            models=[model],
+            selected={CredentialRole.AGENT: credential},
+            catalogs=[],
+            service=build_model_catalog_service(object()),
+            agents=("muse-code",),
+        )
+
+    await check("meta/muse-3")
+    for refused in ("muse-3", "openai/muse-3", "meta/not a slug", "meta/sk-leaked"):
+        with pytest.raises(JobSubmissionRefused, match="models not allowed"):
+            await check(refused)
 
 
 async def test_a_named_credential_is_reachable_when_selection_is_ambiguous(

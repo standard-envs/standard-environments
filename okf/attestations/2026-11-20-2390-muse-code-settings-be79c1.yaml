@@ -1,0 +1,56 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:13:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new Muse Code section against model_providers.py (muse row), credential.py (CredentialProvider.META, env_for) and adapters/model_catalogs.py (SHAPE_ADMITTED skip); the rest of the note was not re-read."
+  details: "Added Muse Code: Meta API-key credential, native base URL only, no catalog, gateway route still blocked."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:13:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Selection and delivery paragraph against credential.py (CredentialProvider.META, env_for); other sections were not re-read."
+  details: "Added the Meta API-key path: META_API_KEY, native endpoint, no base-URL override."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:14:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for settings-credentials, Meta, Muse, credential-provider and sign-in table; it states the guide structure and checks, not which providers the credentials guide lists. The body was not re-read."
+  details: "Dependency-only: settings-credentials.json gained a Muse Code API-key row and Meta in the API-key sentence; docs-authoring.md states no provider list."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:34:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for validate_models_for_selected_credential, SHAPE_ADMITTED, shape-admitted and free-text model admission; run-submission describes the catalog-backed model admission and skill2env describes its plugin launch path, neither names shape-admitted rows. The bodies were not re-read."
+  details: "Dependency-only: jobs.py admits a SHAPE_ADMITTED row's model by the row's reviewed shape instead of a catalog; only muse-code uses it, and the catalog-backed admission the notes describe is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agy/2390-muse-code-settings"
+  at: "2026-11-20T08:34:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for validate_models_for_selected_credential, SHAPE_ADMITTED, shape-admitted and free-text model admission; run-submission describes the catalog-backed model admission and skill2env describes its plugin launch path, neither names shape-admitted rows. The bodies were not re-read."
+  details: "Dependency-only: jobs.py admits a SHAPE_ADMITTED row's model by the row's reviewed shape instead of a catalog; only muse-code uses it, and the catalog-backed admission the notes describe is unchanged."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude-sonnet-5-5/2390-muse-code-settings"
+  at: "2026-11-21T02:05:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Muse Code paragraph against reviewed_hosts.py (muse-code setup dev.meta.ai and inference api.meta.ai) and provider_support.py (no launch_blocker); the rest of the note was not re-read."
+  details: "Muse Code's installer runs Meta's latest because it takes no version and Harbor refuses a pin, so no page calls the install pinned; the reviewed hosts cover the setup and native model hosts."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude-sonnet-5-5/2390-muse-code-settings"
+  at: "2026-11-21T02:05:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Selection and delivery paragraph's Meta sentence against credential.py (META, env_for); other sections were not re-read."
+  details: "The Meta key drives muse-code through META_API_KEY with no base-URL override; the refusal paragraph is gone with the launch blocker."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude-sonnet-5-5/2390-muse-code-settings"
+  at: "2026-11-21T02:10:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for select_credentials_for_job, launch refusals and CredentialUnusable; the launch_blocker refusal this branch had added there is reverted, so credentials.py keeps the refresh, re-resolve and preflight behavior the note records. Not re-read otherwise."
+  details: "Dependency-only: credentials.py returns to its pre-blocker content; nothing the note states about refresh, retries or preflight changes."

@@ -1308,6 +1308,7 @@ _ROW_MODELS = {
     "agy": "gemini-4-carbon",
     "grok": "grok-4.7",
     "cursor": "grok-4.7-high-fast",
+    "muse": "muse-3",
 }
 
 

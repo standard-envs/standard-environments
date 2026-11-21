@@ -428,6 +428,8 @@ def build_model_catalog_service(
     for provider in providers.values():
         if provider.catalog_source is CatalogSource.USER_LISTED:
             continue  # read from `user_cli_models`, never listed in this process
+        if provider.catalog_source is CatalogSource.SHAPE_ADMITTED:
+            continue  # free-text model, admitted by shape; nothing to enumerate
         http_adapter = http_adapters.get(provider.id)
         if http_adapter is not None and secret_store is not None:
             sources[provider.id] = http_adapter(

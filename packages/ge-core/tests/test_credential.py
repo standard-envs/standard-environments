@@ -432,3 +432,33 @@ def test_a_cursor_login_that_is_not_the_cli_json_is_refused() -> None:
         reject_wrong_cursor_login("crsr_" + "Ab3" * 12)
     with pytest.raises(CredentialShapeRejected, match="accessToken"):
         reject_wrong_cursor_login('{"apiKey":"crsr_' + "Ab3" * 8 + '"}')
+
+
+def test_meta_api_key_sets_the_key_and_unsets_the_base_url() -> None:
+    """Muse Code is API-key only; a native run removes an inherited base URL."""
+    secret = "meta_" + "Ab3" * 12
+    material = env_for(CredentialProvider.META, CredentialKind.API_KEY, secret)
+
+    assert material.env == {"META_API_KEY": secret}
+    assert material.unset == frozenset({"MUSE_CODE_BASE_URL"})
+    assert material.source is CredentialSource.BYO_API_KEY
+    assert "META_API_KEY" in PROVIDER_CREDENTIAL_ENV_NAMES
+    assert {"META_API_KEY", "MUSE_CODE_BASE_URL"} <= PROVIDER_ENV_SURFACE
+    applied = material.apply(
+        {"MUSE_CODE_BASE_URL": "https://attacker.invalid", "PATH": "/usr/bin"}
+    )
+    assert applied == {"META_API_KEY": secret, "PATH": "/usr/bin"}
+
+
+def test_meta_has_no_oauth_path() -> None:
+    """muse_code.py reads only META_API_KEY, so OAuth is refused at save and at run."""
+    from ge_core.models.credential import reject_kind_without_a_path
+
+    with pytest.raises(CredentialNotMaterialisable) as refused:
+        env_for(CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, "token")
+    assert refused.value.measured_absent
+    with pytest.raises(CredentialShapeRejected, match="api_key"):
+        reject_kind_without_a_path(
+            CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION
+        )
+    reject_kind_without_a_path(CredentialProvider.META, CredentialKind.API_KEY)

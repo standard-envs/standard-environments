@@ -889,6 +889,24 @@ the runner with "Source builds have no host coverage for grok-build". Launches p
 releases xAI's stable pointer has named since 2026-10-19 (harness-release-catalog.md).
 Not covered yet: an `XAI_API_KEY` credential kind, a grok judge, and a mid-run refresh hook.
 
+## Muse Code (2026-11-20)
+
+muse-code runs on a Meta API key through the `muse` provider row (`meta/` model
+prefix, credential provider `meta`, kind `api_key` only, run surface only).
+The vaulted credential is `META_API_KEY`; `env_for` unsets `MUSE_CODE_BASE_URL`, so
+the CLI reaches its native endpoint (no base-URL override) and no OAuth or login
+file is offered. The model is free text, admitted by shape (`is_muse_model_id`),
+with no catalog to list; the launch options are `reasoning_effort` and
+`max_model_steps`. The gateway route stays blocked: no retained smoke run proves
+`MUSE_CODE_BASE_URL`, and shape-admitted rows are kept off the OpenRouter gateway
+catalog path.
+
+Muse Code's installer is not pinned: Harbor pipes `https://dev.meta.ai/install.sh`
+into `bash`, Meta's installer takes no version, and Harbor refuses a version pin for the
+harness, so no `HarnessRelease` row pins or verifies it and no page calls the install
+pinned. A launch still runs the installer's latest, and `REVIEWED_HOSTS` records the
+setup host `dev.meta.ai` and the native model host `api.meta.ai` for it.
+
 ## The effort control reads the own-key route's listing (2026-11-11)
 
 The selector's launch option controls take the picked model's row from `pickedCatalogModel`

@@ -7700,6 +7700,7 @@
           "antigravity",
           "xai",
           "cursor",
+          "meta",
           "self_hosted",
           "huggingface"
         ],
