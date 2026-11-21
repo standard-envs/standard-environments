@@ -727,12 +727,15 @@ def test_an_interrupt_ends_the_commands_own_tree(tmp_path, monkeypatch) -> None:
         """The real command, whose first wait is the interrupt this test sends."""
 
         def __init__(self, real: subprocess.Popen) -> None:
+            """Wrap the command process *real* started."""
             self.real = real
 
         def __getattr__(self, name: str) -> object:
+            """Every other attribute is the Popen's own."""
             return getattr(self.real, name)
 
         def wait(self, *args: object, **kwargs: object) -> int:
+            """Interrupt the first wait once the command has started its recipe."""
             if not interrupted:
                 interrupted.append(True)
                 _readable(ready_r)
@@ -740,9 +743,11 @@ def test_an_interrupt_ends_the_commands_own_tree(tmp_path, monkeypatch) -> None:
                 raise KeyboardInterrupt
             return self.real.wait(*args, **kwargs)
 
-    def started(command: list[str], **options: object) -> Interrupting:
-        """Start the real child and hand back the interrupting view of it."""
-        return Interrupting(real_popen(command, **options))
+    def started(command: list[str], **options: object) -> subprocess.Popen:
+        """Start the real child; only this test's own command gets the interrupt view,
+        so the gate's `ps` probes still run through their own Popen."""
+        child = real_popen(command, **options)
+        return Interrupting(child) if "pass_fds" in options else child
 
     script = (
         "import os, subprocess, sys, time\n"
@@ -819,6 +824,56 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
         if gate.poll() is None:  # pragma: no cover - the gate failed to stop
             gate.kill()
             gate.wait()
+
+
+def test_a_command_outside_a_scope_stays_in_the_gates_group(
+    tmp_path, monkeypatch
+) -> None:
+    """With no scope open there is no marker or handler, so a command keeps the gate's
+    group: a stop sent to that group still ends it."""
+    from scripts import run_touched_tests
+
+    seen: list[dict] = []
+    real_popen = run_touched_tests.subprocess.Popen
+
+    def watched(command, **options):
+        """Note the options each command was started with."""
+        seen.append(dict(options))
+        return real_popen(command, **options)
+
+    monkeypatch.setattr(run_touched_tests.subprocess, "Popen", watched)
+    run_touched_tests.run([sys.executable, "-c", "import sys; sys.exit(0)"])
+    with gate_temp_dir("ge-prepush-tree-", root=_gate_root(tmp_path)):
+        run_touched_tests.run([sys.executable, "-c", "import sys; sys.exit(0)"])
+
+    assert seen[0].get("process_group") is None, "an unrecorded command was isolated"
+    assert seen[1].get("process_group") == 0, "a recorded command kept the gate's group"
+
+
+def test_a_stop_during_the_start_waits_for_the_record(tmp_path) -> None:
+    """A stop that lands while a child starts is held, then delivered once its marker
+    exists, so no handler can act on the stop before the child is recorded."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-starting"
+    folder.mkdir()
+    seen: list[int] = []
+
+    def stop(number: int, _frame: object) -> None:
+        """The earlier handler a scope hands the stop to."""
+        seen.append(number)
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    owned = gate_temp._Owned(folder)
+    owned.install()
+    try:
+        with gate_temp.child_start():
+            os.kill(os.getpid(), signal.SIGTERM)
+            assert not seen, "the stop ran before the record"
+
+        assert seen == [signal.SIGTERM], seen
+    finally:
+        owned.restore()
+        signal.signal(signal.SIGTERM, previous)
 
 
 def test_a_marker_whose_identity_probe_failed_still_reads_alive(
@@ -1134,7 +1189,12 @@ def test_a_second_stop_ends_every_lane(tmp_path, monkeypatch) -> None:
     root = _gate_root(tmp_path)
     monkeypatch.setenv("GATE_TEMP_ROOT", str(root))
     script = tmp_path / "lane-sleeper"
-    script.write_text("#!/usr/bin/env python3\nimport time\n\ntime.sleep(60)\n")
+    script.write_text(
+        "#!/usr/bin/env python3\n"
+        "import signal, time\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "time.sleep(60)\n"
+    )
     script.chmod(0o755)
     started: list[int] = []
     real_popen = bounded_suite.subprocess.Popen
@@ -1151,13 +1211,19 @@ def test_a_second_stop_ends_every_lane(tmp_path, monkeypatch) -> None:
         grace wait raises again, which is the second stop `end_lanes` must survive."""
         raise KeyboardInterrupt
 
-    def ended(pid: int) -> bool:
-        """Whether the lane has exited: reaped here, by its Popen, or a zombie."""
-        try:
-            reaped, _ = os.waitpid(pid, os.WNOHANG)
-        except ChildProcessError:
-            return True
-        return reaped == pid
+    def ended(pid: int, seconds: float = 10) -> bool:
+        """Whether the lane is reaped within *seconds*: these lanes ignore TERM, so only
+        the KILL after the second stop can end them."""
+        done = threading.Event()
+
+        def reap() -> None:
+            """Reap the lane once the runner's stop reaches it."""
+            with contextlib.suppress(ChildProcessError):
+                os.waitpid(pid, 0)
+            done.set()
+
+        threading.Thread(target=reap, daemon=True).start()
+        return done.wait(seconds)
 
     monkeypatch.setattr(bounded_suite.subprocess, "Popen", watched)
     monkeypatch.setattr(bounded_suite._Exits, "wait", interrupted)

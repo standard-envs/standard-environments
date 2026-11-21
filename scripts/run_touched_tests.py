@@ -27,8 +27,10 @@ try:
     from compile_graph import compile_graph, reached, reads_graph
     from gate_temp import (
         GATE_ROOT_ENV,
+        child_start,
         forget_child_in_scopes,
         gate_temp_dir,
+        has_open_scope,
         prune_gate_temp_dirs,
         record_child_in_scopes,
     )
@@ -42,8 +44,10 @@ except ModuleNotFoundError:
     from scripts.compile_graph import compile_graph, reached, reads_graph
     from scripts.gate_temp import (
         GATE_ROOT_ENV,
+        child_start,
         forget_child_in_scopes,
         gate_temp_dir,
+        has_open_scope,
         prune_gate_temp_dirs,
         record_child_in_scopes,
     )
@@ -289,24 +293,42 @@ def web_readers(paths: list[str]) -> list[str]:
 
 
 def run(command: list[str], **options: Any) -> None:
-    """Run *command* through `Popen` with *options*, raising on a non-zero exit; the
-    open scopes record it and its group, so their folders wait while either runs."""
-    if not options.get("start_new_session"):
-        # Its own group, so a stop reaches the recipes make started as well.
+    """Run *command* through `Popen` with *options*, raising on a non-zero exit; `input`
+    feeds stdin, and an open scope records it and its group so its folder waits."""
+    data = options.pop("input", None)
+    # Only a recorded command gets its own group: with no scope open there is no marker
+    # to hold its folder and no handler to forward the gate's stop to it.
+    isolated = not options.get("start_new_session") and has_open_scope()
+    if isolated:
         options.setdefault("process_group", 0)
-    child = subprocess.Popen(command, **options)
+    if data is not None:
+        options.setdefault("stdin", subprocess.PIPE)
+    stopped = False
     try:
-        record_child_in_scopes(child.pid, child.pid)
-        code = child.wait()
+        with child_start() if isolated else contextlib.nullcontext():
+            child = subprocess.Popen(command, **options)
+            if isolated:
+                record_child_in_scopes(child.pid, child.pid)
+        if data is not None:
+            child.communicate(data)
+            code = child.returncode
+        else:
+            code = child.wait()
     except BaseException:
-        # As `subprocess.run` did, over the whole tree: the recipes end with it.
         if child.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(child.pid, signal.SIGKILL)
+            stopped = True
+            if isolated:
+                # A catchable stop first, so a supervisor such as the bounded suite can
+                # end its own lanes; its folder stays while its group does.
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGTERM)
+            else:
+                child.kill()
             child.wait()
         raise
     finally:
-        forget_child_in_scopes(child.pid)
+        if not stopped:
+            forget_child_in_scopes(child.pid)
     if code:
         raise subprocess.CalledProcessError(code, command)
 

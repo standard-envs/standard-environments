@@ -45,12 +45,14 @@ __all__ = [
     "GATE_TEMP_PREFIXES",
     "LANES_DIR",
     "OWNER_FILE",
+    "child_start",
     "enclosing_gate_folder",
     "forget_child",
     "forget_child_in_scopes",
     "forget_lane",
     "gate_root",
     "gate_temp_dir",
+    "has_open_scope",
     "prune_gate_temp_dirs",
     "record_child",
     "record_child_in_scopes",
@@ -77,6 +79,9 @@ _ACTIVE: list[_Owned] = []
 _exit_hook_installed = [False]
 #: What `signal.signal` returns and accepts: an earlier handler.
 _Handler = Callable[[int, FrameType | None], object] | int | None
+#: Children being spawned and recorded: stops that land then wait for their markers.
+_STARTING = [0]
+_HELD: list[int] = []
 _ENV = ("TMPDIR", "PYTEST_DEBUG_TEMPROOT")
 
 
@@ -198,6 +203,10 @@ class _Owned:
 
     def _on_signal(self, number: int, frame: FrameType | None) -> None:
         """Let an earlier handler stop the writers first; clean only when none will."""
+        if _STARTING[0]:
+            # A child is being recorded: hold the stop until its marker is in place.
+            _HELD.append(number)
+            return
         earlier = self.previous.get(number)
         if earlier is signal.SIG_IGN:
             # The caller ignores this signal, so its scopes stay open and in use.
@@ -472,6 +481,24 @@ def _group_alive(group_text: str, identity_text: str | None) -> bool:
     # Review finding shown invalid: a group id cannot be reused while its leader is
     # unreaped, so members behind a zombie leader are still the recorded group's.
     return True
+
+
+def has_open_scope() -> bool:
+    """Whether a scope is open to record a child and forward a stop sent to the gate."""
+    return bool(_ACTIVE)
+
+
+@contextmanager
+def child_start() -> Iterator[None]:
+    """Hold a stop that lands while a child starts and deliver it once the child is
+    recorded: a handler must never act on a stop before its marker exists."""
+    _STARTING[0] += 1
+    try:
+        yield
+    finally:
+        _STARTING[0] -= 1
+        if _STARTING[0] == 0 and _HELD:
+            os.kill(os.getpid(), _HELD.pop(0))
 
 
 def record_child(folder: Path, pid: int, group: int | None = None) -> None:
