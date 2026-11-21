@@ -76,7 +76,7 @@ from ge_core.run_plugins import (
     plugin,
     plugins_root,
 )
-from ge_core.scrubber import before_open_match
+from ge_core.scrub_cuts import before_open_match
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 from ge_core.skill_refinement import is_normalized_relative
 
@@ -663,10 +663,10 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
     """Copy *source* to *target* masked a line at a time, holding `TRACE_HOLD`: only a
     longer line is cut, never inside a run value, shape match or keyed value."""
     carry = ""
-    wait = 0  # after a hold, the carry is looked at again once it grew by TRACE_HOLD
+    wait = 0  # a held carry is looked at again at a newline or once it grew by the hold
     for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
         text = carry + piece
-        if len(text) < wait:
+        if len(text) < wait and "\n" not in piece:
             carry = text
             continue
         cut = text.rfind("\n")
@@ -687,13 +687,18 @@ def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> N
             cut = max(text.rfind(mark, 0, len(text) - longest + 1) for mark in _CUTS)
             if cut < 0:
                 cut = len(text) - longest
-            cut = _unsplit_cut(text, cut, material)
-            if cut < 0:
+            unsplit = _unsplit_cut(text, cut, material)
+            if unsplit < 0 and len(text) >= 2 * TRACE_HOLD:
+                # A match open a full hold past its start is no credential, so it is cut
+                # like any line (principal, 2026-11-21, PR 2519).
+                unsplit = _clear_cut(text, cut, material)
+            if unsplit < 0:
                 carry = (
                     text  # one value, shape match or keyed value runs from the start
                 )
                 wait = len(text) + TRACE_HOLD
                 continue
+            cut = unsplit
         target.write(_masked(text[: cut + 1], material))
         carry = text[cut + 1 :]
         wait = 0

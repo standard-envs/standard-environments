@@ -11,7 +11,8 @@ from functools import partial
 from itertools import chain
 from typing import IO
 
-from ge_core.scrubber import before_open_match, scrub
+from ge_core.scrub_cuts import before_open_match
+from ge_core.scrubber import scrub
 
 #: Bump when what a served file's scrub removes changes: stored copies of served text,
 #: such as trial records, are rebuilt on it, and the display keeps its own version.
@@ -132,13 +133,14 @@ def scrubbed_text_chunks(
 ) -> Iterator[str]:
     """Keep the existing secret-safe windows bounded even for large JSON strings."""
     buffer = ""
-    # A held buffer is looked at again only once it grew by another full buffer, so a
-    # long hold reads it a bounded number of times rather than once per read.
+    # A held buffer is looked at again at its next newline or once it grew by another
+    # full buffer, so a long hold reads it a bounded number of times.
     wait = flush_chars
     for chunk in chunks:
         for offset in range(0, len(chunk), read_bytes):
-            buffer += chunk[offset : offset + read_bytes]
-            if len(buffer) < wait:
+            piece = chunk[offset : offset + read_bytes]
+            buffer += piece
+            if len(buffer) < wait and (wait == flush_chars or "\n" not in piece):
                 continue
             cut = _safe_cut(buffer)
             if cut is not None:
@@ -149,13 +151,16 @@ def scrubbed_text_chunks(
                 # No safe newline in a full buffer: cut at its end, holding back the
                 # start of a registered secret, shape match or keyed value it splits.
                 cut = _before_split_match(buffer, len(buffer), scrubber)
+                if cut is None and len(buffer) >= 2 * max_buffer_chars:
+                    # A match open a full buffer past its start is no credential, so it
+                    # is cut like any line (principal, 2026-11-21, PR 2519).
+                    cut = _before_registered_secret(buffer, len(buffer), scrubber)
                 if cut is None:
                     # Review (PR 1899), shown invalid: the whole buffer is the start of
                     # one registered secret and waits for its end, so it can pass
                     # `max_buffer_chars` by that secret's length, which the scrubber
                     # already holds several times over in the secret's encoded forms.
                     wait = len(buffer) + max_buffer_chars
-                    # Shape and keyed matches wait too; the owner sets the bound.
                     continue
             yield scrubber(buffer[:cut])
             buffer = buffer[cut:]

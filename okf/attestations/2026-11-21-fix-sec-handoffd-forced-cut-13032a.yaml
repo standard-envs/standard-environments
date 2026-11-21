@@ -131,3 +131,24 @@
   status: unknown
   method: "Dependency-only: searched each body for masked_prefix, _stream_turn, streamed text, mask and 1 KiB; no passage describes how a conversation turn's text is masked or cut. The notes were not otherwise read."
   details: "Named only because task-qa.md gained a sentence on streamed-text masking; nothing here describes it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T17:34:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the streamed-window forced-cut passage and the plugin trace masking passage against file_scrub.scrubbed_text_chunks, plugin_exec._mask_stream and scrub_cuts.before_open_match after round 1; both rewritten. The rest of the note was not read."
+  details: "Cut helpers moved to scrub_cuts.before_open_match (spans streamed, not listed); a held buffer or trace line is looked at again at its next newline; a match open 16 MiB past its start is cut like any line once the buffer or line reaches 32 MiB (principal, 2026-11-21), a private-key block included."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T17:34:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the turn text streaming paragraph against plugin_session._stream_turn and masked_prefix; rewritten. The rest of the note was not read."
+  details: "A held turn buffer is looked at again once it doubles instead of per 1 KiB, live text keeps no size bound (principal, 2026-11-21), and a turn that fails or times out sends its held text masked before the error."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T17:34:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for settings-credentials, scrub, mask and source_refs; the one hit (line 113, the expiry-stops-conversations paragraph) is untouched by this change. The rest was not read."
+  details: "Dependency-only: settings-credentials.json's scrubbing paragraph gained the forced-cut and Task QA live-text behaviour and two source_refs; no text here describes them."

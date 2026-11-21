@@ -242,9 +242,9 @@ OUT_OF_STEP = (
     "line", OUT_OF_STEP, ids=["innocuous-pair", "open-value", "masked-key-block"]
 )
 def test_a_forced_cut_keeps_the_next_window_pairing_in_step(line: str) -> None:
-    """Fuzzing handoff D: at every buffer size, the windows of a line serve what one
-    scrub serves, so no cut leaves a keyed value unmasked."""
-    for limit in range(8, 90):
+    """Fuzzing handoff D: at every buffer size that cuts the line yet fits it in two
+    (past two, an open match is cut, PR 2519), windows serve what one scrub does."""
+    for limit in range(len(line) // 2 + 1, len(line)):
         windows = scrubbed_text_chunks(
             [line], read_bytes=1, flush_chars=limit // 3, max_buffer_chars=limit
         )
@@ -296,6 +296,70 @@ def test_a_held_buffer_is_read_again_only_after_another_full_buffer(
         scrubbed_text_chunks([text], read_bytes=1, flush_chars=20, max_buffer_chars=60)
     )
     assert "".join(windows) == scrub(text) and len(calls) <= len(text) // 60 + 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '"' + "A" * 1000,
+        '{"api_key": "' + "A" * 1000,
+        "-----BEGIN RSA PRIVATE KEY----- " + "A" * 1000,
+        '{"image": "' + "A" * 1000 + '"}',
+    ],
+    ids=["quote", "open-key", "key-block", "long-string"],
+)
+def test_a_match_open_past_a_full_buffer_is_cut_like_any_line(line: str) -> None:
+    """2026-11-21 (PR 2519): a match still open a full buffer after its start is no
+    credential, so the line is served in windows of at most two buffers."""
+    windows = list(
+        scrubbed_text_chunks([line], read_bytes=1, flush_chars=20, max_buffer_chars=60)
+    )
+    assert "".join(windows) == scrub(line)
+    assert len(windows) > 1 and max(map(len, windows)) <= 120
+
+
+def test_finding_a_cut_keeps_memory_near_the_size_of_the_text() -> None:
+    """2026-11-21 (PR 2519, Codex): a line of alternating backslashes has a span every
+    two characters; finding the cut never holds them all, which took 66x the text."""
+    import tracemalloc
+
+    from ge_core import file_scrub
+
+    text = "\\a" * (512 * 1024)
+    tracemalloc.start()
+    try:
+        file_scrub.before_open_match(text, len(text) // 2)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * len(text)
+
+
+def test_a_newline_after_a_held_match_is_served_without_waiting() -> None:
+    """2026-11-21 (PR 2519): once a hold is open, the next newline still ends a window
+    rather than waiting for the buffer to grow by another full buffer."""
+    line = '"' + "A" * 70 + "\n"
+    windows = list(
+        scrubbed_text_chunks(
+            [line + "short line\n" * 20],
+            read_bytes=1,
+            flush_chars=20,
+            max_buffer_chars=60,
+        )
+    )
+    assert windows[0] == line
+
+
+def test_the_close_of_a_quotation_is_held_as_the_key_it_may_open() -> None:
+    """PR 2519 (Devin, shown invalid): the scrub retries a closing quote as a key, so a
+    window cut after `"hello"` would leave the value that key pairs with unmasked."""
+    line = 'He said "hello" and the api_key": "correcthorse 9f8e" ' + "word " * 20
+    assert "correcthorse" not in scrub(line)
+    for limit in range(20, 52):  # cuts inside the 38-character pair, held whole
+        windows = scrubbed_text_chunks(
+            [line], read_bytes=1, flush_chars=limit // 3, max_buffer_chars=limit
+        )
+        assert "".join(windows) == scrub(line), limit
 
 
 def test_a_secret_longer_than_the_window_is_not_cut_at_a_newline_inside_it() -> None:

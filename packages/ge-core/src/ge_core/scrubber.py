@@ -38,9 +38,8 @@ import json
 import re
 from array import array
 from collections.abc import Callable, Iterable
-from functools import cache
 from importlib.resources import files
-from typing import Any
+from typing import Any, NamedTuple
 
 __all__ = [
     "MIN_CREDENTIAL_LENGTH",
@@ -48,7 +47,6 @@ __all__ = [
     "SHAPES",
     "CredentialTooShort",
     "Scrubber",
-    "before_open_match",
     "fingerprint",
     "has_credential_shape",
     "hint",
@@ -116,19 +114,6 @@ SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (shape["name"], re.compile(shape["pattern"], re.ASCII))
     for shape in _KEY_POLICY["shapes"]
 )
-
-
-@cache
-def _partial_shapes() -> tuple[Any, ...]:
-    """`SHAPES` in the `regex` module, whose partial matching finds a match a window's
-    end cuts off; imported here, as the verifier image installs ge-core without it."""
-    # Review (pre-push) shown invalid: no verifier code reaches this, since ge-criteria
-    # uses only Scrubber, scrub and scrub_keyed_value, never the forced-cut path.
-    import regex
-
-    return tuple(
-        regex.compile(shape["pattern"], regex.ASCII) for shape in _KEY_POLICY["shapes"]
-    )
 
 
 class CredentialTooShort(ValueError):
@@ -437,6 +422,39 @@ def _closing_quote(text: str, start: int, depth: int) -> int | None:
         cursor += 1
 
 
+class JsonPair(NamedTuple):
+    """The quoted string at a quote and the value a colon pairs it with; a missing
+    close is None, and an offset at the text's end is one the text has not reached."""
+
+    depth: int
+    key_close: int | None
+    separator: int
+    value_open: int
+    value_close: int | None
+
+
+def json_pair(text: str, key_open: int) -> JsonPair:
+    """The key opened at *key_open* and its string value, at that quote's encoding
+    depth; the keyed scrub and the window cuts both pair keys with it."""
+    end = len(text)
+    depth = _preceding_backslashes(text, key_open)
+    key_close = _closing_quote(text, key_open + 1, depth)
+    if key_close is None:
+        return JsonPair(depth, None, end, end, None)
+    separator = key_close + 1
+    while separator < end and text[separator].isspace():
+        separator += 1
+    value_open = separator + 1
+    while value_open < end and text[value_open].isspace():
+        value_open += 1
+    value_open += depth
+    value_close = None
+    pairs = separator < end and text[separator] == ":" and value_open < end
+    if pairs and text[value_open] == '"':
+        value_close = _closing_quote(text, value_open + 1, depth)
+    return JsonPair(depth, key_close, separator, value_open, value_close)
+
+
 def _scrub_keyed_json_strings(text: str) -> str:
     """Mask JSON string values in one bounded scan, including encoded JSON.
 
@@ -451,29 +469,16 @@ def _scrub_keyed_json_strings(text: str) -> str:
         key_open = text.find('"', cursor)
         if key_open < 0:
             break
-        depth = _preceding_backslashes(text, key_open)
-        key_close = _closing_quote(text, key_open + 1, depth)
-        if key_close is None:
-            # A quote after a noncanonical escape run is not a JSON opener at
-            # a supported encoding depth. Skip it without abandoning later,
-            # independently valid keyed JSON in the same log line.
-            cursor = key_open + 1
-            continue
-        separator = key_close + 1
-        while separator < len(text) and text[separator].isspace():
-            separator += 1
-        if separator >= len(text) or text[separator] != ":":
-            cursor = key_open + 1
-            continue
-        value_open = separator + 1
-        while value_open < len(text) and text[value_open].isspace():
-            value_open += 1
-        value_open += depth
-        if value_open >= len(text) or text[value_open] != '"':
-            cursor = key_open + 1
-            continue
-        value_close = _closing_quote(text, value_open + 1, depth)
-        if value_close is None:
+        pair = json_pair(text, key_open)
+        depth, key_close, value_open, value_close = (
+            pair.depth,
+            pair.key_close,
+            pair.value_open,
+            pair.value_close,
+        )
+        if key_close is None or value_close is None:
+            # Not a whole key and string value, or a quote after a noncanonical escape
+            # run; skip it without abandoning later valid keyed JSON in the same line.
             cursor = key_open + 1
             continue
         value_end = value_close - depth
@@ -496,84 +501,6 @@ def _scrub_keyed_json_strings(text: str) -> str:
             cursor = value_close + 1
     out.append(text[copied:])
     return "".join(out)
-
-
-def before_open_match(text: str, cut: int) -> int:
-    """*cut* moved back out of each shape match, keyed pair and backslash run of *text*
-    that spans it or that the end leaves open, so a windowed scrub keeps each whole."""
-    held = len(text) + 1  # past the end: a span reaching it may run on in the file
-    spans = sorted(
-        [
-            (match.start(), held if match.end() == len(text) else match.end())
-            for pattern in _partial_shapes()
-            for match in pattern.finditer(text, partial=True)
-            if match.start() < match.end()
-        ]
-        + _keyed_spans(_shapes_filled(text), held)
-        # A cut in or just after a backslash run gives the next quote a wrong depth.
-        + [(run.start(), run.end() + 1) for run in re.finditer(r"\\+", text)]
-    )
-    start, end = 0, 0  # overlapping spans merged, so one move clears a chain of them
-    for span_start, span_end in spans:
-        if span_start >= cut:
-            break
-        if span_start >= end:
-            start = span_start
-        end = max(end, span_end)
-    return start if start < cut < end else cut
-
-
-def _shapes_filled(text: str) -> str:
-    """*text* with each shape match filled to its own length, so keys and values pair
-    on the offsets of *text* as they do once `scrub` has masked its shapes."""
-    for _label, pattern in SHAPES:
-        text = pattern.sub(lambda match: "#" * len(match[0]), text)
-    return text
-
-
-def _keyed_spans(text: str, held: int) -> list[tuple[int, int]]:
-    """Each key and value `_scrub_keyed_json_strings` pairs, ending at *held* when the
-    end leaves it open: a cut inside a pair puts the next window out of step."""
-    end = len(text)
-    spans = []
-    cursor = 0
-    while (key_open := text.find('"', cursor)) >= 0:
-        depth = _preceding_backslashes(text, key_open)
-        if (depth + 1) & depth:
-            cursor = key_open + 1
-            continue
-        key_close = _closing_quote(text, key_open + 1, depth)
-        if key_close is None:
-            spans.append((key_open, held))  # a key still open may yet name a secret
-            break
-        separator = key_close + 1
-        while separator < end and text[separator].isspace():
-            separator += 1
-        value_open = separator + 1
-        while value_open < end and text[value_open].isspace():
-            value_open += 1
-        value_open += depth
-        if separator >= end or (text[separator] == ":" and value_open >= end):
-            spans.append((key_open, held))  # its value may yet follow
-            break
-        if text[separator] != ":" or text[value_open] != '"':
-            cursor = key_open + 1
-            continue
-        sensitive = is_sensitive_key(text[key_open + 1 : key_close - depth])
-        value_close = _closing_quote(text, value_open + 1, depth)
-        if value_close is None and sensitive:
-            spans.append((key_open, held))
-            break
-        if value_close is None:
-            spans.append((key_open, value_open + 1))
-            cursor = key_open + 1
-            continue
-        if not sensitive and text.find('\\"', value_open + 1, value_close - depth) >= 0:
-            cursor = value_open + 1  # encoded JSON, whose own keys pair inside it
-        else:
-            cursor = value_close + 1
-        spans.append((key_open, cursor))
-    return spans
 
 
 #: A JSON unicode escape as `json.dumps` writes it, in lowercase hex.

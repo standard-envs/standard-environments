@@ -1720,7 +1720,8 @@ def test_a_trace_cut_moved_by_a_run_value_still_keeps_a_jwt_whole(
     )
     value = "Xr7Kp2Qm9Lw4Vb8Nz3Td"
     monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1)
-    for hold in range(21, 120):
+    # Only holds where two cover the JWT and its quotes; a longer match is cut (2519).
+    for hold in range(len(jwt) // 2 + 2, 120):
         monkeypatch.setattr(plugin_exec, "TRACE_HOLD", hold)
         for start in ('["', '["x", "'):
             line = start + value + '", "' + jwt + '"]'
@@ -1762,18 +1763,18 @@ def test_a_trace_cut_is_not_walked_back_through_a_line_of_quotes(
 def test_a_held_trace_line_is_read_again_only_after_another_hold(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A key block left open holds the line; that hold reads the carry once per
-    further `TRACE_HOLD`, never once per read."""
+    """A key block left open holds the carry until the release at two holds (PR 2519),
+    reading it once per further `TRACE_HOLD`, never once per read."""
     import io
 
     from ge_core import plugin_exec
 
-    calls: list[int] = []
+    calls: list[str] = []
     real = plugin_exec.before_open_match
 
     def counted(text: str, cut: int) -> int:
-        """The real hold-back, noting each call."""
-        calls.append(cut)
+        """The real hold-back, noting the text of each call."""
+        calls.append(text)
         return real(text, cut)
 
     monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1)
@@ -1784,7 +1785,63 @@ def test_a_held_trace_line_is_read_again_only_after_another_hold(
     plugin_exec._mask_stream(io.StringIO(line), target, ())
 
     assert target.getvalue() == plugin_exec._masked(line, ())
-    assert len(calls) <= len(line) // 64 + 1
+    held = [text for text in calls if text.startswith("-----BEGIN")]
+    assert len(held) <= 2 and len(calls) - len(held) <= len(line) // 64
+
+
+@pytest.mark.parametrize(
+    "line",
+    ['"' + "A" * 1000, "x -----BEGIN RSA PRIVATE KEY----- " + "A" * 1000],
+    ids=["quote", "key-block"],
+)
+def test_a_trace_match_open_past_a_full_hold_is_cut_like_any_line(
+    monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    """2026-11-21 (PR 2519): a match still open a full `TRACE_HOLD` after its start is
+    no credential, so the line is copied in pieces of at most two holds."""
+    import io
+
+    from ge_core import plugin_exec
+
+    pieces: list[str] = []
+    real = plugin_exec._masked
+
+    def counted(text: str, material: object) -> str:
+        """The real mask, noting each piece it is given."""
+        pieces.append(text)
+        return real(text, material)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    monkeypatch.setattr(plugin_exec, "_masked", counted)
+    plugin_exec._mask_stream(io.StringIO(line), io.StringIO(), ())
+    assert "".join(pieces) == line
+    assert len(pieces) > 1 and max(map(len, pieces)) <= 128
+
+
+def test_a_held_trace_still_writes_each_line_its_newline_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """2026-11-21 (PR 2519, Gitar): a hold that a newline closes writes that line at the
+    newline, not once the carry has grown by another `TRACE_HOLD`."""
+    import io
+
+    from ge_core import plugin_exec
+
+    pieces: list[str] = []
+    real = plugin_exec._masked
+
+    def counted(text: str, material: object) -> str:
+        """The real mask, noting each piece it is given."""
+        pieces.append(text)
+        return real(text, material)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    monkeypatch.setattr(plugin_exec, "_masked", counted)
+    line = '"' + "A" * 70 + "\n"
+    plugin_exec._mask_stream(io.StringIO(line + "short line\n" * 20), io.StringIO(), ())
+    assert pieces[0] == line
 
 
 async def test_a_timed_out_run_still_keeps_its_traces(

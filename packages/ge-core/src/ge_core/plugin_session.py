@@ -522,7 +522,7 @@ async def _stream_turn(
     """Stream scrubbed turn events and return its terminal event for checkpointing."""
     turn_id = str(next_turn["turn_id"])
     buffer = ""
-    wait = 0  # a held buffer is looked at again only once it grew by another window
+    wait = 0  # a held buffer is looked at again once it doubled: linear work in all
     terminal: dict[str, Any] = {
         "kind": "failed",
         "payload": {"error": "Harness ended without completion"},
@@ -532,27 +532,34 @@ async def _stream_turn(
         message = (
             f"Active evidence revision: {json.dumps(next_turn['context'])}\n\n{message}"
         )
-    async for event in watched_turn(
-        harness,
-        message,
-        effort,
-        watcher,
-        timeout=timeout,
-    ):
-        material = refresh_material()
-        if event["kind"] == "text":
-            buffer += event["payload"]["text"]
-            if len(buffer) < wait:
-                continue
-            prefix, buffer = masked_prefix(buffer, material)
-            held = not prefix and len(buffer) > _window(material)
-            wait = len(buffer) + _window(material) if held else 0
-            if prefix:
-                await broker.event("text", {"text": prefix}, turn_id)
-        elif event["kind"] in ("completed", "failed", "interrupted"):
-            terminal = event
-        else:
-            await broker.event(event["kind"], event["payload"], turn_id)
+    try:
+        async for event in watched_turn(
+            harness,
+            message,
+            effort,
+            watcher,
+            timeout=timeout,
+        ):
+            material = refresh_material()
+            if event["kind"] == "text":
+                buffer += event["payload"]["text"]
+                if len(buffer) < wait:
+                    continue
+                prefix, buffer = masked_prefix(buffer, material)
+                held = not prefix and len(buffer) > _window(material)
+                wait = 2 * len(buffer) if held else 0
+                if prefix:
+                    await broker.event("text", {"text": prefix}, turn_id)
+            elif event["kind"] in ("completed", "failed", "interrupted"):
+                terminal = event
+            else:
+                await broker.event(event["kind"], event["payload"], turn_id)
+    except Exception:
+        # A turn that fails or times out mid-hold still sends its text, so chat history
+        # keeps the answer (2026-11-21, PR 2519).
+        if buffer:
+            await broker.event("text", {"text": _masked(buffer, material)}, turn_id)
+        raise
     if buffer:
         await broker.event("text", {"text": _masked(buffer, material)}, turn_id)
     return terminal
