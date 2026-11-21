@@ -148,6 +148,10 @@ export function TrialGradingRetryControl({
         queryClient.invalidateQueries({ queryKey: ["runs"] }),
       ]);
     },
+    onError: async () => {
+      // A refusal can mean another tab holds the version; re-read the offer.
+      await invalidateTrialDetail(queryClient, trialId, devUserId);
+    },
   });
   const latestDone = latestTrial === trialId ? latestVersion.data : null;
   const latestError = latestTrial === trialId ? latestVersion.error : null;
@@ -193,7 +197,7 @@ export function TrialGradingRetryControl({
     const offer = state.data.latestVersionRerun;
     // No agent output: the offer runs this trial's task alone, and a finished press
     // keeps its notice; a stale offer is refused by the API rather than launching.
-    if (offer || latestDone) {
+    if (offer || latestDone || latestError) {
       return (
         <>
           {replacement}

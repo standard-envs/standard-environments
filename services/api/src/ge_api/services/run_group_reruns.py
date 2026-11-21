@@ -204,9 +204,8 @@ async def _newer_versions_request(
     # press made just before it; this version runs and the source then offers that one.
     moved = await newer_version_task_ids(session, group, principal)
     if group.campaign_id is not None:
-        # A repeat of a press still launching finds its tiles claimed by its own join,
-        # which replays that launch; those claims are its tasks even when another
-        # moved task is still open.
+        # A repeat before the group is stored finds its tiles claimed by its own join,
+        # which replays it; those claims are its tasks even when another task is open.
         held = await held_claims(session, group.campaign_id, key, principal.user_id)
         if held:
             moved = list(dict.fromkeys([*moved, *(task_id for task_id, _ in held)]))

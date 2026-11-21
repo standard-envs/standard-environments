@@ -287,20 +287,21 @@ function rerunGroupWire() {
 
 it("shows a refused one-task rerun", async () => {
   /** A first press that fails must explain itself, not just re-enable the button. */
+  let refused = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "POST")
+      if (init?.method === "POST") {
+        refused = true;
         return Response.json({ detail: "Local Docker is unavailable" }, { status: 409 });
+      }
       return Response.json({
         ...TRIAL_DETAIL,
         grading_retryable: false,
         grading_retry_reason: "agent execution did not complete",
-        latest_version_rerun: {
-          group_id: RERUN_GROUP,
-          task_id: NEWER_TASK,
-          version: 5,
-        },
+        latest_version_rerun: refused
+          ? null
+          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
       });
     }),
   );
@@ -311,6 +312,11 @@ it("shows a refused one-task rerun", async () => {
   );
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Local Docker is unavailable",
+  );
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Use latest version" }),
+    ).toBeNull(),
   );
 });
 
@@ -359,7 +365,7 @@ it("does not carry a finished rerun to another trial", async () => {
 });
 
 it("offers a one-task rerun when the agent left no output", async () => {
-  /** T55: the trial page replaces the unavailable Retry grading with Use latest
+  /** The trial page replaces the unavailable Retry grading with Use latest
    *  version for this trial's own task, never the whole group. */
   const posts: { url: string; body: Record<string, unknown> }[] = [];
   let started = false;
