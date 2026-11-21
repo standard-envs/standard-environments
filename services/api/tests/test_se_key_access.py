@@ -984,6 +984,56 @@ async def test_a_stop_landing_during_the_grants_recheck_is_still_seen(
     assert await _minted_at(session, prefix) is None
 
 
+async def test_a_reactivation_after_the_grants_failed_check_keeps_the_release(
+    client, session, users, gateway, api_app, monkeypatch
+):
+    """A grant whose works check failed before a reactivation keeps the stop's release,
+    so the key a lost mint made after that stop's empty lookup is still revoked."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+    real_check = se_key_access._still_works
+    stopped: list[bool] = []
+
+    async def answer_lost() -> None:
+        """LiteLLM has not made the key yet, and its answer never arrives."""
+        raise LiteLlmProxyError("LiteLLM's answer timed out")
+
+    async def stop_around_check(*args) -> bool:
+        """A worker deactivates the owner and stops the key, the grant's check fails,
+        the worker reactivates the owner, and then the lost mint's key lands."""
+        if stopped:
+            return await real_check(*args)
+        stopped.append(True)
+        worker = async_sessionmaker(
+            bind=await session.connection(),
+            expire_on_commit=False,
+            join_transaction_mode="create_savepoint",
+        )()
+        owner = sa.update(User).where(User.user_id == OWNER)
+        async with worker:
+            await worker.execute(owner.values(is_active=False))
+            await worker.commit()
+            await _drain(worker, store, api_app)
+            works = await real_check(*args)
+            await worker.execute(owner.values(is_active=True))
+            await worker.commit()
+        store.live.add(store.named("mint")[0][1])
+        return works
+
+    store.during["mint"] = answer_lost
+    monkeypatch.setattr(se_key_access, "_still_works", stop_around_check)
+
+    made = await _se_key(client)
+    await _drain(session, store, api_app)
+
+    prefix = made["api_key"]["prefix"]
+    assert stopped == [True]
+    assert made["reaches_models"] is False
+    assert store.live == set()
+    assert await _asks(session) == []
+    assert await _minted_at(session, prefix) is None
+
+
 def _stop_an_owner_mid_mint(session, store: _KeyStore, api_app) -> None:
     """Before the mint lands, deactivate the owner, run the stop, then reactivate."""
 
@@ -1649,7 +1699,8 @@ async def test_revoke_or_deactivate_mid_mint_reports_reaches_models_false_before
     assert made["api_key"]["reaches_models"] is False
     assert await se_key_reaches_models(session, prefix) is False
     access = await session.get(SeKeyAccess, prefix, populate_existing=True)
-    assert access is not None and access.released_at is None
+    # The grant keeps the stop's release (review 2026-11-21); it used to reopen it.
+    assert access is not None and access.released_at is not None
     if not already_minted:
         assert access.minted_at is None
     listed_before = await list_own_keys_with_gateway_access(session, OWNER)

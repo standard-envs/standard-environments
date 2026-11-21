@@ -1256,8 +1256,11 @@ repeats; the next call then asks the API again. A lock was tried and dropped, as
 pool connections the holder needed.
 With own-key routing off only revokes reach the gateway. An SE key is revoked on LiteLLM only once
 the key no longer works; a revoke that lands while the key is being made may be settled before the
-key exists, so the grant's own re-check reopens the row and writes the ask; a key deleted meanwhile
-took its row with it, so the re-check writes the ask alone. `stop_se_key` revokes on every ask
+key exists, so the grant's own re-check writes the ask and leaves a released row released; a key
+deleted meanwhile took its row with it, so the re-check writes the ask alone. Until 2026-11-21 the
+re-check reopened a released row, so after a reactivation that landed after its failed works check
+the ask's stop found an unreleased key that worked and kept the key a lost mint made
+(`test_a_reactivation_after_the_grants_failed_check_keeps_the_release`). `stop_se_key` revokes on every ask
 whose key no longer works, even when `released_at` is already set, and on every ask for a released
 row even while its key works, since nothing mints a released key again. It commits `released_at`
 before the alias lookup, so a grant whose re-check runs after that commit finds the row released

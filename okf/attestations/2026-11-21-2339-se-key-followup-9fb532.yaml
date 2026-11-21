@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the grant re-check paragraph against grant_se_key's re-check order, _still_works and stop_se_key; did not re-read the saved-key, plugin-route or record-switch sections."
   details: "grant_se_key's re-check now runs the works check before reading the row, so a stop that commits during that check is seen as a release and the grant asks for another stop."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2339-se-key-followup"
+  at: "2026-11-21T02:36:20Z"
+  kind: reread
+  status: pass
+  method: "reread the SE key grant/stop paragraph against grant_se_key and stop_se_key after the round-4 fix"
+  details: "grant_se_key no longer clears released_at on a failed re-check; stop_se_key revokes a released row on its ask; test_a_reactivation_after_the_grants_failed_check_keeps_the_release names the old reopen's live key"

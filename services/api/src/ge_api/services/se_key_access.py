@@ -197,8 +197,8 @@ async def grant_se_key(
         # Such a key stays unconfirmed and its owner issues another (review 2026-11-21);
         # minting it again would undo the stop that released it.
         # A key deleted meanwhile took its row with it; its stop may predate the mint.
-        if not still_works and access is not None:
-            access.released_at = None
+        # The row stays released (review 2026-11-21): reopened, a stop after the owner's
+        # reactivation would keep the key a lost mint made.
         # A failed mint may still have made the key (review 2026-11-21), so a stop is
         # asked whether or not the mint answered.
         if not still_works or stopped_meanwhile:
