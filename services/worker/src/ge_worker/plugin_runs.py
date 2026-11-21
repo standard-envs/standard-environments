@@ -210,6 +210,8 @@ class Seen(BaseModel):
 
     state: ExecutionState
     message: str | None = None
+    #: Task QA's credential expiry. A plugin run's poll never sets it and its workflow
+    #: never reads it, so the shared poll result carries it as optional (PR 2391).
     expires_at: datetime | None = None
 
 

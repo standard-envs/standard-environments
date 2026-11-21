@@ -11,8 +11,9 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from temporalio import workflow as _workflow
-from test_cli_model_listing import _codex_auth
+from test_cli_model_listing import SALT, _codex_auth
 from test_plugin_run_activities import (
+    ADMIN,
     FakeGateway,
     FakeJobs,
     FakeSecrets,
@@ -25,13 +26,15 @@ from test_task_qa_activities import EXECUTION, seed_conversation
 
 from ge_api.db.tables import (
     Analysis,
+    PluginSettings,
     UserCredential,
 )
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.credential_import import Discovered, _backfill_expiry
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionState as _ExecutionState,
 )
-from ge_core.models.credential import CredentialKind
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_worker.activities import JOBS, TASK_QA, JobActivities
 from ge_worker.plugin_runs import Seen as _Seen
 from ge_worker.service import JobService
@@ -87,6 +90,16 @@ def _timer_durations(events: Any) -> list[float]:
     ]
 
 
+def _timer_deadlines(events: Any) -> list[datetime]:
+    """When each recorded timer fires: its `TimerStarted` time plus its duration."""
+    return [
+        e.event_time.ToDatetime().replace(tzinfo=UTC)
+        + e.timer_started_event_attributes.start_to_fire_timeout.ToTimedelta()
+        for e in events
+        if e.HasField("timer_started_event_attributes")
+    ]
+
+
 async def test_an_expiring_credential_wakes_and_cancels_task_qa_at_its_deadline_with_no_sweep(  # noqa: E501
     sessions, store, tmp_path
 ) -> None:
@@ -100,7 +113,9 @@ async def test_an_expiring_credential_wakes_and_cancels_task_qa_at_its_deadline_
 
     from ge_worker.workflows.task_qa import TaskQaWorkflow
 
-    session_id, _, _ = await _seed_expiring_conversation(sessions, store, hours=3.0)
+    session_id, _, expires_at = await _seed_expiring_conversation(
+        sessions, store, hours=3.0
+    )
     jobs, secrets = FakeJobs(), FakeSecrets()
     deps = await _keyed_deps(sessions, store, tmp_path, session_id, jobs, secrets)
     first_poll = asyncio.Event()
@@ -153,12 +168,107 @@ async def test_an_expiring_credential_wakes_and_cancels_task_qa_at_its_deadline_
 
     timers = _timer_durations(events)
     assert len(timers) == 1 and timers[0] > 3600
+    [deadline] = _timer_deadlines(events)
+    assert abs((deadline - expires_at).total_seconds()) < 5
     assert polls == 2
     assert secrets.deleted == [f"ge-task-qa-{session_id}-1"]
     async with sessions() as db:
         row = await db.get_one(TaskQaSession, session_id)
     assert row.execution is not None and set(jobs.cancelled) == {row.execution}
     assert row.status == "failed"
+
+
+async def test_an_expiry_filled_in_while_waiting_arms_the_deadline_at_the_next_wake(
+    sessions, store, tmp_path
+) -> None:
+    """A Claude Code sign-in with no expiry arms no timer; once a re-import fills its
+    `expires_at` (`_backfill_expiry`), the next `wake` arms one at that expiry."""
+    import asyncio
+
+    from temporalio import activity
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+
+    from ge_worker.workflows.task_qa import TaskQaWorkflow
+
+    token = "sk-ant-oat01-" + "A9x_Kd3" * 8
+    session_id = await seed_conversation(
+        sessions,
+        store,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=token,
+    )
+    async with sessions() as db, db.begin():
+        row = await db.get_one(TaskQaSession, session_id)
+        settings = await db.get_one(PluginSettings, "task-qa")
+        for picked in (row, settings):
+            picked.agent = "claude-code"
+            picked.model = "claude-sonnet-5-5"
+        credential = await db.get_one(UserCredential, row.credential_id)
+        assert credential.expires_at is None
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    deps = _deps(sessions, store, tmp_path, jobs, secrets)
+    polled = asyncio.Event()
+    seen_expiries: list[datetime | None] = []
+
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"task-qa-backfill-{uuid4()}"
+        real = TaskQaActivities(
+            deps, env.client, queue, "qa-test", "https://api.example.test", sessions
+        )
+
+        @activity.defn(name="task_qa_poll")
+        async def poll(
+            sid: str, gen: int, execution: str, workflow_now: str | None = None
+        ):  # noqa: ANN202
+            """Delegate to real `poll` and record each returned `expires_at`."""
+            seen = (
+                await real.poll(sid, gen, execution)
+                if workflow_now is None
+                else await real.poll(sid, gen, execution, workflow_now)
+            )
+            seen_expiries.append(seen.expires_at)
+            polled.set()
+            return seen
+
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[TaskQaWorkflow],
+            activities=[real.launch, poll, real.finish, real.release_gateway],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            handle = await env.client.start_workflow(
+                TaskQaWorkflow.run,
+                args=[str(session_id), 1],
+                id=f"task-qa/{session_id}/1",
+                task_queue=queue,
+            )
+            await asyncio.wait_for(polled.wait(), timeout=5)
+            polled.clear()
+            expires_at = datetime.now(UTC) + timedelta(hours=2)
+            found = Discovered(
+                provider=CredentialProvider.ANTHROPIC,
+                kind=CredentialKind.OAUTH_SUBSCRIPTION,
+                label="claude-code",
+                secret=token,
+                source="test",
+                expires_at=expires_at,
+            )
+            async with sessions() as db, db.begin():
+                assert await _backfill_expiry(db, found, user_id=ADMIN, salt=SALT)
+            await handle.signal("wake")
+            await asyncio.wait_for(polled.wait(), timeout=5)
+            await asyncio.wait_for(handle.result(), timeout=5)
+            events = (await handle.fetch_history()).events
+
+    assert seen_expiries[0] is None and seen_expiries[1] is not None
+    [deadline] = _timer_deadlines(events)
+    assert abs((deadline - expires_at).total_seconds()) < 5
+    async with sessions() as db:
+        row = await db.get_one(TaskQaSession, session_id)
+    assert row.execution is not None and set(jobs.cancelled) == {row.execution}
 
 
 async def test_a_worker_clock_behind_the_deadline_revokes_without_a_zero_second_timer(
