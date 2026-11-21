@@ -247,9 +247,9 @@ def existing(paths: list[str]) -> list[str]:
     return [path for path in paths if Path(path).is_file()]
 
 
-@functools.cache
 def _web_test_texts(tree: str) -> tuple[tuple[str, str], ...]:
-    """Read every web test under *tree*, as `test_kind` defines one."""
+    """Read every web test under *tree*, as `test_kind` defines one, on each scan: a
+    hook over several pushed trees would otherwise keep every tree's text."""
     tests = (
         (str(test.relative_to(tree)), test)
         for root in ("web/src", "web/scripts")
