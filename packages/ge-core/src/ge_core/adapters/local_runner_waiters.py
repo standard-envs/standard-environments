@@ -492,8 +492,8 @@ class LocalSupervisorWaiters:
                         runner, job_id, runtime_path, nonce
                     )
                 return state, None
-            # With no nonce the stage was gone or unreadable, so the exit proof waits
-            # for a look that has one, and the deadline below covers the intent.
+            # With no nonce the stage was gone or unreadable: the exit proof waits for a
+            # look that has one, and the checks below run as for a look that saw none.
             if nonce is not None:
                 state = runner._runtime_state_sync(
                     job_id, supervisor_exited=True, nonce=nonce

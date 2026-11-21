@@ -54,3 +54,10 @@
   status: pass
   method: "read item 9 against watch_surviving_runtime and _await_publication_lock in local_runner_waiters.py and _runtime_state_sync in local_runner.py"
   details: "Item 9 now says a look whose stage was gone or unreadable when its nonce was read uses no supervisor-exit proof: the flock waiter only wakes the job and the no-wait path falls through to the launch intent's deadline."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:53:18Z"
+  kind: reread
+  status: pass
+  method: "read item 9 against the code after watch_surviving_runtime's stage branch in local_runner_waiters.py"
+  details: "Item 9 now says the no-wait path without a nonce runs the checks a look that saw no stage runs: a remaining stage waits for the next look and a launch intent gets its deadline, instead of saying it always reaches the intent's deadline."
