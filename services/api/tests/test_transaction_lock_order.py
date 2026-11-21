@@ -54,7 +54,7 @@ from ge_api.services.analyze_parts import mark_boards, marks_of
 from ge_api.services.campaigns import end_campaign
 from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
-from ge_api.services.lock_order import PLAN_OWNERS, LockOrderError, reach
+from ge_api.services.lock_order import _LOCKS, PLAN_OWNERS, LockOrderError, reach
 from ge_api.testing import as_user
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
@@ -556,7 +556,9 @@ async def test_an_owner_that_lands_while_owners_are_locked_is_locked_before_any_
 
     await analyze_stats.mark_family_boards(session, family)
 
-    assert landed
+    # The savepoint that held the late row rolled back, so its lock is the proof.
+    locked = {key for _, key, _ in session.sync_session.info[_LOCKS]}
+    assert f"analyze-judge:{landed[0]}" in locked
 
 
 async def _held(engine, key: str) -> bool:
