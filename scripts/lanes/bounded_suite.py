@@ -27,9 +27,21 @@ from pathlib import Path
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
-    from gate_temp import forget_lane, gate_root, gate_temp_dir, record_lane
+    from gate_temp import (
+        enclosing_gate_folder,
+        forget_lane,
+        gate_root,
+        gate_temp_dir,
+        record_lane,
+    )
 except ModuleNotFoundError:  # the package path, when the gate is imported as one
-    from scripts.gate_temp import forget_lane, gate_root, gate_temp_dir, record_lane
+    from scripts.gate_temp import (
+        enclosing_gate_folder,
+        forget_lane,
+        gate_root,
+        gate_temp_dir,
+        record_lane,
+    )
 from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_FILE
 from scripts.suite_lock import (
     CloneLease,
@@ -609,14 +621,16 @@ def skip_recap(skipped: list[tuple[str, str, int]]) -> list[str]:
 
 # Workers, slot_fds and holders stay three arguments. Both callers pass one
 # HeldSlots; a missing map skips the pid rewrite and the slot database.
-def _suite_root() -> Path:
+def _suite_root(environment: dict[str, str] | None = None) -> Path:
     """Where this suite keeps its folder: the gate's recorded root, else the caller's
-    own `TMPDIR`, else the checkout's gate folder."""
+    own scratch outside the OS temp folder, else this checkout's gate folder."""
     recorded = os.environ.get("GATE_TEMP_ROOT")
     if recorded:
         return Path(recorded)
-    caller = os.environ.get("TMPDIR")
-    return Path(caller) if caller else gate_root()
+    caller = (environment or os.environ).get("TMPDIR")
+    if caller and Path(caller).is_relative_to(Path.home() / ".cache"):
+        return Path(caller)
+    return gate_root()
 
 
 def run(
@@ -670,7 +684,9 @@ def run(
             end_lanes(pids)
 
     with (
-        gate_temp_dir("ge-bounded-suite-", root=_suite_root(), signals=False) as logs,
+        gate_temp_dir(
+            "ge-bounded-suite-", root=_suite_root(environment), signals=False
+        ) as logs,
         contextlib.closing(_Exits()) as exits,
     ):
         # This folder owns TMPDIR now, so each chunk writes inside it and a killed run
@@ -715,8 +731,11 @@ def run(
                         if holders and (owner := holders.get(lane)) is not None:
                             note_holder(owner, process.pid)
                         running[process.pid] = (process, lane, chunk, log)
-                        # A killed owner's folder must not be pruned under this lane.
-                        record_lane(logs, process.pid)
+                        # A killed owner's folder and its tree wait for this lane.
+                        inside = enclosing_gate_folder(cwd or os.getcwd())
+                        vouched = [logs, *filter(None, [inside])]
+                        for vouched_folder in vouched:
+                            record_lane(vouched_folder, process.pid)
                         if not exits.add(process.pid):
                             completed.append(process.pid)
                 if not running:
@@ -728,7 +747,8 @@ def run(
                 end([pid])  # the unreaped leader pins its process group
                 _, status = os.waitpid(pid, 0)
                 running.pop(pid)
-                forget_lane(logs, pid)
+                for vouched_folder in vouched:
+                    forget_lane(vouched_folder, pid)
                 process.returncode = code = exit_code(pid, status, over)
                 free.append(lane)
                 codes.add(code)

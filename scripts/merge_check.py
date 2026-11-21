@@ -220,6 +220,7 @@ def check(pr: int, remote: str) -> int:
     ):
         if code := _tier_one():
             return code
+        gate_tmpdir = gate.make_gate_temp_dir()
         done = subprocess.run(
             [*PYTHON, "-c", GATE_RUNNER],
             input=json.dumps(
@@ -228,11 +229,13 @@ def check(pr: int, remote: str) -> int:
                     "base": tip,
                     "head": commit,
                     "launcher_scripts": str(launcher_scripts),
-                    "gate_tmpdir": gate.make_gate_temp_dir(),
+                    "gate_tmpdir": gate_tmpdir,
                 }
             ),
             text=True,
-            env={**caller_env, **bound},
+            # The merged gate keeps its folders under the root this check recorded,
+            # so a later gate's cleanup finds them.
+            env={**caller_env, **bound, gate.GATE_ROOT_ENV: gate_tmpdir},
         )
         if done.returncode == 2:
             return 2

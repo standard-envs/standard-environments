@@ -100,7 +100,7 @@ REAL_RUNNER = (
     "from scripts import suite_lock\n"
     "from scripts.lanes import bounded_suite\n"
     "suite_lock.LOCK_DIRECTORY = os.environ['MERGE_CHECK_LOCKS']\n"
-    "bounded_suite._suite_root = lambda: os.environ['TMPDIR']\n"
+    "bounded_suite._suite_root = lambda *_: os.environ['TMPDIR']\n"
     "sys.argv = ['bounded_suite.py', *sys.argv[1:]]\n"
     "raise SystemExit(bounded_suite.main())\n"
 )

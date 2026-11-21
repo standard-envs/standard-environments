@@ -82,7 +82,7 @@ def test_main_holds_one_lane_slot_for_the_whole_run(
         return outcome
 
     monkeypatch.setattr(bounded_suite, "acquire_slots", Slots)
-    monkeypatch.setattr(bounded_suite, "_suite_root", temp, raising=False)
+    monkeypatch.setattr(bounded_suite, "_suite_root", lambda *_: temp(), raising=False)
     monkeypatch.setattr(bounded_suite, "enter", enter)
     monkeypatch.setattr(bounded_suite, "chunks", chunks)
     monkeypatch.setattr(bounded_suite, "run", run)
@@ -1244,7 +1244,7 @@ def test_a_gate_lane_runs_on_the_slot_database_whatever_the_caller_set(
     probe, log = tmp_path / "test_probe.py", tmp_path / "probe.log"
     probe.write_text(PROBE)
     monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
-    monkeypatch.setattr(bounded_suite, "_suite_root", lambda: str(tmp_path))
+    monkeypatch.setattr(bounded_suite, "_suite_root", lambda *_: str(tmp_path))
     monkeypatch.setattr(bounded_suite, "enter", lambda _budget: None)
     monkeypatch.setattr(
         sys, "argv", ["bounded_suite.py", "gate", "--suite-lock", str(probe)]

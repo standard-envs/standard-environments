@@ -1803,8 +1803,8 @@ def main() -> int:
     if args.run_gate:
         args.paths_file.unlink(missing_ok=True)
         use_gate_temp_dir()
-        # One bounded pass: a gate killed before this fix left its folder and its
-        # worktree registration behind. Only the gate's own names are considered.
+        # One bounded pass over the gate's own names: a folder whose owner is gone is
+        # leftover, and no other checkout's is ever considered.
         prune_gate_temp_dirs()
         execute_groups(paths, groups, gate=True)
         return 0

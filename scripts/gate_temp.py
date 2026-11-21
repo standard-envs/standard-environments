@@ -1,7 +1,7 @@
 """Throwaway folders a gate owns, named for their process and removed on any exit.
 
-`TemporaryDirectory` cleans only when Python unwinds, so a killed gate left its
-folder and its worktree registration. The owner file is a marker, never a mutex.
+A killed gate never unwinds, so the owner file names its folder instead; it is a
+marker, never a mutex.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -28,6 +29,7 @@ __all__ = [
     "GATE_TEMP_PREFIXES",
     "LANES_DIR",
     "OWNER_FILE",
+    "enclosing_gate_folder",
     "forget_lane",
     "gate_root",
     "record_lane",
@@ -44,6 +46,9 @@ OWNER_FILE = "owner.pid"
 #: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
 LANES_DIR = "lanes"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+#: How long a dying gate waits for the lanes writing into its folders to stop.
+_STOP_WAIT_SECONDS = 5.0
+_STOP_POLL_SECONDS = 0.05
 #: Scopes open in this process, innermost last: one signal reaps them all.
 _ACTIVE: list[_Owned] = []
 #: Whether the process already registered its one exit hook for those scopes.
@@ -102,11 +107,20 @@ def _forget_worktree(path: Path) -> None:
     )
 
 
-def _clean_all() -> None:
-    """Remove every scope this process holds and no lane still writes into."""
+def _clean_all(deadline: float = _STOP_WAIT_SECONDS) -> None:
+    """Remove every scope this process holds, after a bounded wait for the lanes that
+    write into them to stop; a lane still running keeps its folder."""
+    stop = time.monotonic() + deadline
+    while _any_lanes_alive() and time.monotonic() < stop:
+        time.sleep(_STOP_POLL_SECONDS)
     for owned in reversed(list(_ACTIVE)):
         if not _lanes_alive(owned.path):
             owned.clean()
+
+
+def _any_lanes_alive() -> bool:
+    """Whether any scope this process holds still has a lane writing into it."""
+    return any(_lanes_alive(owned.path) for owned in _ACTIVE)
 
 
 def _remove(path: Path) -> None:
@@ -119,6 +133,7 @@ class _Owned:
     """One gate folder and the handlers that remove it on a signal."""
 
     def __init__(self, path: Path) -> None:
+        """Own *path*, with no handlers installed and nothing cleaned yet."""
         self.path = path
         self.previous: dict[int, _Handler] = {}
         self.done = False
@@ -178,6 +193,8 @@ def gate_temp_dir(
     """A fresh *prefix* folder under the gate's root, removed however this run ends,
     with `TMPDIR` and basetemps inside it; `signals=False` leaves handlers alone."""
     root = gate_root(worktree, root)
+    # A recorded root or a caller's own can be new to this machine, so make it first.
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
     # A folder is built under a name the prune ignores, given its marker, then renamed:
     # a concurrent gate can never see a gate-named folder that has no owner yet.
     staging = Path(tempfile.mkdtemp(prefix=f".{prefix}{os.getpid()}-", dir=root))
@@ -219,6 +236,16 @@ def _owner_alive(path: Path) -> bool:
 def _in_use(path: Path) -> bool:
     """Whether *path* is still owned or still has a lane writing into it."""
     return _owner_alive(path) or _lanes_alive(path)
+
+
+def enclosing_gate_folder(path: Path | str) -> Path | None:
+    """The gate folder whose pushed tree holds *path*, so a run inside it can vouch
+    for that tree while its lanes work."""
+    resolved = Path(path).resolve()
+    for parent in (resolved, *resolved.parents):
+        if parent.name == "tree" and _is_gate_folder(parent.parent):
+            return parent.parent
+    return None
 
 
 def record_lane(folder: Path, pid: int) -> None:
@@ -308,9 +335,14 @@ def prune_gate_temp_dirs(
     only their own registrations, so a lane's checkout is never touched."""
     root = gate_root(worktree, root)
     removed: list[Path] = []
+    if not root.is_dir():
+        return removed
     for tree in _registrations():
         folder = tree.parent
         if folder.parent != root or not _is_gate_folder(folder):
+            continue
+        if not (folder / OWNER_FILE).exists():
+            # A gate on the older code writes no marker and may be testing right now.
             continue
         if _in_use(folder):
             # A worker in its own session may still have this tree as its cwd.

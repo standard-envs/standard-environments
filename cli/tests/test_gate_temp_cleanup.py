@@ -9,14 +9,17 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
+from scripts import gate_temp  # noqa: E402
 from scripts.gate_temp import (  # noqa: E402
     GATE_ROOT_ENV,
     OWNER_FILE,
+    enclosing_gate_folder,
     forget_lane,
     gate_root,
     gate_temp_dir,
@@ -125,9 +128,13 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
         f"sys.path.insert(0, {str(REPO)!r})\n"
         "from scripts.gate_temp import gate_temp_dir\n"
         "folder = None\n"
+        "writing = threading.Event()\n"
+        "writing.set()\n"
         "def stop(number, frame):\n"
+        '    """Record the folder\'s state, then stop the writer."""\n'
         "    Path(os.environ['STOP_MARKER']).write_text(json.dumps({\n"
         "        'folder_present': folder is not None and folder.is_dir()}))\n"
+        "    writing.clear()\n"
         "    raise SystemExit(0)\n"
         "signal.signal(signal.SIGTERM, stop)\n"
         "try:\n"
@@ -139,8 +146,9 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
         "                        str(tree), 'HEAD'], check=True)\n"
         "        print(folder, flush=True)\n"
         "        def write():\n"
+        '            """Write until the stop handler clears it."""\n'
         "            target = folder / 'writer.log'\n"
-        "            while True:\n"
+        "            while writing.is_set():\n"
         "                target.write_text('x' * 4096)\n"
         "                time.sleep(0.01)\n"
         "        threading.Thread(target=write, daemon=True).start()\n"
@@ -322,6 +330,146 @@ def test_a_cleaned_scope_is_left_alone_while_its_lanes_run(tmp_path) -> None:
     assert folder.is_dir()
 
 
+def test_a_scope_creates_a_root_that_is_not_there_yet(tmp_path) -> None:
+    """A recorded or caller root new to this machine is created, not refused."""
+    root = tmp_path / "missing" / "root"
+
+    with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
+        assert folder.parent == root
+    assert root.is_dir()
+
+
+def test_the_prune_says_nothing_when_the_root_is_absent(tmp_path) -> None:
+    """Cleanup is best effort: an absent root is nothing to do, never a crash."""
+    assert prune_gate_temp_dirs(root=tmp_path / "absent") == []
+
+
+def test_an_unmarked_registration_is_left_alone(tmp_path, monkeypatch) -> None:
+    """A gate on the older code writes no marker and may be testing right now."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-legacy"
+    folder.mkdir()
+    tree = folder / "tree"
+    tree.mkdir()
+    # This clone's own list cannot hold a test's registration, so name one.
+    monkeypatch.setattr(gate_temp, "_registrations", lambda: [tree])
+
+    assert prune_gate_temp_dirs(root=root) == []
+    assert tree.is_dir()
+
+
+def test_a_dying_gate_waits_for_its_lane_then_cleans(tmp_path) -> None:
+    """The bounded wait exists so a lane that is stopping can finish: the folder goes
+    once its marker is cleared, and stays while the marker is there."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-busy"
+    folder.mkdir()
+    record_lane(folder, os.getpid())
+    owned = gate_temp._Owned(folder)
+    gate_temp._ACTIVE.append(owned)
+    threading.Timer(0.3, lambda: forget_lane(folder, os.getpid())).start()
+
+    gate_temp._clean_all(deadline=5.0)
+
+    assert not folder.exists(), "the wait did not outlast the lane's stop"
+
+
+def test_a_dying_gate_keeps_a_folder_its_lane_still_uses(tmp_path) -> None:
+    """A lane that never stops keeps its folder rather than losing it under a write."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-busy-still"
+    folder.mkdir()
+    record_lane(folder, os.getpid())
+    owned = gate_temp._Owned(folder)
+    gate_temp._ACTIVE.append(owned)
+
+    gate_temp._clean_all(deadline=0.1)
+
+    assert folder.is_dir(), "a folder a live lane writes into was removed"
+    forget_lane(folder, os.getpid())
+    gate_temp._ACTIVE.remove(owned)
+    owned.clean()
+    assert not folder.exists()
+
+
+def test_a_scope_routes_temp_and_restores_what_it_found(tmp_path, monkeypatch) -> None:
+    """Temp files and pytest's basetemps land inside the folder while it is open, and
+    the caller's own values come back afterwards."""
+    root = _gate_root(tmp_path)
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "caller-tmp"))
+    monkeypatch.delenv("PYTEST_DEBUG_TEMPROOT", raising=False)
+
+    with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
+        assert os.environ["TMPDIR"] == str(folder)
+        assert Path(os.environ["TMPDIR"]).parent == root
+        assert (folder / "pytest").is_dir()
+        assert os.environ["PYTEST_DEBUG_TEMPROOT"] == str(folder / "pytest")
+
+    assert os.environ["TMPDIR"] == str(tmp_path / "caller-tmp")
+    assert "PYTEST_DEBUG_TEMPROOT" not in os.environ
+
+
+def test_a_callers_pytest_root_outside_the_gate_is_kept(tmp_path, monkeypatch) -> None:
+    """A caller that names its own pytest root keeps it: it is not ours to move."""
+    root = _gate_root(tmp_path)
+    caller_pytest_root = tmp_path / "caller-pytest"
+    monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(caller_pytest_root))
+
+    with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
+        assert os.environ["PYTEST_DEBUG_TEMPROOT"] == str(caller_pytest_root)
+        assert not (folder / "pytest").exists()
+
+    assert os.environ["PYTEST_DEBUG_TEMPROOT"] == str(caller_pytest_root)
+
+
+def test_the_suite_takes_the_recorded_root_then_the_callers_own(
+    tmp_path, monkeypatch
+) -> None:
+    """A gate's recorded root wins; outside a gate the caller's own scratch does, and
+    the OS temp folder is never chosen."""
+    from scripts.lanes import bounded_suite
+
+    recorded = tmp_path / "recorded"
+    monkeypatch.setenv("GATE_TEMP_ROOT", str(recorded))
+    assert bounded_suite._suite_root() == recorded
+
+    monkeypatch.delenv("GATE_TEMP_ROOT")
+    monkeypatch.setenv("HOME", str(tmp_path))
+    caller = tmp_path / ".cache" / "caller"
+    assert bounded_suite._suite_root({"TMPDIR": str(caller)}) == caller
+    os_temp = tmp_path / "var" / "folders" / "t"
+    assert bounded_suite._suite_root({"TMPDIR": str(os_temp)}) == Path(
+        bounded_suite.gate_root()
+    )
+
+
+def test_a_suite_inside_a_pushed_tree_vouches_for_that_tree(tmp_path) -> None:
+    """The real layout: a lane's pid is recorded against the tree its suite runs in,
+    so a prune cannot take that checkout while the lane works."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-run"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    tree = folder / "tree"
+    tree.mkdir()
+    suite = root / "ge-bounded-suite-run"
+    suite.mkdir()
+    (suite / OWNER_FILE).write_text("999999999\n")
+
+    assert enclosing_gate_folder(suite) is None
+    assert enclosing_gate_folder(tree) == folder
+
+    record_lane(folder, os.getpid())
+    removed = prune_gate_temp_dirs(root=root)
+    # The suite's own scratch may go; the checkout its lane works in may not.
+    assert folder not in removed
+    assert tree.is_dir()
+
+    forget_lane(folder, os.getpid())
+    removed = prune_gate_temp_dirs(root=root)
+    assert folder in removed and not folder.exists()
+
+
 def test_a_staging_folder_killed_before_its_marker_is_pruned(tmp_path) -> None:
     """A SIGKILL between mkdtemp and the marker leaves a hidden folder whose name
     carries the dead pid, and nothing else would ever remove it."""
@@ -385,6 +533,7 @@ def test_a_folder_is_never_visible_without_its_owner(tmp_path, monkeypatch) -> N
     real_mkdtemp = tempfile.mkdtemp
 
     def watch(*args, **kwargs):
+        """Record what the root held the moment a folder was created."""
         made = real_mkdtemp(*args, **kwargs)
         seen.append(sorted(path.name for path in root.iterdir()))
         return made
