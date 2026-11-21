@@ -132,14 +132,30 @@ def test_a_stale_node_modules_is_recreated_without_a_tty(tmp_path: Path) -> None
         pytest.skip(f"the pinned pnpm cannot run here: {unchecked}")
 
 
-def test_root_discovery_ignores_an_inherited_git_index(
+def test_root_discovery_ignores_inherited_repository_variables(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A GIT_INDEX_FILE naming another, empty index, as a hook can export, still leaves
-    discovery reading this checkout's own index and its tracked roots."""
+    """A GIT_DIR naming no repository and a GIT_INDEX_FILE naming an empty index, as a
+    hook can export, still leave discovery listing every root this checkout tracks."""
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "no-repository"))
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    listed = subprocess.run(
+        ["git", "ls-files", "*pnpm-workspace.yaml"],
+        cwd=ROOT,
+        env=clean,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
     index = tmp_path / "index"
-    empty = os.environ | {"GIT_INDEX_FILE": str(index)}
-    subprocess.run(["git", "read-tree", "--empty"], cwd=ROOT, env=empty, check=True)
+    subprocess.run(
+        ["git", "read-tree", "--empty"],
+        cwd=ROOT,
+        env=clean | {"GIT_INDEX_FILE": str(index)},
+        check=True,
+    )
     monkeypatch.setenv("GIT_INDEX_FILE", str(index))
 
-    assert Path("web/pnpm-workspace.yaml") in (_workspaces() or [])
+    tracked = sorted(Path(p) for p in listed if Path(p).name == "pnpm-workspace.yaml")
+    assert tracked
+    assert _workspaces() == tracked
