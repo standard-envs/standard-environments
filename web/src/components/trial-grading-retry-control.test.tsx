@@ -287,21 +287,20 @@ function rerunGroupWire() {
 
 it("shows a refused one-task rerun", async () => {
   /** A first press that fails must explain itself, not just re-enable the button. */
-  let refused = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
-      if (init?.method === "POST") {
-        refused = true;
+      if (init?.method === "POST")
         return Response.json({ detail: "Local Docker is unavailable" }, { status: 409 });
-      }
       return Response.json({
         ...TRIAL_DETAIL,
         grading_retryable: false,
         grading_retry_reason: "agent execution did not complete",
-        latest_version_rerun: refused
-          ? null
-          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
+        latest_version_rerun: {
+          group_id: RERUN_GROUP,
+          task_id: NEWER_TASK,
+          version: 5,
+        },
       });
     }),
   );
@@ -313,11 +312,87 @@ it("shows a refused one-task rerun", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Local Docker is unavailable",
   );
+  // A refused launch leaves the version unclaimed, so the offer and its button stay.
+  expect(screen.getByRole("button", { name: "Use latest version" })).toBeEnabled();
+});
+
+it("drops a stale offer after its refusal", async () => {
+  /** Another tab may hold the version; the refreshed detail no longer offers it. */
+  let taken = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        taken = true;
+        return Response.json(
+          { detail: "that task's newer version is not offered by this run" },
+          { status: 409 },
+        );
+      }
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: taken
+          ? null
+          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
+      });
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "that task's newer version is not offered by this run",
+  );
   await vi.waitFor(() =>
     expect(
       screen.queryByRole("button", { name: "Use latest version" }),
     ).toBeNull(),
   );
+});
+
+it("replays the same key when a rerun response is lost", async () => {
+  /** A network failure may leave the run created; the kept key must be resendable. */
+  const posts: Record<string, unknown>[] = [];
+  let attempt = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        attempt += 1;
+        posts.push(JSON.parse(String(init.body)));
+        if (attempt === 1) throw new TypeError("Failed to fetch");
+        return Response.json(rerunGroupWire(), { status: 202 });
+      }
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: {
+          group_id: RERUN_GROUP,
+          task_id: NEWER_TASK,
+          version: 5,
+        },
+      });
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to fetch");
+  await userEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  await vi.waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[0].idempotency_key).toBe(posts[1].idempotency_key);
+  expect(posts[0].newer_task_id).toBe(NEWER_TASK);
+  expect(
+    await screen.findByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
 });
 
 it("does not carry a finished rerun to another trial", async () => {

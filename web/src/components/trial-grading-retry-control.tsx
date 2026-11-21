@@ -18,7 +18,14 @@ import {
   isActiveStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
-import { latestVersionKey, rerunRunGroup, runGroupSource, sourceHref, type LatestVersionKey } from "@/data/run-groups-client";
+import {
+  latestVersionKey,
+  RerunRefused,
+  rerunRunGroup,
+  runGroupSource,
+  sourceHref,
+  type LatestVersionKey,
+} from "@/data/run-groups-client";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { invalidateTrialDetail, trialDetailQuery } from "@/data/trial-detail-query";
 import {
@@ -148,9 +155,12 @@ export function TrialGradingRetryControl({
         queryClient.invalidateQueries({ queryKey: ["runs"] }),
       ]);
     },
-    onError: async () => {
-      // A refusal can mean another tab holds the version; re-read the offer.
-      await invalidateTrialDetail(queryClient, trialId, devUserId);
+    onError: async (error) => {
+      // A refused launch leaves the version open; an ambiguous failure may have
+      // started it, so keep the same-key button for a replay.
+      if (error instanceof RerunRefused && error.status < 500) {
+        await invalidateTrialDetail(queryClient, trialId, devUserId);
+      }
     },
   });
   const latestDone = latestTrial === trialId ? latestVersion.data : null;

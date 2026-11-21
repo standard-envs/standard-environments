@@ -1248,6 +1248,14 @@ export async function resumeRunGroup(groupId: string): Promise<RunGroup> {
   return controlRunGroup(groupId, "resume");
 }
 
+/** A refused rerun with its HTTP status, so a caller can tell a refusal from a lost response. */
+export class RerunRefused extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "RerunRefused";
+  }
+}
+
 /** A new group from this group's stored launch over its current tasks, the failed ones
  * with a newer version, or one named newer task; the same key replays the same rerun. */
 export async function rerunRunGroup(
@@ -1267,7 +1275,10 @@ export async function rerunRunGroup(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+    throw new RerunRefused(
+      requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
+    );
   }
   return fromWire(groupWireSchema.parse(payload));
 }
