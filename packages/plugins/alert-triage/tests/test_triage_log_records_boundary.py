@@ -9,7 +9,6 @@ from alert_triage import triage_run
 from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.logs import LoggingClient, LoggingError
 from alert_triage.triage import proof
-from alert_triage.triage.gate import policy_digest
 from alert_triage.triage.tools import _inside, incident_window
 from at_support import world_module
 from langchain_core.messages import AIMessage, HumanMessage
@@ -289,7 +288,7 @@ def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(t
                 "alerts/inside": {"state": "CLOSED", "policy": "p1", "opened": end, "closed": end},
                 "after-window:x": {
                     "state": "FIRED_AGAIN_AFTER_WINDOW",
-                    "policy_digest": policy_digest("p1"),
+                    "policy": "p1",
                     "opened": end,
                 },
             }
@@ -365,28 +364,23 @@ def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tm
     monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Racing(kw["tools"]))
     run.invoke()
     assert proof._alert_has_closed(run.out, "inside") is False
-    assert "alertPolicies/1" not in json.dumps(
-        [
-            row
-            for row in json.loads((run.out / "evidence" / "gcp-alerts.json").read_text()).values()
-            if "policy_digest" in row
-        ]
-    )
 
 
 def test_the_logging_client_stops_paging_once_past_the_window():
     """Entries come oldest first, so a page reaching past the window's end is the last one fetched."""
     asked: list[dict] = []
+    inside = {"insertId": "in", "timestamp": "2026-11-08T09:30:00Z", "logName": AUDIT, "textPayload": "ok"}
     late = {"insertId": "late", "timestamp": "2026-11-08T11:00:00Z", "logName": AUDIT, "textPayload": "x"}
 
     def answer(request: httpx.Request) -> httpx.Response:
-        """Answer every page with an entry past the window and a token for one more page."""
+        """Answer every page with one entry in the window, one past it, and a token for one more page."""
         asked.append(json.loads(request.content))
-        return httpx.Response(200, json={"entries": [late], "nextPageToken": f"p{len(asked)}"})
+        return httpx.Response(200, json={"entries": [inside, late], "nextPageToken": f"p{len(asked)}"})
 
     client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
     start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
-    assert client.entries(f'logName="{AUDIT}"', start=start, end=end) == []
+    # The page that ends the paging still gives up its entry inside the window.
+    assert [entry.insert_id for entry in client.entries(f'logName="{AUDIT}"', start=start, end=end)] == ["in"]
     assert len(asked) == 1
 
 
@@ -395,3 +389,41 @@ def test_an_alerts_start_after_the_window_says_so():
     window = incident_window(datetime(2026, 11, 8, 10, tzinfo=UTC))
     with pytest.raises(ValueError, match="is after this alert's window ends"):
         _inside(window, "2026-11-12T10:00:00Z")
+
+
+def test_another_policy_firing_after_the_window_leaves_the_proof_and_the_file_alone(tmp_path, repo, monkeypatch):
+    """A later alert of a policy the window never showed marks nothing: the closed alert still counts as handled,
+    and the agent-readable file names no policy it was not shown."""
+    mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
+    other = {"name": "projects/proj/alertPolicies/2", "displayName": "other-policy"}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """List the closed in-window alert and another policy's alert days later."""
+        alerts = [
+            {"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine},
+            {"name": "alerts/other", "openTime": "2026-11-12T10:00:00Z", "policy": other},
+        ]
+        return httpx.Response(200, json={"alerts": alerts})
+
+    class Once:
+        """A triage agent listing alerts once from before the alert."""
+
+        def __init__(self, tools: list) -> None:
+            """Keep the tools by name."""
+            self.tools = {t.name: t for t in tools}
+
+        async def ainvoke(self, input_value, config=None):
+            """Call `gcp_alerts` from an hour before the alert."""
+            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"})
+            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Once(kw["tools"]))
+    run.invoke()
+    assert proof._alert_has_closed(run.out, "inside") is True
+    assert "alertPolicies/2" not in (run.out / "evidence" / "gcp-alerts.json").read_text()

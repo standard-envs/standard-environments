@@ -4,7 +4,7 @@
 **Hosts:** logging.googleapis.com (logs.py:13, the default base URL).
 **Plugin code:** all paths below are relative to `packages/plugins/alert-triage/`.
 - `src/graph/alert_triage/monitoring/logs.py:13-122` (client, entry parse, paging, errors, continuation merge)
-- `src/graph/alert_triage/triage/tools.py:156-173` (the `log_records` tool)
+- `src/graph/alert_triage/triage/tools.py:155-172` (the `log_records` tool)
 - `src/graph/alert_triage/triage_run.py:101,106` (client with the real host; record-start regex from the target)
 - `src/graph/targets/general-environments.toml:13` and `ge-smoke-target.toml:13` (`log_record_start`)
 - `src/graph/skills/gcp-alert/SKILL.md:22-29` (tells the agent when to read logs)
@@ -23,9 +23,9 @@ Filters the plugin builds: only the wrapper above. The inner filter is text the 
 - `logName="projects/{p}/logs/gcplogs-docker-driver" AND jsonPayload.container.metadata."com.docker.compose.service"=("api" OR "worker" ...) AND jsonPayload.message=~"^[^ ]+ [^ ]+ ERROR |^ERROR:"` (the filter inside `metrics.json`).
 - `logName="x"`, `textPayload:*`, `jsonPayload.message=~(` (invalid), from the tests.
 
-What the agent sees from `log_records` (tools.py:163-172): a JSON list of `time` (ISO), `service`, `log` (the `logName`), `message`, after continuation merge.
+What the agent sees from `log_records` (tools.py:162-171): a JSON list of `time` (ISO), `service`, `log` (the `logName`), `message`, after continuation merge.
 
-Continuation merge (logs.py:46-62, called at tools.py:171): an entry with a `container.id` whose message does not match the target's `log_record_start` (`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ `) is joined with `"\n"` onto the last record of the same container. An entry with an empty container id is never merged.
+Continuation merge (logs.py:46-62, called at tools.py:170): an entry with a `container.id` whose message does not match the target's `log_record_start` (`^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ `) is joined with `"\n"` onto the last record of the same container. An entry with an empty container id is never merged.
 
 ## State the fake must keep
 - Read-only.

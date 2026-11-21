@@ -1,7 +1,6 @@
 """The code half of the triage gate: what can be checked without a model.
 Spike S7: a model grader added requirements, so sources, locked copies and the level are checked here."""
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -18,15 +17,8 @@ URL_CHECKS_FILE = "evidence/url-checks.json"
 GCP_ALERTS_FILE = "evidence/gcp-alerts.json"
 #: The Error Reporting group `error_group` read, by its resource name: status, counts and events.
 ERROR_GROUPS_FILE = "evidence/error-groups.json"
-#: The state of the one row each policy with an alert after the window leaves in that file.
+#: The state of the one row a policy seen in the window leaves there when it fired again after.
 AFTER_WINDOW = "FIRED_AGAIN_AFTER_WINDOW"
-
-
-def policy_digest(policy: str) -> str:
-    """A policy's name as the alerts file keeps it past the window: not shown to the agent, matchable by the proof."""
-    # Review (pre-push) shown invalid: a guessed name's digest tells the agent only whether that policy fired after
-    # the window; every in-window policy name is in the file already, so keying the digest adds plumbing, not secrecy.
-    return hashlib.sha256(policy.encode()).hexdigest()[:16]
 
 
 @dataclass(frozen=True)

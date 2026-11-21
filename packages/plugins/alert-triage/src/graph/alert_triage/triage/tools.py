@@ -28,7 +28,6 @@ from .gate import (
     GCP_ALERTS_FILE,
     LOCKED_COPIES_FILE,
     URL_CHECKS_FILE,
-    policy_digest,
 )
 from .locked import locked_copies as find_locked_copies
 
@@ -189,6 +188,7 @@ def read_tools(
     site = web or WebClient(sites=())
     # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
     evidence_lock = Lock()
+    later: set[str] = set()  # policies with an alert after the window, for this run only
 
     @tool
     @_reported
@@ -206,14 +206,12 @@ def read_tools(
                 closed = a.close_time.isoformat() if a.close_time else None
                 times = {"opened": a.open_time.isoformat(), "closed": closed}
                 kept[a.name] = {"state": a.state, "policy": a.policy_name, **times}
-            # The agent can read this file, so a later alert leaves only its policy's digest, written whichever
-            # of a turn's parallel calls saw it, so the proof still finds a recurrence it can match.
-            for digest in {policy_digest(a.policy_name) for a in opened if a.open_time > last}:
-                kept[f"after-window:{digest}"] = {
-                    "state": AFTER_WINDOW,
-                    "policy_digest": digest,
-                    "opened": last.isoformat(),
-                }
+            # The agent can read this file, so a later alert only marks a policy already seen in the window;
+            # the run keeps the later policies, so whichever of a turn's parallel calls writes last marks it.
+            later.update(a.policy_name for a in opened if a.open_time > last)
+            seen = {row["policy"] for row in kept.values() if row.get("state") != AFTER_WINDOW}
+            for policy in later & seen:
+                kept[f"after-window:{policy}"] = {"state": AFTER_WINDOW, "policy": policy, "opened": last.isoformat()}
             evidence.parent.mkdir(parents=True, exist_ok=True)
             evidence.write_text(json.dumps(kept, indent=1))
         return json.dumps(

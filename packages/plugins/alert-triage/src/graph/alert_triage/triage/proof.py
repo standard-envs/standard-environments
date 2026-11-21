@@ -14,7 +14,7 @@ from langchain_core.tools import BaseTool
 
 from ..layout import TRIAGE
 from .decision import TriageDecision
-from .gate import AFTER_WINDOW, DECISION_FILE, GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE, policy_digest
+from .gate import AFTER_WINDOW, DECISION_FILE, GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
 
 PULL_TOOL = "pull_request_read"
 _URL = re.compile(r"https?://[^\s<>\"')\]]+")
@@ -136,13 +136,9 @@ def _alert_has_closed(out: Path, ref: str) -> bool:
     # 2026-11-13: all 84 alerts of 14 hours read CLOSED (log-based policies close themselves) and one
     # policy fired 40 times, so closed alone proves little; the principal chose this narrower rule.
     opened = datetime.fromisoformat(mine["opened"])
-    policy = mine.get("policy", "")
-    # A past-window row names its policy by digest and is a recurrence whatever its date.
-    later = {row.get("policy_digest") for row in rows.values() if row.get("state") == AFTER_WINDOW}
-    again = (row for row in rows.values() if row.get("state") != AFTER_WINDOW and row.get("policy") == policy)
-    return policy_digest(policy) not in later and not any(
-        datetime.fromisoformat(row["opened"]) > opened for row in again
-    )
+    again = [row for row in rows.values() if row.get("policy") == mine.get("policy")]
+    # A past-window row is a recurrence whatever its date: it stands in for an alert opened after the window.
+    return not any(row.get("state") == AFTER_WINDOW or datetime.fromisoformat(row["opened"]) > opened for row in again)
 
 
 async def settle(
