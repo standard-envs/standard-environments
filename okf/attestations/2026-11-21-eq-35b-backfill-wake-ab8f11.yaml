@@ -1,0 +1,173 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T03:59:38Z"
+  kind: reread
+  status: pass
+  method: "read item 14 against mark_expiring_sessions in ge_api/services/task_qa.py, _backfill_expiry in credential_import.py, replace_credential_secret and _row_expiry in credentials.py, and _wake_expiring_sessions_once in ge_worker/task_qa.py"
+  details: "Item 14 now says the start pass and an import's expiry backfill both mark live sessions through mark_expiring_sessions, the import asks a dispatcher wake on commit (the reconcile nudge runs it for the CLI), and a secret replace marks nothing because _row_expiry is None for every never-refreshed sign-in."
+- note: "okf/architectures/task-qa.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:29Z"
+  kind: reread
+  status: pass
+  method: "read the expiry-deadline passage against mark_expiring_sessions, _backfill_expiry and _wake_expiring_sessions_once"
+  details: "The deadline passage now says a re-import that fills in a held sign-in's expiry sets look_at on its live sessions for the dispatcher's next wake_due, beside the control-worker start pass."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, _backfill_expiry, credentials import, wake_expiring, refreshable_sign_in, mark_expiring, expiring sessions, expiry deadline and task-qa-credential-expiry; the only hits are unrelated backfills (auth-byok-run-security-spec receipts, run-submission ingest backfills). Not read beyond those hits."
+  details: "Attestation only: this diff moves the refreshable-sign-in predicate into credentials.py unchanged, adds the Task QA session marking helper, and wakes live sessions after an import's expiry backfill; none of these notes describe those paths."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, _backfill_expiry, credentials import, wake_expiring, refreshable_sign_in, mark_expiring, expiring sessions, expiry deadline and task-qa-credential-expiry; the only hits are unrelated backfills (auth-byok-run-security-spec receipts, run-submission ingest backfills). Not read beyond those hits."
+  details: "Attestation only: this diff moves the refreshable-sign-in predicate into credentials.py unchanged, adds the Task QA session marking helper, and wakes live sessions after an import's expiry backfill; none of these notes describe those paths."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, _backfill_expiry, credentials import, wake_expiring, refreshable_sign_in, mark_expiring, expiring sessions, expiry deadline and task-qa-credential-expiry; the only hits are unrelated backfills (auth-byok-run-security-spec receipts, run-submission ingest backfills). Not read beyond those hits."
+  details: "Attestation only: this diff moves the refreshable-sign-in predicate into credentials.py unchanged, adds the Task QA session marking helper, and wakes live sessions after an import's expiry backfill; none of these notes describe those paths."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, _backfill_expiry, credentials import, wake_expiring, refreshable_sign_in, mark_expiring, expiring sessions, expiry deadline and task-qa-credential-expiry; the only hits are unrelated backfills (auth-byok-run-security-spec receipts, run-submission ingest backfills). Not read beyond those hits."
+  details: "Attestation only: this diff moves the refreshable-sign-in predicate into credentials.py unchanged, adds the Task QA session marking helper, and wakes live sessions after an import's expiry backfill; none of these notes describe those paths."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, _backfill_expiry, credentials import, wake_expiring, refreshable_sign_in, mark_expiring, expiring sessions, expiry deadline and task-qa-credential-expiry; the only hits are unrelated backfills (auth-byok-run-security-spec receipts, run-submission ingest backfills). Not read beyond those hits."
+  details: "Attestation only: this diff moves the refreshable-sign-in predicate into credentials.py unchanged, adds the Task QA session marking helper, and wakes live sessions after an import's expiry backfill; none of these notes describe those paths."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, _backfill_expiry, credentials import, wake_expiring, refreshable_sign_in, mark_expiring, expiring sessions, expiry deadline and task-qa-credential-expiry; the only hits are unrelated backfills (auth-byok-run-security-spec receipts, run-submission ingest backfills). Not read beyond those hits."
+  details: "Attestation only: this diff moves the refreshable-sign-in predicate into credentials.py unchanged, adds the Task QA session marking helper, and wakes live sessions after an import's expiry backfill; none of these notes describe those paths."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, _backfill_expiry, credentials import, wake_expiring, refreshable_sign_in, mark_expiring, expiring sessions, expiry deadline and task-qa-credential-expiry; the only hits are unrelated backfills (auth-byok-run-security-spec receipts, run-submission ingest backfills). Not read beyond those hits."
+  details: "Attestation only: this diff moves the refreshable-sign-in predicate into credentials.py unchanged, adds the Task QA session marking helper, and wakes live sessions after an import's expiry backfill; none of these notes describe those paths."
+- note: "okf/architectures/run-submission.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, _backfill_expiry, credentials import, wake_expiring, refreshable_sign_in, mark_expiring, expiring sessions, expiry deadline and task-qa-credential-expiry; the only hits are unrelated backfills (auth-byok-run-security-spec receipts, run-submission ingest backfills). Not read beyond those hits."
+  details: "Attestation only: this diff moves the refreshable-sign-in predicate into credentials.py unchanged, adds the Task QA session marking helper, and wakes live sessions after an import's expiry backfill; none of these notes describe those paths."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:30Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, _backfill_expiry, credentials import, wake_expiring, refreshable_sign_in, mark_expiring, expiring sessions, expiry deadline and task-qa-credential-expiry; the only hits are unrelated backfills (auth-byok-run-security-spec receipts, run-submission ingest backfills). Not read beyond those hits."
+  details: "Attestation only: this diff moves the refreshable-sign-in predicate into credentials.py unchanged, adds the Task QA session marking helper, and wakes live sessions after an import's expiry backfill; none of these notes describe those paths."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, credentials import, wake_expiring, mark_expiring, expiring sessions, expiry deadline, task-qa-credential-expiry and expires_at; no hits. Not read beyond the search."
+  details: "Attestation only: task-qa.md, which these notes depend on, gained one clause on a re-import's expiry backfill marking live Task QA sessions; neither note describes credential expiry."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:00:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for backfill, credentials import, wake_expiring, mark_expiring, expiring sessions, expiry deadline, task-qa-credential-expiry and expires_at; no hits. Not read beyond the search."
+  details: "Attestation only: task-qa.md, which these notes depend on, gained one clause on a re-import's expiry backfill marking live Task QA sessions; neither note describes credential expiry."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-backfill-wake"
+  at: "2026-11-21T04:04:28Z"
+  kind: reread
+  status: pass
+  method: "re-read item 14 against poll and session_revoked in ge_worker/task_qa.py and replace_credential_secret in credentials.py"
+  details: "Item 14 now also says the CLI's wake comes within one nudge period, and that a replace can only clear an expiry, after which an earlier deadline's poll finds none and keeps the conversation."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:33:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md item 14 and the task-qa.md expiry paragraph against mark_expiring_sessions in task_qa.py, _wake_rows and _cleared in ge_worker/activities.py, and settings-credentials.json; the rest of both notes was not re-read."
+  details: "mark_expiring_sessions now writes a fresh look_at (clock_timestamp()) even over a pending one, because the dispatcher clears a look only while it equals the one delivered; task-qa.md says the Credentials guide's expiry paragraph covers the re-import unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:33:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md item 14 and the task-qa.md expiry paragraph against mark_expiring_sessions in task_qa.py, _wake_rows and _cleared in ge_worker/activities.py, and settings-credentials.json; the rest of both notes was not re-read."
+  details: "mark_expiring_sessions now writes a fresh look_at (clock_timestamp()) even over a pending one, because the dispatcher clears a look only while it equals the one delivered; task-qa.md says the Credentials guide's expiry paragraph covers the re-import unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:35:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md item 14 and the task-qa.md expiry paragraph changed again; searched each for look_at, mark_expiring, re-import, backfill, expires_at and wake_due and found none, so the fresh-look change alters nothing they state. The rest of each note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:35:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md item 14 and the task-qa.md expiry paragraph changed again; searched each for look_at, mark_expiring, re-import, backfill, expires_at and wake_due and found none, so the fresh-look change alters nothing they state. The rest of each note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:35:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md item 14 and the task-qa.md expiry paragraph changed again; searched each for look_at, mark_expiring, re-import, backfill, expires_at and wake_due and found none, so the fresh-look change alters nothing they state. The rest of each note was not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T04:58:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events.md item 14 against the new ge_api/services/task_qa_expiry.py and its two callers (credential_import._backfill_expiry, ge_worker.task_qa start pass); the rest of the note was not re-read."
+  details: "mark_expiring_sessions moved from ge_api.services.task_qa to ge_api.services.task_qa_expiry unchanged; item 14 now names the new module path."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:06:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the task-qa.md expiry paragraph against ge_api/services/task_qa_expiry.py and ge_worker.task_qa's start pass after mark_expiring_sessions moved there unchanged; added the new module and its test to the note's code paths. The rest of the note was not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:06:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md, credential_import.py and ge_worker/task_qa.py changed for a move of mark_expiring_sessions to ge_api.services.task_qa_expiry (two import lines and a module path). Searched each for mark_expiring_sessions, services.task_qa and task_qa_expiry and found none, so the move changes nothing they state. The rest of each note was not read."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:06:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md, credential_import.py and ge_worker/task_qa.py changed for a move of mark_expiring_sessions to ge_api.services.task_qa_expiry (two import lines and a module path). Searched each for mark_expiring_sessions, services.task_qa and task_qa_expiry and found none, so the move changes nothing they state. The rest of each note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:06:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md, credential_import.py and ge_worker/task_qa.py changed for a move of mark_expiring_sessions to ge_api.services.task_qa_expiry (two import lines and a module path). Searched each for mark_expiring_sessions, services.task_qa and task_qa_expiry and found none, so the move changes nothing they state. The rest of each note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md's code-path list gained task_qa_expiry.py and its test; searched each for mark_expiring, task_qa_expiry, look_at and expires_at and found none. The rest of each note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/eq-35b-backfill-wake"
+  at: "2026-11-21T05:07:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because task-qa.md's code-path list gained task_qa_expiry.py and its test; searched each for mark_expiring, task_qa_expiry, look_at and expires_at and found none. The rest of each note was not read."

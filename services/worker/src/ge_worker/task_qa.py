@@ -26,9 +26,15 @@ from ge_api.services.credentials import (
     claim_credential_use,
     preflight_lead,
     refresh_subscription_credential_if_due,
+    refreshable_sign_in,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.task_qa import ACTIVE_TURNS, append_event, runtime_allowed
+from ge_api.services.task_qa import (
+    ACTIVE_TURNS,
+    append_event,
+    runtime_allowed,
+)
+from ge_api.services.task_qa_expiry import mark_expiring_sessions
 from ge_core.adapters.cloud_run_jobs import ExecutionState
 from ge_core.models.credential import CredentialKind, agent_secret
 from ge_core.pinned_clis import pinned_cli
@@ -56,17 +62,6 @@ logger = logging.getLogger(__name__)
 def _utc(value: datetime) -> datetime:
     """Attach UTC when a parsed timestamp carries no zone."""
     return value if value.tzinfo is not None else value.replace(tzinfo=UTC)
-
-
-def _refreshable_sign_in() -> sa.ColumnElement[bool]:
-    """Match a sign-in that each launch refreshes; past `expires_at` it reads
-    EXPIRING_SOON, not EXPIRED, so its expiry arms no deadline."""
-    return sa.or_(
-        *(
-            sa.and_(UserCredential.provider == provider, UserCredential.kind == kind)
-            for provider, kind in REFRESHABLE
-        )
-    )
 
 
 async def session_revoked(
@@ -306,7 +301,7 @@ class TaskQaActivities:
                 expires_at = await db.scalar(
                     sa.select(UserCredential.expires_at).where(
                         UserCredential.credential_id == row.credential_id,
-                        sa.not_(_refreshable_sign_in()),
+                        sa.not_(refreshable_sign_in()),
                     )
                 )
         if stop:
@@ -487,31 +482,7 @@ async def _wake_expiring_sessions_once(
 ) -> None:
     """Mark and wake live sessions on expiring credentials so pre-deploy runs arm it."""
     async with sessions() as db, db.begin():
-        session_ids = list(
-            await db.scalars(
-                sa.select(TaskQaSession.session_id)
-                .join(
-                    UserCredential,
-                    UserCredential.credential_id == TaskQaSession.credential_id,
-                )
-                .where(
-                    TaskQaSession.deployment == deployment,
-                    TaskQaSession.status.in_(("starting", "running")),
-                    UserCredential.expires_at.is_not(None),
-                    sa.not_(_refreshable_sign_in()),
-                )
-            )
-        )
-        if session_ids:
-            await db.execute(
-                sa.update(TaskQaSession)
-                .where(
-                    TaskQaSession.session_id.in_(session_ids),
-                    TaskQaSession.status.in_(("starting", "running")),
-                    TaskQaSession.look_at.is_(None),
-                )
-                .values(look_at=sa.func.now())
-            )
+        session_ids = await mark_expiring_sessions(db, deployment=deployment)
     if session_ids:
         await wake(session_ids)
 

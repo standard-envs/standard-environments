@@ -512,6 +512,19 @@ async def assert_usable_for_run(
 
 #: Provider/kind pairs whose stored material the platform can refresh itself.
 REFRESHABLE = frozenset(SUBSCRIPTION_REFRESH)
+
+
+def refreshable_sign_in() -> sa.ColumnElement[bool]:
+    """Match a sign-in that each launch refreshes; past `expires_at` it reads
+    EXPIRING_SOON, not EXPIRED, so its expiry arms no deadline."""
+    return sa.or_(
+        *(
+            sa.and_(UserCredential.provider == provider, UserCredential.kind == kind)
+            for provider, kind in REFRESHABLE
+        )
+    )
+
+
 CREDENTIAL_RUN_SECONDS_CONFIG_KEY = "credential_run_seconds"
 # Never queue a second nested checkout while its caller holds a request lease.
 _PREFLIGHT_REFRESH_ADMITTED: WeakSet[AsyncEngine] = WeakSet()
@@ -1666,6 +1679,8 @@ async def replace_credential_secret(
     credential.secret_ref = ref
     credential.fingerprint = printed
     credential.hint = hint(secret)
+    # Review: clearing an expiry here needs no wake. A live conversation's earlier
+    # deadline polls this row, `session_revoked` finds no expiry, and it waits again.
     credential.expires_at = _row_expiry(credential.provider, credential.kind, secret)
     # The login's gateway entries now name a replaced key; the cleanup pass drops them.
     request_gateway_cleanup(session)
