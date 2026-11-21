@@ -40,6 +40,8 @@ from ge_api.db.tables import (
     LeaderboardModelSettings,
     RunGroup,
     RunGroupTask,
+    StoredBenchmarkRoundRow,
+    StoredBenchmarkRounds,
     Task,
     TaskRunReturn,
     Trial,
@@ -93,7 +95,10 @@ from ge_api.services.analyze_statistics import (
     mean_interval,
 )
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
-from ge_api.services.custom_benchmark_run_scores import private_group_scope
+from ge_api.services.custom_benchmark_run_scores import (
+    private_group_scope,
+    rounds_for_store,
+)
 from ge_api.services.dataset_groups import readable_group, score_saved_group
 from ge_api.services.dataset_leaderboard import (
     RoundScope,
@@ -156,6 +161,7 @@ from ge_api.services.visibility import (
     trial_visible_to,
     visible_to,
 )
+from ge_api.services.worker_wakes import LIVE_CHANNEL
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.ports.identity import Principal
@@ -2315,11 +2321,80 @@ async def _refresh_benchmark_group(
     await _refresh_group(session, current, owner, group)
 
 
+async def _store_benchmark_rounds(
+    sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
+) -> RebuildPass:
+    """Write the benchmark's rounds in one commit; a failure keeps the previous
+    rows."""
+    try:
+        async with sessions() as session, session.begin():
+            await _write_stored_rounds(session, benchmark_id)
+    except Exception as exc:
+        logger.warning(
+            "analyze board rebuild failed kind=%s owner=%s step=%s type=%s error=%s",
+            "benchmark",
+            benchmark_id,
+            "rounds",
+            type(exc).__name__,
+            exc,
+        )
+        return RebuildPass(failed=True)
+    return RebuildPass()
+
+
+async def _write_stored_rounds(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Replace the benchmark's stored rounds; a missing owner raises before the
+    delete."""
+    benchmark = await session.get(CustomBenchmark, benchmark_id)
+    if benchmark is None:
+        return
+    owner = await DatabasePrincipalRepository.read_principal(
+        session, benchmark.owner_id
+    )
+    if owner is None:
+        raise AnalyzeStatsUnavailable("the benchmark's owner is gone")
+    written = await rounds_for_store(session, benchmark, owner)
+    await session.execute(
+        sa.delete(StoredBenchmarkRounds).where(
+            StoredBenchmarkRounds.benchmark_id == benchmark_id
+        )
+    )
+    await session.flush()
+    session.add(
+        StoredBenchmarkRounds(
+            benchmark_id=benchmark_id,
+            unattributed_failures=written.unattributed,
+            trial_ids=written.trial_ids,
+            run_group_ids=written.run_group_ids,
+            named_run_group_ids=written.named_run_group_ids,
+            task_ids=written.task_ids,
+            page_trial_ids=written.page_trial_ids,
+        )
+    )
+    await session.flush()
+    session.add_all(
+        StoredBenchmarkRoundRow(
+            benchmark_id=benchmark_id,
+            config_digest=source.config_digest,
+            round_pool=source.round_pool,
+            round_number=source.read.round_number,
+            group_id=source.read.group_id,
+            complete=source.read.complete,
+            score=source.read.score,
+            completed_at=source.read.completed_at,
+            payload=source.read.model_dump(mode="json"),
+        )
+        for source in written.sources
+    )
+    # An open Run scores tab waits on this subject; the commit is what wakes it.
+    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, "scores")))
+
+
 async def rebuild_benchmark(
     sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
 ) -> RebuildPass:
-    """Rebuild a custom benchmark's model setups, then its marked or missing group
-    boards, each in its own commit, then its judge pairing; a listing reads a setup."""
+    """Rebuild a custom benchmark's setups, marked boards and judge pairing, then store
+    its rounds; each step commits alone, and a listing reads a setup."""
 
     async def read_saved(session: AsyncSession) -> list[Any]:
         """The benchmark's saved groups by id, none once it is gone."""
@@ -2363,7 +2438,9 @@ async def rebuild_benchmark(
         refresh_group,
         refresh_judge,
     )
-    return remarked | setups
+    with pass_lap("rounds"):
+        stored = await _store_benchmark_rounds(sessions, benchmark_id)
+    return remarked | setups | stored
 
 
 async def _refresh_dataset_group_locked(
@@ -2674,6 +2751,45 @@ async def _with_returned_parents(
     return changed | {(org, name) for org, name in parents}
 
 
+async def _run_holds(
+    session: AsyncSession, benchmark_id: UUID, families: set[Family]
+) -> bool:
+    """Whether a run on this benchmark holds one of these families."""
+    if not families:
+        return False
+    found = await session.scalar(
+        sa.select(RunGroup.group_id)
+        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+        .join(Task, Task.task_id == RunGroupTask.task_id)
+        .where(
+            RunGroup.custom_benchmark_id == benchmark_id,
+            sa.tuple_(Task.org, Task.name).in_(sorted(families)),
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+async def _rounds_owner(
+    session: AsyncSession,
+    benchmark_id: UUID,
+    families: set[Family],
+    counted: CountedBy | None,
+) -> bool:
+    """Whether a finished run on this benchmark changes /rounds and its owner may
+    count it, so the pass stores that run even when no comparison board is marked."""
+    if not await _run_holds(session, benchmark_id, families):
+        return False
+    owner = await session.scalar(
+        sa.select(CustomBenchmark.owner_id).where(
+            CustomBenchmark.benchmark_id == benchmark_id
+        )
+    )
+    if owner is None:
+        return False
+    return counted is None or await counted(session, owner)
+
+
 async def mark_family_boards(
     session: AsyncSession,
     families: Iterable[Family],
@@ -2730,7 +2846,13 @@ async def mark_family_boards(
             )
             if boards:
                 await mark_boards(session, boards, why, changes)
-            if boards or models:
+            rounds = (
+                kind.kind == "benchmark"
+                and not boards
+                and not models
+                and await _rounds_owner(session, owner_id, held, counted)
+            )
+            if boards or models or rounds:
                 owners.append((kind.kind, owner_id))
     return owners
 

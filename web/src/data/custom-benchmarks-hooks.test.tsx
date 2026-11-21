@@ -49,8 +49,8 @@ it("lets the taxonomy registry go stale so a later deploy's registry is read", a
 // and stopped re-reading, so the banner and the old scores stayed until a reload.
 it.each([
   [true, ["scores", "user_runs:dev-contributor"]],
-  [false, ["user_runs:dev-contributor"]],
-])("waits on the score drain only while scores are updating (%s)", async (updating, subjects) => {
+  [false, ["scores", "user_runs:dev-contributor"]],
+])("re-reads rounds when stored scores commit, updating or not (%s)", async (updating, subjects) => {
   vi.useFakeTimers();
   installFakeEventSource();
   const fetch = vi.spyOn(roundsApi, "fetchCustomBenchmarkRounds").mockResolvedValue({

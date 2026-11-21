@@ -6641,3 +6641,40 @@ def test_fork_catchups_is_keyed_by_the_line_lookup_and_downgrades_cleanly(
             assert sa.inspect(engine).has_table("fork_catchups")
         finally:
             engine.dispose()
+
+
+def test_stored_benchmark_rounds_round_trip(database_url: str) -> None:
+    """The stored-rounds tables come back with the same primary keys after a
+    downgrade to the parent revision and an upgrade to head."""
+    with temporary_migrated_database(database_url, purpose="stored-rounds") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            header = sa.inspect(engine).get_pk_constraint("stored_benchmark_rounds")
+            rows = sa.inspect(engine).get_pk_constraint("stored_benchmark_round_rows")
+            assert header["constrained_columns"] == ["benchmark_id"]
+            assert rows["constrained_columns"] == [
+                "benchmark_id",
+                "config_digest",
+                "round_pool",
+                "round_number",
+            ]
+            command.downgrade(config, "9b4d2f7a1c36")
+            inspector = sa.inspect(engine)
+            assert not inspector.has_table("stored_benchmark_rounds")
+            assert not inspector.has_table("stored_benchmark_round_rows")
+            command.upgrade(config, "head")
+            inspector = sa.inspect(engine)
+            assert inspector.has_table("stored_benchmark_rounds")
+            assert inspector.has_table("stored_benchmark_round_rows")
+            header = inspector.get_pk_constraint("stored_benchmark_rounds")
+            rows = inspector.get_pk_constraint("stored_benchmark_round_rows")
+            assert header["constrained_columns"] == ["benchmark_id"]
+            assert rows["constrained_columns"] == [
+                "benchmark_id",
+                "config_digest",
+                "round_pool",
+                "round_number",
+            ]
+        finally:
+            engine.dispose()

@@ -968,8 +968,19 @@ The detail page's header keeps Edit, Archive… and Delete… in one `⋯` menu 
 
 `GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)
 scores the owner's run groups per target configuration. A round is one run group, one
-evaluation-config digest and one attempt number; nothing is stored, so it writes no
-`completed_rounds` or `round_analyses` rows. It reuses the public leaderboard's
+evaluation-config digest and one attempt number. After a pass, a covered reader
+(`viewer_may_read_stored_page`) is served the rows stored at the end of
+`rebuild_benchmark`; with no header, when that coverage excludes the reader, or when
+the header's `computed_at` moved after it was authorized, the read is still the live
+build. A stored read keeps `scores_updating` on while a mark is
+held on the boards this read passes (every group board and the judge board, or, for a
+named run, the comparison groups whose definition covers that run), the score queue
+holds one of the tasks this read covers, or a finished eligible trial this read covers
+is missing from the stored page; `scores_stale` stays a failed projection, and
+a definition mark still serves the stored rows. A named run the viewer cannot see does
+not light `scores_updating` or `scores_stale`. The read writes no `completed_rounds`
+or `round_analyses` rows. A dataset's rounds are not this route. It reuses the public
+leaderboard's
 `eligible_round_trials` through a `RoundScope`: `private_group_scope` replaces the
 dataset-member join and the public-task clause with the owner's groups of this
 benchmark, pools rounds by group id, and finds a trial's group through its lineage root
@@ -1457,7 +1468,7 @@ owner is not an admin). `test_follow_origin.py` covers each rule.
   until it settles. Groups already settled in that first answer change nothing, since
   the page's own reads hold them; a group settling between those reads and that answer
   leaves its run counts behind until the next settle or reload. A settle rereads Run scores too, and Run scores re-reads on the
-  viewer's runs appearing, finishing or going (`user_runs:`) and, while scores are being stored, on the score drain
+  viewer's runs appearing, finishing or going (`user_runs:`) and when stored scores commit
   (`scores`), so the first score shows from an empty page. Never on a timer, since a reread walks every member page. While a launch is pending,
   member changes wait (no reseed, no empty state) until it settles.
   A saved order re-seeds the table's local order in place, so the launcher and

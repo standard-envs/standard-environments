@@ -578,6 +578,8 @@ __all__ = [
     "HarnessRegistrySnapshot",
     "User",
     "UserCredential",
+    "StoredBenchmarkRoundRow",
+    "StoredBenchmarkRounds",
     "StoredCredentialUsage",
     "UserPluginPick",
     "UserCliModels",
@@ -628,6 +630,10 @@ from ge_api.db.tables.skill2env import (
 )
 from ge_api.db.tables.skill_overlays import SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
+from ge_api.db.tables.stored_rounds import (
+    StoredBenchmarkRoundRow,
+    StoredBenchmarkRounds,
+)
 from ge_api.db.tables.task_metadata import TaskMetadataDocument
 from ge_api.db.tables.task_qa import (
     TaskQaEvent,

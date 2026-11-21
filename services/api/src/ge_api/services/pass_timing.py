@@ -19,7 +19,7 @@ _rebuild_line = info_line(f"{__name__}.rebuild")
 #: The counts a pass's line logs after its owner, in order.
 Count = Literal["again", "groups", "partitions", "held", "setups"]
 #: The phases of a pass, in order, which with `other` sum to its total.
-Phase = Literal["groups", "judge", "setups", "watched", "listing"]
+Phase = Literal["groups", "judge", "setups", "watched", "listing", "rounds"]
 #: The kinds of work inside the phases, summed across standard groups and setups.
 Step = Literal[
     "lock",
