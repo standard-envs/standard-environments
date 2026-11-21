@@ -1082,7 +1082,10 @@ async def test_a_lost_mint_asks_a_stop_while_a_release_is_still_committing(
                 )
             )
         )
-        await held.wait()
+        # Waits on the stop too, so a stop that ends without committing fails the test.
+        waiting = asyncio.ensure_future(held.wait())
+        await asyncio.wait({waiting, stopping[0]}, return_when=asyncio.FIRST_COMPLETED)
+        waiting.cancel()
         await session.execute(owner.values(is_active=True))
         await session.commit()
         raise LiteLlmProxyError("LiteLLM's answer timed out")

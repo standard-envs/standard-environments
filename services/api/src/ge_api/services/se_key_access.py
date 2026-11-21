@@ -202,7 +202,7 @@ async def grant_se_key(
         # A failed mint may still have made the key, and a stop whose release is still
         # committing looks unreleased here (review 2026-11-21), so a failed mint asks.
         # With no stop, the ask keeps the working key (review 2026-11-21): its first
-        # gateway call confirms minted_at, and revoking its SE key revokes it too.
+        # recorded call confirms minted_at, and revoking its SE key revokes it too.
         if not minted or not still_works or stopped_meanwhile:
             session.add(
                 GatewaySyncAsk(
