@@ -7,6 +7,7 @@ import json
 import re
 from pathlib import Path
 
+import pytest
 import ra_check
 import ra_common
 import ra_fetch
@@ -414,6 +415,18 @@ def test_the_briefs_false_pass_rule_names_the_ratings_the_registry_flags(api, ou
     text = " ".join(Path(plan(out, capsys)["briefs"][0]).read_text().split())
     assert 'you cannot rate its performance as "Good".' in text
     assert 'performance as "Great' not in text
+    # Review (Devin, PR B, round 3): its second sentence still withheld "the top rating".
+    assert 'doesn\'t earn "Good", no matter' in text and "top rating" not in text
+
+
+def test_a_registry_that_flags_no_rating_for_false_passes_is_refused():
+    """Review (Devin, PR B): with no rating flagged the method's rule 2 rendered a blank prohibition,
+    so the brief refuses a registry that leaves the rule nothing to refuse."""
+    registry = copy.deepcopy(ra_common.diagnosis())
+    for row in registry["ratings"].values():
+        row.pop("refused_on_false_pass", None)
+    with pytest.raises(ra_common.Fatal, match="refused_on_false_pass"):
+        ra_plan.diagnosis_slots(registry)
 
 
 def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, out, capsys):
