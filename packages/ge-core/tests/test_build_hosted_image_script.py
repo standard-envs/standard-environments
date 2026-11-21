@@ -1601,6 +1601,58 @@ def test_the_debian_plan_rejects_changed_bytes_before_install(
     assert not marker.exists() and not cleanup.exists()
 
 
+@pytest.mark.parametrize(
+    ("image", "dockerfile", "resolved"),
+    [
+        ("control-plane", "FROM {base}", False),
+        ("web", "ARG BASE={base}\nFROM ${BASE}", False),
+        ("plugin-run", "ARG BASE\nFROM ${BASE}", True),
+    ],
+)
+def test_debian_fingerprint_uses_the_exact_amd64_build_base(
+    image: str, dockerfile: str, resolved: bool, tmp_path: Path, monkeypatch
+) -> None:
+    """The Docker probe uses the build base, requested packages, and installer bytes."""
+    mod = _load()
+    base = "r.example/ge/base@sha256:" + "c" * 64
+    recipe = tmp_path / "Dockerfile"
+    recipe.write_text(dockerfile.replace("{base}", base))
+    row = replace(mod.IMAGES[image], dockerfile=recipe)
+    program = b"#!/bin/sh\n# apt fingerprint fixture\n"
+    output = [b"a" * 64 + b"\n"]
+    calls = []
+
+    def docker_run(command, **kwargs):
+        """Record the Docker bridge invocation and return the probe response."""
+        calls.append((command, kwargs))
+        return subprocess.CompletedProcess(command, 0, output[0])
+
+    monkeypatch.setattr(mod.subprocess, "run", docker_run)
+    assert mod.apt_fingerprint(row, base if resolved else None, program) == "a" * 64
+    ((command, kwargs),) = calls
+    assert command == [
+        "docker",
+        "run",
+        "--rm",
+        "-i",
+        "--platform",
+        "linux/amd64",
+        "--user",
+        "0",
+        "--entrypoint",
+        "/bin/sh",
+        base,
+        "-s",
+        "--",
+        "fingerprint",
+        *row.apt_packages,
+    ]
+    assert kwargs == {"input": program, "capture_output": True, "check": True}
+    output[0] = b"missing-signed-package-index"
+    with pytest.raises(ValueError, match="package fingerprint is unavailable"):
+        mod.apt_fingerprint(row, base if resolved else None, program)
+
+
 def test_an_apt_image_preview_and_fallback_use_the_commit_tag(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:

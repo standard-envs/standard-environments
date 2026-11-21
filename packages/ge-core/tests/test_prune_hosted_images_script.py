@@ -9,6 +9,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 
 
@@ -223,14 +225,25 @@ def test_a_rolled_back_release_keeps_its_older_build() -> None:
     assert "sha256:b-index" in gone
 
 
+@pytest.mark.parametrize(
+    ("name", "field"),
+    [
+        ("control-plane", "control_plane"),
+        ("web", "web"),
+        ("plugin-run", "plugin_run"),
+        ("zero", "zero"),
+    ],
+)
 def test_previous_release_payload_holds_a_reused_digest_and_its_children(
-    tmp_path, monkeypatch
+    name: str, field: str, tmp_path, monkeypatch
 ) -> None:
     """After A → B → A → C, rollback to the second A still has its images."""
     module = _load()
-    repo = "r/ge/web"
+    repo = f"r/ge/{name}"
     recorded = "sha256:" + "a" * 64
     versions = [*_build("x", 1), *_build("a", 5), *_build("b", 10), *_build("c", 20)]
+    for version in versions:
+        version["package"] = repo
     a = next(v for v in versions if v["version"] == "sha256:a-index")
     a.update(version=recorded, tags=["sha-a", "sha-reuse"])
     payload = tmp_path / "previous.json"
@@ -238,7 +251,8 @@ def test_previous_release_payload_holds_a_reused_digest_and_its_children(
         json.dumps(
             {
                 "control_plane": "r/ge/control-plane@sha256:" + "b" * 64,
-                "web": f"{repo}@{recorded}",
+                "web": "r/ge/web@sha256:" + "b" * 64,
+                **{field: f"{repo}@{recorded}"},
             }
         )
     )
@@ -258,14 +272,14 @@ def test_previous_release_payload_holds_a_reused_digest_and_its_children(
 
     assert (
         module.main(
-            ["web", "--registry", "r/ge", "--delete", "--keep-payload", str(payload)]
+            [name, "--registry", "r/ge", "--delete", "--keep-payload", str(payload)]
         )
         == 0
     )
-    assert {digest for _, digest in removed} == {
-        "sha256:x-index",
-        "sha256:x-image",
-        "sha256:x-attestation",
+    assert set(removed) == {
+        (repo, "sha256:x-index"),
+        (repo, "sha256:x-image"),
+        (repo, "sha256:x-attestation"),
     }
 
 
