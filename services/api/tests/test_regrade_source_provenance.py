@@ -47,30 +47,11 @@ async def source_bundle(session, users, bundle_storage, tmp_path) -> str:
     return result.task.archive_digest
 
 
-@pytest.fixture
-async def batch_source_case(
-    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
-):
-    """An agent-only Batch phase with no source Trial."""
-    dataset_id, tasks = await _benchmark(session, count=1)
-    tasks[0].archive_digest = source_bundle
-    request = _request(dataset_id, tasks, key="proven-source")
-    request["run"]["n_attempts"] = 1
-    request["run"]["sandbox"] = {"provider": "gcpbatch"}
-    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
-    )
-    created = await client.post("/run-groups", json=request, headers=as_user(USER))
-    assert created.status_code == 202, created.text
-    group_id = created.json()["group_id"]
-    source = await session.get(
-        JobSubmission, UUID(created.json()["children"][0]["job_id"])
-    )
-    assert source.environment == "gcpbatch"
-
+async def _retain_attested_agent_phase(
+    session, source, task, phase_dir: Path, bundle_storage
+) -> tuple[UUID, GcpBatchHandle]:
+    """Store a uniquely bound attested agent phase and point *source* at it."""
     recovery = Path("services/worker/tests/data/harbor_criterion_judged_v1/recovery")
-    phase_dir = tmp_path / "agent-phase"
     job_dir = phase_dir / "jobs" / str(source.job_id)
     shutil.copytree(recovery, job_dir)
     trial_dir = next(path.parent for path in job_dir.glob("*/result.json"))
@@ -91,7 +72,7 @@ async def batch_source_case(
         evaluation["reward_stats"] = {}
     job_result_path.write_text(json.dumps(job_result))
     lock = json.loads((trial_dir / "lock.json").read_text())
-    lock["task"]["digest"] = tasks[0].digest
+    lock["task"]["digest"] = task.digest
     lock["verifier"]["disable"] = True
     (trial_dir / "lock.json").write_text(json.dumps(lock))
     config_path = trial_dir / "config.json"
@@ -102,7 +83,7 @@ async def batch_source_case(
     job_lock_path = job_dir / "lock.json"
     job_lock = json.loads(job_lock_path.read_text())
     for locked_trial in job_lock["trials"]:
-        locked_trial["task"]["digest"] = tasks[0].digest
+        locked_trial["task"]["digest"] = task.digest
         locked_trial["verifier"]["disable"] = True
     job_lock_path.write_text(json.dumps(job_lock))
     state = phase_dir / "evidence" / (".harbor-state-" + "a" * 32)
@@ -127,6 +108,34 @@ async def batch_source_case(
         )
     )
     source.retained_output_ref = f"cas:{digest}:{source.job_id}"
+    return trial_id, handle
+
+
+@pytest.fixture
+async def batch_source_case(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+):
+    """An agent-only Batch phase with no source Trial."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    tasks[0].archive_digest = source_bundle
+    request = _request(dataset_id, tasks, key="proven-source")
+    request["run"]["n_attempts"] = 1
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    source = await session.get(
+        JobSubmission, UUID(created.json()["children"][0]["job_id"])
+    )
+    assert source.environment == "gcpbatch"
+    phase_dir = tmp_path / "agent-phase"
+    trial_id, handle = await _retain_attested_agent_phase(
+        session, source, tasks[0], phase_dir, bundle_storage
+    )
     _fail(source, stage="grader", reason="capacity_unavailable")
     await session.flush()
 
@@ -204,6 +213,67 @@ async def test_regrade_prefetch_reads_only_the_selected_reason(
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == expected_reads
     assert reads == [source.job_id] * expected_reads
+
+
+async def test_regrade_prefetch_reads_only_sources_the_slot_budget_keeps(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+) -> None:
+    """A regrade reads retained Batch trees only for sources the slot budget keeps."""
+    from ge_api.services import run_group_retries
+
+    dataset_id, tasks = await _benchmark(session, count=2)
+    for task in tasks:
+        task.archive_digest = source_bundle
+    request = _request(dataset_id, tasks, key="budget-sources")
+    request["run"]["n_attempts"] = 1
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    by_task = {task.task_id: task for task in tasks}
+    sources = []
+    for child in created.json()["children"]:
+        source = await session.get(JobSubmission, UUID(child["job_id"]))
+        assert source.environment == "gcpbatch"
+        await _retain_attested_agent_phase(
+            session,
+            source,
+            by_task[source.task_id],
+            tmp_path / str(source.job_id),
+            bundle_storage,
+        )
+        _fail(source, stage="grader", reason="capacity_unavailable")
+        sources.append(source)
+    await session.flush()
+    first = min(sources, key=lambda source: source.task_id)
+    original = run_group_retries.source_agent_provenance
+    reads = []
+
+    async def record_read(db, job, storage):
+        """Count provenance reads and return the real outcome."""
+        reads.append(job.job_id)
+        return await original(db, job, storage)
+
+    monkeypatch.setattr(run_group_retries, "source_agent_provenance", record_read)
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "budget-one",
+            "max_replacements": 1,
+            "action": "regrade",
+        },
+        headers=as_user(USER),
+    )
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["created_count"] == 1
+    replacement = await session.get(JobSubmission, UUID(body["replacement_job_ids"][0]))
+    assert replacement.source_agent_job_id == first.job_id
+    assert reads == [first.job_id]
 
 
 @pytest.mark.parametrize("path", ["operator", "automatic"])

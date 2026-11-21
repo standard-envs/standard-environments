@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "lane7/2503-regrade-read-once"
+  at: "2026-11-21T21:55:21Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Batch-evidence sentences in the regrade bullet of okf/architectures/run-submission.md and the new sentence beside them. Did not read the rest of that note."
+  details: "Operator Regrade prefetches Batch evidence only for the sources its max_replacements slot budget keeps, in the replacement loop's order, still before the retry locks."

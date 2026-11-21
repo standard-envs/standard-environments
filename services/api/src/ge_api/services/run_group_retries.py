@@ -1893,6 +1893,83 @@ async def _source_provenance_state(
     )
 
 
+async def _regrade_source_ids_within_budget(
+    session: AsyncSession,
+    group: RunGroup,
+    *,
+    job_ids: frozenset[UUID] | None,
+    reason_codes: tuple[SystemErrorKind, ...] | None,
+    max_replacements: int,
+) -> list[UUID]:
+    """Regrade sources the slot budget keeps, in the replacement loop's order.
+    A source is kept when its slot count still fits, and a miss does not spend it."""
+    rows = tuple(
+        AutomaticRetryCandidate(*row)
+        for row in (
+            await session.execute(
+                sa.select(
+                    RunGroupAttemptSlot,
+                    RunGroupAttemptCurrentExecution,
+                    RunGroupAttemptExecution,
+                    JobSubmission,
+                    RunGroup,
+                )
+                .join(
+                    RunGroupAttemptCurrentExecution,
+                    RunGroupAttemptCurrentExecution.slot_id
+                    == RunGroupAttemptSlot.slot_id,
+                )
+                .join(
+                    RunGroupAttemptExecution,
+                    sa.and_(
+                        RunGroupAttemptExecution.slot_id
+                        == RunGroupAttemptCurrentExecution.slot_id,
+                        RunGroupAttemptExecution.attempt_number
+                        == RunGroupAttemptCurrentExecution.attempt_number,
+                        RunGroupAttemptExecution.job_id
+                        == RunGroupAttemptCurrentExecution.job_id,
+                    ),
+                )
+                .join(
+                    JobSubmission,
+                    JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+                )
+                .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+                .where(
+                    RunGroupAttemptSlot.group_id == group.group_id,
+                    _operator_regrade_candidates(group),
+                    JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+                    if job_ids is not None
+                    else sa.true(),
+                )
+                .order_by(
+                    RunGroupAttemptSlot.task_id,
+                    RunGroupAttemptSlot.target_ordinal,
+                    RunGroupAttemptSlot.sample_ordinal,
+                )
+            )
+        ).tuples()
+    )
+    selected = set(reason_codes) if reason_codes is not None else None
+    rows_by_source: dict[UUID, list[AutomaticRetryCandidate]] = {}
+    for row in rows:
+        try:
+            classification = _operator_retry_classification(row.source)
+        except RunGroupRefused:
+            continue
+        if selected is not None and classification.reason not in selected:
+            continue
+        rows_by_source.setdefault(row.source.job_id, []).append(row)
+    remaining = max_replacements
+    kept: list[UUID] = []
+    for source_job_id, source_rows in rows_by_source.items():
+        if len(source_rows) > remaining:
+            continue
+        kept.append(source_job_id)
+        remaining -= len(source_rows)
+    return kept
+
+
 async def _prefetch_source_provenance(
     session: AsyncSession,
     job_ids: Sequence[UUID],
@@ -1904,13 +1981,16 @@ async def _prefetch_source_provenance(
     session is closed before any tree read, so the caller must not have written yet."""
     if storage is None or not job_ids:
         return {}
-    sources = await session.scalars(
-        sa.select(JobSubmission).where(
-            JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+    loaded = {
+        source.job_id: source
+        for source in await session.scalars(
+            sa.select(JobSubmission).where(
+                JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+            )
         )
-    )
+    }
     states: dict[UUID, _SourceProvenanceState] = {}
-    for source in sources:
+    for source in (loaded[job_id] for job_id in job_ids if job_id in loaded):
         if (
             (
                 reason_codes is not None
@@ -3139,38 +3219,12 @@ async def _operator_source_snapshots(
                 )
             )
         ):
-            source_ids = list(
-                await session.scalars(
-                    sa.select(JobSubmission.job_id)
-                    .join(
-                        RunGroupAttemptCurrentExecution,
-                        RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
-                    )
-                    .join(
-                        RunGroupAttemptSlot,
-                        RunGroupAttemptSlot.slot_id
-                        == RunGroupAttemptCurrentExecution.slot_id,
-                    )
-                    .join(
-                        RunGroupAttemptExecution,
-                        sa.and_(
-                            RunGroupAttemptExecution.slot_id
-                            == RunGroupAttemptCurrentExecution.slot_id,
-                            RunGroupAttemptExecution.attempt_number
-                            == RunGroupAttemptCurrentExecution.attempt_number,
-                            RunGroupAttemptExecution.job_id
-                            == RunGroupAttemptCurrentExecution.job_id,
-                        ),
-                    )
-                    .where(
-                        RunGroupAttemptSlot.group_id == group_id,
-                        _operator_regrade_candidates(visible_group),
-                        JobSubmission.job_id == sa.any_(uuid_array(job_ids))
-                        if job_ids is not None
-                        else sa.true(),
-                    )
-                    .distinct()
-                )
+            source_ids = await _regrade_source_ids_within_budget(
+                session,
+                visible_group,
+                job_ids=job_ids,
+                reason_codes=reason_codes,
+                max_replacements=max_replacements,
             )
             source_snapshots = await _prefetch_source_provenance(
                 session, source_ids, regrade.storage, reason_codes=reason_codes

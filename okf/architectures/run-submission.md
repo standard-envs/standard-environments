@@ -1143,7 +1143,9 @@ since in production they were mostly quotas that reset hours later.
   finished handle (terminal status, released holds) keep the checked outcome. A handle
   change after the locked check cannot change what is graded: the replacement's
   `source_jobs` path is the checked reference, and the Batch launch reads that path
-  (`_foreign_regrade_reference`), never the source's handle. Unknown outcomes use the existing source check;
+  (`_foreign_regrade_reference`), never the source's handle. An operator Regrade prefetches
+  that evidence only for the sources its max_replacements slot budget keeps, in the
+  replacement loop's order. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
