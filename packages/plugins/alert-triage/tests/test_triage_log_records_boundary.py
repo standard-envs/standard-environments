@@ -293,7 +293,13 @@ def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(t
     assert proof._alert_has_closed(tmp_path, "inside") is False
 
 
-def test_a_staged_alert_with_no_receipt_time_gives_no_window():
-    """A staged alert missing `received_at` stops the run with a clear error instead of reading with any window."""
+def test_a_staged_alert_with_no_receipt_time_stops_the_run(tmp_path, repo, monkeypatch):
+    """A staged alert missing `received_at` stops the whole run with a clear error, before any agent or read,
+    rather than reading with a default window."""
+    run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
+    event = {key: value for key, value in ALERT.items() if key != "received_at"}
+    (run.inputs / "event.json").write_text(json.dumps(event))
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Injected(kw["tools"], seen))
     with pytest.raises(ValueError, match="no received_at"):
-        triage_run._received_at({"subject": "an alert"})
+        run.invoke()
+    assert seen == {}
