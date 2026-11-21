@@ -1,0 +1,76 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:17Z"
+  kind: reread
+  status: pass
+  method: "read item 9 against local_runner_waiters.py and local_runner.py"
+  details: "Item 9's staged-publication and adoption sentences now say the flock waiter's exit proof retires only the launch intent for its staged nonce, and adoption closes a just-opened exit handle when the post-arm check raises; both read against _await_publication_lock, _runtime_state_sync and adopt_or_exited."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Searched for _runtime_state_sync, abandon_owned_launch_intent, launch intent, publication waiter, adopt_or_exited and exit handle: no matches, so the nonce keyword on _runtime_state_sync changes nothing it states. The rest of the note was not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Searched for _runtime_state_sync, abandon_owned_launch_intent, launch intent, publication waiter, adopt_or_exited and exit handle: no matches, so the nonce keyword on _runtime_state_sync changes nothing it states. The rest of the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Searched for _runtime_state_sync, abandon_owned_launch_intent, launch intent, publication waiter, adopt_or_exited and exit handle: no matches, so the nonce keyword on _runtime_state_sync changes nothing it states. The rest of the note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Searched for _runtime_state_sync, abandon_owned_launch_intent, launch intent, publication waiter, adopt_or_exited and exit handle: no matches, so the nonce keyword on _runtime_state_sync changes nothing it states. The rest of the note was not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because live-events.md changed; searched for live-events, waiter, launch intent, exit handle and staged and found nothing about local runtime waiters, so the item 9 wording change alters nothing it states. The rest of the note was not read."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:33:38Z"
+  kind: reread
+  status: pass
+  method: "re-read item 9 against watch_surviving_runtime, _await_publication_lock and _runtime_state_sync after the review fix"
+  details: "Item 9 now says the supervisor-exit proof retires only the intent for the observed staged nonce both after the flock wait and after a stage recovery that needed no wait (watch_surviving_runtime's re-probe)."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:47:31Z"
+  kind: reread
+  status: pass
+  method: "read item 9 against watch_surviving_runtime and _await_publication_lock in local_runner_waiters.py and _runtime_state_sync in local_runner.py"
+  details: "Item 9 now says a look whose stage was gone or unreadable when its nonce was read uses no supervisor-exit proof: the flock waiter only wakes the job and the no-wait path falls through to the launch intent's deadline."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:53:18Z"
+  kind: reread
+  status: pass
+  method: "read item 9 against the code after watch_surviving_runtime's stage branch in local_runner_waiters.py"
+  details: "Item 9 now says the no-wait path without a nonce runs the checks a look that saw no stage runs: a remaining stage waits for the next look and a launch intent gets its deadline, instead of saying it always reaches the intent's deadline."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-35b-2368-followups"
+  at: "2026-11-21T04:27:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read item 9 against watch_surviving_runtime in local_runner_waiters.py, runtime_state in harbor_runtime.py and _runtime_state_sync in local_runner.py; the rest of the note was not re-read."
+  details: "Item 9: a look whose stage nonce was gone now re-reads runtime liveness with no exit proof or owned-intent abandon, so a stage that committed in between is watched as a live runtime."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-35b-2368-followups"
+  at: "2026-11-21T04:27:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md item 9 changed; searched in-app-docs.md for waiter, runtime, stage, launch intent and live-events and found nothing about local runtime waiters. The rest of the note was not read."

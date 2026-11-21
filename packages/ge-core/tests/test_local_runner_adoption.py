@@ -19,6 +19,7 @@ import pytest
 from ge_core.adapters import local_runner as local_runner_mod
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.ports.runner import RunHandle, RunStatus
+from ge_core.pytest_isolation import read_fifo_line
 
 
 def test_linux_pidfd_closes_descriptor_when_selector_creation_fails(
@@ -246,7 +247,7 @@ async def test_watch_surviving_runtime_is_idempotent_and_chains_across_group_mem
     monkeypatch.setattr(local_runner_mod, "_arm_pid_exit_wait", count_arm)
     leader_pid: int | None = None
     try:
-        ready = (await asyncio.to_thread(ready_fifo.read_text)).strip()
+        ready = (await read_fifo_line(ready_fifo)).strip()
         leader_str, ident, child_str = ready.split("\t")
         leader_pid, child_pid = int(leader_str), int(child_str)
         runtime_path = job_dir / "runtime.json"
@@ -274,7 +275,7 @@ async def test_watch_surviving_runtime_is_idempotent_and_chains_across_group_mem
         assert armed_pids == [leader_pid, child_pid]
 
         await asyncio.to_thread(child_gate.write_text, "exit-child\n")
-        await asyncio.to_thread(reaped_fifo.read_text)
+        await read_fifo_line(reaped_fifo)
         assert await asyncio.wait_for(wakes.get(), timeout=2) == job_id
         assert (await runner.status(handle)).status is RunStatus.FAILED
     finally:

@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -27,6 +28,7 @@ from ge_core.harbor_runtime import (
     write_launch_intent,
 )
 from ge_core.ports.runner import RunHandle, RunStatus, RuntimeState
+from ge_core.pytest_isolation import read_fifo_line
 
 
 def _wakes(runner: LocalHarborRunner) -> asyncio.Queue[UUID]:
@@ -359,28 +361,6 @@ async def test_supervisor_exit_survives_concurrent_runtime_waiter_registration(
             p.wait(timeout=5)
 
 
-async def _ready_line(fifo: Path, timeout: float = 30.0) -> str:
-    """Read the wrapper's line from *fifo* on the loop, failing after *timeout* s;
-    it opens the FIFO read-write, so an early-exiting wrapper blocks no thread."""
-    loop = asyncio.get_running_loop()
-    fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
-    line: asyncio.Future[str] = loop.create_future()
-    chunks: list[bytes] = []
-
-    def readable() -> None:
-        """Collect what arrived; the wrapper's newline completes the line."""
-        chunks.append(os.read(fd, 4096))
-        if b"\n" in chunks[-1] and not line.done():
-            line.set_result(b"".join(chunks).decode())
-
-    loop.add_reader(fd, readable)
-    try:
-        return await asyncio.wait_for(line, timeout)
-    finally:
-        loop.remove_reader(fd)
-        os.close(fd)
-
-
 async def test_sigkilled_staged_runtime_publication_recovers_from_flock_handoff(
     tmp_path: Path,
 ) -> None:
@@ -439,7 +419,7 @@ async def test_sigkilled_staged_runtime_publication_recovers_from_flock_handoff(
         start_new_session=True,
     )
     try:
-        assert (await _ready_line(fifo1)).strip() == "staged"
+        assert (await read_fifo_line(fifo1)).strip() == "staged"
         during = await runner.status(handle1)
         assert during.status is RunStatus.RUNNING
 
@@ -490,7 +470,7 @@ async def test_sigkilled_staged_runtime_publication_recovers_from_flock_handoff(
         start_new_session=True,
     )
     try:
-        assert (await _ready_line(fifo2)).strip() == "staged"
+        assert (await read_fifo_line(fifo2)).strip() == "staged"
         assert (await runner.status(handle2)).status is RunStatus.RUNNING
         assert writer2.stdin is not None
         writer2.stdin.write(b"proceed\n")
@@ -532,6 +512,22 @@ def _job_with_staged_launch(runner: LocalHarborRunner) -> tuple[UUID, Path, str]
     write_launch_intent(job_dir / "runtime.json", nonce)
     _stage(job_dir, nonce)
     return job_id, job_dir, nonce
+
+
+def _assert_intent_deadline(
+    runner: LocalHarborRunner,
+    state: RuntimeState,
+    look_at: datetime | None,
+    before: datetime,
+    after: datetime,
+) -> None:
+    """The look left the relaunch's intent unclaimed and armed that intent's expiry,
+    which a call from *before* to *after* puts one timeout past its write."""
+    timeout = timedelta(seconds=runner._launch_intent_timeout_seconds)
+    rounding = timedelta(milliseconds=1)
+    assert state is RuntimeState.UNKNOWN
+    assert look_at is not None
+    assert before + timeout - rounding <= look_at <= after + timeout + rounding
 
 
 def _bookkeeping_size(waiters: local_runner_waiters.LocalSupervisorWaiters) -> int:
@@ -669,3 +665,273 @@ async def test_retiring_a_relaunched_job_leaves_no_bookkeeping_and_fences_old_ex
             if p.poll() is None:
                 p.kill()
             p.wait(timeout=5)
+
+
+async def test_publication_waiter_leaves_a_relaunchs_intent_published_before_its_epoch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Launch A's flock waiter, probing after A's stage is revoked and launch B wrote
+    its intent but before B's supervisor exists, leaves B's intent in place."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    wakes = _wakes(runner)
+    job_id, job_dir, _ = _job_with_staged_launch(runner)
+    runtime_path = job_dir / "runtime.json"
+    run_b = str(uuid4())
+    real_recover = local_runner_waiters.recover_staged_publication_blocking
+
+    def recover_then_relaunch(path: Path, nonce: str | None) -> None:
+        """Revoke A's stage, then publish B's intent as `_submit_sync` does before
+        Popen, so B's launch epoch does not exist yet."""
+        real_recover(path, nonce)
+        write_launch_intent(path, run_b)
+
+    monkeypatch.setattr(
+        local_runner_waiters,
+        "recover_staged_publication_blocking",
+        recover_then_relaunch,
+    )
+    lock_fd = os.open(job_dir / ".runtime.json.launch.lock", os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        state, _ = await asyncio.to_thread(
+            runner._watch_surviving_runtime, job_id, supervisor_exited=True
+        )
+        assert state is RuntimeState.UNKNOWN
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+    assert await asyncio.wait_for(wakes.get(), timeout=2.0) == job_id
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+
+
+async def test_adoption_closes_its_exit_handle_when_the_post_arm_check_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adopting a supervisor whose exit check raises after its kernel exit handle was
+    opened closes that handle and registers no waiter before the error propagates."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    _wakes(runner)
+    job_id = uuid4()
+    runner.job_dir(job_id).mkdir(parents=True)
+    runner._write_handle(
+        RunHandle(
+            job_id=job_id, status=RunStatus.RUNNING, external_ref=str(os.getpid())
+        )
+    )
+    closed: list[int] = []
+
+    def arm(pid: int) -> tuple[Any, Any]:
+        """Open a stand-in exit handle whose close is recorded."""
+        return (lambda: None), (lambda: closed.append(pid))
+
+    def unreadable(_job_id: UUID) -> bool:
+        """Fail the post-arm exit check as a replaced or corrupt handle does."""
+        raise ValueError("durable handle replaced")
+
+    monkeypatch.setattr(local_runner_mod, "_arm_pid_exit_wait", arm)
+    monkeypatch.setattr(runner, "exited", unreadable)
+
+    with pytest.raises(ValueError, match="durable handle replaced"):
+        await asyncio.to_thread(runner.adopt_or_exited, job_id)
+    assert closed == [os.getpid()]
+    assert job_id not in runner._waiters.watched_supervisors
+
+
+async def test_non_blocking_recovery_leaves_a_relaunchs_intent_published_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A look that recovers launch A's stage without waiting, then re-probes after
+    launch B wrote its intent, leaves B's intent in place."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    _wakes(runner)
+    job_id, job_dir, _ = _job_with_staged_launch(runner)
+    runtime_path = job_dir / "runtime.json"
+    run_b = str(uuid4())
+    real_recover = local_runner_waiters.try_recover_staged_publication
+
+    def recover_then_relaunch(path: Path, nonce: str | None) -> bool:
+        """Revoke A's stage, then publish B's intent as `_submit_sync` does before
+        Popen, so B's launch epoch does not exist yet."""
+        recovered = real_recover(path, nonce)
+        write_launch_intent(path, run_b)
+        return recovered
+
+    monkeypatch.setattr(
+        local_runner_waiters, "try_recover_staged_publication", recover_then_relaunch
+    )
+    before = datetime.now(UTC)
+    state, look_at = await asyncio.to_thread(
+        runner._watch_surviving_runtime, job_id, supervisor_exited=True
+    )
+    after = datetime.now(UTC)
+
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+    _assert_intent_deadline(runner, state, look_at, before, after)
+
+
+async def test_a_look_whose_stage_another_look_cleared_leaves_a_relaunchs_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A look that saw A's stage, which another look recovered before this look read
+    its nonce, leaves launch B's intent published in between in place."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    _wakes(runner)
+    job_id, job_dir, _ = _job_with_staged_launch(runner)
+    runtime_path = job_dir / "runtime.json"
+    run_b = str(uuid4())
+    real_observe = local_runner_waiters.observed_stage_nonce
+
+    def cleared_then_relaunched(path: Path) -> str | None:
+        """Another look recovers A's stage and B publishes its intent before this
+        look reads the stage nonce, which is then gone."""
+        harbor_runtime.try_recover_staged_publication(path, real_observe(path))
+        write_launch_intent(path, run_b)
+        return real_observe(path)
+
+    monkeypatch.setattr(
+        local_runner_waiters, "observed_stage_nonce", cleared_then_relaunched
+    )
+    before = datetime.now(UTC)
+    state, look_at = await asyncio.to_thread(
+        runner._watch_surviving_runtime, job_id, supervisor_exited=True
+    )
+    after = datetime.now(UTC)
+
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+    _assert_intent_deadline(runner, state, look_at, before, after)
+
+
+async def test_publication_waiter_without_a_stage_nonce_leaves_a_relaunchs_intent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A flock waiter armed while no single valid stage existed, probing after the
+    stages are gone and launch B wrote its intent, leaves B's intent in place."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    wakes = _wakes(runner)
+    job_id, job_dir, _ = _job_with_staged_launch(runner)
+    runtime_path = job_dir / "runtime.json"
+    (job_dir / ".runtime.json.unreadable.tmp").write_text("{")
+    run_b = str(uuid4())
+    real_recover = local_runner_waiters.recover_staged_publication_blocking
+
+    def stages_gone_then_relaunch(path: Path, nonce: str | None) -> None:
+        """Recover with the observed nonce, drop the stages as their writer does on
+        failure, then publish B's intent as `_submit_sync` does before Popen."""
+        real_recover(path, nonce)
+        for staged in job_dir.glob(".runtime.json.*.tmp"):
+            staged.unlink()
+        write_launch_intent(path, run_b)
+
+    monkeypatch.setattr(
+        local_runner_waiters,
+        "recover_staged_publication_blocking",
+        stages_gone_then_relaunch,
+    )
+    lock_fd = os.open(job_dir / ".runtime.json.launch.lock", os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX)
+        state, _ = await asyncio.to_thread(
+            runner._watch_surviving_runtime, job_id, supervisor_exited=True
+        )
+        assert state is RuntimeState.UNKNOWN
+    finally:
+        fcntl.flock(lock_fd, fcntl.LOCK_UN)
+        os.close(lock_fd)
+
+    assert await asyncio.wait_for(wakes.get(), timeout=2.0) == job_id
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+
+
+async def test_a_look_whose_stage_commits_before_its_nonce_read_watches_the_runtime(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A look that saw a stage which commits before the look reads its nonce finds
+    the published runtime live and arms the waiter that reports its exit."""
+    commit_script = (
+        "import os, pathlib, sys\n"
+        "from ge_core import harbor_runtime\n"
+        "ready_path = pathlib.Path(sys.argv[1])\n"
+        "real_replace = harbor_runtime.os.replace\n"
+        "real_execv = harbor_runtime.os.execv\n"
+        "def hooked_replace(src, dst):\n"
+        "    if '.tmp' in str(src):\n"
+        "        ready_path.write_text('staged\\n')\n"
+        "        sys.stdin.readline()\n"
+        "    return real_replace(src, dst)\n"
+        "def hooked_execv(path, argv):\n"
+        "    sys.stdout.write('committed\\n')\n"
+        "    sys.stdout.flush()\n"
+        "    return real_execv(path, argv)\n"
+        "harbor_runtime.os.replace = hooked_replace\n"
+        "harbor_runtime.os.execv = hooked_execv\n"
+        "sys.argv = ['harbor_runtime', *sys.argv[2:]]\n"
+        "raise SystemExit(harbor_runtime.main())\n"
+    )
+    runner = LocalHarborRunner(tmp_path / "runs")
+    wakes = _wakes(runner)
+    gone = subprocess.Popen(["true"])
+    gone.wait()
+    job_id = uuid4()
+    job_dir = runner.job_dir(job_id)
+    job_dir.mkdir(parents=True)
+    runner._write_handle(
+        RunHandle(job_id=job_id, status=RunStatus.RUNNING, external_ref=str(gone.pid))
+    )
+    runtime_path = job_dir / "runtime.json"
+    run_id = str(uuid4())
+    write_launch_intent(runtime_path, run_id)
+    fifo = tmp_path / "stage.fifo"
+    os.mkfifo(fifo)
+    writer = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            commit_script,
+            str(fifo),
+            "--runtime-state",
+            str(runtime_path),
+            "--run-id",
+            run_id,
+            "--harbor-bin",
+            sys.executable,
+            "--",
+            "-c",
+            "import sys; sys.stdin.read()",
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        start_new_session=True,
+    )
+    real_observe = local_runner_waiters.observed_stage_nonce
+
+    def committed_first(path: Path) -> str | None:
+        """The paused writer commits its stage, and releases the launch lock, before
+        this look reads the stage nonce, which is then gone."""
+        assert writer.stdin is not None and writer.stdout is not None
+        writer.stdin.write(b"proceed\n")
+        writer.stdin.flush()
+        assert writer.stdout.readline() == b"committed\n"
+        return real_observe(path)
+
+    monkeypatch.setattr(local_runner_waiters, "observed_stage_nonce", committed_first)
+    try:
+        assert (await read_fifo_line(fifo)).strip() == "staged"
+        watched = await asyncio.to_thread(
+            runner._watch_surviving_runtime, job_id, supervisor_exited=True
+        )
+        assert watched == (RuntimeState.ACTIVE, None)
+        assert wakes.empty()
+
+        assert writer.stdin is not None
+        writer.stdin.close()
+        await asyncio.to_thread(writer.wait, 5)
+        assert await asyncio.wait_for(wakes.get(), timeout=2.0) == job_id
+    finally:
+        if writer.stdin is not None and not writer.stdin.closed:
+            writer.stdin.close()
+        if writer.poll() is None:
+            writer.kill()
+            writer.wait(timeout=5)
+        if writer.stdout is not None:
+            writer.stdout.close()

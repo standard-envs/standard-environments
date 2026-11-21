@@ -498,9 +498,14 @@ class LocalHarborRunner:
         return self.job_dir(job_id) / _JOBS_SUBDIR / str(job_id)
 
     def _runtime_state_sync(
-        self, job_id: UUID, *, supervisor_exited: bool = False
+        self,
+        job_id: UUID,
+        *,
+        supervisor_exited: bool = False,
+        nonce: str | None = None,
     ) -> RuntimeState:
-        """Check runtime liveness with optional proof that the supervisor was reaped."""
+        """Check runtime liveness with optional proof that the supervisor was reaped;
+        with a *nonce*, that proof retires only the launch intent carrying it."""
         job_dir = self.job_dir(job_id)
         # The trusted supervisor publishes this only after its Harbor group is
         # fully reaped. It also covers failures before the runtime wrapper was
@@ -521,7 +526,11 @@ class LocalHarborRunner:
             )
             if state is RuntimeState.UNKNOWN and supervisor_exited:
                 staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
-                if not staged_runtime and abandon_owned_launch_intent(runtime_path):
+                # A caller that saw a stage passes its nonce or skips this proof, so a
+                # None *nonce* means no stage was seen; `staged_runtime` still guards.
+                if not staged_runtime and abandon_owned_launch_intent(
+                    runtime_path, run_id=nonce
+                ):
                     return RuntimeState.INACTIVE
             elif state is RuntimeState.UNKNOWN:
                 # A test-double or supervisor that died before claiming the

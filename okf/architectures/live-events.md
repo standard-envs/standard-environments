@@ -871,7 +871,8 @@ authorization and durable evidence rules.
    exited siblings that have neither `look_at` nor `due_at`, while `retry_beside` retries
    any row whose adoption raised, reusing already-armed live supervisor waiters) to arm
    kernel exit waiters (`pidfd_open` on Linux, `kqueue` `NOTE_EXIT` on macOS, implemented
-   in `local_runner_waiters.py`) before the dead-pid check on live supervisors. Separate
+   in `local_runner_waiters.py`) before the dead-pid check on live supervisors, closing the
+   just-opened exit handle when that check raises. Separate
    supervisor and runtime registrations, each fenced by the job's launch epoch (an object
    `clear_job` drops, so a retired job leaves no per-job entry), keep kernel-confirmed
    supervisor exit proof across `_status_sync` even when a runtime waiter arms
@@ -885,6 +886,15 @@ authorization and durable evidence rules.
    the next look to finish; a later launch's stage and ambiguous metadata stay blocked),
    sets a one-shot `due_at` for an unclaimed dead-owner
    launch intent, or arms a kernel exit waiter on a live non-zombie group member.
+   After that wait, and after a stage recovery that needed no wait, the supervisor-exit
+   proof retires only the launch intent carrying the staged nonce observed, because a
+   relaunch writes its own intent before its launch epoch exists. When the stage was
+   gone or unreadable by the time its nonce was read, neither look uses that proof: the
+   waiter only wakes the job, and the no-wait path re-reads runtime liveness without
+   that proof and without retiring a launch intent this worker wrote, so a stage that
+   committed in between is watched as a live runtime. That path then runs the checks a
+   look that saw no stage runs (a remaining stage waits for the next look and a launch
+   intent gets its deadline).
    In-group members with an unreadable start identity remain armed as wake-hint-only
    subscriptions (no `waitpid`, supervisor-exit proof or retirement authority), proven
    mismatches or lost membership close without permanently consuming the bare PID, and
