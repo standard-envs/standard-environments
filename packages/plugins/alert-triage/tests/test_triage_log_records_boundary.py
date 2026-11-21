@@ -206,9 +206,9 @@ def test_gcp_alerts_leaves_out_an_alert_opened_before_the_start_it_asked_for(tmp
     """Monitoring rounds the start down to the second, so an alert opened just before it is clipped here."""
 
     def answer(request: httpx.Request) -> httpx.Response:
-        """List an alert opened half a second before the requested start, and one after it."""
+        """List an alert opened after the rounded cutoff but before the requested start, and one after it."""
         alerts = [
-            {"name": "alerts/early", "openTime": "2026-11-08T08:59:59.500Z", "policy": {"displayName": "early-policy"}},
+            {"name": "alerts/early", "openTime": "2026-11-08T09:00:00.300Z", "policy": {"displayName": "early-policy"}},
             {"name": "alerts/inside", "openTime": "2026-11-08T09:30:00Z", "policy": {"displayName": "inside-policy"}},
         ]
         return httpx.Response(200, json={"alerts": alerts})
@@ -221,8 +221,8 @@ def test_gcp_alerts_leaves_out_an_alert_opened_before_the_start_it_asked_for(tmp
             self.tools, self.seen = {t.name: t for t in tools}, seen
 
         async def ainvoke(self, input_value, config=None):
-            """Call `gcp_alerts` from 09:00:00.0, inside the window."""
-            self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00.000Z"}))
+            """Call `gcp_alerts` from 09:00:00.7, which Monitoring's filter rounds down to 09:00:00."""
+            self.seen["alerts"] = str(self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00.700Z"}))
             return {"messages": [HumanMessage("alert"), AIMessage("done")]}
 
     monkeypatch.setattr(
@@ -234,3 +234,4 @@ def test_gcp_alerts_leaves_out_an_alert_opened_before_the_start_it_asked_for(tmp
     monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Asks(kw["tools"], seen))
     run.invoke()
     assert "inside-policy" in seen["alerts"] and "early-policy" not in seen["alerts"]
+    assert "alerts/early" not in (run.out / "evidence" / "gcp-alerts.json").read_text()
