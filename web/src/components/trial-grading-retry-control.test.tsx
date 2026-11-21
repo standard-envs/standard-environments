@@ -248,6 +248,7 @@ function rerunGroupWire() {
   return {
     group_id: RERUN_GROUP,
     dataset_id: null,
+    custom_benchmark_id: "3ca16ac3-0000-4000-8000-000000000001",
     dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
     task_set_digest: `sha256:${"b".repeat(64)}`,
     comparison_fingerprint: null,
@@ -335,6 +336,11 @@ it("offers a one-task rerun when the agent left no output", async () => {
   expect(
     screen.getByRole("status", { name: "Use latest version result" }),
   ).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open the new run" })).toHaveAttribute(
+    "href",
+    "/benchmarks/custom/3ca16ac3-0000-4000-8000-000000000001?view=runs&group=" +
+      RERUN_GROUP,
+  );
   expect(
     screen.queryByRole("button", { name: "Use latest version" }),
   ).toBeNull();

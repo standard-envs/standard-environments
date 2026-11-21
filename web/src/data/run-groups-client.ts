@@ -428,6 +428,13 @@ export function sourceKey(source: BenchmarkSource): string {
   return source.kind === "dataset" ? source.id : `custom:${source.id}`;
 }
 
+/** The source a stored run group ran over. */
+export function runGroupSource(group: RunGroup): BenchmarkSource {
+  return group.customBenchmarkId
+    ? customBenchmarkSource(group.customBenchmarkId)
+    : datasetSource(group.datasetId ?? "");
+}
+
 /** Whether a run group ran over this source. */
 export function groupBelongsTo(group: RunGroup, source: BenchmarkSource): boolean {
   return source.kind === "dataset"

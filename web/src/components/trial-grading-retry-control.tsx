@@ -18,7 +18,7 @@ import {
   isActiveStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
-import { latestVersionKey, rerunRunGroup, type LatestVersionKey } from "@/data/run-groups-client";
+import { latestVersionKey, rerunRunGroup, runGroupSource, sourceHref, type LatestVersionKey } from "@/data/run-groups-client";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { invalidateTrialDetail, trialDetailQuery } from "@/data/trial-detail-query";
 import {
@@ -216,7 +216,7 @@ export function TrialGradingRetryControl({
             >
               Started a new run on this trial&apos;s newer version.
               <Link
-                href={`/runs?view=runs&group=${latestVersion.data.groupId}`}
+                href={`${sourceHref(runGroupSource(latestVersion.data))}?view=runs&group=${latestVersion.data.groupId}`}
                 className={buttonVariants({ size: "sm" })}
               >
                 Open the new run
