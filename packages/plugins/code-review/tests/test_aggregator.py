@@ -121,13 +121,14 @@ def test_no_reviewer_skill_asks_for_a_field_the_findings_contract_lacks() -> Non
 
 
 def test_a_reviewer_skill_names_the_severities_the_validator_checks() -> None:
-    """The validator checks only the severities `validator_input` passes on, as the skills say;
-    the two skills that make the claim must still make it, so the check cannot go empty."""
+    """A skill sentence on the validator's findings states `validator_input`'s rule: only these
+    severities go on. The two skills that state it must keep it, so the check never empties."""
+    rule = f"only a {' or '.join(VALIDATED_SEVERITIES)} finding goes on to the validator"
     claims = set()
     for name in REVIEWERS:
         skill = PACKAGE / f"src/plugin/skills/review-{name.replace('_', '-')}/SKILL.md"
         for sentence in re.split(r"(?<=[.;?!])\s+", skill.read_text(encoding="utf-8")):
             if re.search(r"\bthe validator\b", sentence) and "finding" in sentence:
-                assert all(s in sentence for s in VALIDATED_SEVERITIES), (name, sentence[:120])
+                assert rule in sentence, (name, sentence[:120])
                 claims.add(name)
     assert claims >= {"tests", "language"}

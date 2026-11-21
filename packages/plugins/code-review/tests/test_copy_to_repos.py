@@ -124,6 +124,33 @@ def test_ignored_or_hidden_files_in_a_copied_folder_leave_the_clone_untouched(tm
         assert (clone / kept).is_file()
 
 
+def test_bytecode_a_copy_runs_into_is_never_committed_and_never_stops_the_next_copy(
+    tmp_path: Path,
+):
+    """The bytecode a run of the copy writes is neither committed nor refused by the next copy;
+    any other file under `__pycache__` is someone's, and still stops a copy."""
+    clone = _clone(tmp_path / "other", {})
+    assert _copy(clone).returncode == 0
+    _git(clone, "add", "-A")
+    _git(clone, "commit", "-q", "-m", "copy")
+    pyc = clone / "plugins/code-review/__pycache__/run.cpython-315.pyc"
+    pyc.parent.mkdir()
+    pyc.write_bytes(b"\0")
+
+    _git(clone, "add", "-A")
+    assert _git(clone, "status", "--porcelain") == ""
+    done = _copy(clone)
+
+    assert done.returncode == 0, done.stderr
+    assert not pyc.exists()
+    notes = pyc.parent / "notes.txt"
+    notes.parent.mkdir()
+    notes.write_text("mine\n")
+    done = _copy(clone)
+    assert done.returncode == 1 and "uncommitted changes" in done.stderr
+    assert notes.is_file()
+
+
 def test_a_link_among_the_written_paths_leaves_the_clone_and_its_target_untouched(tmp_path: Path):
     """A committed workflow that is a link out of the clone would have its target overwritten."""
     outside = tmp_path / "outside.yml"
