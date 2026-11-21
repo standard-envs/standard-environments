@@ -43,10 +43,35 @@ def test_a_gate_folder_is_removed_on_a_clean_exit(tmp_path, monkeypatch) -> None
     assert list(root.glob("ge-bounded-suite-*")) == []
 
 
+def _own_repo(tmp_path: Path) -> Path:
+    """A repository of the test's own: a test never registers a worktree in ours."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", "-b", "main"], cwd=repo, check=True)
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+        cwd=repo,
+        check=True,
+    )
+    return repo
+
+
 def test_a_gate_tree_is_removed_when_the_gate_is_killed(tmp_path, monkeypatch) -> None:
     """Killing the gate's process group with SIGTERM leaves no folder and no
     worktree registration, which is how the disk filled: today both survive."""
     root = _gate_root(tmp_path)
+    repo = _own_repo(tmp_path)
     script = (
         "import subprocess, sys, time\n"
         "from pathlib import Path\n"
@@ -61,7 +86,7 @@ def test_a_gate_tree_is_removed_when_the_gate_is_killed(tmp_path, monkeypatch) -
     )
     started = subprocess.Popen(
         [sys.executable, "-c", script],
-        cwd=REPO,
+        cwd=repo,
         stdout=subprocess.PIPE,
         text=True,
         start_new_session=True,
@@ -80,7 +105,7 @@ def test_a_gate_tree_is_removed_when_the_gate_is_killed(tmp_path, monkeypatch) -
     assert not folder.exists(), "the killed gate left its tree folder behind"
     listed = subprocess.run(
         ["git", "worktree", "list", "--porcelain"],
-        cwd=REPO,
+        cwd=repo,
         capture_output=True,
         text=True,
         check=True,
@@ -92,6 +117,7 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
     """A writer the earlier handler must stop first: the folder is still whole when
     that handler runs, and both it and the registration go afterwards."""
     root = _gate_root(tmp_path)
+    repo = _own_repo(tmp_path)
     marker = tmp_path / "stop.json"
     script = (
         "import json, os, signal, subprocess, sys, threading, time\n"
@@ -120,10 +146,10 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
     )
     started = subprocess.Popen(
         [sys.executable, "-c", script],
-        cwd=REPO,
         stdout=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        cwd=repo,
         env={**os.environ, "STOP_MARKER": str(marker)},
     )
     try:
@@ -142,7 +168,7 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
     assert not folder.exists(), "the killed gate left a folder a child was writing to"
     listed = subprocess.run(
         ["git", "worktree", "list", "--porcelain"],
-        cwd=REPO,
+        cwd=repo,
         capture_output=True,
         text=True,
         check=True,
@@ -237,13 +263,14 @@ def test_a_stale_registration_waits_while_its_lanes_run(tmp_path) -> None:
     """A SIGKILLed owner's workers keep running in their own sessions; their tree must
     not be pulled out from under them."""
     root = _gate_root(tmp_path)
+    repo = _own_repo(tmp_path)
     folder = root / "ge-prepush-tree-stale"
     folder.mkdir()
     (folder / OWNER_FILE).write_text("999999999\n")
     tree = folder / "tree"
     subprocess.run(
         ["git", "worktree", "add", "--detach", "--quiet", str(tree), "HEAD"],
-        cwd=REPO,
+        cwd=repo,
         check=True,
     )
     record_lane(folder, os.getpid())
@@ -256,7 +283,7 @@ def test_a_stale_registration_waits_while_its_lanes_run(tmp_path) -> None:
     assert not tree.exists()
     listed = subprocess.run(
         ["git", "worktree", "list", "--porcelain"],
-        cwd=REPO,
+        cwd=repo,
         capture_output=True,
         text=True,
         check=True,
