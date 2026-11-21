@@ -7,8 +7,8 @@
  * means the streaming lane and this one do not edit the same file.
  */
 
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useState } from "react";
+import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
@@ -216,10 +216,35 @@ function withLiveRows(rest: RunPage, live: readonly ZeroRunRow[], delivered: Rea
     const run = runsOfRows([row])?.[0];
     return run ? [[row.jobId, run] as const] : [];
   }));
-  // Review (#1993), shown invalid: a run `runs.byIds` never delivered has a stored row that lags its write, not lost access;
-  // REST listed it under the viewer's access just now, and the re-read on the viewer's runs drops it once that changes.
+  // Review (#1993), kept under SEC-1993's option B: a run `runs.byIds` never delivered may be lagging or withheld yet readable,
+  // so REST's row stays, and `useRuns` re-reads REST when a complete answer's omitted ids change, which drops a revoked run.
   const kept = rest.items.filter((run) => held.has(run.jobId) || !delivered.has(run.jobId));
   return { ...rest, total: rest.total - (rest.items.length - kept.length), items: kept.map((run) => { const fresh = byId.get(run.jobId); return fresh ? { ...fresh, canRetryAgent: run.canRetryAgent, humanPreference: run.humanPreference } : run; }) };
+}
+
+/** Re-read REST's search page once each time a complete `runs.byIds` answer leaves out a different set of the page's ids, so `run_read` drops
+ *  a run whose access went, which no subject the viewer holds announces (SEC-1993); `live` is undefined while rows are held or pending. */
+// Review (pre-push) shown invalid: a run already left out for lag and then revoked keeps the same omitted set, so it waits for the next
+// re-read; that is the narrow case the human accepted on choosing this design over dropping every omitted row (2026-11-21).
+function useOmittedReread(
+  searchIds: readonly string[], live: ReturnType<typeof useZeroRunsByIds>["rows"], queryKey: readonly unknown[], settled: boolean,
+) {
+  const queryClient = useQueryClient();
+  const omitted = useMemo(() => {
+    if (!Array.isArray(live)) return undefined;
+    const answered = new Set(live.map((row) => row.jobId));
+    // Sorted, so a re-sorted page leaving out the same runs is the same set.
+    return searchIds.filter((id) => !answered.has(id)).sort().join(",");
+  }, [searchIds, live]);
+  // The omitted set last re-read, for the query it was read for: a new search or page starts its own.
+  const reread = useRef({ key: "", omitted: "" });
+  const key = hashKey(queryKey);
+  useEffect(() => {
+    // Only on the query's own settled page: a placeholder is the last search's, and a read in flight would absorb the re-read.
+    if (!settled || omitted === undefined || (reread.current.key === key && reread.current.omitted === omitted)) return;
+    reread.current = { key, omitted };
+    if (omitted) void queryClient.invalidateQueries({ queryKey, exact: true });
+  }, [settled, omitted, key, queryKey, queryClient]);
 }
 
 /** *items* with Retry on for the runs the signed-in viewer submitted; `retry_agent_job` refuses the click for a run they may no longer retry. */
@@ -263,7 +288,7 @@ export function useRuns(
   // A search's page comes from REST and its rows from the replica; a run that starts to match joins at the next edit.
   const restItems = rest?.items;
   const searchIds = useMemo(() => (viaRest && query.q ? (restItems ?? []).map((run) => run.jobId) : []), [viaRest, query.q, restItems]);
-  const searched = useZeroRunsByIds(searchIds, enabled);
+  const { rows: searched, held } = useZeroRunsByIds(searchIds, enabled);
   // The ids `runs.byIds` has delivered for this page's ids, so a run it later withdraws can leave the page.
   const [delivered, setDelivered] = useState<{ key: string; ids: ReadonlySet<string> }>({ key: "", ids: new Set() });
   const deliveredKey = useMemo(() => searchIds.join(","), [searchIds]);
@@ -271,6 +296,7 @@ export function useRuns(
   // Review (#2004), shown invalid: this adjusts state during render only when the page's ids or the delivered count change,
   // and the new state makes both match, so it settles in one extra pass, as React documents for state derived from props.
   if (delivered.key !== deliveredKey || deliveredIds.size !== delivered.ids.size) setDelivered({ key: deliveredKey, ids: deliveredIds });
+  useOmittedReread(searchIds, held ? undefined : searched, queryKey, !runs.isPlaceholderData && !runs.isFetching);
   const searchLive = viaRest && Boolean(query.q) && (searched === ZERO_PENDING || Array.isArray(searched));
   const live = useReplicatedStatus(searchLive ? undefined : rest);
   // `runs.byIds` reapplies none of a search's filters or order: a status filter or sort keeps each moving run's stage subject, and a list keeps each moving run's subject.

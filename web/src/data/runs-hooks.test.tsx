@@ -18,8 +18,11 @@ const replica = vi.hoisted(() => ({
   active: undefined as ReplicaAnswer,
   activeArgs: [] as unknown[],
   byIds: undefined as ReplicaAnswer,
+  byIdsHeld: false,
   byIdsAsked: [] as string[][],
 }));
+// The fake `runs.byIds` answer last handed out, so an unchanged answer keeps its identity as the replica's does.
+const answered = vi.hoisted(() => ({ source: undefined as unknown, key: "", rows: undefined as unknown }));
 vi.mock("@/lib/zero-reads", () => ({
   useZeroConnected: () => replica.connected,
   useZeroReplica: () => replica.mounted,
@@ -36,7 +39,13 @@ vi.mock("@/lib/zero-reads", () => ({
   },
   useZeroRunsByIds: (jobIds: string[]) => {
     replica.byIdsAsked.push(jobIds);
-    return jobIds.length === 0 ? undefined : replica.byIds;
+    // As `runs.byIds` does, the answer holds only rows for the ids asked, and is the same array until either changes.
+    const key = jobIds.join(",");
+    if (answered.source !== replica.byIds || answered.key !== key) {
+      const rows = Array.isArray(replica.byIds) ? replica.byIds.filter((row) => jobIds.includes(row.jobId)) : replica.byIds;
+      Object.assign(answered, { source: replica.byIds, key, rows });
+    }
+    return { rows: jobIds.length === 0 ? undefined : answered.rows, held: replica.byIdsHeld };
   },
 }));
 
@@ -52,7 +61,7 @@ afterEach(() => {
   vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks();
   replica.rows = undefined; replica.connected = false; replica.mounted = false; replica.list = undefined; replica.listArgs = [];
   replica.active = undefined; replica.activeArgs = [];
-  replica.byIds = undefined; replica.byIdsAsked = [];
+  replica.byIds = undefined; replica.byIdsHeld = false; replica.byIdsAsked = [];
 });
 
 /** Let the reads a render started, and the stream it opened, settle. */
@@ -647,7 +656,7 @@ describe("a search the replica keeps live", () => {
   it("reads its page from REST and lays the replica's rows over it, keeping REST's retry permission and waiting on the viewer's runs alone", async () => {
     const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(listed));
     replica.connected = true;
-    replica.byIds = [stored(1, "succeeded")];
+    replica.byIds = [stored(1, "succeeded"), stored(2, "running")];
     const { Wrapper } = liveWrapper();
     const view = renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
     await settle();
@@ -738,6 +747,99 @@ describe("a search the replica keeps live", () => {
     replica.byIds = [stored(1, "succeeded")];
     view.rerender();
     expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual([rowId(1), rowId(3)]);
+  });
+
+  // SEC-1993: another person's run is re-read on no subject the viewer holds, so the replica's complete answer leaving it out re-reads REST once.
+  it("re-reads REST once when the replica's complete answer leaves out a run, so a run whose access was revoked leaves the search", async () => {
+    const revoked = { jobId: rowId(2), status: "succeeded", submittedBy: "someone-else" };
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValueOnce(page([listed[0], revoked])).mockResolvedValue(page([listed[0]]));
+    replica.connected = true;
+    replica.byIds = [stored(1, "succeeded")];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
+    await settle();
+    await settle();
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual([rowId(1)]);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a run the replica lags behind, re-reading REST once for it and not again while the same runs stay left out", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(listed));
+    replica.connected = true;
+    replica.byIds = [stored(1, "succeeded")];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
+    await settle();
+    await settle();
+    await settle();
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual([rowId(1), rowId(2)]);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not re-read REST when a re-sorted page leaves out the same runs", async () => {
+    const three = [...listed, { jobId: rowId(3), status: "running" as const }];
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValueOnce(page(three)).mockResolvedValue(page([...three].reverse()));
+    replica.connected = true;
+    replica.byIds = [stored(1, "succeeded")];
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
+    await settle();
+    await settle();
+    await settle();
+    // The first read, then one re-read for runs 2 and 3; the re-read's page lists them in reverse.
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-reads REST for a new search even when it leaves out the same run the last search did", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page(listed));
+    replica.connected = true;
+    replica.byIds = [stored(1, "succeeded")];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(({ q }) => useRuns(VIEWER, { q }), { wrapper: Wrapper, initialProps: { q: "gpt" } });
+    await settle();
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    view.rerender({ q: "gpt-4" });
+    await settle();
+    await settle();
+    await settle();
+    // The new search's own read, then its re-read for the run the replica still leaves out.
+    expect(read).toHaveBeenCalledTimes(4);
+  });
+
+  it("re-reads REST for no rows the replica holds from the page's ids before, only for the new ids' complete answer", async () => {
+    const both = [stored(1, "running"), stored(2, "running")];
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValueOnce(page(listed)).mockResolvedValue(page([{ jobId: rowId(3), status: "running" }, ...listed]));
+    replica.connected = true;
+    replica.byIds = both;
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
+    await settle();
+    replica.byIdsHeld = true;
+    await act(async () => { emitChange([RUNS]); await vi.advanceTimersByTimeAsync(1); });
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    replica.byIdsHeld = false;
+    replica.byIds = [stored(3, "running"), ...both];
+    view.rerender();
+    await settle();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual([rowId(3), rowId(1), rowId(2)]);
+  });
+
+  it("re-reads REST when the page's ids change and the new complete answer leaves out a run it delivered before", async () => {
+    const third = { jobId: rowId(3), status: "running" };
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValueOnce(page(listed)).mockResolvedValueOnce(page([third, ...listed])).mockResolvedValue(page([third, listed[0]]));
+    replica.connected = true;
+    replica.byIds = [stored(1, "running"), stored(2, "running")];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
+    await settle();
+    replica.byIds = [stored(3, "running"), stored(1, "running")];
+    await act(async () => { emitChange([RUNS]); await vi.advanceTimersByTimeAsync(1); });
+    await settle();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual([rowId(3), rowId(1)]);
   });
 
   it("takes a withdrawn run off the total with it, so the last page does not offer an empty next page", async () => {

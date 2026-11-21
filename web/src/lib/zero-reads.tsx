@@ -299,10 +299,15 @@ type ZeroRowsOptions = { readonly keepWhilePending?: boolean | ((fromId: string,
 /** The replica's rows once complete, kept through a reconnect. Pending while a replica will answer, up to the deadline (the id before's rows with `keepWhilePending`); undefined, so REST answers,
  *  when none will, it answers none (pending with `emptyIsPending`) or it has shown no rows for the deadline. With `emptyIsAnswer` an empty answer is `[]`; otherwise it is a revocation once shown rows go. */
 export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions = {}): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRowsHeld(id, open, pick, enabled, options).rows;
+}
+
+/** `useZeroRows`' answer, and whether its rows are held by `keepWhilePending` while this id waits rather than this id's complete answer. */
+function useZeroRowsHeld<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, options: ZeroRowsOptions): { rows: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   // Review finding (`keepWhilePending` holds a silent replica's old window) stands for held rows: they are rows shown, which the spec
   // keeps through a silent replica. A held empty window shows nothing, so `KEPT_EMPTY` still runs the deadline.
-  const answer = useZeroRowsAnswer(id, open, pick, enabled, options);
-  return useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY, options.read);
+  const { answer, held } = useZeroRowsAnswer(id, open, pick, enabled, options);
+  return { rows: useZeroPendingDeadline(answer, useDeadlineKey(id), answer === KEPT_EMPTY, options.read), held };
 }
 
 /** The empty window `keepWhilePending` holds for an id still waiting; the one array the deadline takes for no rows shown. */
@@ -320,8 +325,8 @@ function heldRowsFor<Row>(read: { zero: Zero<Schema>; id: string; rows?: Row[]; 
   return holds(keep, read.id, id) ? read.rows ?? read.held : undefined;
 }
 
-/** The rows' answer before the deadline ends a pending one: rows, a revocation marker, pending or undefined. */
-function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, read: readName }: ZeroRowsOptions): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+/** The rows' answer before the deadline ends a pending one (rows, a revocation marker, pending or undefined), and whether its rows are held. */
+function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, { emptyIsPending = false, keepWhilePending = false, emptyIsAnswer = false, read: readName }: ZeroRowsOptions): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
   const { wait, connected, epoch } = useZeroConnectionWait(zero);
@@ -352,7 +357,7 @@ function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema
     return () => { active = false; view.destroy(); };
   }, [zero, enabled, id, open, pick, connected, epoch, keepWhilePending, emptyIsAnswer]);
   /** The answer, and why REST is to give it when it is. */
-  const settle = (): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason } => {
+  const settle = (): { answer: Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; reason?: FallbackReason; held?: boolean } => {
     if (!enabled || !id) return { answer: undefined };
     if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { answer: { zeroReadRevokedAt: providerRevokedAt }, reason: "revoked" };
     if (!zero) return wait ? { answer: ZERO_PENDING } : { answer: undefined, reason: noClient };
@@ -361,15 +366,15 @@ function useZeroRowsAnswer<Row>(id: string | undefined, open: (zero: Zero<Schema
     if (mine && read.rows) return { answer: read.rows };
     const heldRows = heldRowsFor(read, zero, id, keepWhilePending);
     const kept = heldRows && !heldRows.length ? KEPT_EMPTY : heldRows;
-    if (!connected) return wait ? { answer: kept ?? ZERO_PENDING } : { answer: undefined, reason: "not-answering" };
-    if (!mine || read.epoch !== epoch || !read.complete) return { answer: kept ?? ZERO_PENDING };
+    if (!connected) return wait ? { answer: kept ?? ZERO_PENDING, held: !!kept } : { answer: undefined, reason: "not-answering" };
+    if (!mine || read.epoch !== epoch || !read.complete) return { answer: kept ?? ZERO_PENDING, held: !!kept };
     if (read.revokedAt !== undefined) return { answer: { zeroReadRevokedAt: read.revokedAt }, reason: "withdrawn" };
     // A read that always has rows once replicated takes an empty first answer as the grant still on its way.
     return emptyIsPending ? { answer: ZERO_PENDING } : { answer: undefined, reason: "no-row" };
   };
-  const { answer, reason } = settle();
+  const { answer, reason, held = false } = settle();
   useReportFallback(readName, reason);
-  return answer;
+  return { answer, held };
 }
 
 /** The replica view of one stored board's parts. */
@@ -486,9 +491,9 @@ export function useZeroActiveRuns(args: ZeroRunActiveArgs | undefined, enabled: 
   return useZeroRows(args && JSON.stringify(args), openRunActive, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: sameSubmitter, read: "runs.active" });
 }
 
-/** The listed runs a search named, so their rows stay live; undefined (REST answers) when it named none. */
-export function useZeroRunsByIds(jobIds: readonly string[], enabled: boolean): ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
-  return useZeroRows(jobIds.join(",") || undefined, openRunsByIds, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true });
+/** The listed runs a search named, so their rows stay live, and whether they are the ids before's, held while these wait; undefined (REST answers) when it named none. */
+export function useZeroRunsByIds(jobIds: readonly string[], enabled: boolean): { rows: ZeroRunRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined; held: boolean } {
+  return useZeroRowsHeld(jobIds.join(",") || undefined, openRunsByIds, pickRunRow, enabled, { emptyIsAnswer: true, keepWhilePending: true });
 }
 
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */
