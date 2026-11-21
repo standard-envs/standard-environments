@@ -147,6 +147,14 @@ async def image_case(case, tmp_path, monkeypatch):
                 )
             )
         await session.commit()
+    # Production's submit writes the frozen request before any phase launches.
+    # Review findings shown invalid: `Skill2EnvGcpRunner.submit` is that writer (there
+    # is no `start`), and the one test setting `revalidate_task_id` never reaches
+    # `_launch`, so nothing reads this copy there.
+    await channels.named.write(
+        object_name(case.job_id, "control", "request.json"),
+        frozen.model_dump_json().encode(),
+    )
     return SimpleNamespace(
         case=case, root=root, images=images, channels=channels, request=frozen
     )
