@@ -1,0 +1,7 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/agent5-t17"
+  at: "2026-11-21T16:23:04Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway address, lane registry and public address passages against the client and settings validators; other sections were not reverified."
+  details: "Gateway URLs refuse userinfo without echoing the address."

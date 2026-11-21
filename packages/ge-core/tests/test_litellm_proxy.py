@@ -98,6 +98,52 @@ def test_proxy_url_rejection_does_not_expose_embedded_credentials() -> None:
 
 
 @pytest.mark.parametrize(
+    "userinfo",
+    ("user:private-token", "user", "", ":private-token", "user%40host:private-token"),
+)
+@pytest.mark.parametrize("target", ("management", "runtime"))
+def test_gateway_urls_reject_userinfo_without_echoing_it(
+    userinfo: str, target: str
+) -> None:
+    """Neither gateway URL may carry even empty or encoded userinfo."""
+    url = f"https://{userinfo}@gateway.example"
+    with pytest.raises(LiteLlmProxyContractError) as caught:
+        if target == "management":
+            LiteLlmProxyClient(base_url=url, master_key="sk-master")
+        else:
+            LiteLlmProxyClient(
+                base_url="https://gateway.example",
+                master_key="sk-master",
+                runtime_base_url=url,
+            )
+    assert url not in str(caught.value)
+    assert "private-token" not in str(caught.value)
+
+
+def test_gateway_management_url_allows_at_sign_in_path() -> None:
+    """An at-sign outside the authority is not userinfo."""
+    url = "https://gateway.example/team@example"
+    client = LiteLlmProxyClient(base_url=url, master_key="sk-master")
+    assert client.base_url == url
+
+
+@pytest.mark.parametrize("target", ("management", "runtime"))
+def test_malformed_gateway_authority_with_userinfo_is_redacted(target: str) -> None:
+    """A malformed host must not turn a userinfo refusal into a leak."""
+    url = "https://user:private-token@[broken"
+    with pytest.raises(LiteLlmProxyContractError) as caught:
+        if target == "management":
+            LiteLlmProxyClient(base_url=url, master_key="sk-master")
+        else:
+            LiteLlmProxyClient(
+                base_url="https://gateway.example",
+                master_key="sk-master",
+                runtime_base_url=url,
+            )
+    assert "private-token" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
     "base_url",
     (
         "https://gateway.example/proxy?tenant=secret-tenant",

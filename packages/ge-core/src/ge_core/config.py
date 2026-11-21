@@ -44,6 +44,7 @@ from ge_core.gcp_batch.placement import (
     machine_vcpus,
 )
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
+from ge_core.ports.gateway_route import reject_gateway_url_userinfo
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
 from ge_core.storage_stream import (
     DEFAULT_UPLOAD_CONCURRENCY,
@@ -367,6 +368,14 @@ class RetiredLiteLlmGatewaySettings(BaseModel):
     identity_token_audience: str | None = None
     runtime_base_url: str | None = None
 
+    @field_validator("base_url", "runtime_base_url")
+    @classmethod
+    def gateway_url_has_no_userinfo(cls, value: str | None) -> str | None:
+        """Refuse userinfo in either retained gateway address."""
+        if value is not None:
+            reject_gateway_url_userinfo(value)
+        return value
+
     @field_validator("runtime_base_url")
     @classmethod
     def runtime_base_url_is_bare_origin(cls, value: str | None) -> str | None:
@@ -438,12 +447,23 @@ class MeterSettings(BaseModel):
         default_factory=list
     )
 
+    @field_validator(
+        "litellm_base_url", "litellm_runtime_base_url", "litellm_public_base_url"
+    )
+    @classmethod
+    def gateway_url_has_no_userinfo(cls, value: str | None) -> str | None:
+        """Refuse userinfo in management, runtime and public gateway addresses."""
+        if value is not None:
+            reject_gateway_url_userinfo(value)
+        return value
+
     @field_validator("litellm_runtime_base_urls")
     @classmethod
     def runtime_base_urls_are_bare_origins(
         cls, value: dict[str, str]
     ) -> dict[str, str]:
         for lane, url in value.items():
+            reject_gateway_url_userinfo(url)
             parsed = urlsplit(url.strip())
             if parsed.scheme not in {"http", "https"} or not parsed.hostname:
                 raise ValueError(f"runtime base URL for lane {lane!r} must be http(s)")

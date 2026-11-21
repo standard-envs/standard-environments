@@ -26,7 +26,13 @@ from ge_core.models.platform_gateway_providers import (
     PlatformGatewayProvider,
 )
 from ge_core.models.sampling import SamplingValues, gateway_defaults
-from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage, ProviderUsage
+from ge_core.ports.gateway_route import (
+    GatewayRuntime,
+    GatewayUrlUserinfoError,
+    GatewayUsage,
+    ProviderUsage,
+    reject_gateway_url_userinfo,
+)
 from ge_core.ports.model_gateway import (
     CatalogModel,
     CatalogUnavailableReason,
@@ -220,6 +226,10 @@ class VirtualKeyGrant(BaseModel):
 
 def validated_runtime_base_url(base_url: str) -> str:
     """The container-facing gateway address: a bare http(s) origin, no path."""
+    try:
+        reject_gateway_url_userinfo(base_url)
+    except GatewayUrlUserinfoError as exc:
+        raise LiteLlmProxyContractError(str(exc)) from None
     parsed = urlsplit(base_url.strip())
     if (
         parsed.scheme not in {"http", "https"}
@@ -909,7 +919,10 @@ class LiteLlmProxyClient:
         sanitized_error = "LiteLLM proxy base URL must use HTTPS outside loopback"
         endpoint_error = "LiteLLM proxy base URL must not include a query or fragment"
         try:
+            reject_gateway_url_userinfo(base_url)
             parsed = httpx.URL(base_url)
+        except GatewayUrlUserinfoError as exc:
+            raise LiteLlmProxyContractError(str(exc)) from None
         except httpx.InvalidURL:
             raise LiteLlmProxyContractError(sanitized_error) from None
         host = parsed.host

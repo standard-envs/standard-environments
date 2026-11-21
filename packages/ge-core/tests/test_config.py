@@ -12,6 +12,7 @@ from ge_core.config import (
     Settings,
     TemporalSettings,
 )
+from ge_core.ports.gateway_route import GatewayUrlUserinfoError
 
 
 def test_runner_signing_queue_is_separate_from_catalog_queue():
@@ -224,6 +225,66 @@ def test_retired_gateway_runtime_must_be_a_bare_http_origin(url: str) -> None:
             master_key="sk-retired",
             runtime_base_url=url,
         )
+
+
+@pytest.mark.parametrize(
+    "field",
+    (
+        "litellm_base_url",
+        "litellm_runtime_base_url",
+        "litellm_public_base_url",
+        "lane",
+        "retired_management",
+        "retired_runtime",
+    ),
+)
+@pytest.mark.parametrize(
+    "userinfo",
+    ("user:private-token", "user", "", ":private-token", "user%40host:private-token"),
+)
+def test_gateway_settings_reject_userinfo_without_echoing_it(
+    field: str, userinfo: str
+) -> None:
+    """No configured gateway address exposes embedded credentials in an error."""
+    url = f"https://{userinfo}@gateway.example"
+    value: dict[str, object]
+    if field == "lane":
+        value = {"litellm_runtime_base_urls": {"docker": url}}
+    elif field.startswith("retired_"):
+        retired = {"base_url": "https://retired.example", "master_key": "sk-retired"}
+        retired["base_url" if field == "retired_management" else "runtime_base_url"] = (
+            url
+        )
+        value = {"litellm_retired_gateways": [retired]}
+    else:
+        value = {field: url}
+    with pytest.raises(GatewayUrlUserinfoError) as caught:
+        MeterSettings.model_validate(value)
+    assert url not in str(caught.value)
+    assert "private-token" not in str(caught.value)
+
+
+def test_top_level_settings_do_not_echo_gateway_userinfo() -> None:
+    """The outer settings error cannot expose a nested gateway URL."""
+    url = "https://user:private-token@gateway.example"
+    with pytest.raises(GatewayUrlUserinfoError) as caught:
+        Settings(_env_file=None, meter={"litellm_public_base_url": url})  # type: ignore[call-arg,arg-type]
+    assert url not in str(caught.value)
+    assert "private-token" not in str(caught.value)
+
+
+def test_malformed_gateway_setting_with_userinfo_is_redacted() -> None:
+    """A malformed host must not leak userinfo through Pydantic errors."""
+    url = "https://user:private-token@[broken"
+    with pytest.raises(GatewayUrlUserinfoError) as caught:
+        MeterSettings(litellm_public_base_url=url)
+    assert "private-token" not in str(caught.value)
+
+
+def test_gateway_public_url_allows_at_sign_in_path() -> None:
+    """A public URL may retain an at-sign outside its authority."""
+    url = "https://gateway.example/team@example"
+    assert MeterSettings(litellm_public_base_url=url).litellm_public_base_url == url
 
 
 def test_empty_api_key_prefix_is_rejected_at_startup() -> None:

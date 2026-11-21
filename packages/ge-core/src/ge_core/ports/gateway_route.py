@@ -8,12 +8,30 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from math import isfinite
 from typing import TYPE_CHECKING, Any, Protocol
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import SecretStr
 
 if TYPE_CHECKING:
     from ge_core.models.saved_key_routes import SavedKeyRoute
+
+
+class GatewayUrlUserinfoError(RuntimeError):
+    """A gateway address contains credentials in its authority."""
+
+
+def reject_gateway_url_userinfo(url: str) -> None:
+    """Refuse userinfo without including the address in the error."""
+    value = url.strip()
+    try:
+        authority = urlsplit(value).netloc
+    except ValueError:
+        # An invalid IPv6 host can make urlsplit fail before it exposes userinfo.
+        remainder = value[2:] if value.startswith("//") else value.partition("://")[2]
+        authority = remainder.split("/", 1)[0].split("?", 1)[0].split("#", 1)[0]
+    if "@" in authority:
+        raise GatewayUrlUserinfoError("Gateway URL must not contain userinfo")
 
 
 class GatewayProtocol(StrEnum):
