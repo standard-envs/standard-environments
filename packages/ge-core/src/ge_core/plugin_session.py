@@ -546,8 +546,8 @@ async def _stream_turn(
             material = refresh_material()
             if event["kind"] == "text":
                 buffer += event["payload"]["text"]
-                if len(buffer) < wait:
-                    continue
+                if len(buffer) < max(wait, _window(material) + 1):
+                    continue  # nothing past the window to cut yet
                 # A held buffer has no size bound, so its scan runs off the loop, which
                 # keeps the watcher, timeout and events live; awaiting it keeps order.
                 prefix, buffer = await asyncio.to_thread(
@@ -566,6 +566,9 @@ async def _stream_turn(
     except Exception:
         # A turn that fails or times out mid-hold still sends its text, so chat history
         # keeps the answer (2026-11-21, PR 2519).
+        # Review (PR 2519, pre-push) shown invalid: an interrupt ends the turn with an
+        # `interrupted` event, and CancelledError comes only from shutdown; a send that
+        # fails here keeps the original error as its `__context__`.
         if buffer:
             text = await asyncio.to_thread(_masked, buffer, material)
             await broker.event("text", {"text": text}, turn_id)

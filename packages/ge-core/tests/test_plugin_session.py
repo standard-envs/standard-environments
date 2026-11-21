@@ -184,6 +184,16 @@ async def test_a_turn_masks_its_text_off_the_event_loop(monkeypatch, end):
     assert sent == text and threads and loop_thread not in threads
 
 
+async def test_a_turn_shorter_than_its_window_is_never_scanned(monkeypatch):
+    """PR 2519 (pre-push review): text no longer than the held window has nothing to
+    cut, so its events start no scan and no worker thread."""
+    text = "a short answer " * 40
+    sent, calls, error = await _held_turn(
+        monkeypatch, text, end={"kind": "completed", "payload": {}}
+    )
+    assert error is None and sent == text and calls == []
+
+
 async def test_a_held_stream_rescans_a_number_of_times_logarithmic_in_its_size(
     monkeypatch,
 ):

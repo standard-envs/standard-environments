@@ -815,7 +815,7 @@ key-and-value pair or a backslash run (`plugin_session.masked_prefix`, since 202
 unclosed quote or a `-----BEGIN` the rest of the turn's text waits for its end or the turn's end,
 with no size bound (principal, 2026-11-21), and a held buffer is looked at again only once it
 doubles. A turn that fails or times out still sends its held text, masked, before the error.
-Each scan and final mask runs in a worker thread (`asyncio.to_thread`) and is awaited in
+Text no longer than the 1 KiB held back is never scanned. Each scan and final mask runs in a worker thread (`asyncio.to_thread`) and is awaited in
 place, so a long hold never stalls the session loop's interrupt watcher, timeout or events.
 The Codex adapter retains Stop while awaiting its native turn ID, then interrupts
 that matching turn. A completion received first wins, and every turn exit clears

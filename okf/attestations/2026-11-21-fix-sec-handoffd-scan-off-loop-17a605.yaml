@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: searched each body for masked_prefix, _stream_turn, to_thread, event loop, held text and mask; no hits. The notes were not otherwise read."
   details: "Named only because task-qa.md gained a sentence on running the live-text scan off the event loop; nothing here describes it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sec-handoffD-scan-off-loop"
+  at: "2026-11-21T18:53:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the download hold paragraph and the trace hold paragraph in run-submission.md against file_scrub.scrubbed_text_chunks and plugin_exec._mask_stream, and the turn text paragraph in task-qa.md against plugin_session._stream_turn. Other sections were not read."
+  details: "A newline that cuts nothing no longer restarts the forced-cut search before the buffer grows by another hold; live text no longer than the 1 KiB window is never scanned (PR 2519 follow-up, pre-push review)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sec-handoffD-scan-off-loop"
+  at: "2026-11-21T18:53:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the download hold paragraph and the trace hold paragraph in run-submission.md against file_scrub.scrubbed_text_chunks and plugin_exec._mask_stream, and the turn text paragraph in task-qa.md against plugin_session._stream_turn. Other sections were not read."
+  details: "A newline that cuts nothing no longer restarts the forced-cut search before the buffer grows by another hold; live text no longer than the 1 KiB window is never scanned (PR 2519 follow-up, pre-push review)."

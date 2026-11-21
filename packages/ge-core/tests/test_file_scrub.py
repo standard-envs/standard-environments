@@ -298,6 +298,29 @@ def test_a_held_buffer_is_read_again_only_after_another_full_buffer(
     assert "".join(windows) == scrub(text) and len(calls) <= len(text) // 60 + 1
 
 
+def test_a_held_buffer_of_short_lines_is_read_again_only_after_another_full_buffer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR 2519 (pre-push review): a newline that cannot end an open key block starts no
+    further full-buffer read, so a hold over short lines stays linear."""
+    from ge_core import file_scrub
+
+    calls: list[int] = []
+    real = file_scrub.before_open_match
+
+    def counted(text: str, cut: int, longest: int | None = None) -> int:
+        """The real hold-back, noting each call."""
+        calls.append(cut)
+        return real(text, cut, longest)
+
+    monkeypatch.setattr(file_scrub, "before_open_match", counted)
+    text = "-----BEGIN RSA PRIVATE KEY-----\n" + "word word\n" * 60
+    windows = list(
+        scrubbed_text_chunks([text], read_bytes=10, flush_chars=20, max_buffer_chars=60)
+    )
+    assert "".join(windows) == scrub(text) and len(calls) <= 3
+
+
 @pytest.mark.parametrize(
     "line",
     [

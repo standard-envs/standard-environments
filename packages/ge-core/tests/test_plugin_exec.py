@@ -1789,6 +1789,34 @@ def test_a_held_trace_line_is_read_again_only_after_another_hold(
     assert len(held) <= 3 and len(calls) - len(held) <= len(line) // 64
 
 
+def test_a_held_trace_of_short_lines_is_read_again_only_after_another_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR 2519 (pre-push review): a newline that cannot end an open key block starts no
+    further read of the whole carry, so a hold over short lines stays linear."""
+    import io
+
+    from ge_core import plugin_exec
+
+    calls: list[str] = []
+    real = plugin_exec.before_open_match
+
+    def counted(text: str, cut: int, longest: int | None = None) -> int:
+        """The real hold-back, noting the text of each call."""
+        calls.append(text)
+        return real(text, cut, longest)
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 10)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    monkeypatch.setattr(plugin_exec, "before_open_match", counted)
+    line = "x -----BEGIN RSA PRIVATE KEY----- " + "word word\n" * 40
+    target = io.StringIO()
+    plugin_exec._mask_stream(io.StringIO(line), target, ())
+
+    assert target.getvalue() == plugin_exec._masked(line, ())
+    assert len([text for text in calls if text.startswith("-----BEGIN")]) <= 3
+
+
 @pytest.mark.parametrize(
     "line",
     ['"' + "A" * 1000, "x -----BEGIN RSA PRIVATE KEY----- " + "A" * 1000],
