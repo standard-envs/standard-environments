@@ -1,13 +1,15 @@
-"""The Deploy workflow's two decisions (KTD9): whether anything deployable changed,
-and whether a release needs a database head other than the current one."""
+"""Decide which commits Build and Deploy admit and which schema a release needs."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
+import re
 import subprocess
 import sys
 from pathlib import Path
+from time import sleep
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 #: Paths whose change ships in the images or beast's worktree. infra/main-vm is
@@ -30,6 +32,8 @@ DEPLOYABLE = (
     "okf/research/gateway-smokes.json",
 )
 MIGRATION_RUNBOOK = "okf/runbooks/approved-database-migrations.md"
+BUILD_RUN_TITLE = re.compile(r"Build images ([0-9a-f]{40})")
+BUILD_ACTIVE_STATES = ("queued", "pending", "in_progress")
 
 
 def deployable(paths: list[str]) -> list[str]:
@@ -86,6 +90,127 @@ def superseded(
     return subprocess.run(ancestry, cwd=cwd, check=False).returncode == 0
 
 
+def _build_notice(message: str, summary: Path) -> None:
+    """Record the supersession in the job log and run summary."""
+    print(message, file=sys.stderr)
+    with summary.open("a", encoding="utf-8") as output:
+        print(f"- {message}", file=output)
+
+
+def _build_job_waiting(run_endpoint: str) -> bool:
+    """Whether the latest attempt's Beast job is queued or has no job record yet."""
+    pages = json.loads(
+        subprocess.run(
+            [
+                "gh",
+                "api",
+                f"{run_endpoint}/jobs?filter=latest",
+                "--paginate",
+                "--slurp",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    )
+    return all(
+        job["name"] != "build" or job["status"] == "queued"
+        for page in pages
+        for job in page["jobs"]
+    )
+
+
+def _request_build_cancel(run_endpoint: str) -> subprocess.CompletedProcess[str]:
+    """Request ordinary GitHub workflow cancellation."""
+    return subprocess.run(
+        ["gh", "api", "--method", "POST", f"{run_endpoint}/cancel"],
+        capture_output=True,
+        text=True,
+    )
+
+
+def _cancel_older_builds(
+    head: str, repository: str, summary: Path, *, cwd: Path
+) -> None:
+    """Cancel ancestor runs whose Beast job is still waiting."""
+    seen: set[int] = set()
+    for status in BUILD_ACTIVE_STATES:
+        endpoint = (
+            f"repos/{repository}/actions/workflows/build-images.yml/runs"
+            f"?branch=main&event=workflow_run&status={status}&per_page=100"
+        )
+        pages = json.loads(
+            subprocess.run(
+                ["gh", "api", endpoint, "--paginate", "--slurp"],
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout
+        )
+        for page in pages:
+            for run in page["workflow_runs"]:
+                run_id = run["id"]
+                title = BUILD_RUN_TITLE.fullmatch(run["display_title"])
+                if (
+                    not isinstance(run_id, int)
+                    or run_id < 1
+                    or run_id in seen
+                    or run["head_branch"] != "main"
+                    or run["event"] != "workflow_run"
+                    or run["status"] not in BUILD_ACTIVE_STATES
+                    or not title
+                    or not superseded(title[1], head, cwd=cwd)
+                ):
+                    continue
+                seen.add(run_id)
+                run_endpoint = f"repos/{repository}/actions/runs/{run_id}"
+                if not _build_job_waiting(run_endpoint):
+                    continue
+                result = _request_build_cancel(run_endpoint)
+                if result.returncode and "(HTTP 409)" not in result.stderr:
+                    raise RuntimeError(
+                        f"Could not cancel Build run {run_id}: {result.stderr.strip()}"
+                    )
+                outcome = (
+                    "cancellation requested"
+                    if result.returncode == 0
+                    else "cancellation conflicted"
+                )
+                _build_notice(
+                    f"Superseded by {head}: Build images {title[1]} "
+                    f"https://github.com/{repository}/actions/runs/{run_id} "
+                    f"({outcome}).",
+                    summary,
+                )
+
+
+def build_admission(
+    head: str,
+    repository: str,
+    *,
+    summary: Path,
+    cwd: Path = REPO_ROOT,
+    cancel_older: bool = False,
+) -> bool:
+    """Admit the commit currently on main and optionally supersede older builds."""
+    if not re.fullmatch(r"[0-9a-f]{40}", head):
+        raise ValueError(f"Build names no full commit SHA: {head!r}")
+    tip = subprocess.run(
+        ["gh", "api", f"repos/{repository}/git/ref/heads/main", "--jq", ".object.sha"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", tip):
+        raise ValueError(f"main has no full commit SHA: {tip!r}")
+    if head != tip:
+        _build_notice(f"Build images {head} superseded by main {tip}.", summary)
+        return False
+    if cancel_older:
+        _cancel_older_builds(head, repository, summary, cwd=cwd)
+    return True
+
+
 def release_refusal(
     target: dict[str, object], current: dict[str, object]
 ) -> str | None:
@@ -101,6 +226,7 @@ def release_refusal(
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Print workflow decisions or refuse a release on an incompatible schema."""
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     pending = commands.add_parser("pending", help="print deploy=true|false")
@@ -115,6 +241,11 @@ def main(argv: list[str] | None = None) -> int:
     stale.add_argument("--paused", action="store_true")
     stale.add_argument("--built-head", default="")
     stale.add_argument("--released-head", default="")
+    build = commands.add_parser("build-admission", help="admit main or stop this run")
+    build.add_argument("--head", required=True)
+    build.add_argument("--repository", required=True)
+    build.add_argument("--summary", required=True, type=Path)
+    build.add_argument("--cancel-older", action="store_true")
     check_head = commands.add_parser(
         "check-head", help="exit 1 when the release needs another database head"
     )
@@ -122,6 +253,32 @@ def main(argv: list[str] | None = None) -> int:
     check_head.add_argument("--current", type=Path, required=True)
     args = parser.parse_args(argv)
 
+    if args.command == "build-admission":
+        accepted = build_admission(
+            args.head,
+            args.repository,
+            summary=args.summary,
+            cancel_older=args.cancel_older,
+        )
+        if not accepted:
+            run_id = int(os.environ["GITHUB_RUN_ID"])
+            result = _request_build_cancel(
+                f"repos/{args.repository}/actions/runs/{run_id}"
+            )
+            if result.returncode:
+                print(
+                    f"Build cancellation request failed: {result.stderr.strip()}",
+                    file=sys.stderr,
+                )
+            # One deadline for GitHub to stop this job. Success would admit Migrate.
+            sleep(60)
+            print(
+                "GitHub did not stop the superseded Build within the deadline.",
+                file=sys.stderr,
+            )
+            return 1
+        print("current=true")
+        return 0
     if args.command == "pending":
         decision, reason = pending_decision(args.since, args.head, retry=args.retry)
         print(f"deploy: {reason}", file=sys.stderr)

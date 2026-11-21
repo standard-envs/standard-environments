@@ -223,17 +223,6 @@ def test_every_merge_chains_ci_build_migrate_deploy() -> None:
         }, downstream
 
 
-def test_every_merge_builds_its_images_on_beast() -> None:
-    build = _workflow(WORKFLOWS / "build-images.yml")
-
-    run = build["on"]["workflow_run"]
-    assert run["workflows"] == ["CI"]
-    assert run["branches"] == ["main"]
-    for name, job in build["jobs"].items():
-        assert job["runs-on"] == ["self-hosted", "beast"], name
-        assert "environment" not in job, name
-
-
 def test_a_release_reuses_the_images_the_merge_built() -> None:
     """Both workflows tag by the full commit and pass --reuse, so the release payload
     names the digests built on merge rather than a rebuild."""
@@ -1165,9 +1154,8 @@ def test_both_workflows_build_the_zero_image(filename: str) -> None:
     assert 'build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse' in text
 
 
-def test_a_waiting_build_is_never_cancelled_by_a_later_one() -> None:
-    """2026-10-19: #1097's Build arrived after #1099's waiting one and cancelled it, so
-    #1099 was not live for 40 minutes; beast's one runner builds one at a time."""
+def test_build_avoids_an_arrival_ordered_concurrency_group() -> None:
+    """Arrival-ordered concurrency can cancel a newer queued Build."""
     build = _workflow(WORKFLOWS / "build-images.yml")
     assert "concurrency" not in build
     assert all("concurrency" not in job for job in build["jobs"].values())

@@ -2,8 +2,7 @@ name: Build images
 # Migrate reads the commit from this title: CI's, which this run builds, not main's tip.
 run-name: Build images ${{ github.event.workflow_run.head_sha }}
 
-# Every merge builds the release images for its commit on beast (KTD9), so the next
-# release promotes images that already exist: Deploy's build step reuses them by tag.
+# Build the current main commit on beast. Deploy reuses its images by tag.
 on:
   workflow_run:
     workflows: [CI]
@@ -17,10 +16,16 @@ permissions:
 
 jobs:
   pending:
+    # When both jobs skip, Build concludes skipped. Migrate requires Build success.
     if: >-
       github.ref == 'refs/heads/main' && github.actor_id == '130847618'
+      && github.event.workflow_run.event == 'push'
       && github.event.workflow_run.conclusion == 'success'
-    runs-on: [self-hosted, beast]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+      deployments: read
     timeout-minutes: 5
     outputs:
       build: ${{ steps.check.outputs.deploy }}
@@ -29,7 +34,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Supersede older Build images runs
+        id: admission
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          python3 scripts/deploy_decide.py build-admission --head "$HEAD_SHA" \
+            --repository "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY" \
+            --cancel-older >> "$GITHUB_OUTPUT"
       - name: Decide whether anything the images carry changed since the last production release
+        if: steps.admission.outputs.current == 'true'
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
@@ -37,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           since="$(infra/main-vm/last-release.sh sha)"
-          uv run --no-project python scripts/deploy_decide.py pending \
+          python3 scripts/deploy_decide.py pending \
             --since "$since" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
   build:
