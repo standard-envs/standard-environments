@@ -191,8 +191,20 @@ async def _drain_lane(
                         continue
                     async with sessions() as session:
                         delay = await next_listing_delay(session)
-                    backoff = 1.0
+                    if delay is None:
+                        backoff = 1.0
                 except Exception as exc:  # noqa: BLE001 -- retry a failed queue operation
+                    if isinstance(exc, ListingProviderUnavailable):
+                        try:
+                            async with sessions() as session, session.begin():
+                                for claim in exc.claims:
+                                    await renew_listing_lease(
+                                        session,
+                                        claim=claim,
+                                        lease=timedelta(seconds=backoff),
+                                    )
+                        except Exception:  # noqa: BLE001 -- the original lease recovers
+                            logger.exception("cli listing retry lease unavailable")
                     if _lock_refused(exc):
                         logger.warning("cli listing queue row locked; retrying")
                     else:
@@ -260,6 +272,15 @@ async def request_stale_listings(
     return queued
 
 
+class ListingProviderUnavailable(RuntimeError):
+    """Listings failed transiently and their requests remain leased."""
+
+    def __init__(self, claims: Sequence[ListingClaim]) -> None:
+        """Carry the failed claims to the lane that owns their backoff."""
+        super().__init__("provider unavailable; listings remain queued")
+        self.claims = claims
+
+
 async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
     """One sweep: lease up to `limit` requests and list them concurrently.
     Returns how many listings ran; the caller decides whether this host lists."""
@@ -271,7 +292,11 @@ async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
         *(_list_one(deps, claim) for claim in claims),
         return_exceptions=True,
     )
+    transient: list[ListingClaim] = []
     for claim, outcome in zip(claims, outcomes, strict=True):
+        if isinstance(outcome, ListingProviderUnavailable):
+            transient.extend(outcome.claims)
+            continue
         if isinstance(outcome, BaseException):
             # The lease expires and the next sweep retries, up to two attempts.
             logger.error(
@@ -280,6 +305,8 @@ async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
                 claim.version,
                 type(outcome).__name__,
             )
+    if transient:
+        raise ListingProviderUnavailable(transient)
     return sum(1 for outcome in outcomes if outcome is True)
 
 
@@ -347,6 +374,8 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
             shown,
         )
     await _write(sessions, claim, shown.result, attempts)
+    if shown.result.reason is CatalogUnavailableReason.PROVIDER_UNAVAILABLE:
+        raise ListingProviderUnavailable([claim])
     return any(attempt.secret_ref is not None for attempt in attempts)
 
 

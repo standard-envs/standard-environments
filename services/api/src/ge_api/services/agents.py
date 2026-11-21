@@ -42,7 +42,7 @@ from ge_api.services.model_catalogs import (
     surface_catalogs,
     user_listed_catalog,
 )
-from ge_api.services.own_key_catalogs import lists_models, own_key_catalogs
+from ge_api.services.own_key_catalogs import own_key_catalogs
 from ge_api.services.plugin_runs import own_key_gateway_pair, plugin_gateway_channel
 from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -477,7 +477,9 @@ def _own_key_route(
         else _own_key_choices(
             _live_catalog(
                 catalog,
-                list(catalog.models),
+                list(catalog.models)
+                if catalog.freshness is CatalogFreshness.FRESH
+                else [],
                 state=ModelCatalogState.GATEWAY_PROVEN,
                 # This account catalog repeats for every proven harness in the
                 # legacy list envelope. Choices preserve selection without
@@ -780,7 +782,11 @@ async def list_agent_roster(
             else []
         )
         for cheaper_credential, cheaper in byok_catalogs:
-            if cheaper is not None and not lists_models(cheaper):
+            if (
+                cheaper is not None
+                and cheaper.freshness is CatalogFreshness.FRESH
+                and not cheaper.models
+            ):
                 continue
             if cheaper_credential.provider is native_key_provider(definition):
                 continue  # this harness takes that provider's key natively
@@ -930,7 +936,11 @@ async def list_agent_roster(
 
         # The verdict list and a key this read left unlisted count by the key alone;
         # a listed key counts only when it lists models (#1784).
-        key_routed = any(route.credential_id is not None for route in model_routes)
+        key_routed = any(
+            route.credential_id is not None
+            and route.catalog.freshness in (None, CatalogFreshness.FRESH)
+            for route in model_routes
+        )
         if plugin_keys and state is AgentAvailability.UNAVAILABLE:
             if key_routed or not include_models:
                 state = AgentAvailability.AVAILABLE

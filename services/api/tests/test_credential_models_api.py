@@ -1145,10 +1145,12 @@ async def test_a_failed_key_listing_does_not_hide_another_keys_stored_models(
     assert {
         name: [item["provider_model_id"] for item in response.json()["items"]]
         for name, response in listed.items()
-    } == {"first": ["claude-opus-5"], "second": ["glm-5.3"]}
-    assert listed["first"].json()["reason"] is None
+    } == {"first": [], "second": ["glm-5.3"]}
+    assert listed["first"].json()["reason"] == (
+        "listing" if missing else "provider_unavailable"
+    )
     assert listed["second"].json()["reason"] is None
-    assert asked == ["first"]
+    assert asked == []
 
 
 async def test_a_refused_key_reads_its_refusal_though_another_key_owns_the_list(

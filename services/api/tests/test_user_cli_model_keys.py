@@ -859,3 +859,60 @@ async def test_refresh_queues_key_not_covered_by_old_waiting_request(session):
         )
     assert set(claimed) == {A, B}
     assert len(claimed) == 2
+
+
+@pytest.mark.parametrize(
+    "provider_id", ["anthropic", "cheaperinference", "deepseek", "google", "openai"]
+)
+async def test_every_direct_key_keeps_provider_failure_during_retry_and_giveup(
+    session, provider_id
+):
+    """Every direct key exposes the failure during both claims and after give-up."""
+    from ge_api.services.user_cli_models import renew_listing_lease
+
+    provider = MODEL_PROVIDERS[provider_id]
+    user_id = await _user(session)
+    credential = UserCredential(
+        credential_id=A,
+        user_id=user_id,
+        provider=provider.credential_provider,
+        kind=KEY,
+        label="retry key",
+        secret_ref="file:retry-key",
+        fingerprint="retry-key",
+        hint="test",
+        is_default=False,
+        created_at=datetime.now(UTC),
+    )
+    session.add(credential)
+    await session.flush()
+    await request_listing(
+        session,
+        user_id=user_id,
+        harness=provider_id,
+        kind=KEY,
+        version="*",
+        asked=A,
+        sign_in=A,
+    )
+    for attempt in (1, 2):
+        [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+        assert claim.attempts == attempt
+        await record_listing(
+            session,
+            group=claim,
+            version="*",
+            models=[],
+            reason="provider_unavailable",
+            reported_version=None,
+        )
+        catalog = await user_listed_catalog(session, provider, credential, version=None)
+        assert catalog.reason == "provider_unavailable"
+        assert catalog.models == ()
+        await renew_listing_lease(session, claim=claim, lease=timedelta(seconds=-1))
+    assert await claim_listings(session, lease=timedelta(minutes=5), limit=1) == []
+    row = await read_listing(session, user_id=user_id, harness=provider_id)
+    assert row.requested == []
+    catalog = await user_listed_catalog(session, provider, credential, version=None)
+    assert catalog.reason == "provider_unavailable"
+    assert catalog.models == ()

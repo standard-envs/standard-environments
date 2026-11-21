@@ -202,6 +202,10 @@ async def listed_catalog(
         # is the truth, and a reader-side clock would duplicate that rule. The
         # launcher's poll deadline tells the user the main VM has not listed it.
         return unavailable(CatalogUnavailableReason.LISTING)
+    if entry.get("checked_reason") == CatalogUnavailableReason.PROVIDER_UNAVAILABLE:
+        return unavailable(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
+    if entry["reason"] == CatalogUnavailableReason.PROVIDER_UNAVAILABLE:
+        return unavailable(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
     if entry["reason"] is not None:
         return unavailable(
             CatalogUnavailableReason.LISTING
@@ -236,7 +240,7 @@ class StoredAccountCatalogs:
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef
     ) -> ModelCatalog | None:
-        """The key's stored list or refusal; a missing or failed list reads live."""
+        """The key's stored result, or None if the key is gone."""
         async with self._turn:
             row = await self._session.get(UserCredential, credential.credential_id)
             if row is None:
@@ -246,19 +250,9 @@ class StoredAccountCatalogs:
                 user_id=row.user_id,
                 harness=listing_provider_id(provider),
             )
-            catalog = await listed_catalog(
+            return await listed_catalog(
                 self._session, provider, row, stored, version=None
             )
-            refused = str(row.credential_id) in unusable_sign_ins(
-                stored.versions if stored is not None else {},
-                _group_of(provider, row).key,
-            )
-            if catalog.reason not in (
-                None,
-                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
-            ) and not (refused and catalog.reason is CatalogUnavailableReason.LISTING):
-                return None
-            return catalog
 
 
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:

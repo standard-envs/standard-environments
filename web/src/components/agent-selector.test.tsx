@@ -443,6 +443,36 @@ describe("AgentSelector", () => {
     expect(loadCredentialModels).toHaveBeenCalledWith(OTHER_CREDENTIAL_ID, expect.anything());
   });
 
+  it.each(["anthropic", "cheaperinference", "deepseek", "google", "openai"] as const)(
+    "shows a failed %s key with its reason and no selectable models",
+    async (provider) => {
+      const routed: AgentRosterEntry = {
+        ...openRouterAgent("goose", []),
+        credentialProvider: undefined,
+        satisfyingCredentialId: undefined,
+        satisfyingCredentialSource: undefined,
+        modelCatalog: { state: "gateway_proven", choices: [], freshness: "fresh", models: [] },
+        gatewayModels: { state: "gateway_proven", choices: ["openrouter/vendor/model"], freshness: "fresh" },
+        modelRoutes: [{
+          provider,
+          credentialId: OTHER_CREDENTIAL_ID,
+          credentialLabel: "Personal key",
+          gateway: "litellm",
+          catalog: { state: "gateway_proven", choices: [], freshness: "unavailable", reason: "provider_unavailable" },
+        }],
+      };
+      renderSelector([routed], [{ harness: "goose", providerModelId: "openrouter/vendor/model", gateway: "litellm" }]);
+      const route = screen.getByRole("combobox", { name: "goose route" });
+      expect(within(route).getByRole("option", { name: /Personal key/ })).toBeDisabled();
+      const status = screen.getByText(/Personal key: The provider is unavailable/);
+      expect(status).toHaveAttribute("role", "status");
+      expect(status).toHaveClass("text-err");
+      const settings = within(status).getByRole("link", { name: "Refresh models in Settings" });
+      expect(settings).toHaveAttribute("href", "/settings?section=credentials");
+      expect(settings).toHaveClass("border", "bg-accent");
+    },
+  );
+
   it("disables a BYOK route and reports it to the launch gate once its listing says unavailable (Codex r2)", async () => {
     const providerModelId = "cheaperinference/acme-model";
     const routed: AgentRosterEntry = {
@@ -3520,7 +3550,7 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
     expect(screen.getByText(/Main Sub · byo_oauth credential/)).toBeVisible();
   });
 
-  it("hides a BYO route whose catalog has nothing selectable (CodeRabbit, PR 379; Dave, 2026-09-16)", () => {
+  it("shows a failed BYO route as disabled with its reason", () => {
     const dead: AgentRosterEntry = {
       ...codex,
       modelRoutes: [
@@ -3543,9 +3573,10 @@ describe("AgentSelector with several usable credentials and no default (2026-09-
         credentials={vault}
       />,
     );
-    expect(
-      within(route()).queryByRole("option", { name: /CheaperInference · main key/ }),
-    ).toBeNull();
+    const failed = within(route()).getByRole("option", { name: /CheaperInference · main key/ });
+    expect(failed).toBeDisabled();
+    expect(failed).toHaveTextContent("No usable credential to list models");
+    expect(screen.getByText(/main key: No usable credential to list models/)).toHaveAttribute("role", "status");
   });
 
   it("lists a CheaperInference BYO route as an explicit pick that funds the gateway", async () => {

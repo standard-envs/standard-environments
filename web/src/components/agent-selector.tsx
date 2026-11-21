@@ -1375,8 +1375,8 @@ export function AgentSelector({
                 : offersNativeRoute
                   ? DIRECT_SOURCE
                   : null;
-          // An unavailable source is not offered (Dave, 2026-09-16: "only present
-          // to user when available"); only the run's current route stays, disabled.
+          // Failed own-key routes stay disabled with their reason; other unavailable
+          // sources stay hidden unless they are the current route.
           const offered = (value: string, refusal: string | undefined) =>
             ownRoutesOnly || !refusal || value === routeValue;
           // The fallback selects follow the route dropdown too (Codex P2, PR 413 r8).
@@ -1617,7 +1617,10 @@ export function AgentSelector({
                             ? credentialListings.get(route.credentialId)
                             : undefined,
                         );
-                        if (!offered(`byok:${route.credentialId}`, refusal)) return null;
+                        if (
+                          (!route.catalog.freshness || route.catalog.freshness === "fresh") &&
+                          !offered(`byok:${route.credentialId}`, refusal)
+                        ) return null;
                         // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
                         const twin = byokRoutes.some(
                           (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),
@@ -1630,7 +1633,7 @@ export function AgentSelector({
                           >
                             {byokRouteLabel(route)}
                             {twin ? ` · ${route.credentialId?.slice(0, 8)}` : ""}
-                            {refusal ? ` (${refusal})` : ""}
+                            {refusal ? ` (${route.catalog.freshness && route.catalog.freshness !== "fresh" ? (catalogUnavailableReasonLabel(refusal, route.provider) ?? refusal) : refusal})` : ""}
                           </option>
                         );
                       })}
@@ -1663,6 +1666,12 @@ export function AgentSelector({
                         );
                       })}
                     </select>
+                    {byokRoutes.filter((route) => route.catalog.freshness && route.catalog.freshness !== "fresh").map((route) => (
+                      <span key={`unavailable:${route.credentialId}`} role="status" className="font-mono text-[10px] text-err">
+                        {byokRouteLabel(route)}: {catalogUnavailableReasonLabel(route.catalog.reason, route.provider) ?? "The catalog is unavailable."}
+                        {route.catalog.reason === "provider_unavailable" ? <> <Link href="/settings?section=credentials" className="inline-block rounded border border-accent bg-accent px-2 py-1 text-accent-fg">Refresh models in Settings</Link></> : null}
+                      </span>
+                    ))}
                   </>
                 ) : null}
                 {ownRoutesOnly && !target.credentialId && routeChoices.length === 0 && byokRoutes.length === 0 ? (

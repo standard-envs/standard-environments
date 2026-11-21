@@ -185,6 +185,7 @@ def _checked(
     version: str,
     unusable: Iterable[str],
     tried_catalog_fields: Iterable[str] = (),
+    checked_reason: str | None = None,
 ) -> dict[str, Any]:
     """A kept list stamped as the group's newest try: when it failed, the version it
     was recorded at (the worker's `_stored_version`) and the refusals in force."""
@@ -196,6 +197,7 @@ def _checked(
         **entry,
         "checked_at": now.isoformat(),
         "checked_version": version,
+        "checked_reason": checked_reason,
         "unusable": sorted(set(unusable)),
         "tried_catalog_fields": sorted(
             {*entry.get("tried_catalog_fields", ()), *tried_catalog_fields}
@@ -244,6 +246,8 @@ def _tried(
     A refusal counts only if it covers every live sign-in."""
     return any(
         (listed == version or entry.get("checked_version") == version)
+        and entry.get("checked_reason", entry["reason"])
+        != CatalogUnavailableReason.PROVIDER_UNAVAILABLE
         and (
             entry["reason"] != CatalogUnavailableReason.CREDENTIAL_UNUSABLE
             or live.issubset(entry["unusable"])
@@ -737,7 +741,7 @@ async def record_listing(
         and (reason is None or not CatalogUnavailableReason(reason).transient)
     )
     if reason is not None and kept is not None and not replacement_done:
-        entry = _checked(kept[1], now, version, unusable, tried)
+        entry = _checked(kept[1], now, version, unusable, tried, reason)
         row.versions = _with_entry(row.versions, kept[0], key, entry)
     else:
         entry = _entry(
@@ -752,7 +756,13 @@ async def record_listing(
         )
         row.versions = _with_entry(row.versions, version, key, entry)
     if claim is not None:
-        row.requested = [r for r in row.requested if not _holds(r, claim)]
+        if reason == CatalogUnavailableReason.PROVIDER_UNAVAILABLE:
+            row.requested = [
+                {**r, "last_failure": reason} if _holds(r, claim) else r
+                for r in row.requested
+            ]
+        else:
+            row.requested = [r for r in row.requested if not _holds(r, claim)]
     elif reason is None:
         live: list[str] = []
         if group.sign_in is not None and any(
@@ -955,7 +965,11 @@ async def claim_listings(
                 attempts = request["attempts"] + 1
                 kept.append(
                     {
-                        **request,
+                        **{
+                            key: value
+                            for key, value in request.items()
+                            if key != "last_failure"
+                        },
                         "claimed_until": (now + lease).isoformat(),
                         "attempts": attempts,
                     }
@@ -978,6 +992,11 @@ async def claim_listings(
         versions = dict(row.versions)
         tried = bound_catalog_fields(row.harness)
         for request in failed:
+            if (
+                request.get("last_failure")
+                == CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+            ):
+                continue
             group = request.get("sign_in") or request["kind"]
             last = _kept_list(versions, request["version"], group)
             if last is not None:
