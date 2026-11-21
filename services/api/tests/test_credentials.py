@@ -1156,6 +1156,8 @@ async def test_a_revoke_commits_before_it_destroys_the_secret(
     real_delete, asked, open_at_delete = secret_store.delete, [], []
 
     async def refuse_the_first(secret_ref: str) -> None:
+        """Record whether a transaction is open when a delete begins; the first delete
+        fails, the rest reach the real store."""
         asked.append(secret_ref)
         open_at_delete.append(session.in_transaction())
         if len(asked) == 1:
