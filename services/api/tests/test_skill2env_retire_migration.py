@@ -61,7 +61,8 @@ def test_retirement_fails_only_live_conversions(
     finished_at = "2026-11-20T10:00:00+00:00"
     rows = sa.text(
         "SELECT j.status, j.failure_reason, j.failure_retryable, j.last_error, "
-        "j.finished_at IS NOT NULL, g.stage, g.error, g.completed_at IS NOT NULL "
+        "j.finished_at IS NOT NULL, g.stage, g.error, g.completed_at IS NOT NULL, "
+        "j.workflow_run_id IS NULL "
         "FROM job_submissions j LEFT JOIN skill2env_generations g USING (job_id) "
         "WHERE j.job_id = :job"
     )
@@ -128,6 +129,14 @@ def test_retirement_fails_only_live_conversions(
                     "finished": None,
                 },
             )
+            # Each row's claiming workflow, the one value `_owned_session` fences on.
+            connection.execute(
+                sa.text(
+                    "UPDATE job_submissions SET workflow_run_id = 'run-' || job_id "
+                    "WHERE job_id = ANY(:jobs)"
+                ),
+                {"jobs": [*live.values(), done, ordinary]},
+            )
         capsys.readouterr()
         command.upgrade(config, migration.revision)
         assert "failed 2 pending or running Skill2Env conversions" in (
@@ -135,15 +144,16 @@ def test_retirement_fails_only_live_conversions(
         )
         with engine.connect() as connection:
             for job_id in live.values():
+                # Its workflow is cleared, so an old worker's terminal write is stale.
                 assert connection.execute(rows, {"job": job_id}).one() == (
                     "failed", "kind_retired", False, ERROR, True,
-                    "failed", ERROR, True,
+                    "failed", ERROR, True, True,
                 )  # fmt: skip
             assert connection.execute(rows, {"job": done}).one() == (
-                "succeeded", None, None, None, True, "completed", None, True,
+                "succeeded", None, None, None, True, "completed", None, True, False,
             )  # fmt: skip
             assert connection.execute(rows, {"job": ordinary}).one() == (
-                "pending", None, None, None, False, None, None, False,
+                "pending", None, None, None, False, None, None, False, False,
             )  # fmt: skip
         # The downgrade drops only the check: a failed conversion stays failed.
         command.downgrade(config, migration.down_revision)

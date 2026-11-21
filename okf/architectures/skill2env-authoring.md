@@ -1000,9 +1000,11 @@ is gone, and so are the `skill2env.*` settings and the `skill2env.enabled` deplo
 switch; a deployment env file that still sets `GE_SKILL2ENV__*` is ignored.
 
 Migration `0fe4b2a49b67` moves every `skill2env_generate` job that is `pending` or
-`running` to `failed` with `failure_reason` `kind_retired`, not retryable, and its
-`skill2env_generations` row to stage `failed` with the same error. It prints how many rows
-it changed. Before that it adds the check `ck_job_submissions_skill2env_retired`, which
+`running` to `failed` with `failure_reason` `kind_retired`, not retryable. It clears the
+job's `workflow_run_id`, so a worker on old code that still holds the conversion hits
+`StaleRun` in `_owned_session` on its terminal write and cannot mark it completed. The
+job's `skill2env_generations` row moves to stage `failed` with the same error. It prints
+how many rows it changed. Before that it adds the check `ck_job_submissions_skill2env_retired`, which
 refuses any `skill2env_generate` row that is `pending` or `running`. An API or worker still
 on old code therefore cannot admit or claim a conversion after the migration: the write
 fails in its own transaction and leaves nothing live. One such process is a local checkout

@@ -25,11 +25,13 @@ def upgrade() -> None:
         postgresql_not_valid=True,
     )
     bind = op.get_bind()
+    # Clearing the workflow makes `_owned_session` raise `StaleRun` on an old worker's
+    # terminal write, so a conversion it still holds cannot come back completed.
     jobs = bind.scalars(
         sa.text(
             "UPDATE job_submissions SET status = 'failed', "
             "failure_reason = 'kind_retired', failure_retryable = false, "
-            "last_error = :error, finished_at = now() "
+            "last_error = :error, finished_at = now(), workflow_run_id = NULL "
             "WHERE kind = 'skill2env_generate' AND status IN ('pending', 'running') "
             "RETURNING job_id"
         ),

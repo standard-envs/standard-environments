@@ -111,3 +111,10 @@
   status: pass
   method: "Re-read the retirement-migration paragraph against 20261121_skill2env_retire_live_jobs.py, jobs.py JobSubmission.__table_args__ and c81a9e20f601's NOT VALID then VALIDATE handling."
   details: "Migration 0fe4b2a49b67 now adds ck_job_submissions_skill2env_retired before failing live conversions; the downgrade drops only that check."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T23:23:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retirement-migration paragraph against the migration's UPDATE (workflow_run_id = NULL) and ge_worker/service.py _owned_session, whose before_commit fence compares only workflow_run_id."
+  details: "The paragraph now says the migration clears workflow_run_id, so an old worker's terminal write raises StaleRun."
