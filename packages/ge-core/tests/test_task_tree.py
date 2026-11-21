@@ -386,3 +386,24 @@ async def test_an_admission_view_reads_every_step_recipe_past_1024_files(tmp_pat
     async with admission_view(storage, digest) as view:
         last = view / "steps" / "s1024" / "tests" / "Dockerfile"
         assert last.read_text() == "FROM alpine:3.22\n"
+
+
+async def test_files_of_one_content_are_transferred_once(tmp_path: Path) -> None:
+    """Paths whose bytes share a digest read one object, each path still present."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.task_tree import load_manifest_tree
+
+    root = tmp_path / "task"
+    (root / "tests").mkdir(parents=True)
+    for name in ("a.py", "b.py", "c.py"):
+        (root / "tests" / name).write_text("print('same')\n")
+    (root / "tests" / "d.py").write_text("print('other')\n")
+    inner = LocalFileStorage(tmp_path / "cas")
+    digest = (await inner.put_dir_layered(root)).digest
+    storage = _CountingPrefix(inner)
+
+    tree = await load_manifest_tree(storage, digest, ["tests/*.py"])  # type: ignore[arg-type]
+
+    assert sorted(tree.files) == [f"tests/{n}.py" for n in "abcd"]
+    assert tree.files["tests/c.py"] == b"print('same')\n"
+    assert len(storage.reads) == len(set(storage.reads)) == 3  # manifest, same, other

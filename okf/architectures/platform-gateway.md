@@ -924,8 +924,12 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
 - **A task-default judge on a saved key (2026-11-21, #2527).** When the job names no
   `REWARDKIT_JUDGE` and binds a saved API key as judge, the worker reads every rubric TOML
   the task and its steps carry (`task_judge.RUBRIC_GLOBS`) and never gives the verifier the raw
-  key. A grader script under `tests/` or a step's `tests/` (`task_judge.GRADER_GLOBS`) that
-  names a variable the saved key would have landed under (`OPENAI_API_KEY` for an OpenAI key)
+  key. The logic is `ge_worker/judge_inspection.py`; the rubric and script scans run in a
+  thread, not on the event loop, and a file's bytes are transferred once per digest. A grader
+  script under `tests/` or a step's `tests/` (`task_judge.GRADER_GLOBS`) is read only when a
+  judge routes and the key lands under a variable (a gateway-only key, DeepSeek's for one,
+  lands under none); one that names a variable the saved key would have landed under
+  (`OPENAI_API_KEY` for an OpenAI key)
   fails the launch first, since task code never gets a saved key on any route; a name built at
   run time is not seen and falls back to the grader's own error, and a `task.toml` that only
   declares the variable in `[verifier.env]` does not count. Only common script extensions
@@ -933,14 +937,16 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   stored bundle, a file over the 2 MiB read cap, or matched files together over the bundle's
   64 MiB expanded-view budget (`MAX_EXPANDED_VIEW_BYTES`), fails the launch the same way, since
   its graders cannot be checked. Every rubric naming one model on the key's own provider (`openai/gpt-5-mini` on an
-  OpenAI key) freezes that model as an own-key judge route and sends the verifier
+  OpenAI key; `openai/cheaperinference/<model>` on a CheaperInference key, the row's own
+  litellm wrapper `judge_route_prefix`) freezes that model as an own-key judge route and sends the verifier
   `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` with a per-job gateway key, as a named
   selector does (the runner delivers the selector to a verifier that does not declare it,
   `test_task_env_fill.py`); a task naming no judge drops the key, which changes nothing since current Reward Kit
   refuses to guess one (`NoJudgeError`); a task vendoring Reward Kit 0.1.8, which defaulted to
   `anthropic/claude-sonnet-4-6`, loses that grading on an Anthropic key (at most 4 of the 962
   sampled tasks), since no rubric names a model to route. Any other rubric set (several models, a CLI judge, an
-  env reference, another provider's model, a gateway reseller's key, or a Google key, which has
+  env reference, another provider's model, a gateway reseller's key given a model not its own,
+  or a Google key, which has
   no upstream row) fails the launch as `credential_unusable` with the reason in the run's
   error (the script refusal names the script and the variable and gives no judge to name),
   on the local and GCP Batch lanes and for every retry, regrade, run group and gate launch,

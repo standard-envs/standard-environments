@@ -211,7 +211,6 @@ from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
     evict_bundles,
-    open_bundle,
     read_bundle_files,
     resolve_task_references,
     skill_reference_digests,
@@ -253,9 +252,7 @@ from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
     CredentialKind,
     CredentialMaterial,
-    CredentialNotMaterialisable,
     CredentialRole,
-    env_for,
     provider_display_name,
 )
 from ge_core.models.market import CredentialSource
@@ -325,15 +322,9 @@ from ge_core.runner_images import (
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
-from ge_core.storage_stream import TooLarge
 from ge_core.task_judge import (
-    GRADER_GLOBS,
     JUDGE_SELECTOR,
-    RUBRIC_GLOBS,
     UnroutableTaskJudge,
-    grader_script_key_read,
-    rubric_judge_names,
-    task_default_judge_selector,
 )
 from ge_core.task_tree import ManifestPath
 from ge_worker import store
@@ -351,6 +342,7 @@ from ge_worker.image_build import (
     recover_terminal_image_build_progress,
 )
 from ge_worker.ingest import IngestSummary, ingest_job_result
+from ge_worker.judge_inspection import task_default_judge_for
 from ge_worker.local_supervisors import (
     adopt_and_mark_exited_supervisors,
     watch_local_supervisors,
@@ -1107,45 +1099,9 @@ class JobService:
         credential = await session.get(UserCredential, bindings[CredentialRole.JUDGE])
         if credential is None or credential.kind is not CredentialKind.API_KEY:
             return None
-        try:
-            key_names = env_for(credential.provider, credential.kind, "-").env
-        except CredentialNotMaterialisable:  # a gateway-only key lands in no env name
-            # Review finding shown invalid: the job-scoped key reaching the verifier is
-            # the design of every own-key judge (one frozen model, revoked at job end);
-            # this scan refuses only scripts that expect the raw saved key by its name.
-            key_names = {}
-        cannot = "a saved key cannot judge this task: "
-        names: list[str | None] = []
-        for entry in job.harbor_job_config.get("tasks") or []:
-            raw = entry.get("path") if isinstance(entry, dict) else None
-            if not raw:
-                continue
-            digest = task_reference_digest(raw)
-            if digest is None:
-                raise UnroutableTaskJudge(
-                    f"{cannot}it is not a stored bundle, so its graders cannot be read"
-                )
-            try:
-                # Passing `expand` puts the read under the bundle's aggregate budget.
-                async with open_bundle(
-                    self._services.storage,
-                    digest,
-                    (*RUBRIC_GLOBS, *GRADER_GLOBS),
-                    expand=lambda _files: set(),
-                ) as opened:
-                    files = dict(opened.files)
-            except TooLarge as exc:
-                raise UnroutableTaskJudge(
-                    f"{cannot}{exc}, so its graders cannot be checked for key reads"
-                ) from exc
-            if read := grader_script_key_read(files, key_names):
-                raise UnroutableTaskJudge(
-                    f"the grader script {read[0]} reads {read[1]} itself, and a "
-                    "saved key never reaches task code, so this task cannot be "
-                    "graded on a saved judge key"
-                )
-            names.extend(rubric_judge_names(files))
-        selector = task_default_judge_selector(names, credential.provider.value)
+        selector = await task_default_judge_for(
+            self._services.storage, job.harbor_job_config, credential
+        )
         if selector is None:
             # No rubric names a judge: Reward Kit raises NoJudgeError, and no model is
             # known to route, so the key is not handed over.

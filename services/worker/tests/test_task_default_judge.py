@@ -341,3 +341,81 @@ async def test_a_verifier_env_only_declaring_the_key_still_routes_the_rubric_jud
         await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE)) is not None
     )
     assert runner.submissions[0].judge_credential is None
+
+
+async def test_a_rubric_naming_no_judge_reads_no_grader_script(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """With no judge named the key is dropped, so a grader file too large to scan
+    cannot refuse the launch: scripts are read only when a judge would route."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        None,
+        vendored_bytes=2 * 1024 * 1024 + 1,
+    )
+
+    await session.refresh(job)
+    assert job.failure_reason != "credential_unusable"
+    assert len(runner.submissions) == 1
+
+
+async def test_a_gateway_only_key_reads_no_grader_script(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A key that lands in no env name has nothing to find in a script, so its launch
+    reads none: a grader file too large to scan does not refuse it."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        "deepseek/deepseek-flash",
+        provider=CredentialProvider.DEEPSEEK,
+        vendored_bytes=2 * 1024 * 1024 + 1,
+    )
+
+    await session.refresh(job)
+    assert job.failure_reason != "credential_unusable"
+    assert (
+        runner.submissions[0].extra_env["REWARDKIT_JUDGE"]
+        == "openai/byok/deepseek/deepseek-flash"
+    )
+
+
+async def test_the_rubric_and_script_scans_run_off_the_event_loop(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Parsing rubrics and scanning grader files is CPU work on up to 64 MiB, so it
+    runs in a thread and never stalls the worker's other launches."""
+    import threading
+
+    from ge_worker import judge_inspection
+
+    loop_thread = threading.get_ident()
+    ran_on: dict[str, int] = {}
+
+    def spy(name, real):
+        def run(*args):
+            ran_on[name] = threading.get_ident()
+            return real(*args)
+
+        return run
+
+    for name in ("rubric_judge_names", "grader_script_key_read"):
+        monkeypatch.setattr(
+            judge_inspection, name, spy(name, getattr(judge_inspection, name))
+        )
+    await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        "anthropic/claude-opus-5-5",
+        script="print('graded by rubric')\n",
+    )
+
+    assert set(ran_on) == {"rubric_judge_names", "grader_script_key_read"}
+    assert loop_thread not in ran_on.values()

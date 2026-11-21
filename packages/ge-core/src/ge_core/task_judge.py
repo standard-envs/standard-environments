@@ -118,18 +118,26 @@ def task_default_judge_selector(
             f"judges one model{_NAME_A_JUDGE}"
         )
     (judge,) = named
-    litellm, _, model_id = judge.partition("/")
     # Review (#2527): every own-key row's id is its credential provider's value, and
     # a row with no upstream (Google, Cursor) has no prefix, so the lookup agrees.
     row = MODEL_PROVIDERS.get(credential_provider)
     prefix = row.own_key_judge_prefix if row is not None else None
+    # A rubric names its model by the row's own prefix, or the row's litellm wrapper.
+    leads = (
+        ()
+        if row is None
+        else (f"{row.credential_provider.value}/", f"{row.judge_route_prefix}/")
+    )
+    model_id = next(
+        (judge.removeprefix(lead) for lead in leads if judge.startswith(lead)), ""
+    )
     selector = f"{prefix}/{model_id}"
     # A selector the route shape refuses would leave the key bound, so it fails here.
     if (
         row is None
         or prefix is None
         or "$" in judge
-        or row.credential_provider.value != litellm
+        or not model_id
         or own_key_judge_row(selector) is not row
     ):
         raise UnroutableTaskJudge(

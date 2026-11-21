@@ -670,8 +670,12 @@ async def _fetch(
                     f"{entry.path} is {entry.size} bytes, over the {cap}-byte cap"
                 )
     files: dict[str, bytes] = {}
+    read: dict[str, bytes] = {}
     for entry in selected:
-        files[entry.path] = await read_entry(
-            storage, entry, cap=_cap_for(entry.path, caps)
-        )
+        cap = _cap_for(entry.path, caps)
+        # A digest names its bytes, so a path sharing one costs no second transfer.
+        data = read.get(entry.digest or "")
+        if data is None or len(data) > cap:
+            data = read[entry.digest or ""] = await read_entry(storage, entry, cap=cap)
+        files[entry.path] = data
     return files
