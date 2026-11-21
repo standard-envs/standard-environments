@@ -100,8 +100,10 @@ the worker's start pass and the admin refresh store each provider's
 returns the models as the last sync marked them (the sync marks a price older than 24
 hours `cache_expired`), so a model priced fresh at the sync stays listed after its price
 passes 24 hours, until the next start or admin refresh; a provider with no row yet adds
-no rows. Only a read that lists the owner's platform route loads these rows: a caller who
-cannot spend owner keys and a `plugin_picks` read load none. A sync whose stored
+no rows. A read loads these rows only for a full (not `defer_models`) read by a caller who
+may spend owner keys and not on a `plugin_picks` read, in a deployment with the gateway
+route lifecycle and LiteLLM proxy configured; whether a harness then lists the platform
+route still depends on its retained gateway proof. A sync whose stored
 rows differ sends the `platform_models` live subject, so an open roster
 or judge picker re-reads instead of keeping the old rows (PR 1906)
 (2026-11-14; `GET /judges/models` reads the same row); adding the `deepseek` row was the entire
