@@ -321,6 +321,11 @@ a web change runs motion's check only when it touches a web file motion imports
 props to `CampaignSetupFields` and broke motion's type check with no check selected).
 Landing's check and tests run for two web files it copies (`NODE_PACKAGE_INPUTS["landing/"]`): the brand mark
 `web/src/components/brand-mark.tsx` and the sector hues `web/src/components/analyze-board/board-theme.ts`.
+Every pnpm root (`web/`, `landing/`, `motion/`, `ramp-up/` and `scripts/polling_guard/parser/`) sets
+`confirmModulesPurge: false` in its `pnpm-workspace.yaml`. These installs run with no TTY, so pnpm
+recreates a `node_modules` whose recorded settings no longer match instead of aborting with
+`ERR_PNPM_ABORTED_REMOVE_MODULES_DIR_NO_TTY`, as the Makefile's `web/node_modules` rule did in three gate runs
+(#2498; `cli/tests/test_pnpm_modules_purge.py` runs each root's pinned pnpm against a stale `node_modules`).
 An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no

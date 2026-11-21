@@ -1,4 +1,6 @@
 minimumReleaseAge: 20160
+# Installs run with no TTY, so pnpm recreates a stale node_modules instead of aborting (#2498).
+confirmModulesPurge: false
 
 # next 16.4.5 fixes GHSA-mfr8-8qww-v76h (information disclosure through unstable_cache(), 16.3.0 to 16.4.4);
 # principal approved 2026-11-16.

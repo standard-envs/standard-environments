@@ -1,1 +1,3 @@
 minimumReleaseAge: 20160
+# Installs run with no TTY, so pnpm recreates a stale node_modules instead of aborting (#2498).
+confirmModulesPurge: false

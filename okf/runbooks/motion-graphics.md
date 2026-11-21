@@ -55,7 +55,7 @@ and with a plain header action button in place of `EndCampaignAction`, `Campaign
 - Data is recorded from dev's API into `fixtures/*.raw.json` and parsed with the app's own
   `campaignWireSchema`/`campaignFromWire` and `campaignTaskWireSchema`/`taskFromWire` (`src/fixture.ts`), so fixtures keep production's
   shape. Pages that need a server are screenshots in `public/screens/`, listed in `fixtures/screens.json`.
-- `pnpm-workspace.yaml` copies web's 14-day `minimumReleaseAge`, and `.npmrc` pins `.nvmrc`'s Node.
+- `pnpm-workspace.yaml` copies web's 14-day `minimumReleaseAge` and its `confirmModulesPurge: false`, and `.npmrc` pins `.nvmrc`'s Node.
 - Remotion's licence is free for companies of up to three employees; check it again before the
   company grows past that.
 

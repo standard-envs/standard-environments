@@ -1,0 +1,38 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2498-pnpm-no-tty-purge"
+  at: "2026-11-21T06:31:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Node package passage (motion and landing installs) against Makefile web/node_modules, NODE_PACKAGES and the five pnpm-workspace.yaml files; other sections not re-read"
+  details: "States that every pnpm root sets confirmModulesPurge: false, so an install with no TTY recreates a stale node_modules instead of aborting, and names the test that holds it"
+- note: "okf/runbooks/motion-graphics.md"
+  by: "claude/2498-pnpm-no-tty-purge"
+  at: "2026-11-21T06:31:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the setup bullets against motion/pnpm-workspace.yaml and motion/.npmrc; other sections not re-read"
+  details: "The workspace bullet now names confirmModulesPurge: false beside minimumReleaseAge"
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/2498-pnpm-no-tty-purge"
+  at: "2026-11-21T06:31:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for the web, landing and ramp-up workspace files. Searched for pnpm-workspace, minimumReleaseAge, pnpm install and node_modules; every hit is about minimumReleaseAge, minimumReleaseAgeExclude entries or regenerating lockfiles, which this change leaves as they were. The rest was not read"
+- note: "okf/research/aikido-next-2026-11-16.md"
+  by: "claude/2498-pnpm-no-tty-purge"
+  at: "2026-11-21T06:31:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for the web, landing and ramp-up workspace files. Searched for pnpm-workspace, minimumReleaseAge, pnpm install and node_modules; every hit is about minimumReleaseAge, minimumReleaseAgeExclude entries or regenerating lockfiles, which this change leaves as they were. The rest was not read"
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/2498-pnpm-no-tty-purge"
+  at: "2026-11-21T06:31:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for landing/pnpm-workspace.yaml. Searched for pnpm install, node_modules and pnpm-workspace; the one hit is the by-hand landing deploy (corepack pnpm install --frozen-lockfile), which still holds. The rest was not read"
+- note: "okf/architectures/live-events.md"
+  by: "claude/2498-pnpm-no-tty-purge"
+  at: "2026-11-21T06:31:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for scripts/polling_guard/parser/pnpm-workspace.yaml. Searched for pnpm-workspace, pnpm install and node_modules; the hits describe the parser loading only its own node_modules and its pinned setup, which this change leaves as they were. The rest was not read"
