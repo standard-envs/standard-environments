@@ -4186,8 +4186,24 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
         [
             {
                 "role": "assistant",
+                "content": "checking the file",
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "read_file", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call-1",
+                "content": "tool result " + "x" * (len(credential) + 500),
+            },
+            {
+                "role": "assistant",
                 "content": "ordinary content " + "x" * (len(credential) + 500),
-            }
+            },
         ],
         name="codex",
         model="test-model",
@@ -4196,6 +4212,13 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
         status="completed",
         usage={},
     )
+    document["agent"]["extra"] = {"cwd": "x" * (len(credential) + 500)}
+    document["steps"][0]["metrics"] = {
+        "prompt_tokens": 123,
+        "completion_tokens": 45,
+        "extra": {"source": "x" * (len(credential) + 500)},
+    }
+    document["steps"][0]["extra"] = {"note": "x" * (len(credential) + 500)}
     document = {
         "steps": document["steps"],
         "agent": document["agent"],

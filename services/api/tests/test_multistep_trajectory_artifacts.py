@@ -1159,7 +1159,10 @@ def test_a_long_duplicate_candidate_inside_atif_fails_closed():
         )
     )
 
-    assert json.loads(streamed)["steps"][0]["observation"] == "[redacted:credential]"
+    assert (
+        json.loads(streamed)["steps"][0]["observation"][scope]
+        == "[redacted:credential]"
+    )
     assert "someone@example.com" not in streamed and "41fa0659" not in streamed
 
 
@@ -1173,11 +1176,11 @@ def test_an_over_bound_atif_candidate_crossing_on_nested_open_fails_closed():
     assert padding > 0
     text = (
         '{"schema_version":"ATIF-v1.7","steps":[{"step_id":1,'
-        '"source":"agent","observation":{"pad":"'
+        '"source":"agent","observation":{"results":[{"large_payload":{"pad":"'
         + "x"
         * padding
         + '","nested":{},"email":"someone@example.com",'
-        '"user_id":"41fa0659"}}]}'
+        '"user_id":"41fa0659"}}]}}]}'
     )
 
     streamed = "".join(
@@ -1188,11 +1191,14 @@ def test_an_over_bound_atif_candidate_crossing_on_nested_open_fails_closed():
         )
     )
 
-    assert json.loads(streamed)["steps"][0]["observation"] == "[redacted:credential]"
+    assert (
+        json.loads(streamed)["steps"][0]["observation"]["results"][0]["large_payload"]
+        == "[redacted:credential]"
+    )
     assert "someone@example.com" not in streamed and "41fa0659" not in streamed
 
 
-def test_a_streamed_trajectory_nested_past_the_stack_fails_closed():
+def test_a_streamed_trajectory_nested_past_the_stack_fails_closed(monkeypatch):
     """A deep trajectory streams within the hold span and fails closed beyond it."""
     from ge_api.services import trial_artifacts
     from ge_api.services.job_logs import scrubber_for_materials
@@ -1201,12 +1207,25 @@ def test_a_streamed_trajectory_nested_past_the_stack_fails_closed():
     # A signed session token as issued runs past a kilobyte, so 600 levels fit its size.
     login = {scope: {**entry, "key": entry["key"] + "c2lnbmF0dXJl" * 60}}
     run, _ = scrubber_for_materials([json.dumps(login, indent=2)])
+    frame_type = trial_artifacts._CompositeFrame
+    path_lengths: list[int | None] = []
 
-    def streamed(text: str, scrubber) -> str:
+    def record_frame(path, is_object):
+        """Record each path size without retaining the path tuple."""
+        path_lengths.append(None if path is None else len(path))
+        return frame_type(path, is_object)
+
+    monkeypatch.setattr(trial_artifacts, "_CompositeFrame", record_frame)
+
+    def streamed(text: str, scrubber, *, preserve_atif_structure: bool = False) -> str:
         """*text* through the streamed scrub, in 64-character chunks."""
         chunks = [text[start : start + 64] for start in range(0, len(text), 64)]
         tokens = trial_artifacts._JsonTokens(chunks)
-        return "".join(trial_artifacts._scrubbed_json_tokens(tokens, scrubber))
+        return "".join(
+            trial_artifacts._scrubbed_json_tokens(
+                tokens, scrubber, preserve_atif_structure=preserve_atif_structure
+            )
+        )
 
     for depth in (600, 3000):
         opened, closed = '{"steps":[{"observation":' + "[" * depth, "]" * depth + "}]}"
@@ -1217,6 +1236,12 @@ def test_a_streamed_trajectory_nested_past_the_stack_fails_closed():
             assert json.loads(output) == "[redacted:credential]"
         masked = streamed(opened + json.dumps(login) + closed, run)
         assert "someone@example.com" not in masked and "[redacted:" in masked
+    assert all(path is None for path in path_lengths)
+
+    path_lengths.clear()
+    opened, closed = '{"steps":[{"observation":' + "[" * 3000, "]" * 3000 + "}]}"
+    streamed(opened + "0" + closed, run, preserve_atif_structure=True)
+    assert all(path is None or path <= 8 for path in path_lengths)
 
 
 def test_a_streamed_trajectory_masks_a_login_spelled_with_repeated_keys():
@@ -1360,14 +1385,15 @@ def test_a_streamed_trajectory_matches_wide_siblings_once(monkeypatch):
     run = Scrubber([small_secret, large_secret, wider_secret])
 
     siblings = 8_000
-    document = "[" + ",".join([json.dumps(small)] * siblings + [large_secret]) + "]"
-    materialized = 0
+    small_json = json.dumps(small)
+    document = "[" + ",".join([small_json] * siblings + [large_secret]) + "]"
+    materialized_events = 0
     held_value = trial_artifacts._held_value
 
     def count_materialized(held):
-        """Count candidate values materialized by the composite matcher."""
-        nonlocal materialized
-        materialized += 1
+        """Count candidate events reconstructed by the composite matcher."""
+        nonlocal materialized_events
+        materialized_events += len(held)
         return held_value(held)
 
     monkeypatch.setattr(trial_artifacts, "_held_value", count_materialized)
@@ -1376,7 +1402,13 @@ def test_a_streamed_trajectory_matches_wide_siblings_once(monkeypatch):
 
     parsed = json.loads(output)
     assert parsed == ["[redacted:credential]"] * (siblings + 1)
-    assert materialized == siblings + 1
+    small_events = len(
+        list(trial_artifacts._json_events(trial_artifacts._JsonTokens([small_json])))
+    )
+    large_events = len(
+        list(trial_artifacts._json_events(trial_artifacts._JsonTokens([large_secret])))
+    )
+    assert materialized_events == siblings * small_events + large_events
 
 
 def test_a_streamed_scrub_holds_no_more_than_a_saved_json_login():

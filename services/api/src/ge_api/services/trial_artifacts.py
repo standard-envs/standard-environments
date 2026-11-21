@@ -3109,9 +3109,40 @@ class _CompositeCandidate:
 class _CompositeFrame:
     """The path and current key for one JSON container."""
 
-    path: tuple[str, ...]
+    path: tuple[str, ...] | None
     is_object: bool
     key: str | None = None
+
+
+_ATIF_OBJECT_PATHS = frozenset(
+    {
+        (),
+        ("agent",),
+        ("agent", "extra"),
+        ("agent", "tool_definitions", "[]"),
+        ("extra",),
+        ("final_metrics",),
+        ("steps", "[]"),
+        ("steps", "[]", "extra"),
+        ("steps", "[]", "extra", "tool_call_details"),
+        ("steps", "[]", "metrics"),
+        ("steps", "[]", "metrics", "extra"),
+        ("steps", "[]", "observation"),
+        ("steps", "[]", "observation", "results", "[]"),
+        ("steps", "[]", "observation", "results", "[]", "extra"),
+        ("steps", "[]", "tool_calls", "[]"),
+        ("steps", "[]", "tool_calls", "[]", "extra"),
+    }
+)
+_ATIF_ARRAY_PATHS = frozenset(
+    {
+        ("agent", "tool_definitions"),
+        ("steps",),
+        ("steps", "[]", "observation", "results"),
+        ("steps", "[]", "tool_calls"),
+    }
+)
+_MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
 
 
 # This single-use matcher shares `_JsonTokens` and `_json_events` with artifact readers.
@@ -3141,40 +3172,26 @@ def _composite_events(
     skip_depth = 0
     frames: list[_CompositeFrame] = []
 
-    def path_for_open() -> tuple[str, ...]:
+    def path_for_open() -> tuple[str, ...] | None:
         """The field path of the next container."""
+        if not preserve_atif_structure:
+            return None
         if not frames:
             return ()
         parent = frames[-1]
+        if parent.path is None or len(parent.path) >= _MAX_ATIF_PATH_DEPTH:
+            return None
         if parent.is_object:
             return (*parent.path, parent.key if parent.key is not None else "")
         return (*parent.path, "[]")
 
-    def is_atif_structure(token: str, path: tuple[str, ...]) -> bool:
+    def is_atif_structure(token: str, path: tuple[str, ...] | None) -> bool:
         """Whether this direct trajectory container is structural ATIF data."""
-        return preserve_atif_structure and (
-            (
-                token == "{"
-                and path
-                in {
-                    (),
-                    ("agent",),
-                    ("agent", "tool_definitions", "[]"),
-                    ("extra",),
-                    ("final_metrics",),
-                    ("steps", "[]"),
-                    ("steps", "[]", "tool_calls", "[]"),
-                }
-            )
-            or (
-                token == "["
-                and path
-                in {
-                    ("agent", "tool_definitions"),
-                    ("steps",),
-                    ("steps", "[]", "tool_calls"),
-                }
-            )
+        return path is not None and (
+            token == "{"
+            and path in _ATIF_OBJECT_PATHS
+            or token == "["
+            and path in _ATIF_ARRAY_PATHS
         )
 
     def flush_before(stop: int) -> Iterator[tuple[str, str, Any]]:
