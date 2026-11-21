@@ -719,3 +719,32 @@ async def test_adoption_closes_its_exit_handle_when_the_post_arm_check_raises(
         await asyncio.to_thread(runner.adopt_or_exited, job_id)
     assert closed == [os.getpid()]
     assert job_id not in runner._waiters.watched_supervisors
+
+
+async def test_non_blocking_recovery_leaves_a_relaunchs_intent_published_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A look that recovers launch A's stage without waiting, then re-probes after
+    launch B wrote its intent, leaves B's intent in place."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    _wakes(runner)
+    job_id, job_dir, _ = _job_with_staged_launch(runner)
+    runtime_path = job_dir / "runtime.json"
+    run_b = str(uuid4())
+    real_recover = local_runner_waiters.try_recover_staged_publication
+
+    def recover_then_relaunch(path: Path, nonce: str | None) -> bool:
+        """Revoke A's stage, then publish B's intent as `_submit_sync` does before
+        Popen, so B's launch epoch does not exist yet."""
+        recovered = real_recover(path, nonce)
+        write_launch_intent(path, run_b)
+        return recovered
+
+    monkeypatch.setattr(
+        local_runner_waiters, "try_recover_staged_publication", recover_then_relaunch
+    )
+    await asyncio.to_thread(
+        runner._watch_surviving_runtime, job_id, supervisor_exited=True
+    )
+
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b

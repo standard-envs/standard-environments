@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: searched the note"
   details: "Named only because live-events.md changed; searched for live-events, waiter, launch intent, exit handle and staged and found nothing about local runtime waiters, so the item 9 wording change alters nothing it states. The rest of the note was not read."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:33:38Z"
+  kind: reread
+  status: pass
+  method: "re-read item 9 against watch_surviving_runtime, _await_publication_lock and _runtime_state_sync after the review fix"
+  details: "Item 9 now says the supervisor-exit proof retires only the intent for the observed staged nonce both after the flock wait and after a stage recovery that needed no wait (watch_surviving_runtime's re-probe)."

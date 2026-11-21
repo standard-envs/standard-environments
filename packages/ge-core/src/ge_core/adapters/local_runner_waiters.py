@@ -491,7 +491,9 @@ class LocalSupervisorWaiters:
                         runner, job_id, runtime_path, nonce
                     )
                 return state, None
-            state = runner._runtime_state_sync(job_id, supervisor_exited=True)
+            state = runner._runtime_state_sync(
+                job_id, supervisor_exited=True, nonce=nonce
+            )
             if state is RuntimeState.INACTIVE:
                 return state, None
         if state is RuntimeState.UNKNOWN:
@@ -584,6 +586,8 @@ class LocalSupervisorWaiters:
                         try:
                             exited = runner.exited(job_id)
                         except BaseException:
+                            # Review note: unguarded like this method's other closes; an
+                            # OSError here keeps the check's error as its `__context__`.
                             close_wait()
                             raise
                         if not exited:
