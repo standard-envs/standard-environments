@@ -26,3 +26,10 @@
   status: pass
   method: "Pre-push review fixes: re-read the Studio deadline sentences against studio_control (post-load deadline from lease_until, unload refresh message, _snapshot_deadline for progress) and studio_admission (least-recent order); the rest of the note was not re-read."
   details: "Says post-load steps get the rest of the lease, an accepted unload's refresh timeout names the unload, progress reads take the probe's 10 s, and the pass goes least recently refreshed first."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude/fix-sec-studio-deadlines"
+  at: "2026-11-21T09:36:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because self_hosted_probe.py changed (it now exports PROBE_TIMEOUT_SECONDS, the same 10 s per-read bound as before). Searched the note for timeout, _TIMEOUT, 10 s and probe read: its only timeout text (line 142) is a Studio load measurement, which this change does not touch. The rest was not re-read."
+  details: "self_hosted_probe.py names its 10 s per-read bound PROBE_TIMEOUT_SECONDS; the value and behaviour are unchanged."
