@@ -771,6 +771,34 @@ export async function fetchRunTrialSummaries(
   }));
 }
 
+/** Previews only the selected terminal jobs and binds the server's guarded deletion token. */
+export async function previewOwnerRunDeletion(jobIds: string[]) {
+  return z
+    .object({
+      preview_token: z.string(),
+      job_ids: z.array(z.string()),
+      expires_at: z.string(),
+    })
+    .parse(await runsJson("/runs/delete/preview", undefined, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ job_ids: jobIds }),
+    }));
+}
+
+/** Deletes only the previewed owner jobs; failed outcomes remain visible for retry. */
+export async function deleteOwnerRuns(previewToken: string) {
+  return z
+    .object({
+      purge_id: z.string(),
+      deleted_job_ids: z.array(z.string()),
+      failed_job_ids: z.array(z.string()),
+    })
+    .parse(await runsJson("/runs/delete", undefined, {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ preview_token: previewToken }),
+    }));
+}
+
 /** A graded page for many tasks, served by one database-backed request. */
 export async function fetchTaskRunBatch(
   taskIds: readonly string[],

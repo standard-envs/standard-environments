@@ -120,9 +120,6 @@ it("forgets the deleted version's own reads, so going back to it never shows it 
     queryKeys.previewWorkspace(taskId, "dev-user"),
     queryKeys.launchTask(taskId, "dev-user"),
     queryKeys.activeRun(taskId, "dev-user"),
-    queryKeys.skill2envHistory("dev-user", taskId),
-    queryKeys.skill2envSharingRequests("dev-user", taskId),
-    queryKeys.skill2envSharingTrials("dev-user", taskId, `sha256:${taskId}`),
   ];
   for (const key of [...reads(gone), ...reads("another-task")]) {
     client.setQueryData(key, { seeded: true });

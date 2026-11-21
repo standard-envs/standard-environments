@@ -331,7 +331,7 @@ too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
 | `harbor_checks` | task id or draft id | the REST read from `REST_READS` (2026-11-11): `visible_to` for a task version, the draft read rule for a draft (`authoring.readable_drafts`): one set-based query on `task_drafts` drops unknown ids and admits the viewer's own drafts (any, for an operator), so only another author's draft takes the per-draft base-task check. `harbor_check_runs` sends it when a run is queued or deleted and when its `passed` or `recorded_at` moves; a draft's subject is its draft id, so one subscription covers every revision |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
-| `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
+| `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages; since 2026-11-21 no web page subscribes to `skill2env`, which the API still sends |
 | `scores` | none | any signed-in viewer: the score drain finishing |
 | `docs` | none | any signed-in viewer: publication and public contributions |
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |

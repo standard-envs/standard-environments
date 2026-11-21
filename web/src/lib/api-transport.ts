@@ -225,9 +225,9 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** POST uploads streamed through the bridge: bundles, overlays, analyses, Skill2Env
- *  sources, harness archives, and documentation images and videos. */
-const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
+/** POST uploads streamed through the bridge: bundles, overlays, analyses, harness
+ *  archives, and documentation images and videos. */
+const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;

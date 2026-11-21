@@ -713,7 +713,6 @@ export function requestErrorDetail(
     | "Run group"
     | "Task QA"
     | "Custom benchmark"
-    | "Skill2Env"
     | "Skill overlay"
     | "Repository"
     | "Grading retry"

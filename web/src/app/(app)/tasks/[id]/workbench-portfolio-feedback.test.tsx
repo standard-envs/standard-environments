@@ -12,7 +12,6 @@ import * as datasetApi from "@/data/dataset-client";
 import { queryKeys } from "@/data/hooks";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as lanesApi from "@/data/run-groups-client";
-import * as skillsApi from "@/data/skill2env-client";
 import * as trialStream from "@/data/trial-stream";
 import { trialDetail } from "@/data/trial.test-support";
 import { IdentityProvider } from "@/lib/identity";
@@ -24,7 +23,6 @@ vi.mock("next/navigation", () => ({ useRouter: () => navigation }));
 
 const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
-const OTHER_JOB_ID = "ace064b0-5575-4d8a-a6f1-dd2481988ceb";
 const TRIAL_ID = "e0500b01-e52e-4635-934f-c329c85a432c";
 const TRIAL_DETAIL = {
   trial_id: TRIAL_ID,
@@ -63,7 +61,7 @@ const PARTIAL: VerifierArtifacts = {
 };
 const FINISHED: VerifierArtifacts = { ...PARTIAL, reward: { accuracy: 0.875 } };
 
-/** Mounts the real workbench, history, and query observers with hermetic API seams. */
+/** Mounts the real workbench and query observers with hermetic API seams. */
 async function renderWorkbench(job: api.PlatformJob = JOB, cachedVerifier?: VerifierArtifacts) {
   vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({ task: TASK, criteria: { aggregation: "weighted_mean", criteria: [] } });
   vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
@@ -83,18 +81,13 @@ async function renderWorkbench(job: api.PlatformJob = JOB, cachedVerifier?: Veri
   vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([{ name: "app/answer.md", kind: "output-file", mediaType: "text/markdown", sizeBytes: 120, modifiedAt: "2026-10-01T10:01:00Z", truncated: false }]);
   vi.spyOn(trialStream, "fetchTrialFiles").mockResolvedValue({ files: [], directories: [], truncated: false });
   vi.spyOn(benchmarks, "fetchCustomBenchmarks").mockResolvedValue([]);
-  vi.spyOn(skillsApi, "fetchSkillSharingRequests").mockResolvedValue([]);
-  const history = vi.spyOn(skillsApi, "fetchSkillTaskHistory").mockResolvedValue({
-    versions: [{ task_id: TASK_ID, digest: TASK.digest!, version: 1, current: true }],
-    runs: [JOB_ID, OTHER_JOB_ID].map((id, i) => ({ job_id: id, task_id: TASK_ID, status: "succeeded", earlier_task_version: false, created_at: `2026-10-01T1${i}:00:00Z` })),
-  });
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...TRIAL_DETAIL, grading_retryable: false, grading_retry_reason: "trial has no retryable grading failure", grading_retry_job_id: null })));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
   client.setQueryDefaults(verifierKey, { staleTime: Infinity });
   if (cachedVerifier) client.setQueryData(verifierKey, cachedVerifier);
   render(<IdentityProvider initialIdentity={{ userId: OWNER, displayName: "Owner", role: "contributor", canReview: false }}><QueryClientProvider client={client}><Workbench taskId={TASK_ID} initialJobId={JOB_ID} /></QueryClientProvider></IdentityProvider>);
   await waitFor(() => expect(client.getQueryData(queryKeys.job(JOB_ID, OWNER))).toEqual(job));
-  return { client, fetchJob, verifier, history };
+  return { client, fetchJob, verifier };
 }
 
 afterEach(() => {
@@ -152,61 +145,4 @@ it("refreshes a previously cached verifier when the retained ID arrives after te
   await userEvent.setup().click(await screen.findByRole("tab", { name: "Grades" }));
   expect(await screen.findByText("accuracy")).toBeVisible();
   expect(client.getQueryData(verifierKey)).toEqual(FINISHED);
-});
-
-it.each(["Transcript", "Grades", "Outputs"])("immediately hides deleted %s and all run tabs before exact-job props change", async (tab) => {
-  const user = userEvent.setup();
-  const { client, history, verifier, fetchJob } = await renderWorkbench();
-  verifier.mockResolvedValue(FINISHED);
-  await user.click(await screen.findByRole("tab", { name: tab }));
-  if (tab === "Transcript") expect(await screen.findByText("Retained portfolio answer")).toBeVisible();
-  if (tab === "Grades") expect(await screen.findByText("accuracy")).toBeVisible();
-  if (tab === "Outputs") {
-    await user.click(await screen.findByRole("button", { name: /show 1 output/i }));
-    expect(await screen.findByRole("button", { name: "app/answer.md" })).toBeVisible();
-  }
-  const preview = vi.spyOn(skillsApi, "previewOwnerRunDeletion").mockResolvedValue({ preview_token: "owned-preview", job_ids: [JOB_ID], expires_at: "2099-10-01T12:00:00Z" });
-  vi.spyOn(skillsApi, "deleteOwnerRuns").mockImplementation(async () => {
-    history.mockResolvedValue({ versions: [{ task_id: TASK_ID, digest: TASK.digest!, version: 1, current: true }], runs: [{ job_id: OTHER_JOB_ID, task_id: TASK_ID, status: "succeeded", earlier_task_version: false, created_at: "2026-10-01T11:00:00Z" }] });
-    return { purge_id: "owned-purge", deleted_job_ids: [JOB_ID], failed_job_ids: [] };
-  });
-  await user.click(screen.getByText("Skill2Env portfolio and run history"));
-  await user.click(screen.getAllByRole("checkbox")[0]);
-  await user.click(screen.getByRole("button", { name: "Preview selected run deletion" }));
-  await screen.findByRole("alertdialog");
-  expect(preview).toHaveBeenCalledWith([JOB_ID]);
-  await user.click(screen.getByRole("button", { name: "Delete selected runs" }));
-  await screen.findByText("Deleted 1 selected runs.");
-  await act(async () => { client.setQueryData(queryKeys.job(JOB_ID, OWNER), JOB); });
-  await waitFor(() => expect(screen.queryByRole("tab", { name: "Transcript" })).not.toBeInTheDocument());
-  expect(screen.queryByRole("tab", { name: "Grades" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("tab", { name: "Outputs" })).not.toBeInTheDocument();
-  expect(screen.queryByText("Retained portfolio answer")).not.toBeInTheDocument();
-  expect(screen.queryByText("accuracy")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "app/answer.md" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "download" })).not.toBeInTheDocument();
-  expect(navigation.replace).toHaveBeenCalledWith(`/tasks/${TASK_ID}`);
-  expect(fetchJob).toHaveBeenCalledWith(JOB_ID);
-  expect(screen.getAllByRole("link").some((link) => link.getAttribute("href") === `/tasks/${TASK_ID}?job=${OTHER_JOB_ID}`)).toBe(true);
-});
-
-it.each(["unrelated", "failed"])("preserves the displayed run after an %s deletion result", async (outcome) => {
-  const user = userEvent.setup();
-  const { client } = await renderWorkbench();
-  expect(await screen.findByText("Retained portfolio answer")).toBeVisible();
-  const selectedJob = outcome === "unrelated" ? OTHER_JOB_ID : JOB_ID;
-  vi.spyOn(skillsApi, "previewOwnerRunDeletion").mockResolvedValue({ preview_token: "owned-preview", job_ids: [selectedJob], expires_at: "2099-10-01T12:00:00Z" });
-  vi.spyOn(skillsApi, "deleteOwnerRuns").mockResolvedValue({ purge_id: "owned-purge", deleted_job_ids: outcome === "unrelated" ? [OTHER_JOB_ID] : [], failed_job_ids: outcome === "failed" ? [JOB_ID] : [] });
-  await user.click(screen.getByText("Skill2Env portfolio and run history"));
-  await user.click(screen.getAllByRole("checkbox")[outcome === "unrelated" ? 1 : 0]);
-  await user.click(screen.getByRole("button", { name: "Preview selected run deletion" }));
-  await screen.findByRole("alertdialog");
-  await user.click(screen.getByRole("button", { name: "Delete selected runs" }));
-  await screen.findByText(outcome === "unrelated" ? "Deleted 1 selected runs." : "Deleted 0 selected runs. 1 could not be deleted.");
-  expect(screen.getByText("Retained portfolio answer")).toBeVisible();
-  for (const tab of ["Transcript", "Grades", "Outputs"]) {
-    expect(screen.getByRole("tab", { name: tab })).toBeVisible();
-  }
-  expect(client.getQueryData(queryKeys.job(JOB_ID, OWNER))).toEqual(JOB);
-  expect(navigation.replace).not.toHaveBeenCalled();
 });

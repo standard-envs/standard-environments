@@ -10,7 +10,6 @@ import * as namesApi from "@/data/person-names-client";
 import { answerNames } from "@/data/person-names.test-support";
 import type { ConfigurationTotal, Run } from "@/data/runs-client";
 import * as runsApi from "@/data/runs-client";
-import * as skill2env from "@/data/skill2env-client";
 import * as identityStore from "@/lib/identity-store";
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
@@ -365,7 +364,7 @@ describe("run row menu", () => {
   it("keeps real job menus on each job's first child and leaves grouped summaries clear", async () => {
     const config = { digest: "same", modelProvider: "openai", modelName: "gpt-6.1", modelQuantization: null, harness: "codex", harnessVersion: "1.0", reasoningEffort: "high", agentOptions: {}, judge: { backend: "none", model: "", effort: "", modelQuantization: null } };
     const group = [own, theirs].map((member, index) => ({ ...member, taskId: "task", taskVersion: 1, evaluationConfigurations: [config], trialIds: index === 0 ? ["own-first", "own-second"] : ["other"] }));
-    const preview = vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({ preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z" });
+    const preview = vi.spyOn(runsApi, "previewOwnerRunDeletion").mockResolvedValue({ preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z" });
     const user = userEvent.setup();
     renderTable(<CompletedRunsTable ariaLabel="Grouped deletions" runs={group} groupRounds />);
     expect(screen.queryByRole("button", { name: /Actions for run/ })).not.toBeInTheDocument();
@@ -385,10 +384,10 @@ describe("run row menu", () => {
   });
 
   it("previews the one run, confirms, deletes it and rereads the run lists", async () => {
-    const preview = vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+    const preview = vi.spyOn(runsApi, "previewOwnerRunDeletion").mockResolvedValue({
       preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
     });
-    const remove = vi.spyOn(skill2env, "deleteOwnerRuns").mockResolvedValue({
+    const remove = vi.spyOn(runsApi, "deleteOwnerRuns").mockResolvedValue({
       purge_id: "p", deleted_job_ids: [own.jobId], failed_job_ids: [],
     });
     const user = userEvent.setup();
@@ -406,10 +405,10 @@ describe("run row menu", () => {
 
   it("forgets the deleted run's cached job, logs and trial reads", async () => {
     const withTrial = { ...own, trialIds: ["trial-own-1"] };
-    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+    vi.spyOn(runsApi, "previewOwnerRunDeletion").mockResolvedValue({
       preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
     });
-    vi.spyOn(skill2env, "deleteOwnerRuns").mockResolvedValue({
+    vi.spyOn(runsApi, "deleteOwnerRuns").mockResolvedValue({
       purge_id: "p", deleted_job_ids: [own.jobId], failed_job_ids: [],
     });
     const user = userEvent.setup();
@@ -430,10 +429,10 @@ describe("run row menu", () => {
 
   it("keeps the cached trial reads of a run the server failed to delete", async () => {
     const withTrial = { ...own, trialIds: ["trial-own-1"] };
-    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+    vi.spyOn(runsApi, "previewOwnerRunDeletion").mockResolvedValue({
       preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
     });
-    vi.spyOn(skill2env, "deleteOwnerRuns").mockResolvedValue({
+    vi.spyOn(runsApi, "deleteOwnerRuns").mockResolvedValue({
       purge_id: "p", deleted_job_ids: [], failed_job_ids: [own.jobId],
     });
     const user = userEvent.setup();
@@ -458,10 +457,10 @@ describe("run row menu", () => {
   });
 
   it("keeps the run when Keep is pressed", async () => {
-    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+    vi.spyOn(runsApi, "previewOwnerRunDeletion").mockResolvedValue({
       preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
     });
-    const remove = vi.spyOn(skill2env, "deleteOwnerRuns");
+    const remove = vi.spyOn(runsApi, "deleteOwnerRuns");
     const user = userEvent.setup();
     renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own]} />);
 
@@ -472,10 +471,10 @@ describe("run row menu", () => {
   });
 
   it("shows the server's refusal when the run cannot be deleted", async () => {
-    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockRejectedValue(
-      new skill2env.Skill2EnvRequestError("selected runs are not eligible for deletion", 409),
+    vi.spyOn(runsApi, "previewOwnerRunDeletion").mockRejectedValue(
+      new runsApi.RunRequestError("selected runs are not eligible for deletion", 409),
     );
-    const remove = vi.spyOn(skill2env, "deleteOwnerRuns");
+    const remove = vi.spyOn(runsApi, "deleteOwnerRuns");
     const user = userEvent.setup();
     renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own]} />);
 
@@ -486,11 +485,11 @@ describe("run row menu", () => {
   });
 
   it("shows the server's reason and offers the menu again when the confirm is refused", async () => {
-    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+    vi.spyOn(runsApi, "previewOwnerRunDeletion").mockResolvedValue({
       preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
     });
-    vi.spyOn(skill2env, "deleteOwnerRuns").mockRejectedValue(
-      new skill2env.Skill2EnvRequestError("deletion preview expired", 409),
+    vi.spyOn(runsApi, "deleteOwnerRuns").mockRejectedValue(
+      new runsApi.RunRequestError("deletion preview expired", 409),
     );
     const user = userEvent.setup();
     renderTable(<CompletedRunsTable ariaLabel="Runs" runs={[own]} />);
@@ -503,10 +502,10 @@ describe("run row menu", () => {
   });
 
   it("reports a run the server failed to delete", async () => {
-    vi.spyOn(skill2env, "previewOwnerRunDeletion").mockResolvedValue({
+    vi.spyOn(runsApi, "previewOwnerRunDeletion").mockResolvedValue({
       preview_token: "tok", job_ids: [own.jobId], expires_at: "2099-01-01T00:00:00Z",
     });
-    vi.spyOn(skill2env, "deleteOwnerRuns").mockResolvedValue({
+    vi.spyOn(runsApi, "deleteOwnerRuns").mockResolvedValue({
       purge_id: "p", deleted_job_ids: [], failed_job_ids: [own.jobId],
     });
     const user = userEvent.setup();

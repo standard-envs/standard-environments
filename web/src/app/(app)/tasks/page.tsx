@@ -15,7 +15,6 @@ import {
   EMPTY_BENCHMARK_FIELDS,
 } from "@/components/custom-benchmark-form";
 import { repoImportKeys, useFreeRepoSets } from "@/components/repo-imports";
-import { Skill2EnvSection } from "@/components/skill2env-section";
 import {
   benchmarkColumn,
   capabilityColumn,
@@ -437,8 +436,6 @@ function IdentityTasksPage({
       />
 
       <div className="mx-auto max-w-[1440px] p-4 sm:p-5">
-
-      <Skill2EnvSection userId={identity.userId} canWrite={capabilities.canWrite} />
 
       {createOpen && capabilities.canWrite ? (
         <form

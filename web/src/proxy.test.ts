@@ -49,7 +49,7 @@ describe("proxy matcher", () => {
     ["/api/ge/rounds/r1/analyses", false],
     ["/api/ge/analyses", false],
     ["/api/ge/analyses/a1", true],
-    ["/api/ge/skill2env/sources/upload", false],
+    ["/api/ge/skill2env/sources/upload", true],
     ["/api/ge/uploads/s1/files/3", false],
     ["/api/ge/uploads/s1/files/x", true],
     ["/api/ge/uploads/s1/files/3/more", true],

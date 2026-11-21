@@ -12,7 +12,6 @@ import * as benchmarks from "@/data/custom-benchmarks-client";
 import * as datasetApi from "@/data/dataset-client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as lanesApi from "@/data/run-groups-client";
-import * as skillsApi from "@/data/skill2env-client";
 import * as trialStream from "@/data/trial-stream";
 import { IdentityProvider } from "@/lib/identity";
 
@@ -66,8 +65,6 @@ function renderWorkbench(task: Task, initialTomlOpen = false) {
   vi.spyOn(trialStream, "fetchTrialVerifier").mockResolvedValue({ trialId: TRIAL_ID, reward: null, rewardDetails: null, exceptionType: null });
   vi.spyOn(trialStream, "fetchTrialTraces").mockResolvedValue([]);
   vi.spyOn(benchmarks, "fetchCustomBenchmarks").mockResolvedValue([]);
-  vi.spyOn(skillsApi, "fetchSkillSharingRequests").mockResolvedValue([]);
-  vi.spyOn(skillsApi, "fetchSkillTaskHistory").mockResolvedValue({ versions: [], runs: [] });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) =>
     String(input).endsWith("/authoring/task-schema")
       ? Response.json(schemaWire)

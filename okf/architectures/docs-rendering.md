@@ -123,7 +123,9 @@ Scroll to selection is opt-in. Registered targets connect controls and guide
 passages in both directions through the tree and inline links without a separate
 per-target button row at the bottom of the article. The reader ignores a page binding whose
 key is not in `DOCS_TARGETS`. One example is the `registry` binding that an installation's
-imported Registry guide keeps after the Registry page was removed (#1791). When revealing a target on
+imported Registry guide keeps after the Registry page was removed (#1791). Another is
+`tasks-skill2env`, removed with the Skill2Env tile on 2026-11-21, which a stored Tasks guide keeps
+until a guide update brings its draft to the file. When revealing a target on
 the current route whose `href` carries a different query string (such as
 `/settings?section=...`), the provider pushes the target URL before focusing its
 control. On opening, a visible contextual control takes precedence

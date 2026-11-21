@@ -1702,8 +1702,10 @@ projected-transcript reads reject its tombstone before reading cached text. The 
 The completed-runs tables (`CompletedRunsTable`: a task row's graded runs, benchmark and custom
 benchmark detail, in the Details cell) and `/runs` (in the actions cell) put a `⋯` menu with
 Delete run… on each finished run whose `submittedBy` is the viewer, for a writer
-(`web/src/components/run-delete.tsx`); the Skill2Env task history keeps its bulk selection.
-Both drop the deleted runs' cached job, log and trial reads through `forgetDeletedRuns`. It previews that one run,
+(`web/src/components/run-delete.tsx`, calling `previewOwnerRunDeletion` and `deleteOwnerRuns`
+in `runs-client.ts`). Since 2026-11-21 it is the web's only run deletion, because the Skill2Env
+task history panel and its bulk selection were removed.
+It drops the deleted runs' cached job, log and trial reads through `forgetDeletedRuns`. It previews that one run,
 confirms in place, and rereads the run lists after the delete. Another user's run, or one still
 pending or running, shows no menu; when the preview refuses (409), the menu shows the server's reason.
 

@@ -214,8 +214,8 @@ rather than becoming zero.
 
 `/tasks/{id}` is the one page for a published task version, for its owner and for
 anyone who can read it. Its left pane, Task definition, is one scrolling column of
-sections, with no tabs: Instruction (the instruction editor, plus Skill2Env history
-and task suggestions where they apply), Criteria (the layout's `criteria` slot),
+sections, with no tabs: Instruction (the instruction editor, plus task suggestions
+where they apply), Criteria (the layout's `criteria` slot),
 Environment (runtime profile, MCP servers, bundle download), Files, Runs, and Gate
 checks (the nop and oracle rungs, then the Harbor Analyze report). The header shows
 the title, version, domain and category beside the name, a fork's "behind origin vN → vM" chip
@@ -472,9 +472,9 @@ The card (`GET .../harbor-checks`, one `harbor_check_runs` row per press) has fi
 
 Harbor checks is an addition: the task footer's gate strip, the verifier panel's Run gate, the fork comparison's gate run and the operator CLI's gate sweeps (`ge_api.cli`) still start the nop → oracle ladder. The task read's `rungs` (`gate_read.read_task_validity_gate`) come from the newer of the latest ladder run and the latest Harbor checks run, which answers all three rungs with one job, so the strip shows a Harbor checks press and stops offering Run nop → oracle once it passes. The strip's third chip is `check · harbor check` (`checkRung` in `authoring-client.ts`), headed Check in the task's gate facts (`gateFactName`): the projection's `quality_check_passed` is `harbor check`'s verdict from either source, and `harbor analyze` has its own card line, so the old `harbor analyze` label could show Analyze passing while the card showed it failing. A draft's gate carries no `rungs`, so its strip reads the projection's rewards either way.
 
-## Skill2Env in My Tasks
+## Skill2Env removed from My Tasks
 
-My Tasks includes source intake, searchable SkillHub selection, credential-scoped model choices, durable conversion polling and explicit cancellation. Retained candidates offer task, benchmark, edit, and sharing-request actions; NVIDIA Research attribution is visible. Generated task workbenches show version history, revalidation, optional trial disclosure, sharing withdrawal, and selected terminal-run deletion with preview and confirmation. The server reports hosted conversion disabled until its rollout criteria pass. See [Skill2Env](skill2env-authoring.md).
+Since 2026-11-21 My Tasks has no Skill2Env tile, and a generated task's workbench has no portfolio and run-history panel. Tasks Skill2Env already generated still list in My Tasks with their state. Their runs are deleted from a run table's row menu like any owned run (`run-delete.tsx` calls `/runs/delete/preview`, then `/runs/delete`, through `runs-client.ts`).
 
 
 ## Benchmark discovery filters

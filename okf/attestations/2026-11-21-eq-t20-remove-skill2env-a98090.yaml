@@ -1,0 +1,21 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-t20-remove-skill2env"
+  at: "2026-11-21T17:14:43Z"
+  kind: reread
+  status: pass
+  method: "Read the image and video upload passages against web/src/proxy.ts, web/src/lib/api-transport.ts and route.test.ts: docs/images and docs/videos stay bridge upload routes; only /skill2env/sources/upload left the list, which this note never named. The rest of the note was not read."
+  details: "No text change: the PR removes the Skill2Env source upload from the bridge and proxy, not a documentation route."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-t20-remove-skill2env"
+  at: "2026-11-21T17:14:44Z"
+  kind: reread
+  status: pass
+  method: "Searched for My Tasks, tasks/page and Skill2Env, and read the Settings Activity sentence that counts skill2env: still true, since services/activity.py keeps that count until the API removal. tasks/page.tsx lost only its Skill2Env section, which this note does not describe. The rest of the note was not read."
+  details: "No text change: My Tasks lost its Skill2Env tile; the Activity count stays until the API is removed."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/eq-t20-remove-skill2env"
+  at: "2026-11-21T17:14:45Z"
+  kind: reread
+  status: pass
+  method: "Read the deletion and Opening a review passages against web/src/components/run-delete.tsx: RunDeleteMenu still offers Review task outputs on the same runs; its change only imports previewOwnerRunDeletion and deleteOwnerRuns from runs-client.ts instead of skill2env-client.ts, with the same routes and bodies. The rest of the note was not read."
+  details: "No text change: run-delete.tsx's preview and delete calls moved to runs-client.ts unchanged."
