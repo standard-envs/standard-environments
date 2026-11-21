@@ -10,6 +10,8 @@ from pathlib import Path
 
 import ra_common
 import ra_fetch
+import ra_metrics
+import ra_plan
 import ra_report
 from ra_test_support import (
     ANALYSIS_599006A8,
@@ -55,16 +57,34 @@ def write_as_agent(brief_path, names):
     written = [path for path in WRITE_PATH.findall(text) if path.endswith(names)]
     assert len(set(written)) == len(names)
     for path in set(written):
-        # The master summary ends with its typed block (MASTER-BRIEF.md.tmpl), here with nothing to suggest.
-        block = '\n```json\n{"suggestions": [], "verdicts": []}\n```\n' if path.endswith("SUMMARY.md") else ""
-        # It copies the brief's unanalyzed tasks under "Tasks not analyzed", as the brief asks.
+        # The master copies the brief's unanalyzed tasks under "Tasks not analyzed", as the brief asks.
         missing = text.split("## Tasks without a valid analysis\n\n", 1)[-1].split("\n\n", 1)[0]
         listed = (
             f"\n## Tasks not analyzed\n\n{missing}\n"
             if path.endswith("SUMMARY.md") and missing.startswith("- ")
             else ""
         )
-        Path(path).write_text(f"{marker}\n\n# Report\n\nBuilt from {brief_path}.\n{listed}{block}")
+        Path(path).write_text(f"{marker}\n\n# Report\n\nBuilt from {brief_path}.\n{listed}")
+
+
+def evidence(out, path="raw/evidence.json"):
+    """A file retained under the analysis output, and the evidence list that cites it."""
+    target = out / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("{}")
+    return [{"path": path, "locator": "line 3"}]
+
+
+def with_issue(out, index, task_id, finding, locator="line 3"):
+    """*task_id*'s correct analysis with every attempt naming one broken-environment issue, and its
+    summary one stacked-prompt realism miss."""
+    block = block_for(index, task_id)
+    cited = [{**evidence(out)[0], "locator": locator}]
+    issue = {"kind": "environment_defect", "owner": "environment", "finding": finding, "evidence": cited}
+    for entry in block["executions"]:
+        entry["issues"] = [issue]
+    block["realism"] = [{"point": "stacked_prompt", "finding": "It asks for three reports.", "evidence": cited}]
+    return block
 
 
 def write_all_reports(out, capsys):
@@ -78,13 +98,21 @@ def write_all_reports(out, capsys):
     return groups["briefs"], master["brief"]
 
 
-def test_rendered_group_and_master_briefs_keep_the_graders_answers_out(analyzed, out, capsys):
-    """The briefs the analysts read, as ra_report renders them, carry the one shared rule."""
+def test_group_and_master_briefs_carry_the_issues_and_ask_nothing_about_cost_or_suggestions(analyzed, out, capsys):
+    """Analyze rework (2026-11-21): the briefs drop the cost table and every request for a suggestion,
+    and hand the analysts the issues the task analyses met, merged by task, owner and kind."""
+    write_analysis(
+        out, analyzed, TASK_FAILED_THEN_PASSED, with_issue(out, analyzed, TASK_FAILED_THEN_PASSED, "No git.")
+    )
     groups, master = write_all_reports(out, capsys)
     assert groups and master
-    rules = " ".join(ra_common.suggestion_rules().split())
-    for brief in (*groups, master):
-        assert rules in " ".join(Path(brief).read_text().split()), brief
+    name = ra_common.display_name(analyzed["tasks"][TASK_FAILED_THEN_PASSED]["name"])
+    texts = {brief: Path(brief).read_text() for brief in (*groups, master)}
+    for brief, text in texts.items():
+        assert "Cost, tokens and time" not in text and "suggestions" not in text and "{{" not in text, brief
+    issue_row = f"| {name} | environment | Broken environment | 2 | 1 | No git. |"
+    assert issue_row in texts[master] and any(issue_row in text for text in texts.values() if text != texts[master])
+    assert "| environment | 1 |" in texts[master]
 
 
 def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, capsys):
@@ -115,10 +143,11 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "platform_signal",
         "error_type",
         "failure_mode",
-        "strengths",
-        "weaknesses",
+        "own_score",
+        "grader_gap",
+        "grader_rating",
+        "worst_tier",
         "what_changed",
-        "improvement",
         "analysis_path",
         "attempt_path",
         "observations",
@@ -132,7 +161,8 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
         "True",
         "passed after a rerun",
     )
-    assert (rerun["error_type"], rerun["strengths"], rerun["run_group_id"]) == ("", "cited each source", RERUN)
+    diagnosis = tuple(rerun[k] for k in ("error_type", "own_score", "grader_gap", "grader_rating", "worst_tier"))
+    assert diagnosis == ("", "0.78", "0.0", "great", "") and rerun["run_group_id"] == RERUN
     first = next(r for r in lines if r["task_id"] == TASK_FAILED_THEN_PASSED and r["round"] == "1")
     assert (first["outcome"], first["reward"], first["trial_id"], first["error_type"]) == (
         "failed",
@@ -147,11 +177,11 @@ def test_csv_has_one_line_per_execution_and_the_agreed_columns(analyzed, out, ca
 def test_phrases_with_commas_quotes_and_line_breaks_survive_the_csv(analyzed, out, capsys):
     """Phrases with commas quotes and line breaks survive the csv."""
     block = block_for(analyzed, TASK_PASSED_ONCE)
-    block["executions"][0]["strengths"] = ['quoted "exact" figures, with units', "kept notes\nacross steps"]
+    block["executions"][0]["failure_mode"] = 'quoted "exact" figures, with units; kept notes\nacross steps'
     write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
     report("finish", out, capsys)
     (line,) = [r for r in rows(out) if r["task_id"] == TASK_PASSED_ONCE]
-    assert line["strengths"] == 'quoted "exact" figures, with units; kept notes\nacross steps'
+    assert line["failure_mode"] == 'quoted "exact" figures, with units; kept notes\nacross steps'
 
 
 def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analyzed, out, capsys):
@@ -164,7 +194,7 @@ def test_invalid_analysis_keeps_its_fact_columns_and_fails_the_final_check(analy
     lines = [r for r in rows(out) if r["task_id"] == TASK_FAILED_THEN_PASSED]
     assert [(r["round"], r["outcome"]) for r in lines] == [("1", "failed"), ("2", "scored")]
     # Its failed execution is recorded as a failure of the analysis; the passed one has no type.
-    assert [(r["error_type"], r["strengths"], r["improvement"]) for r in lines] == [
+    assert [(r["error_type"], r["own_score"], r["grader_rating"]) for r in lines] == [
         ("(not analyzed)", "", ""),
         ("", "", ""),
     ]
@@ -240,7 +270,7 @@ def test_rewriting_one_task_analysis_redoes_its_group_reports_and_the_master_onl
     assert write_all_reports(out, capsys) == ([], None)
 
     block = block_for(index, TASK_PASSED_ONCE)
-    block["executions"][0]["strengths"] = ["flagged every anomalous login"]
+    block["executions"][0]["failure_mode"] = "flagged every anomalous login"
     write_analysis(out, index, TASK_PASSED_ONCE, block)
     _, groups = report("groups", out, capsys)
     assert groups["briefs"] == [str(out / "briefs" / f"group-{index['tasks'][TASK_PASSED_ONCE]['capability_key']}.md")]
@@ -347,14 +377,13 @@ def test_csv_is_byte_identical_across_runs_and_complete_only_with_all_three_leve
 def test_text_cells_that_a_spreadsheet_would_run_as_a_formula_are_neutralised(analyzed, out, capsys):
     """Text cells that a spreadsheet would run as a formula are neutralised."""
     block = block_for(analyzed, TASK_PASSED_ONCE)
-    block["executions"][0]["strengths"] = ['=HYPERLINK("http://x","click")']
-    block["improvement"] = "+cmd|' /C calc'!A0"
+    block["executions"][0]["failure_mode"] = '=HYPERLINK("http://x","click")'
     block["what_changed"] = "-2+3"
     write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
     report("finish", out, capsys)
     (line,) = [r for r in rows(out) if r["task_id"] == TASK_PASSED_ONCE]
-    assert line["strengths"] == "'" + '=HYPERLINK("http://x","click")'
-    assert line["improvement"].startswith("'+cmd") and line["what_changed"] == "'-2+3"
+    assert line["failure_mode"] == "'" + '=HYPERLINK("http://x","click")'
+    assert line["what_changed"] == "'-2+3"
     assert line["reward"] == "1.0"
 
 
@@ -407,43 +436,74 @@ def test_report_briefs_name_draft_files_and_the_next_step_moves_them_to_their_fi
 def test_finish_counts_csv_rows_even_when_a_cell_holds_a_line_break(analyzed, out, capsys):
     """Finish counts csv rows even when a cell holds a line break."""
     block = block_for(analyzed, TASK_PASSED_ONCE)
-    block["executions"][0]["strengths"] = ["first line\nsecond line"]
+    block["executions"][0]["failure_mode"] = "first line\nsecond line"
     write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
     write_all_reports(out, capsys)
     _, printed = report("finish", out, capsys)
     assert printed["csv_lines"] == len(rows(out)) == printed["executions"]
 
 
-def test_finish_writes_each_valid_pages_misses_for_the_app_to_keep_as_rows(analyzed, out, capsys):
-    """`findings.json` holds one row per miss with its page's task and configuration; `misses` itself
-    is checked, so a cause is always a known one and a blank habit reads as none."""
-    block = block_for(analyzed, TASK_PASSED_ONCE)
-    block["misses"] = [
-        {"cause": "examined_not_tested", "habit": "  Read the code and ran nothing  "},
-        {"cause": "unreachable", "habit": ""},
-    ]
-    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+def test_finish_merges_a_tasks_issues_across_attempts_and_keeps_its_realism_misses(analyzed, out, capsys):
+    """Analyze rework (2026-11-21): findings.json holds one issue row per task, owner and kind with each
+    attempt's finding and evidence once, and one realism row per task and point; `misses` stays empty."""
+    block = with_issue(out, analyzed, TASK_FAILED_THEN_PASSED, "No git.")
+    (unit,) = task_units(analyzed, TASK_FAILED_THEN_PASSED)
+    first, later = (e["execution_id"] for e in unit["executions"])
+    entry = next(item for item in block["executions"] if item["execution_id"] == later)
+    cited = [{"path": "raw/evidence.json", "locator": "line 9"}]
+    entry["issues"] = [{**entry["issues"][0], "finding": "git is missing again.", "evidence": cited}]
+    write_analysis(out, analyzed, TASK_FAILED_THEN_PASSED, block)
     write_all_reports(out, capsys)
     report("finish", out, capsys)
     found = json.loads((out / "findings.json").read_text(encoding="utf-8"))
-    assert found["schema"] == 1
-    name = analyzed["tasks"][TASK_PASSED_ONCE]["name"]
-    assert [row for row in found["misses"] if row["task"] == name] == [
+    task = {"task_id": TASK_FAILED_THEN_PASSED, "task": analyzed["tasks"][TASK_FAILED_THEN_PASSED]["name"]}
+    configuration = block_config(analyzed, TASK_FAILED_THEN_PASSED)
+    assert (found["schema"], found["misses"]) == (1, [])
+    assert found["issues"] == [
         {
-            "task_id": TASK_PASSED_ONCE,
-            "task": name,
-            "configuration": block_config(analyzed, TASK_PASSED_ONCE),
-            "cause": "examined_not_tested",
-            "habit": "Read the code and ran nothing",
-        },
-        {
-            "task_id": TASK_PASSED_ONCE,
-            "task": name,
-            "configuration": block_config(analyzed, TASK_PASSED_ONCE),
-            "cause": "unreachable",
-            "habit": None,
-        },
+            **task,
+            "owner": "environment",
+            "kind": "environment_defect",
+            "label": "Broken environment",
+            "findings": ["No git.", "git is missing again."],
+            "configurations": [configuration],
+            "executions": [first, later],
+            "evidence": [{"path": "raw/evidence.json", "locator": "line 3"}, *cited],
+        }
     ]
+    assert found["realism"] == [
+        {
+            **task,
+            "point": "stacked_prompt",
+            "label": "A stacked prompt",
+            "want": False,
+            "findings": ["It asks for three reports."],
+            "configurations": [configuration],
+            "evidence": [{"path": "raw/evidence.json", "locator": "line 3"}],
+        }
+    ]
+
+
+def test_an_attempts_own_score_rating_and_worst_tier_reach_the_csv_and_the_numbers(analyzed, out, capsys):
+    """Analyze rework (2026-11-21): a pass the analyst scores 0.88 against the grader's 1.0, with one
+    Tier 2 failure, is a 0.12 gap rated fair, counted under Tier 2 and written to its CSV line."""
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    failure = {"tier": 2, "item": "totals", "output_said": "12", "source_says": "14", "evidence": evidence(out)}
+    block["executions"][0] |= {"own_score": 0.88, "failures": [failure], "grader": {"rating": "fair", "missed": []}}
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    report("finish", out, capsys)
+    (line,) = [r for r in rows(out) if r["task_id"] == TASK_PASSED_ONCE]
+    assert (line["own_score"], line["grader_gap"], line["grader_rating"], line["worst_tier"]) == (
+        "0.88",
+        "0.12",
+        "fair",
+        "2",
+    )
+    numbers = ra_report.Run(out).diagnosis_markdown([TASK_PASSED_ONCE])
+    assert "| Worst failure Tier 2, Professional conduct | 1 |" in numbers
+    assert "| Grader rated Fair | 1 |" in numbers
+    assert "| Mean gap between the grader's score and the analyst's | 0.12 over 1 attempts |" in numbers
+    assert "| Tier 2, Professional conduct: a bonus | 1 |" in numbers
 
 
 def test_a_round_brief_names_the_round_and_its_unreadable_executions(api, out, capsys):
@@ -616,27 +676,101 @@ def test_every_pass_count_names_the_rule_it_counts_by(api, out, tmp_path, capsys
     assert "| Passed means | reward 0.5 or more |" in ra_report.Run(raised).stats_markdown(list(index["tasks"]))
 
 
-def test_a_follow_up_of_one_task_judges_its_shared_pages_advice(tmp_path):
-    """Review (PR 1237): advice on the ge-d07 page, shared with ge-d07-llm-judge, was filed under
-    the joined page name, so a later analysis of ge-d07-llm-judge's jobs alone never asked for it."""
-    first, later = tmp_path / "first", tmp_path / "later"
-    first.mkdir()
-    (first / ra_common.INDEX_NAME).write_bytes(ANALYSIS_599006A8.read_bytes())
-    run = ra_report.Run(first)
-    pairs = [u for u, unit in run.units.items() if len(unit["task_ids"]) == 2]
-    shared = next(u for u in pairs if ra_common.page_name(run.index, run.units[u]).endswith("ge-d07-llm-judge"))
-    run.blocks[shared] = {"suggestions": [{"where": "prompt", "change": "c", "expect": "e"}], "verdicts": []}
-    (advice,) = run.task_recommendations()["suggestions"]
+def test_several_jobs_get_group_and_master_reports(api, out, capsys):
+    """A My-tasks selection is a set of tasks, so it is summarized as a run group is."""
+    first, second = "36b2c522-95a5-4dd5-975c-bd8d19f1a1a2", "5bef910c-d54e-4c0f-90ff-376a59d11110"
+    assert ra_fetch.main(["--job", first, "--job", second, "--out", str(out), "--json"]) == 0
+    index = ra_common.load_index(out)
+    for task_id in index["tasks"]:
+        if any(e["task_id"] == task_id for e in index["executions"]):
+            write_analysis(out, index, task_id)
+    capsys.readouterr()
 
-    index = json.loads(ANALYSIS_599006A8.read_text())
-    judge = next(t for t in run.units[shared]["task_ids"] if index["tasks"][t]["name"].endswith("-llm-judge"))
-    index["executions"] = [e for e in index["executions"] if e["task_id"] == judge]
-    later.mkdir()
-    ra_common.write_json(later / ra_common.INDEX_NAME, index)
-    ra_common.write_json(later / ra_common.PREVIOUS_DIR / ra_common.RECOMMENDATIONS_NAME, {"suggestions": [advice]})
-    index = ra_common.load_index(later)
-    (unit,) = ra_common.units(index).values()
+    assert ra_report.main(["groups", "--out", str(out), "--json"]) == 0
+    briefs = json.loads(capsys.readouterr().out)["briefs"]
 
-    found = ra_common.prior_for_page(ra_common.prior_suggestions(later), index, unit)
+    assert briefs
+    assert "jobs 36b2c522, 5bef910c" in (ra_report.Run(out).scope())
 
-    assert [item["id"] for item in found] == [advice["id"]]
+
+def test_group_briefs_compare_configurations_and_the_master_names_broken_tasks(analyzed, out, capsys):
+    """Each group brief sets one task's configurations side by side, and the master brief names
+    every task or grader fault so a broken task is not read as a model weakness."""
+    assert ra_plan.main(["--out", str(out), "--json"]) == 0
+    write_all_reports(out, capsys)
+    master = Path(out / "briefs" / "master.md").read_text()
+    groups = [p.read_text() for p in (out / "briefs").glob("group-*.md")]
+    assert groups and all("## Same task, other configurations" in g for g in groups)
+    assert "no broken task, grader or environment is read as a model weakness" in " ".join(master.split())
+    # Contrast QA (2026-11-06): a few overlapping attempts do not settle a setting's effect.
+    # Review (Codex, PR 1594): rewards that do not overlap can still separate by chance.
+    settled = "do not call a setting's effect settled, even when their rewards do not overlap"
+    assert all(settled in " ".join(g.split()) for g in groups)
+
+
+def test_metrics_exist_before_the_briefs_and_the_master_may_open_every_report_file(analyzed, out, capsys):
+    """metrics.json is written when the briefs are, so the summary agents can read it, and the master
+    brief lists the group analyses, the task analyses and the per-execution files beside the summaries."""
+    assert ra_plan.main(["--out", str(out), "--json"]) == 0
+    write_all_reports(out, capsys)
+    master = Path(out / "briefs" / "master.md").read_text()
+
+    assert (out / "metrics.json").is_file()
+    assert str(out / "metrics.json") in master and str(out / ra_common.INDEX_NAME) in master
+    assert str(out / summary_of(analyzed, TASK_PASSED_ONCE)) in master
+    assert "analysis.md" in master and str(out / "facts") in master
+
+
+def test_two_writers_of_one_file_do_not_take_each_others_temporary_file(tmp_path, monkeypatch):
+    """Review (Codex P1, #1107): up to three group steps run at once and each writes metrics.json; a shared
+    `.part` path let one writer's replace take the other's file, which then failed with FileNotFoundError."""
+    target, replace, nested = tmp_path / "metrics.json", ra_common.os.replace, []
+
+    def replace_after_another_writer(source, dest):
+        """Let a second writer finish between this writer's write and its replace."""
+        if not nested:
+            nested.append(True)
+            ra_common.write_text(target, "theirs\n")
+        replace(source, dest)
+
+    monkeypatch.setattr(ra_common.os, "replace", replace_after_another_writer)
+    ra_common.write_text(target, "mine\n")
+    assert target.read_text() == "mine\n" and [p.name for p in tmp_path.iterdir()] == ["metrics.json"]
+
+
+def test_one_groups_step_reads_no_executions_files_once_metrics_are_current(analyzed, out, capsys, monkeypatch):
+    """Review (Codex P2, #1107): each `groups --capability` step read every execution's files, twice, so the
+    work grew with tasks times groups. With the cost table gone (2026-11-21) its brief reads none."""
+    write_all_reports(out, capsys)
+    capability = next(iter(ra_report.Run(out).capabilities()))
+    read, extract = [], ra_metrics.execution
+    monkeypatch.setattr(ra_metrics, "execution", lambda o, e: read.append(e["execution_id"]) or extract(o, e))
+    (out / "sections" / capability / "summary.md").unlink()
+
+    assert ra_report.main(["groups", "--out", str(out), "--capability", capability, "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["briefs"] and read == []
+
+
+def test_a_run_projects_its_executions_once(analyzed, out):
+    """Review (#1139): Run built the task x configuration units, then `rounds` built them again, so
+    every execution was held twice. The task-wide lists now hold the units' own executions."""
+    run = ra_report.Run(out)
+    projected = {id(e) for unit in run.units.values() for e in unit["executions"]}
+    by_task = [e for executions in run.by_task.values() for e in executions]
+    assert by_task and {id(e) for e in by_task} == projected
+
+
+def test_the_problems_line_names_each_task_whose_files_were_not_read(api, out, tmp_path):
+    """A task whose file list the platform did not serve counts as its own problem, so its grader
+    variant would count as a second one; the master brief's Problems line names it."""
+    index = fetch(out, EARLY)
+    ran = sorted({e["task_id"] for e in index["executions"]}, key=lambda t: index["tasks"][t]["name"])
+
+    line = ra_report.Run(out).problems_line()
+
+    names = ", ".join(index["tasks"][t]["name"] for t in ran)
+    assert line.endswith(f" Counted alone because their files were not read: {names}.")
+    read = tmp_path / "read"
+    read.mkdir()
+    (read / ra_common.INDEX_NAME).write_bytes(ANALYSIS_599006A8.read_bytes())
+    assert "Counted alone" not in ra_report.Run(read).problems_line()

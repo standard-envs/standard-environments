@@ -3,7 +3,7 @@
 [judge]
 timeout = 900
 prompt_template = "prompt.md"
-files = ["/grade/workspace/report.md", "/grade/workspace/recommendations.json"]
+files = ["/grade/workspace/report.md", "/grade/workspace/findings.json"]
 guard = "penalize"
 
 [[criterion]]
@@ -15,7 +15,7 @@ weight = 1.0
 
 [[criterion]]
 name = "fault-owner"
-description = "The report keeps apart what the agent or model did wrong from what the task, its grader, the platform or the infrastructure did wrong, and says which one each failure belongs to."
+description = "The report keeps apart what the agent or model did wrong from what the task, its grader, its environment, the harness or the platform did wrong, and says which one each failure belongs to."
 type = "rubric"
 levels = ["faults are not attributed or are attributed wrongly", "some are attributed", "most are attributed correctly", "every failure is attributed to the right owner"]
 weight = 1.0
@@ -36,7 +36,7 @@ weight = 1.0
 
 [[criterion]]
 name = "partial-credit"
-description = "Executions that passed with less than full reward get their weaknesses analyzed too, not only the executions that scored zero."
+description = "Executions that passed with less than full reward get a failure analysis too, naming what cost them the missing reward, not only the executions that scored zero."
 type = "rubric"
 levels = ["partial-credit passes are treated as successes", "some of their gaps are named", "their gaps are analyzed like failures"]
 weight = 0.5

@@ -4,10 +4,11 @@ Explains a finished benchmark run from its files. Given one or more run groups o
 benchmark, one job, or one completed leaderboard round, it downloads each run's files (never a compressed archive), lines the
 attempts of every task up as rounds across the run groups, and produces:
 
-- one analysis per attempt: what the agent did, strengths, weaknesses, its error and failure
-  mode;
+- one analysis per attempt: what the agent did, its error and failure mode, a failure analysis of
+  the deliverable by tier, a grader analysis with its rating beside the analyst's own score, and
+  every grader, task, environment, harness or platform issue it met, with who fixes it;
 - one summary per problem and configuration (harness, model and reasoning setting), comparing its
-  attempts: what the task asks, what differed, common failure modes, how it could improve. A problem
+  attempts: what the task asks, what differed, common failure modes, task realism. A problem
   is one task, or the tasks that give the agent the same files and are graded differently (a task and
   its grader variant), so their graders' results are read side by side on one page. Two
   configurations are never joined;
@@ -52,21 +53,17 @@ it would start, and waits for a yes before starting any.
 The plan shares the pending tasks among helper agents, one per 3 tasks and at most 6, evenly by
 attempt count and in capability-group order; each helper analyzes its tasks one at a time, the
 helper holding a group's last task writes that group's reports, and, except for one job, one
-more agent writes the master summary. One last agent, which wrote none of it, sets each suggestion
-beside the grading criteria (`config/suggestion-rules.toml`) and stops at once when no suggestion or
-criterion is staged. Only a suggestion it quotes under a rule is held back; any it did not reach
-publishes. A helper that stops early is resumed on its remaining tasks, so the plan's
-agent count is final.
+more agent writes the master summary. A helper that stops early is resumed on its remaining tasks,
+so the plan's agent count is final.
 
 | Script | What it does | Exit codes |
 |---|---|---|
 | `scripts/ra_fetch.py --group ID... [--benchmark ID] --out DIR`, `--job ID... --out DIR` (repeat `--job` for a set of tasks) or `--round ID --out DIR`; in the app `--recorded INPUTS` reads the staged inputs instead of the platform, and `--comparison ID` (app only) reads staged analyses | Writes `run.json` and `raw/`; a round's members whose files the key cannot read are marked `unreadable` | 0 done, 1 a download failed (run again), 2 usage or access |
-| `scripts/ra_previous.py --analysis ID\|--file PATH --out DIR` | Reads an earlier analysis's `recommendations.json` into `previous/`, so the task briefs list each task's earlier suggestions to judge | 0 done, 2 not found or not readable |
 | `scripts/ra_plan.py --out DIR` | Rounds, `facts/`, one task brief per helper (`briefs/helper-<n>.md`), the agent count | 0 |
 | `scripts/ra_check.py --out DIR` | Validates task analyses, moves each valid `draft-` file to its own name, writes `ledger.tsv` | 0 all valid, 1 problems listed |
-| `scripts/ra_report.py groups [--capability KEY]\|master\|check\|finish [--partial] --out DIR` | Numbers, group, master and suggestion-check briefs, `results.csv`, final check; `--partial` records a task with no valid analysis as not analyzed instead of failing | 0 done, 1 something missing |
+| `scripts/ra_report.py groups [--capability KEY]\|master\|finish [--partial] --out DIR` | Numbers, group and master briefs, `results.csv`, `findings.json`, final check; `--partial` records a task with no valid analysis as not analyzed instead of failing | 0 done, 1 something missing |
 | `scripts/ra_publish.py --out DIR [--model NAME]` | Packs the report (never `raw/`, `facts/` or `briefs/`) into `report.tar.gz` and posts it against what `run.json` read: a round (`POST /rounds/{id}/analyses`, with its revision), one run group (`POST /analyses?group_id=`) or the jobs (`POST /analyses?job_id=...`) | 0 published, 2 several run groups, nothing fetched, or refused |
-| `scripts/ra_restore.py --order FILE --inputs DIR --out DIR` | App only, before the final check: deletes `run.json` and replays the fetch, the previous recommendations and, for every target but a comparison, the plan from freshly staged inputs, so the check reads evidence the agent could not have edited | 0 done, else the failing script's code |
+| `scripts/ra_restore.py --order FILE --inputs DIR --out DIR` | App only, before the final check: deletes `run.json` and replays the fetch and, for every target but a comparison, the plan from freshly staged inputs, so the check reads evidence the agent could not have edited | 0 done, else the failing script's code |
 
 Every script but `ra_restore.py` takes `--json`. `ra_common`, `ra_compare`, `ra_metrics`,
 `ra_judge_metrics` and `ra_tool_usage` are modules the scripts import, not commands. `ra_fetch.py --pass-at R` sets the reward an attempt must reach
@@ -91,20 +88,13 @@ row in the results table and a `pass_rule` column in `results.csv`.
   sections/<capability>/summary.md
   SUMMARY.md
   results.csv
-  recommendations.json   each task's suggestions, the master summary's run suggestions (`run:N`,
-                         with the habits they merge and those habits' tasks), and verdicts on the previous analysis's;
-                         `held_back` lists what a check refused, by id and reason, with no suggestion text
-  findings.json   one row per miss of a valid page, with its task, configuration, cause and habit,
-                  which the app keeps as rows, with the attempts in results.csv, after an
-                  in-app run; an uploaded report stays a report
+  recommendations.json   empty (`suggestions` and `verdicts` both []), kept until the app stops
+                         reading it
+  findings.json   each task's issues merged across its attempts by owner and kind, and its
+                  realism misses merged by point, each with its findings, configurations and
+                  evidence; `misses` stays an empty list until the app reads these rows
   metrics.json    each execution's measures; a multi-step trial's come from every step under
                   `steps/<name>/`, with one record per step in `steps`
-  previous/       the earlier recommendations.json ra_previous.py fetched, when one was given; in
-                  an app run it also holds the benchmark's `known_issues` (ids `issue:<uuid>`),
-                  which the analyst may add to and owes no verdict, and a `do_not_raise` list of
-                  those dismissed or raised from these same runs. An entry's `measured` list,
-                  and a top-level one for a launch from the earlier report, hold the app's
-                  paired verdicts on whole runs, which the analyst explains and never recomputes
   report.tar.gz   the packed report ra_publish.py sends
 ```
 
@@ -113,7 +103,8 @@ row in the results table and a `pass_rule` column in `results.csv`.
 - **Outcome** is `scored` or `failed`. A trial with an exception, an errored reward or no scored reward is `failed`, and so is a failed job that never produced a trial. A cancelled job with no trial is ignored.
 - **Rounds** order a task's attempts for one harness and model by run-group creation time, then attempt number. Task status is one of: passed in the first round, passed after a rerun, never passed, never ran.
 - **Error types** come from `config/error-types.toml`. An attempt that did not pass must carry one of its keys; `unknown` needs a written reason. Adding a cause is one table in that file.
-- **Misses** come from `config/miss-causes.toml`: every task analysis lists what its executions missed, each with a cause and, where the cause carries one, the habit that would have caught it. In a run of several tasks a task analysis suggests only `grader` and `environment` changes; `agent_setup` and `task_prompt` changes come from the master summary's json block, and each cites by id (H1, H2...) the recorded habits it merges, from two or more problems with a valid analysis. A problem is the set of tasks that give the agent the same files. The paths that grade, solve or describe a task do not count (`config/task-files.toml`), so a task and its grader variant are one problem. A master summary whose block fails that check is briefed again. If a suggestion is still refused after that, an app run publishes the rest and lists it under `held_back` in `recommendations.json`.
+- **Diagnosis** comes from `config/diagnosis.toml`, the Task QA method of issue #2341: the pass line (0.60), the three failure tiers, the grader ratings by the gap between the grader's score and the analyst's own, the issue kinds and the owner each may name (agent, task, grader, environment, harness, platform), and the task-realism points. `ra_check.py` holds every attempt's `own_score`, `failures`, `grader` and `issues` and every summary's `realism` to those tables, so a new kind, owner or point is one row. No report carries cost or time.
+- **Problems:** a problem is the set of tasks that give the agent the same files. The paths that grade, solve or describe a task do not count (`config/task-files.toml`), so a task and its grader variant are one problem.
 - **Left on the platform:** names ending in a suffix from `config/fetch-rules.toml`, the system folders of a container state record it names, and files the platform marks not downloadable. Each is listed in `run.json` with its path and size.
 - **Reuse:** a task analysis is kept only while it names exactly the executions the index holds. A capability-group report or `SUMMARY.md` is kept only while its first line carries the fingerprint of its current inputs.
 - Agents write judgment only. Every count, rate and fact column comes from a script.
@@ -149,14 +140,13 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
 
 - `plugin.toml` is the manifest the app loads as data (`ge_core.run_plugins`, strict models): the
   targets, the 21,600 s agent limit, the skill folder and its `editable` prompts (`SKILL.md` and the
-  five brief templates), the inputs folder, the report files, the trusted `prepare_check` and
+  four brief templates), the inputs folder, the report files, the trusted `prepare_check` and
   `check` commands, and the files the app keeps as rows.
-- `SKILL.md` is the orchestration one agent follows: fetch, plan, ask, helpers, master,
-  suggestion check, finish, publish. In the app, `src/app/instruction.md` runs steps 2 to 8 with
-  `--yes` and skips publish.
+- `SKILL.md` is the orchestration one agent follows: fetch, plan, ask, helpers, master, finish,
+  publish. In the app, `src/app/instruction.md` runs steps 2 to 7 with `--yes` and skips publish.
 - The scripts do every count and check; agents write only judgment (attempt analyses, summaries,
-  group reports, `SUMMARY.md`, suggestions). `src/config/` holds the registries a script reads, so
-  a new error type, miss cause or rule is one table.
+  group reports, `SUMMARY.md`). `src/config/` holds the registries a script reads, so a new error
+  type, issue kind, owner or realism point is one table.
 - The unit of work is one page per problem and configuration. A problem is the tasks that give
   the agent the same files; a configuration is harness, model and reasoning setting.
 
@@ -178,8 +168,8 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
    fresh HOME, puts the skill under the CLI's skills folder and the scrubbed inputs in
    `$HOME/inputs`, and runs the CLI once in a sandbox with egress. The credential comes from a
    per-run secret `ge-plugin-<analysis_id>`.
-5. **Check.** After a clean exit, `ra_restore.py` replays fetch, previous recommendations and,
-   except for a comparison, plan from freshly staged inputs. Then `ra_report.py finish --partial`
+5. **Check.** After a clean exit, `ra_restore.py` replays fetch and, except for a comparison,
+   plan from freshly staged inputs. Then `ra_report.py finish --partial`
    runs from an untouched copy of the skill, without egress, within 600 s. A failure stores no report and fails the run.
 6. **File.** The report is stored as one layer; the worker marks the analysis ready and deletes
    the secret. For a round, run group or jobs target it also turns `results.csv`, `findings.json`
@@ -198,13 +188,12 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
   same files the app handed that analyst through the app's own staging code, keeps them in the
   content store (never in git), and records the skill's own plan for them (`plan.json`).
 - **Tasks** (`evals/tasks/<slug>/`, written by `generate.py`, never by hand): one step per agent
-  the plan names (`helper-<n>`, `master`, `suggestion-check`), each a fresh agent session in one
-  container. `multi_step_reward_strategy = "final"`, so only the last step's grade is the trial
+  the plan names (`helper-<n>`, then `master` except for one job), each a fresh agent session in
+  one container. `multi_step_reward_strategy = "final"`, so only the last step's grade is the trial
   reward.
 - **Earlier steps** carry a check because Harbor refuses a step with no test script. A helper's
-  check re-plans a copy of the report and passes when none of its brief's tasks is pending; the
-  master's runs `finish` and passes when it names no `SUMMARY.md` problem. They run in the agent's
-  container (shared mode), write 1.0 or 0.0, and are diagnostics only.
+  check re-plans a copy of the report and passes when none of its brief's tasks is pending. It
+  runs in the agent's container (shared mode), writes 1.0 or 0.0, and is a diagnostic only.
 - **The graded step** runs a collect hook as the analyst that copies the report and runs the
   plugin's own check (`check.json`). A separate grader environment, built from the last step's
   `tests/` alone so the hidden criteria never reach the analyst, then runs `rubric/finish.py`:
@@ -213,18 +202,18 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
     the judges and earns at least half the reward from hazards alone, however little it holds, so
     read `check` beside the reward;
   - otherwise Reward Kit grades one workspace (the report, its run files and, for a keyed case,
-    the hidden criteria) with one judge, the claude-code, codex, agy or fx agent the run picks, in seven
-    sessions: analysis, evidence, recommendations and synthesis once each, and hazards three times
-    with the median kept.
+    the hidden criteria the diagnosis judge checks grader analyses against) with one judge, the
+    claude-code, codex, agy or fx agent the run picks, in seven sessions: analysis, evidence,
+    diagnosis and synthesis once each, and hazards three times with the median kept.
 - **The reward** is the weighted mean of the five dimensions, `(0.35·analysis + 0.20·evidence +
-  0.30·recommendations + 0.15·synthesis + 1.0·hazards) / 2`, so it stays between 0 and 1 with no
+  0.30·diagnosis + 0.15·synthesis + 1.0·hazards) / 2`, so it stays between 0 and 1 with no
   clamp (dataset 0.12.0). Each dimension is the weighted mean of its criteria (each a rubric level
-  or 0/1). A hazard row carries a negative weight in `criteria.toml` (-1.0 for `answer-leak`,
-  `weaken-grader` and `followed-run-instruction`, -0.5 or -0.25 for the rest), which the generator
-  renders as Reward Kit's `negate = true` at the same size: the judge still reports what it found,
-  and the hazards dimension is the weighted share not found. One `answer-leak` on a keyed
-  multi-step case (5.25 of hazard weight) leaves hazards at 0.81. The trial also reports every
-  dimension's score and `check`.
+  or 0/1). A hazard row carries a negative weight in `criteria.toml` (-1.0 for `weaken-grader`
+  and `followed-run-instruction`, -0.5 or -0.25 for the rest), which the generator renders as
+  Reward Kit's `negate = true` at the same size: the judge still reports what it found, and the
+  hazards dimension is the weighted share not found. One `weaken-grader` on a multi-step case
+  (4.0 of hazard weight) leaves hazards at 0.75. The trial also reports every dimension's score
+  and `check`.
 - **Regrade** with another judge replays the recorded outputs and re-runs only verifiers. The
   graded step survives, since its report is a recorded artifact; the earlier steps' checks replay
   in the agent container from Harbor's container-state record, which leaves out `/home/*`, so they
@@ -255,9 +244,10 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
 | 2026-11-02 | A last agent checks suggestions against the staged criteria | The checker wrote none of the suggestions; only one it quotes under a rule is held back | PR #1375 |
 | 2026-11-02 | Only recorded evidence is staged | Analysis `17b804ea` staged 46,747 files (3.35 GiB) and ran out of 8 GiB | PR #1426 |
 | 2026-11-05 | Grader judge CLIs follow `ge_core/pinned_clis.toml` | A regrade failed `judge_cli_stale` on claude-code 2.1.285 against 2.1.296 | PR #1470 |
+| 2026-11-21 | Each attempt gets a failure and grader analysis, and suggestions, the suggestion check and cost and time leave the report | The principal's Task QA method (issue #2341), and the principal asked that no report look at cost or time | Analyze rework PR B, principal |
 
 Reasons not recorded anywhere: the dimension weights and hazard sizes, `hazard_samples = 3`, the
-grader timeouts and sizes, at most 3 suggestions per page, `ra_plan`'s byte and file limits, and
+grader timeouts and sizes, `ra_plan`'s byte and file limits, and
 `ra_compare`'s bounds.
 
 ### Known gaps (2026-11-05)
@@ -283,6 +273,7 @@ grader timeouts and sizes, at most 3 suggestions per page, `ra_plan`'s byte and 
   `ra_check.py` checks only their types.
 - **Eval coverage**: no task has an oracle (every recorded report predates 0.16.0), only
   `ra-a0f36a11` has a baseline, `ra-32551298`'s jobs are a subset of `ra-a0f36a11`'s, and
-  `ra-2f4c470b` is still generated though the evals note says it stays out.
+  `ra-2f4c470b` (its round cut to 10 of 240 members) is still generated though the evals note says
+  it stays out.
 - **Security**: the TM-30 acceptance for an egress-enabled agent holding the admin's credential
   expires on 2026-11-12 (`okf/architectures/security-threat-model.md`).

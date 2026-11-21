@@ -1,4 +1,5 @@
-"""ra_check: an analysis is valid only with registry error types and exactly the executions the index holds."""
+"""ra_check: an analysis is valid only with registry error types, a Task QA diagnosis the registry
+allows, and exactly the executions the index holds."""
 
 from __future__ import annotations
 
@@ -167,11 +168,11 @@ def test_wrong_field_types_are_named(analyzed, out, capsys):
 
     def break_types(block):
         """Give typed fields values of the wrong type."""
-        block["executions"][0]["strengths"] = "fast"
-        block["improvement"] = None
+        block["executions"][0]["issues"] = "none"
+        block["what_changed"] = None
 
     message = problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, break_types)
-    assert "strengths must be a list of strings" in message and "improvement must be a string" in message
+    assert "issues must be a list of objects" in message and "what_changed must be a string" in message
 
 
 def test_a_new_registry_row_is_valid_without_a_code_change(analyzed, out, capsys, monkeypatch):
@@ -180,7 +181,10 @@ def test_a_new_registry_row_is_valid_without_a_code_change(analyzed, out, capsys
         **ra_common.load_config("error-types.toml"),
         "model_refusal": {"label": "Model refusal", "definition": "x", "signals": []},
     }
-    monkeypatch.setattr(ra_common, "load_config", lambda name: registry)
+    original = ra_common.load_config
+    monkeypatch.setattr(
+        ra_common, "load_config", lambda name: registry if name == "error-types.toml" else original(name)
+    )
     block = block_for(analyzed, TASK_FAILED_THEN_PASSED)
     block["executions"][0]["error_type"] = "model_refusal"
     write_analysis(out, analyzed, TASK_FAILED_THEN_PASSED, block)
@@ -219,40 +223,141 @@ def test_an_attempt_listed_twice_in_the_summary_is_named(analyzed, out, capsys):
     assert "appears more than once" in problems_for(out, capsys, analyzed, TASK_FAILED_THEN_PASSED, twice)
 
 
-def test_a_verdict_given_twice_for_one_earlier_suggestion_is_named():
-    """The contract is one verdict per earlier suggestion; a repeat would be counted twice."""
-    prior = [{"id": "s1"}]
-    block = {
-        "suggestions": [],
-        "verdicts": [
-            {"id": "s1", "verdict": ra_common.VERDICTS[0], "evidence": "seen"},
-            {"id": "s1", "verdict": ra_common.VERDICTS[0], "evidence": "seen again"},
-        ],
-    }
-
-    problems = ra_check.check_loop(block, prior)
-
-    assert any("more than once" in problem for problem in problems), problems
+def evidence(out, path="raw/evidence.json"):
+    """A file retained under the analysis output, and the evidence list that cites it."""
+    target = out / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("{}")
+    return [{"path": path, "locator": "line 3"}]
 
 
-def test_a_known_issue_needs_no_verdict_and_may_take_one():
-    """A known issue is memory: silence is fine, and a verdict on it is kept like any other."""
-    known = [{"id": "issue:a"}]
-    said = {"verdict": "no_change", "evidence": "Step 4 still skips it."}
-    silent = {"suggestions": [], "verdicts": []}
-    heard = {"suggestions": [], "verdicts": [{"id": "issue:a", **said}]}
-    stray = {"suggestions": [], "verdicts": [{"id": "issue:b", **said}]}
+def test_a_rating_better_than_the_gap_allows_names_the_best_one(analyzed, out, capsys):
+    """Task QA's table: a 0.12 gap between the analyst's score and the grader's 1.0 is Fair at best."""
 
-    assert ra_check.check_loop(silent, [], known=known) == []
-    assert ra_check.check_loop(heard, [], known=known) == []
-    assert "issue:b" in " ".join(ra_check.check_loop(stray, [], known=known))
+    def good(block):
+        """Score the output 0.88 and rate the grader Good."""
+        block["executions"][0].update(own_score=0.88, grader={"rating": "good", "missed": []})
+
+    message = problems_for(out, capsys, analyzed, TASK_PASSED_ONCE, good)
+    assert "grader.rating `good` is better than a gap of 0.12 allows: at best `fair`" in message
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["executions"][0].update(own_score=0.88, grader={"rating": "fair", "missed": []})
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    assert check(out, capsys)[0] == 0
 
 
-def test_a_verdict_whose_id_is_not_text_is_named_beside_known_issues():
-    """A list id cannot be looked up in a set, and a bad block is a problem, never a crash."""
-    block = {"suggestions": [], "verdicts": [{"id": ["issue:a"], "verdict": "no_change", "evidence": "Seen."}]}
+def test_great_is_refused_when_the_grader_passes_an_output_the_analyst_fails():
+    """Rule 2 of the grader analysis: a gap small enough for Great still cannot excuse a passed failure."""
+    diagnosis = ra_common.diagnosis()
+    entry = {"grader": {"rating": "great", "missed": []}}
 
-    assert "is not an earlier suggestion" in " ".join(ra_check.check_loop(block, [], known=[{"id": "issue:a"}]))
+    assert "cannot be `great`" in " ".join(ra_check.check_grader(entry, 0.58, 0.62, diagnosis))
+    assert ra_check.check_grader(entry, 0.62, 0.64, diagnosis) == []
+    assert ra_check.check_grader({"grader": {"rating": "good", "missed": []}}, 0.58, 0.62, diagnosis) == []
+
+
+def test_a_rating_needs_both_scores_and_null_is_always_allowed():
+    """With no reward or no own score there is no gap, so only a null rating can be right."""
+    diagnosis = ra_common.diagnosis()
+
+    assert "must be null" in " ".join(ra_check.check_grader({"grader": {"rating": "good"}}, 0.7, None, diagnosis))
+    assert "must be null" in " ".join(ra_check.check_grader({"grader": {"rating": "good"}}, None, 0.7, diagnosis))
+    assert ra_check.check_grader({"grader": {"rating": None, "missed": []}}, None, None, diagnosis) == []
+    assert "grader must be an object" in " ".join(ra_check.check_grader({}, 0.7, 0.7, diagnosis))
+
+
+@pytest.mark.parametrize("value", [1.5, -0.1, 0.333, "0.5", True, "missing"])
+def test_own_score_is_a_two_decimal_fraction_or_null(value):
+    """The Output Score runs 0.00 to 1.00; anything else is named, and null means unscorable."""
+    entry = {} if value == "missing" else {"own_score": value}
+
+    score, problems = ra_check.own_score(entry)
+    assert score is None and len(problems) == 1 and problems[0].startswith("own_score must be a number from 0 to 1")
+    assert ra_check.own_score({"own_score": None}) == (None, [])
+    assert ra_check.own_score({"own_score": 0.35}) == (0.35, [])
+
+
+def test_a_failing_own_score_needs_a_failure_with_a_tier_and_evidence(analyzed, out, capsys):
+    """An output the analyst scores at or below the pass line has failed, so it must say where."""
+
+    def fails(block):
+        """Score the output 0.5 and name no failure."""
+        block["executions"][0].update(own_score=0.5, grader={"rating": "poor", "missed": ["the wrong rate"]})
+
+    message = problems_for(out, capsys, analyzed, TASK_PASSED_ONCE, fails)
+    assert "own_score 0.5 fails the output (at or below 0.6), so failures must name at least one" in message
+
+    def bad_failure(block):
+        """Name a failure with no registry tier and no evidence."""
+        fails(block)
+        block["executions"][0]["failures"] = [{"tier": 4, "item": "the rate", "output_said": "", "source_says": "x"}]
+
+    message = problems_for(out, capsys, analyzed, TASK_PASSED_ONCE, bad_failure)
+    assert "failure 1: tier must be one of: 1, 2, 3" in message
+    assert "failure 1: output_said must be one sentence" in message and "failure 1 needs evidence locators" in message
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    fails(block)
+    block["executions"][0]["failures"] = [
+        {"tier": 1, "item": "the rate", "output_said": "5%", "source_says": "7%", "evidence": evidence(out)}
+    ]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    assert check(out, capsys)[0] == 0
+
+
+def test_an_issue_names_a_registry_kind_and_an_owner_that_kind_allows(analyzed, out, capsys):
+    """Issues are recorded on a passed attempt too, each with an owner its kind allows."""
+    cited = evidence(out)
+
+    def issues(block):
+        """Record one issue of an unknown kind and one owned by the wrong party."""
+        block["executions"][0]["issues"] = [
+            {"kind": "broken_grader", "owner": "grader", "finding": "The check errors.", "evidence": cited},
+            {
+                "kind": "infrastructure",
+                "owner": "grader",
+                "finding": "The sandbox lost its network.",
+                "evidence": cited,
+            },
+        ]
+
+    message = problems_for(out, capsys, analyzed, TASK_PASSED_ONCE, issues)
+    assert "issue 1: kind must be one of: overly_strict_guideline" in message
+    assert "issue 2: owner of `infrastructure` must be one of: platform" in message
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["executions"][0]["issues"] = [
+        {"kind": "penalized_alternative", "owner": "task", "finding": "Two readings fit.", "evidence": cited},
+        {"kind": "environment_defect", "owner": "environment", "finding": "pandas is missing.", "evidence": cited},
+    ]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    assert check(out, capsys)[0] == 0
+
+
+def test_a_new_issue_kind_is_valid_without_a_code_change(analyzed, out, capsys, monkeypatch):
+    """The checks read the registry, so a new kind of issue needs one table and no code."""
+    registry = ra_common.diagnosis()
+    registry["issues"]["flaky_network"] = {"label": "Flaky network", "definition": "x", "owners": ["platform"]}
+    monkeypatch.setattr(ra_common, "diagnosis", lambda: registry)
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["executions"][0]["issues"] = [
+        {"kind": "flaky_network", "owner": "platform", "finding": "Two pulls timed out.", "evidence": evidence(out)}
+    ]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    assert check(out, capsys)[0] == 0
+
+
+def test_realism_names_a_registry_point_with_evidence(analyzed, out, capsys):
+    """A realism point the task misses is one the registry lists, with the file that shows it."""
+
+    def realism(block):
+        """Name a realism point the registry does not hold, with no evidence."""
+        block["realism"] = [{"point": "too_easy", "finding": "Anyone could answer it.", "evidence": []}]
+
+    message = problems_for(out, capsys, analyzed, TASK_PASSED_ONCE, realism)
+    assert "realism 1: point must be one of: real_ask" in message and "realism 1 needs evidence locators" in message
+    block = block_for(analyzed, TASK_PASSED_ONCE)
+    block["realism"] = [{"point": "stacked_prompt", "finding": "It asks for three memos.", "evidence": evidence(out)}]
+    write_analysis(out, analyzed, TASK_PASSED_ONCE, block)
+    assert check(out, capsys)[0] == 0
 
 
 def test_behavior_metadata_requires_evidence_and_distinguishes_inference(tmp_path):

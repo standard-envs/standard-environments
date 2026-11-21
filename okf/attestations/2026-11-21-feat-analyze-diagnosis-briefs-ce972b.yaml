@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/feat-analyze-diagnosis-briefs"
+  at: "2026-11-21T22:34:59Z"
+  kind: reread
+  status: pass
+  method: "Read the manifest, skill steps, scripts, registries, staging, final check, findings and decisions passages against plugin.toml, SKILL.md, ra_check, ra_report and ra_restore; other sections not reverified."
+  details: "0.21.0 replaces suggestions with a failure, grader and issues analysis of every attempt and drops cost and time."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/feat-analyze-diagnosis-briefs"
+  at: "2026-11-21T22:35:01Z"
+  kind: reread
+  status: pass
+  method: "Read the plan, helper setup, steps, grading workspace, dimensions and hazards passages against generate.py, snapshot.py, bundle.toml and criteria.toml; other sections not reverified."
+  details: "Dataset 0.18.0 grades a diagnosis dimension, drops recommendations and adds the cost-or-time hazard."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/feat-analyze-diagnosis-briefs"
+  at: "2026-11-21T22:35:02Z"
+  kind: reread
+  status: pass
+  method: "Read the findings passage against plugin.toml and analysis_findings.py, where a run with no suggestions file raises no issue or verdict; other sections not reverified."
+  details: "A 0.21.0 run fills analysis_attempts only."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-analyze-diagnosis-briefs"
+  at: "2026-11-21T22:35:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide passage against the edited analyze.json blocks; other sections not reverified."
+  details: "The Analyze guide names the diagnosis and issues paragraphs."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-analyze-diagnosis-briefs"
+  at: "2026-11-21T22:35:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for suggest, recommendation, improvement, previous, weakness, strength and findings; the only hits were Temporal pass timing and a statistics bound, so the change adds no claim to this note. Other sections were not read."
+  details: "ge-analyze-implementation.md, which this note depends on, says a 0.21.0 run raises no improvement issue."
+- note: "okf/architectures/run-analysis-evals.md"
+  by: "claude/feat-analyze-diagnosis-briefs"
+  at: "2026-11-21T23:03:11Z"
+  kind: reread
+  status: pass
+  method: "Read the snapshot passage on --replan and --trim and the 0.18.0 paragraph against snapshot.py (trim, trimmed_round, write_pointer, write_case_scan) and ra-2f4c470b's plan.json; other sections not reverified."
+  details: "--trim cuts a round case to n members, each primary capability in turn, both reward ends first; ra-2f4c470b keeps 10 of 240 and runs 3 helpers."

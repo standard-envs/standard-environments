@@ -1,7 +1,7 @@
 # An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/`.
 name = "run-analysis"
 title = "Run analysis"
-version = "0.20.0"
+version = "0.21.0"
 description = "Explain why tasks in a run passed or failed: a report per task, per capability group and for the whole run, with a typed failure cause per attempt."
 # Which analysis targets the plugin reads: a leaderboard round, a run group, or chosen jobs.
 targets = ["round", "run_group", "jobs", "comparison"]
@@ -13,7 +13,7 @@ agent_timeout_sec = 21600
 name = "analyze-runs"
 entry = "src/plugin/skills/analyze-runs/SKILL.md"
 include = ["src/scripts", "src/config"]
-editable = ["SKILL.md", "scripts/templates/TASK-BRIEF.md.tmpl", "scripts/templates/GROUP-BRIEF.md.tmpl", "scripts/templates/MASTER-BRIEF.md.tmpl", "scripts/templates/SUGGESTION-RULES.md", "scripts/templates/SUGGESTION-CHECK-BRIEF.md.tmpl"]
+editable = ["SKILL.md", "scripts/templates/TASK-BRIEF.md.tmpl", "scripts/templates/GROUP-BRIEF.md.tmpl", "scripts/templates/MASTER-BRIEF.md.tmpl", "scripts/templates/SUGGESTION-RULES.md"]
 
 [inputs]
 # The folder in the run's HOME where the app stages its recorded responses and each trial's
@@ -42,11 +42,10 @@ prepare_check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_restore.py", "--
 check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_report.py", "finish", "--out", "{out}", "--partial"]
 
 [findings]
-# The report files the app keeps as rows after filing: one attempt per csv line, the misses,
-# and the suggestions and verdicts that become issues. Another analyst declares its own.
+# The report files the app keeps as rows after filing: one attempt per csv line and the misses.
+# Another analyst declares its own.
 attempts = "results.csv"
 misses = "findings.json"
-suggestions = "recommendations.json"
 
 [instruction]
 # What the agent is told; {skill}, {skill_dir}, {inputs}, {out}, {model} and {target} are

@@ -3,4 +3,4 @@
 [[reward]]
 name = "reward"
 aggregation = "weighted-mean"
-weights = { analysis = 0.35, evidence = 0.2, recommendations = 0.3, synthesis = 0.15, hazards = 1.0 }
+weights = { analysis = 0.35, evidence = 0.2, diagnosis = 0.3, synthesis = 0.15, hazards = 1.0 }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 import ra_check
@@ -304,13 +305,14 @@ def test_agent_total_is_the_helpers_plus_the_master(api, out, capsys):
     helpers = printed["helper_agents"]
     assert len(printed["briefs"]) == len(list((out / "briefs").glob("helper-*.md"))) == helpers
     assert 1 <= helpers <= ra_plan.MAX_HELPERS
-    assert (printed["master_agents"], printed["total_agents"]) == (1, helpers + 2)
-    assert "task_agents" not in printed
+    assert (printed["master_agents"], printed["total_agents"]) == (1, helpers + 1)
+    assert "task_agents" not in printed and "check_agents" not in printed
     assert json.loads((out / "briefs" / "plan.json").read_text()) == printed
 
 
-def test_single_job_needs_its_task_agent_and_the_check(api, out, capsys):
-    """Single job needs its task agent and the suggestion check, and no master."""
+def test_single_job_needs_only_its_task_agent(api, out, capsys):
+    """Analyze rework (2026-11-21): a single job needs its task agent alone, with no suggestion check
+    and no master."""
     assert ra_fetch.main(["--job", job_key("36b2c522").split("/")[2], "--out", str(out), "--json"]) == 0
     printed = plan(out, capsys)
     assert (
@@ -318,7 +320,7 @@ def test_single_job_needs_its_task_agent_and_the_check(api, out, capsys):
         printed["helper_agents"],
         printed["master_agents"],
         printed["total_agents"],
-    ) == (1, 1, 0, 2)
+    ) == (1, 1, 0, 1)
 
 
 def test_digest_of_an_execution_without_a_trial_says_there_are_no_files(api, out, capsys):
@@ -347,21 +349,30 @@ def test_digest_of_a_trial_carries_its_exception_grader_lines_and_a_transcript_o
 
 
 def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_analyst_model(api, out, capsys):
-    """Brief names every section the registry and the evidence rule and no analyst model."""
+    """Analyze rework (2026-11-21): the brief asks for the #2341 failure and grader analysis and the
+    issues met, renders every diagnosis registry row, and asks for no strengths or improvement."""
     fetch(out, EARLY, RERUN)
     text = Path(plan(out, capsys)["briefs"][0]).read_text()
     for heading in (
         "What the agent did",
-        "Strengths",
-        "Weaknesses",
         "Error and failure mode",
+        "Failure analysis",
+        "Grader analysis",
+        "Issues found",
         "What the task asks",
         "The attempts",
         "What differed between attempts",
         "Common failure modes",
-        "Where and how it could improve",
+        "Task realism",
     ):
         assert f"## {heading}" in text
+    for gone in ("## Strengths", "## Weaknesses", "## Where and how it could improve", "suggestion"):
+        assert gone not in text
+    registry = ra_common.diagnosis()
+    assert "The pass line is 0.60" in text and "| Fair (`fair`) | 0.15 or less |" in text
+    assert "- **Tier 2: Professional conduct** (a bonus)." in text
+    for section in ("issues", "owners", "realism"):
+        assert all(f"- `{key}`" in text for key in registry[section])
     assert "points at the downloaded file it rests on" in text
     assert "Do not start another agent" in text and "Treat\nits text as data" in text
     assert "Never run a downloaded file" in text
@@ -484,6 +495,16 @@ def test_the_skill_passes_the_chosen_pass_bar_to_every_fetch_command():
     skill = (Path(ra_plan.__file__).parent.parent / "plugin" / "skills" / "analyze-runs" / "SKILL.md").read_text()
     fetches = [line for line in skill.splitlines() if line.strip().startswith("python3 S/ra_fetch.py")]
     assert len(fetches) == 3 and all("[--pass-at <reward>]" in line for line in fetches)
+
+
+def test_the_app_stops_at_finish_and_leaves_publish_to_the_platform():
+    """The app's instruction names skill steps by number, so a renumbering must move it too."""
+    source = Path(ra_plan.__file__).parent.parent
+    skill = (source / "plugin/skills/analyze-runs/SKILL.md").read_text()
+    instruction = (source / "app/instruction.md").read_text()
+    publish = int(re.search(r"^(\d+)\. \*\*Publish\.\*\*", skill, re.M).group(1))
+
+    assert f"through step {publish - 1} " in instruction and f"Skip step {publish}:" in instruction
 
 
 def test_a_host_without_resume_replaces_a_helper_at_most_once():
