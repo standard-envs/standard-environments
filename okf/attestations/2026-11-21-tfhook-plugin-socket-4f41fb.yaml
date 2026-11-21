@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched both notes for prepare_database_target, terraform output, output -raw, plugin socket, PLUGIN_UNIX and TMPDIR: neither describes that script's terraform output call or plugin sockets (gcp-control-plane.md has only frontmatter attestation text and unrelated terraform mentions). Not read in full."
   details: "prepare_database_target.sh gained a three-line comment only; its behavior is unchanged."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/tfhook-plugin-socket"
+  at: "2026-11-21T22:32:29Z"
+  kind: reread
+  status: pass
+  method: "Reread the Terraform plugin-socket paragraph (about lines 507-517) against Makefile (the ?= export and tf-sockets target), cli/tests/test_contracts_terraform_socket.py (7 passed, red 6 failed before) and the real make contracts-terraform under a 103-char TMPDIR (10 passed). Did not re-read the review-receipt, lane or merge-check sections."
+  details: "Round 1: the paragraph now says a PLUGIN_UNIX_SOCKET_DIR the caller already set is kept."

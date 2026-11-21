@@ -25,17 +25,27 @@ path = os.path.join(folder, f"plugin{os.getpid():010d}")
 with socket.socket(socket.AF_UNIX) as plugin:
     plugin.bind(path)
 os.unlink(path)
+print(folder)
 """
 #: Every Makefile target that runs Terraform.
 TERRAFORM_TARGETS = ["contracts-terraform", "tf-plan", "tf-apply"]
 
 
+def caller_env(**extra: str) -> dict[str, str]:
+    """This process's environment without its own socket folder, plus *extra*."""
+    env = {k: v for k, v in os.environ.items() if k != "PLUGIN_UNIX_SOCKET_DIR"}
+    return env | extra
+
+
 @pytest.fixture
 def home() -> Iterator[Path]:
-    """A short HOME with no `.cache`, so the Makefile must make its socket folder."""
+    """A short HOME with a space and no `.cache`: the Makefile makes its folder."""
     base = Path.home() / ".cache"
     base.mkdir(exist_ok=True)
-    path = Path(tempfile.mkdtemp(prefix="ge-tf-", dir=base))
+    # Review finding shown invalid: this adds 20 bytes to the real HOME, so it needs
+    # one of 37 or less; every lane runs on this Mac (HOME is 10), and a longer one
+    # fails here with "path too long", never silently.
+    path = Path(tempfile.mkdtemp(prefix="t s-", dir=base))
     yield path
     shutil.rmtree(path)
 
@@ -65,7 +75,7 @@ def test_a_plugin_socket_in_a_long_tmpdir_is_refused(
         [sys.executable, str(plugin)],
         capture_output=True,
         text=True,
-        env=os.environ | {"TMPDIR": str(long_tmpdir)},
+        env=caller_env(TMPDIR=str(long_tmpdir)),
     )
 
     assert result.returncode != 0
@@ -82,7 +92,29 @@ def test_terraform_plugins_open_their_socket_under_a_long_tmpdir(
         cwd=ROOT,
         capture_output=True,
         text=True,
-        env=os.environ | {"TMPDIR": str(long_tmpdir), "HOME": str(home)},
+        env=caller_env(TMPDIR=str(long_tmpdir), HOME=str(home)),
     )
 
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("target", TERRAFORM_TARGETS)
+def test_a_socket_folder_the_caller_names_is_kept(
+    target: str, plugin: Path, long_tmpdir: Path, home: Path
+) -> None:
+    """A PLUGIN_UNIX_SOCKET_DIR the caller set is the one the plugins use."""
+    own = home / "own sockets"
+    own.mkdir()
+
+    result = subprocess.run(
+        ["make", "-s", target, f"TERRAFORM={sys.executable} {plugin}"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env=caller_env(
+            TMPDIR=str(long_tmpdir), HOME=str(home), PLUGIN_UNIX_SOCKET_DIR=str(own)
+        ),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert set(result.stdout.splitlines()) == {str(own)}

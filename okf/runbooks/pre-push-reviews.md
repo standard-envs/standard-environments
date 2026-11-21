@@ -510,7 +510,8 @@ home) plus the worktree's folder name. Since #2526 (2026-11-21) that put
 `contracts-terraform` over the limit for any worktree name of four characters or more,
 and it failed with "Unrecognized remote plugin message" though the same tests pass in a
 shell. The Makefile now makes `~/.cache/ge-gate-tmp/contracts` and sets
-`PLUGIN_UNIX_SOCKET_DIR` to it for `contracts-terraform`, `tf-plan` and `tf-apply`, and
+`PLUGIN_UNIX_SOCKET_DIR` to it for `contracts-terraform`, `tf-plan` and `tf-apply`
+unless the caller already set one, and
 `cli/tests/test_contracts_terraform_socket.py` tests it. The gate's temp names are
 unchanged: the worktree's folder name is the user's choice, so no name length is safe.
 
