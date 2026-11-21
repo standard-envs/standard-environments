@@ -487,7 +487,7 @@ joined) relationship loads with it, deferring its unplaced columns (not listed, 
 primary key, its table not `row`) so that reading one raises, and fails naming the
 column; a joined eager load or a refresh that fills one past the deferral fails too.
 The guard's group holds one row of each `RETRY_LOADED` table on its slots' jobs, so
-that pass has rows to defer. `RETRY_PLACES` merges the four lists for it.
+that pass has rows to defer. `RETRY_PLACES` merges those lists for it.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
