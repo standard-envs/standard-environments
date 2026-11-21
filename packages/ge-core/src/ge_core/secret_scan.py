@@ -81,7 +81,7 @@ _UPLOAD_SHAPES = (
     tuple(
         shape if name in _SPACED_SHAPES else _scan_shape(shape)
         for name, shape in SHAPES
-        if name not in _QUADRATIC_SHAPES
+        if name not in _QUADRATIC_SHAPES and isinstance(shape, re.Pattern)
     )
     + _EXTRA_SHAPES
 )

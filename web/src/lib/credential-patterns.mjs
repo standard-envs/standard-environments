@@ -260,7 +260,10 @@ const LINEAR_RULES = {
   "private-key": { literal: "-----BEGIN ", resume: (_text, start) => start + 1, window: pemWindow },
 };
 
-/** `text.replace(pattern, marker)`, trying a quadratic shape only where a match can start, in linear time. */
+/**
+ * `text.replace(pattern, marker)`, trying a quadratic shape only where a match can start, in linear time.
+ * @param {string} name @param {RegExp} pattern @param {string} text @param {string} marker @returns {string}
+ */
 export function replaceShape(name, pattern, text, marker) {
   const rule = LINEAR_RULES[name];
   if (!rule) return text.replace(pattern, marker);

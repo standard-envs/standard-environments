@@ -8,10 +8,10 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from ge_core.linear_shapes import linear_shape
+from ge_core.linear_shapes import LinearShape, linear_shape
 
 
-def _shapes(policy: dict[str, Any]) -> list[tuple[str, re.Pattern[str]]]:
+def _shapes(policy: dict[str, Any]) -> list[tuple[str, re.Pattern[str] | LinearShape]]:
     """Compile a policy's named patterns."""
     return [(row["name"], linear_shape(row["name"], re.compile(row["pattern"]))) for row in policy["shapes"]]
 

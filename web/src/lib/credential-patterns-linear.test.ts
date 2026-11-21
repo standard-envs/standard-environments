@@ -53,10 +53,16 @@ describe("linear credential shapes", () => {
     }
   });
 
+  it("types replaceShape's text as a string", () => {
+    // @ts-expect-error a number is not text; tsc fails here if the argument is untyped
+    expect(() => replaceShape("x", /x/, 1, "[x]")).toThrow(TypeError);
+  });
+
   // 2026-11-21 (PR 2568, Greptile): on main 256 KiB of `eyJ-` took 17 s to redact;
   // V8 already ran the PEM case in 48 ms, which this keeps linear.
   for (const unit of ["eyJ-", "-----BEGIN RSA PRIVATE KEY-----\n"]) {
     it(`redacts ${JSON.stringify(unit)} in linear time`, () => {
+      /** Redact *size* bytes of the repeated unit. */
       const work = (size: number) => redactSecrets(unit.repeat(Math.floor(size / unit.length)));
       expect(growsLinearly(work, 32 * 1024)).toBe(true);
     });
