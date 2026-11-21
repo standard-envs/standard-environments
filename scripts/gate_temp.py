@@ -164,10 +164,11 @@ class _Owned:
 
     def install(self) -> None:
         """Take SIGTERM, SIGINT and SIGHUP for the folder's lifetime."""
+        # Set first: a signal taken before a later one fails is still restored.
+        self.installed = True
         self.previous = {
             number: signal.signal(number, self._on_signal) for number in _SIGNALS
         }
-        self.installed = True
         _ACTIVE.append(self)
         if not _exit_hook_installed[0]:
             _exit_hook_installed[0] = True
@@ -218,19 +219,19 @@ def gate_temp_dir(
     path = staging.with_name(staging.name[1:])
     staging.rename(path)
     saved = {name: os.environ.get(name) for name in _ENV}
-    os.environ["TMPDIR"] = str(path)
-    # A caller's own pytest root outside the gate is honoured: it is not ours to move.
-    caller_pytest_root = saved["PYTEST_DEBUG_TEMPROOT"]
-    recorded = Path(caller_pytest_root) if caller_pytest_root else None
-    inside_gate = recorded is not None and recorded.is_relative_to(root)
-    if caller_pytest_root is None or inside_gate:
-        pytest_root = path / "pytest"
-        pytest_root.mkdir(mode=0o700, exist_ok=True)
-        os.environ["PYTEST_DEBUG_TEMPROOT"] = str(pytest_root)
     owned = _Owned(path)
-    if signals:
-        owned.install()
     try:
+        os.environ["TMPDIR"] = str(path)
+        # A caller's own pytest root outside the gate is honoured: not ours to move.
+        caller_pytest_root = saved["PYTEST_DEBUG_TEMPROOT"]
+        recorded = Path(caller_pytest_root) if caller_pytest_root else None
+        inside_gate = recorded is not None and recorded.is_relative_to(root)
+        if caller_pytest_root is None or inside_gate:
+            pytest_root = path / "pytest"
+            pytest_root.mkdir(mode=0o700, exist_ok=True)
+            os.environ["PYTEST_DEBUG_TEMPROOT"] = str(pytest_root)
+        if signals:
+            owned.install()
         yield path
     finally:
         owned.clean()
@@ -345,7 +346,7 @@ def _identity(pid: int) -> str | None:
 
 def _alive(pid_text: str, identity_text: str | None = None) -> bool:
     """Whether *pid_text* names a live, non-zombie process whose identity matches the
-    recorded one: no identity, a reused pid and a zombie all read as dead."""
+    recorded one: a reused pid and a zombie read as dead, an unread probe alive."""
     try:
         pid = int(pid_text)
     except ValueError:
@@ -354,10 +355,22 @@ def _alive(pid_text: str, identity_text: str | None = None) -> bool:
         return False
     current = _identity(pid)
     if current is None:
-        return False
+        # No identity to compare: a pid that still answers is not ours to call dead.
+        return _reachable(pid)
     if identity_text is not None and identity_text != current:
         return False
     return not _zombie(pid)
+
+
+def _reachable(pid: int) -> bool:
+    """Whether *pid* still names a process, for a probe that could not read one."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def _zombie(pid: int) -> bool:
@@ -415,7 +428,7 @@ def _group_members(group: int) -> set[int]:
     live = set()
     for line in done.stdout.splitlines():
         fields = line.split()
-        if len(fields) != 3:
+        if len(fields) != 3 or not fields[0].isdigit() or not fields[1].isdigit():
             continue
         pid, pgid, state = fields
         if int(pgid) == group and not state.startswith("Z"):

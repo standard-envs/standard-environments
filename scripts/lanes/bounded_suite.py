@@ -28,18 +28,22 @@ if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 try:
     from gate_temp import (
+        GATE_ROOT_ENV,
         enclosing_gate_folder,
         forget_lane,
         gate_root,
         gate_temp_dir,
+        prune_gate_temp_dirs,
         record_lane,
     )
 except ModuleNotFoundError:  # the package path, when the gate is imported as one
     from scripts.gate_temp import (
+        GATE_ROOT_ENV,
         enclosing_gate_folder,
         forget_lane,
         gate_root,
         gate_temp_dir,
+        prune_gate_temp_dirs,
         record_lane,
     )
 from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_FILE
@@ -619,12 +623,10 @@ def skip_recap(skipped: list[tuple[str, str, int]]) -> list[str]:
     return [f"bounded-suite: {total} skipped (not run), by file:", *lines]
 
 
-# Workers, slot_fds and holders stay three arguments. Both callers pass one
-# HeldSlots; a missing map skips the pid rewrite and the slot database.
 def _suite_root(environment: dict[str, str] | None = None) -> Path:
     """Where this suite keeps its folder: the gate's recorded root, else the caller's
     own scratch outside the OS temp folder, else this checkout's gate folder."""
-    recorded = os.environ.get("GATE_TEMP_ROOT")
+    recorded = os.environ.get(GATE_ROOT_ENV)
     if recorded:
         return Path(recorded)
     caller = (environment or os.environ).get("TMPDIR")
@@ -633,6 +635,8 @@ def _suite_root(environment: dict[str, str] | None = None) -> Path:
     return gate_root()
 
 
+# Workers, slot_fds and holders stay three arguments. Both callers pass one
+# HeldSlots; a missing map skips the pid rewrite and the slot database.
 def run(
     planned: list[list[str]],
     budget: Budget,
@@ -684,14 +688,19 @@ def run(
         finally:
             end_lanes(pids)
 
+    suite_root = _suite_root(environment)
+    if not os.environ.get(GATE_ROOT_ENV):
+        # Outside a gate nothing else runs the start pass, so a killed run's folder in
+        # the caller's scratch is removed here.
+        prune_gate_temp_dirs(root=suite_root)
     with (
-        gate_temp_dir(
-            "ge-bounded-suite-", root=_suite_root(environment), signals=False
-        ) as logs,
+        gate_temp_dir("ge-bounded-suite-", root=suite_root, signals=False) as logs,
         contextlib.closing(_Exits()) as exits,
     ):
         # This folder owns TMPDIR and the lane's pytest root, so a stop removes every
         # basetemp; a SIGKILLed run leaves the folder for the next gate's prune.
+        # Review finding shown invalid: a caller's root outside the gate is not the
+        # gate's to remove, and keeping it would leave the lanes' basetemps behind.
         environment["TMPDIR"] = str(logs)
         environment.pop("PYTEST_DEBUG_TEMPROOT", None)
         try:
@@ -736,9 +745,8 @@ def run(
                         vouched = [logs, *filter(None, [inside])]
                         markers[process.pid] = vouched
                         for vouched_folder in vouched:
-                            record_lane(
-                                vouched_folder, process.pid, os.getpgid(process.pid)
-                            )
+                            # `start_new_session` made the lane its own group leader.
+                            record_lane(vouched_folder, process.pid, process.pid)
                         if holders and (owner := holders.get(lane)) is not None:
                             note_holder(owner, process.pid)
                         if not exits.add(process.pid):

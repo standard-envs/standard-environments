@@ -632,6 +632,26 @@ def test_a_command_the_gate_started_keeps_its_folder_until_it_ends(
             raise AssertionError("the gate's command never ended")
 
 
+def test_a_marker_whose_identity_probe_failed_still_reads_alive(
+    tmp_path, monkeypatch
+) -> None:
+    """A `ps` probe that fails must not make a live owner look dead: the folder waits,
+    while a pid that no longer answers still goes with the next prune."""
+    root = _gate_root(tmp_path)
+    live = root / "ge-prepush-tree-unprobed"
+    dead = root / "ge-prepush-tree-gone"
+    for folder in (live, dead):
+        folder.mkdir()
+    _claim(live)
+    (dead / OWNER_FILE).write_text("999999999 0f0f0f0f0f0f0f0f\n")
+    monkeypatch.setattr(gate_temp, "_identity", lambda _pid: None)
+
+    removed = prune_gate_temp_dirs(root=root)
+
+    assert removed == [dead], removed
+    assert live.is_dir()
+
+
 def test_a_reused_group_id_does_not_keep_a_folder_alive(tmp_path) -> None:
     """A marker's group id can be taken by an unrelated group later; only the
     recorded leader's identity tells the two apart."""
@@ -940,6 +960,31 @@ def test_the_next_prune_removes_it_once_its_lane_is_gone(tmp_path) -> None:
     assert not folder.exists()
 
 
+def test_a_scope_entered_off_the_main_thread_leaves_nothing_behind(tmp_path) -> None:
+    """`signal.signal` refuses a worker thread: the failed scope still restores the
+    environment it found and takes its folder with it."""
+    root = _gate_root(tmp_path)
+    before = (os.environ.get("TMPDIR"), os.environ.get("PYTEST_DEBUG_TEMPROOT"))
+    refused: list[BaseException] = []
+
+    def enter() -> None:
+        """Open a scope where signals cannot be taken."""
+        try:
+            with gate_temp_dir("ge-prepush-tree-", root=root):
+                pass
+        except BaseException as raised:  # noqa: BLE001 - the failure is the assertion
+            refused.append(raised)
+
+    worker = threading.Thread(target=enter)
+    worker.start()
+    worker.join(10)
+
+    assert not worker.is_alive()
+    assert refused and isinstance(refused[0], ValueError), refused
+    assert (os.environ.get("TMPDIR"), os.environ.get("PYTEST_DEBUG_TEMPROOT")) == before
+    assert list(root.glob("ge-prepush-tree-*")) == []
+
+
 def test_a_scope_routes_temp_and_restores_what_it_found(tmp_path, monkeypatch) -> None:
     """Temp files and pytest's basetemps land inside the folder while it is open, and
     the caller's own values come back afterwards."""
@@ -968,6 +1013,31 @@ def test_a_callers_pytest_root_outside_the_gate_is_kept(tmp_path, monkeypatch) -
         assert not (folder / "pytest").exists()
 
     assert os.environ["PYTEST_DEBUG_TEMPROOT"] == str(caller_pytest_root)
+
+
+def test_a_standalone_suite_removes_a_killed_runs_folder(tmp_path, monkeypatch) -> None:
+    """Outside a gate nothing else runs the start pass, so the suite prunes the root
+    it uses and a SIGKILLed run's folder does not sit in the caller's scratch."""
+    from scripts.lanes import bounded_suite
+
+    scratch = tmp_path / ".cache" / "caller"
+    scratch.mkdir(parents=True)
+    stale = scratch / "ge-bounded-suite-stale"
+    stale.mkdir()
+    (stale / OWNER_FILE).write_text("999999999\n")
+    lane = tmp_path / "lane-sleeper"
+    lane.write_text("#!/usr/bin/env python3\nimport sys\n\nsys.exit(0)\n")
+    lane.chmod(0o755)
+    monkeypatch.delenv("GATE_TEMP_ROOT", raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("TMPDIR", str(scratch))
+
+    code = bounded_suite.run(
+        [["test_a.py"]], bounded_suite.Budget("t", 1, 512, 1), [], python=str(lane)
+    )
+
+    assert code == 0
+    assert not stale.exists(), "a killed run's folder stayed in the caller's scratch"
 
 
 def test_the_suite_takes_the_recorded_root_then_the_callers_own(
