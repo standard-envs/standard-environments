@@ -48,6 +48,8 @@ describe("linear credential shapes", () => {
       const text = unit.repeat(Math.floor((256 * 1024) / unit.length));
       const started = performance.now();
       redactSecrets(text);
+      // Review (pre-push, Sonnet) shown invalid: not flaky; linear redaction runs in
+      // milliseconds and main's `eyJ-` took 17 s, so 500 ms is far from both.
       expect(performance.now() - started).toBeLessThan(500);
     });
   }

@@ -18,6 +18,13 @@ def test_known_shapes_are_masked_and_prose_survives():
     assert "after the refresh_token docs" in masked
 
 
+def test_a_jwt_after_a_non_ascii_letter_is_masked_as_the_plain_pattern_masks_it():
+    """2026-11-21 (pre-push review): the linear JWT search skipped this token, which
+    the plugin's Unicode `\\b` lets match after `é-`."""
+    token = "eyJ" + "a" * 8 + ".bbbbbbbb.cccccccc"
+    assert token not in redact(f"éeyJ-{token}")
+
+
 def test_a_bearer_header_is_masked():
     """A bearer header is masked."""
     assert "abcDEF123456" not in redact(BEARER)

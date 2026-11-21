@@ -101,15 +101,16 @@ _KEY_NORMALIZATION_CONTRACT = (
 if _KEY_POLICY.get("key_normalization") != _KEY_NORMALIZATION_CONTRACT:
     raise RuntimeError("unsupported sensitive-key normalization contract")
 
-_WORD = re.compile(r"\w", re.ASCII)
 _JWT_RUN = re.compile(r"[A-Za-z0-9_-]*")
 _PEM_END = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
 
 
 def _jwt_resume(text: str, start: int) -> int:
     """Past *start*'s base64url run once its `\\beyJ` failed: every later `eyJ` in
-    that run reaches the same end, so it fails too (a word-joined one is skipped)."""
-    if start and _WORD.match(text, start - 1):
+    that run reaches the same end, so it fails too. After a character `\\b` may count
+    as a word (any non-ASCII one, as a Unicode pattern does), it steps one instead."""
+    before = text[start - 1] if start else " "
+    if before == "_" or before.isalnum() or not before.isascii():
         return start + 1
     run = _JWT_RUN.match(text, start + 3)
     return run.end() if run else start + 3

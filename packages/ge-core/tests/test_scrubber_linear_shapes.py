@@ -15,6 +15,7 @@ from ge_core.scrubber import SHAPES, LinearShape, linear_shape, scrub
 
 _PIECES = (
     "eyJ",
+    "eyJabcdefgh.abcdefgh.abcdefgh",
     "-",
     ".",
     "abcdefgh",
@@ -27,6 +28,7 @@ _PIECES = (
     "-----END ",
     "PRIVATE KEY-----",
     "-----",
+    "é",
 )
 _LINEAR = {name: shape for name, shape in SHAPES if isinstance(shape, LinearShape)}
 
@@ -58,6 +60,15 @@ def test_a_linear_shape_finds_and_masks_exactly_what_its_pattern_does(name):
 
 
 @pytest.mark.parametrize("name", ["oauth-jwt", "private-key"])
+def test_a_linear_shape_over_a_unicode_pattern_finds_what_the_pattern_does(name):
+    """Alert-triage compiles without `re.ASCII`, where `\\b` counts `é` as a word."""
+    plain = re.compile(_LINEAR[name].pattern)
+    shape = linear_shape(name, plain)
+    for text in _texts(4000) + ["éeyJ-eyJaaaaaaaa.bbbbbbbb.cccccccc"]:
+        assert shape.sub("[x]", text) == plain.sub("[x]", text), text
+
+
+@pytest.mark.parametrize("name", ["oauth-jwt", "private-key"])
 def test_a_linear_shape_finds_the_same_partial_matches_as_the_regex_module(name):
     """The cut finder's partial matches, open at the text's end, are unchanged; it
     skips empty ones, which a linear shape does not report."""
@@ -79,4 +90,6 @@ def test_hostile_text_scrubs_in_linear_time(unit):
     started = time.perf_counter()
     scrub(text)
     before_open_match(text, len(text))
+    # Review (pre-push, Sonnet) shown invalid: a wall-clock bound is not flaky here; the
+    # linear search takes 20 to 50 ms and main 7.6 to 53 s, so 0.5 s sits 10x from each.
     assert time.perf_counter() - started < 0.5
