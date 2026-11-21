@@ -16,6 +16,7 @@ from ge_core.file_scrub import (
     scrubbed_run_file,
     scrubbed_text_chunks,
 )
+from ge_core.scrubber import scrub
 
 SECRET = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
 PEM = (
@@ -171,6 +172,72 @@ def test_a_cut_forced_at_the_buffer_limit_never_splits_a_registered_secret() -> 
     served = "".join(windows)
     assert served == "x" * 50 + "[redacted:credential]" + "y" * 50
     assert len(windows) > 1
+
+
+JWT = (
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+    ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUTfrRmOdA"
+)
+
+
+def test_a_cut_forced_at_the_buffer_limit_never_splits_an_unregistered_jwt() -> None:
+    """Handoff D (PR 1899): a JWT no scrubber registered, crossing the forced cut of
+    a line with no safe newline, is masked whole once the windows are joined."""
+    text = "x " * 25 + JWT + " y" * 40
+    windows = list(
+        scrubbed_text_chunks([text], read_bytes=10, flush_chars=20, max_buffer_chars=60)
+    )
+    served = "".join(windows)
+    assert served == "x " * 25 + "[redacted:oauth-jwt]" + " y" * 40
+    assert len(windows) > 1
+
+
+#: Unregistered credentials each scrubber matcher masks: shapes, then keyed values.
+UNREGISTERED = (
+    "sk-proj-" + "Zq9Xv2Lm8Rt5Wp1Ks7Yb" * 2,
+    "Authorization: Bearer   " + "Zq9Xv2Lm8Rt5Wp1Ks7Yb.~+/" * 2,
+    '{"api_key": "correcthorse.battery staple 9f8e7d", "other": 1}',
+    '"payload": "{\\"password\\": \\"correcthorse staple 9f8e7d\\"}"',
+)
+
+
+@pytest.mark.parametrize("credential", UNREGISTERED)
+def test_a_forced_cut_at_any_offset_serves_what_one_scrub_serves(
+    credential: str,
+) -> None:
+    """Handoff D (PR 1899): wherever the forced cut lands on a provider key, a bearer
+    value or a keyed value, the joined windows equal one scrub of the whole text."""
+    for pad in range(70):
+        text = "x " * pad + credential + " y" * 40
+        windows = list(
+            scrubbed_text_chunks(
+                [text], read_bytes=1, flush_chars=20, max_buffer_chars=60
+            )
+        )
+        assert "".join(windows) == scrub(text) != text, pad
+
+
+def test_a_held_buffer_is_read_again_only_after_another_full_buffer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key block left open holds the buffer to the end of the line; that hold reads
+    the buffer once per further full buffer, never once per read."""
+    from ge_core import file_scrub
+
+    calls: list[int] = []
+    real = file_scrub.before_open_match
+
+    def counted(text: str, cut: int) -> int:
+        """The real hold-back, noting each call."""
+        calls.append(cut)
+        return real(text, cut)
+
+    monkeypatch.setattr(file_scrub, "before_open_match", counted)
+    text = "-----BEGIN RSA PRIVATE KEY-----\n" + "word " * 120
+    windows = list(
+        scrubbed_text_chunks([text], read_bytes=1, flush_chars=20, max_buffer_chars=60)
+    )
+    assert "".join(windows) == scrub(text) and len(calls) <= len(text) // 60 + 1
 
 
 def test_a_secret_longer_than_the_window_is_not_cut_at_a_newline_inside_it() -> None:

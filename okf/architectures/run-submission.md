@@ -3149,7 +3149,8 @@ outputs, archive members, grading reports) and the archive, and is refused (404)
 Before, they were masked by token patterns only, so a key with no known prefix was served
 as written. When that scrubber cannot be built (the cases above that withhold a log) those
 routes answer 503 rather than serve pattern-only text. Trial records are copied under it
-too, and `file_scrub.SCRUB_VERSION` 2 marks the older pattern-only copies stale; a copy whose
+too, and `file_scrub.SCRUB_VERSION` 2 marked the older pattern-only copies stale (3 since
+2026-11-21, for copies whose forced 16 MiB cut could split a shape match); a copy whose
 scrubber an outage stops (the vault or database unreachable) keeps its incomplete record, so
 the next refresh retries it. A copy the run's stored rows refuse (a revoked or erased key, a
 revoked or uncertified capture, more than 128 captures or 16 MiB of them for one job, a
@@ -3160,7 +3161,13 @@ answers `withheld`, the older copy's rows stay, no reader uses either, and the r
 2026-11-20 both cases kept the same record, and every worker start retried 4,950 refused
 copies, each reading the vault. A
 streamed window is never cut inside a registered key, the cut forced at the 16 MiB buffer
-limit included (`Scrubber.straddle`); a preview whose first byte falls inside one drops the
+limit included (`Scrubber.straddle`). Since 2026-11-21 that forced cut also moves back
+before any unregistered shape match (a JWT, a provider key, a `bearer` value, a private-key
+block) or sensitive keyed value it would split, or that the buffer's end leaves open
+(`scrubber.before_open_match`, using the `regex` module's partial matching on the same
+`SHAPES`). Such a buffer waits for that match's end, so a stray `-----BEGIN … PRIVATE
+KEY-----` or an unclosed quote on a line over 16 MiB holds the rest of that line, and it is
+looked at again only once it grows by another 16 MiB. A preview whose first byte falls inside one drops the
 key's end (`Scrubber.cut_head`); and a key that is a whole JSON string is masked inside its
 quotes, at every encoding depth, so the document still parses. A window is searched for a
 key's forms only as deep as its longest run of backslashes allows (a form JSON-encoded d
@@ -4359,9 +4366,12 @@ container killed during that upload still leaves the result the run is filed fro
   agent's project path (`project_path`), which Harbor's langgraph agent validates and does
   not run. Its counts are `summary.json`'s, read by `populate_context_post_run`.
 Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
-holding at most 16 MiB: only a longer line is cut, at a character no credential value holds
-and never through one of the run's own values. A private-key block is held until its END
-line, so the key shape matches it whole. Each file streams straight into its object, with
+holding 16 MiB: only a longer line is cut, at a space, tab, quote, `,` or `;`, and never
+through one of the run's own values or through a shape match or sensitive keyed value
+(`scrubber.before_open_match`, since 2026-11-21: a `bearer` value or `"api_key": "…"`
+holds spaces and quotes). A line held for such a match is looked at again once it grows by
+another 16 MiB. A private-key block is held until its END line, so the key shape matches it
+whole, past 16 MiB too. Each file streams straight into its object, with
 no second copy in the job's memory-backed `/work`, and nothing is refused. A name that
 masking changed, or one already taken, gets the file's index so no two collide. A file that
 fails to upload is logged and never fails the run.

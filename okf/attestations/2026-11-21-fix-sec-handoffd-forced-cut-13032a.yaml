@@ -1,0 +1,98 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:08Z"
+  kind: reread
+  status: pass
+  method: "Read the 'streamed window' passage (Scrubber.straddle / cut_head, forced cut) and the in-app plugin runs passage on trace masking against file_scrub.scrubbed_text_chunks, plugin_exec._mask_stream and scrubber.before_open_match; both rewritten. The rest of the note was not read."
+  details: "The forced 16 MiB cut (download route and plugin trace masking) now moves back before any unregistered shape match or sensitive keyed value it splits or leaves open (scrubber.before_open_match); a held buffer is re-checked once per further 16 MiB."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:07:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for TRACE_HOLD, _mask_stream, forced cut, 'no credential value', 'line is cut', regex and scrub/mask near window/line/cut/stream; no passage describes the forced cut or the regex pin. The notes were not otherwise read."
+  details: "Dependency-only: plugin_exec._mask_stream's forced cut, scrubber.py's new before_open_match, run-submission.md's cut passages, and a direct regex==2026.7.19 pin in ge-core (already in uv.lock through dspy and tiktoken) changed; no text here describes them."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sec-handoffD-forced-cut"
+  at: "2026-11-21T06:08:41Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-records sentence naming SCRUB_VERSION against file_scrub.SCRUB_VERSION and trial_records._record_at's version match; the rest of the note was not re-read."
+  details: "file_scrub.SCRUB_VERSION is 3: trial-record copies made while the forced 16 MiB cut could split a shape match are rebuilt."

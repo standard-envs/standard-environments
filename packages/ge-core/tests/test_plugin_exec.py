@@ -1680,6 +1680,59 @@ def test_a_delimiter_cut_never_splits_a_run_value_holding_that_delimiter(
     assert "cdefgh" not in target.getvalue()
 
 
+@pytest.mark.parametrize(
+    "credential",
+    [
+        "Authorization: Bearer   " + "Zq9Xv2Lm8Rt5Wp1Ks7Yb.~+/" * 2,
+        '{"api_key": "correcthorse.battery staple 9f8e7d", "other": 1}',
+    ],
+)
+def test_a_cut_at_the_hold_never_splits_a_bearer_or_keyed_value(
+    monkeypatch: pytest.MonkeyPatch, credential: str
+) -> None:
+    """Handoff D (PR 1899): a line past the hold is not cut at a space or quote inside
+    a bearer value or keyed value, so the copy equals one mask of the whole line."""
+    import io
+
+    from ge_core import plugin_exec
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    for pad in range(70):
+        line = "x" * pad + " " + credential + " y" * 40
+        target = io.StringIO()
+        plugin_exec._mask_stream(io.StringIO(line), target, ())
+        assert target.getvalue() == plugin_exec._masked(line, ()) != line, pad
+
+
+def test_a_held_trace_line_is_read_again_only_after_another_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key block left open holds the line; that hold reads the carry once per
+    further `TRACE_HOLD`, never once per read."""
+    import io
+
+    from ge_core import plugin_exec
+
+    calls: list[int] = []
+    real = plugin_exec.before_open_match
+
+    def counted(text: str, cut: int) -> int:
+        """The real hold-back, noting each call."""
+        calls.append(cut)
+        return real(text, cut)
+
+    monkeypatch.setattr(plugin_exec, "TRACE_CHUNK", 1)
+    monkeypatch.setattr(plugin_exec, "TRACE_HOLD", 64)
+    monkeypatch.setattr(plugin_exec, "before_open_match", counted)
+    line = "x -----BEGIN RSA PRIVATE KEY----- " + "word " * 120
+    target = io.StringIO()
+    plugin_exec._mask_stream(io.StringIO(line), target, ())
+
+    assert target.getvalue() == plugin_exec._masked(line, ())
+    assert len(calls) <= len(line) // 64 + 1
+
+
 async def test_a_timed_out_run_still_keeps_its_traces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

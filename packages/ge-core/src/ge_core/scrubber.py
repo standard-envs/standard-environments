@@ -38,6 +38,7 @@ import json
 import re
 from array import array
 from collections.abc import Callable, Iterable
+from functools import cache
 from importlib.resources import files
 from typing import Any
 
@@ -47,6 +48,7 @@ __all__ = [
     "SHAPES",
     "CredentialTooShort",
     "Scrubber",
+    "before_open_match",
     "fingerprint",
     "has_credential_shape",
     "hint",
@@ -114,6 +116,17 @@ SHAPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (shape["name"], re.compile(shape["pattern"], re.ASCII))
     for shape in _KEY_POLICY["shapes"]
 )
+
+
+@cache
+def _partial_shapes() -> tuple[Any, ...]:
+    """`SHAPES` in the `regex` module, whose partial matching finds a match a window's
+    end cuts off; imported here, as the verifier image installs ge-core without it."""
+    import regex
+
+    return tuple(
+        regex.compile(shape["pattern"], regex.ASCII) for shape in _KEY_POLICY["shapes"]
+    )
 
 
 class CredentialTooShort(ValueError):
@@ -481,6 +494,71 @@ def _scrub_keyed_json_strings(text: str) -> str:
             cursor = value_close + 1
     out.append(text[copied:])
     return "".join(out)
+
+
+def before_open_match(text: str, cut: int) -> int:
+    """*cut* moved back until no shape match or sensitive keyed value runs from before
+    it up to it, so a windowed scrub keeps each whole; 0 when one opens the text."""
+    while cut and (start := _open_match_start(text[:cut])) is not None:
+        cut = start
+    return cut
+
+
+def _open_match_start(text: str) -> int | None:
+    """Where the earliest shape match or sensitive keyed value that could still run on
+    past *text*'s end starts; a match ending there may be longer in the whole file."""
+    end = len(text)
+    starts = [
+        match.start()
+        for pattern in _partial_shapes()
+        for match in pattern.finditer(text, partial=True)
+        if match.start() < match.end() == end
+    ]
+    keyed = _open_keyed_value(text)
+    if keyed is not None:
+        starts.append(keyed)
+    return min(starts, default=None)
+
+
+def _open_keyed_value(text: str) -> int | None:
+    """Where a key whose value `_scrub_keyed_json_strings` would mask starts when
+    *text*'s end leaves the key or value open, a trailing escape run included."""
+    end = len(text)
+    cursor = 0
+    while (key_open := text.find('"', cursor)) >= 0:
+        depth = _preceding_backslashes(text, key_open)
+        if (depth + 1) & depth:
+            cursor = key_open + 1
+            continue
+        key_close = _closing_quote(text, key_open + 1, depth)
+        if key_close is None:
+            return key_open  # a key still open may yet end as a secret's name
+        key = text[key_open + 1 : key_close - depth]
+        separator = key_close + 1
+        while separator < end and text[separator].isspace():
+            separator += 1
+        value_open = separator + 1
+        while value_open < end and text[value_open].isspace():
+            value_open += 1
+        value_open += depth
+        if separator >= end or (text[separator] == ":" and value_open >= end):
+            if is_sensitive_key(key):
+                return key_open
+            cursor = key_open + 1
+        elif text[separator] != ":" or text[value_open] != '"':
+            cursor = key_open + 1
+        elif (value_close := _closing_quote(text, value_open + 1, depth)) is None:
+            if is_sensitive_key(key):
+                return key_open
+            # The value is open, and may yet hold encoded JSON with keys of its own.
+            cursor = value_open + 1
+        elif text.find('\\"', value_open + 1, value_close - depth) < 0:
+            cursor = value_close + 1
+        else:
+            cursor = value_close + 1 if is_sensitive_key(key) else value_open + 1
+    # A cut inside a quote's backslashes gives the next window the wrong depth.
+    trailing = end - len(text.rstrip("\\"))
+    return end - trailing if trailing else None
 
 
 #: A JSON unicode escape as `json.dumps` writes it, in lowercase hex.

@@ -76,6 +76,7 @@ from ge_core.run_plugins import (
     plugin,
     plugins_root,
 )
+from ge_core.scrubber import before_open_match
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 from ge_core.skill_refinement import is_normalized_relative
 
@@ -592,7 +593,7 @@ def mask_native(
 #: How much of a trace is read at a time, and the longest line masked whole.
 TRACE_CHUNK = 1024 * 1024
 TRACE_HOLD = 16 * 1024 * 1024
-#: Where a line past the hold is cut: characters no credential value holds.
+#: Where a line past the hold is cut, before any shape match or keyed value it splits.
 _CUTS = ' \t",;'
 #: A key block's first and last markers; the private-key shape needs both in one piece.
 _KEY_BEGIN, _KEY_END = "-----BEGIN", "-----END"
@@ -646,33 +647,42 @@ def _clear_cut(text: str, cut: int, material: Sequence[str]) -> int:
 
 
 def _mask_stream(source: IO[str], target: IO[str], material: Sequence[str]) -> None:
-    """Copy *source* to *target* masked a line at a time, holding at most `TRACE_HOLD`:
-    only a longer line is cut, where no credential value has a character."""
+    """Copy *source* to *target* masked a line at a time, holding `TRACE_HOLD`: only a
+    longer line is cut, never inside a run value, shape match or keyed value."""
     carry = ""
+    wait = 0  # after a hold, the carry is looked at again once it grew by TRACE_HOLD
     for piece in iter(lambda: source.read(TRACE_CHUNK), ""):
         text = carry + piece
+        if len(text) < wait:
+            carry = text
+            continue
         cut = text.rfind("\n")
         begin = text.rfind(_KEY_BEGIN)
         end = text.find(_KEY_END, begin) if begin >= 0 else -1
         if begin >= 0 and (end < 0 or text.find("\n", end) < 0):
             cut = min(cut, text.rfind("\n", 0, begin))  # a key block is masked whole
         # Every read without a newline checks the hold below, so a line that ends in one
-        # was already cut within it (Codex, PR 883, shown invalid): no carry passes
-        # TRACE_HOLD + TRACE_CHUNK.
+        # was already cut within it (Codex, PR 883, shown invalid): a carry passes
+        # TRACE_HOLD + TRACE_CHUNK only by a shape match or keyed value still open.
         if cut < 0:
             if len(text) < TRACE_HOLD:
                 carry = text  # a shape can span spaces and quotes: mask the line whole
                 continue
-            # A key block still open at the hold is cut too (Codex, PR 883, edge case):
-            # a real PEM key is a few KiB, so 16 MiB without its END line is no key.
-            # Hold back a value's length, so one running into the next read stays.
+            # Hold back a value's length, so one running into the next read stays, and
+            # any shape match or keyed value the cut splits, a key block included.
             longest = max((len(value) for value in material), default=1)
             cut = max(text.rfind(mark, 0, len(text) - longest + 1) for mark in _CUTS)
             if cut < 0:
                 cut = len(text) - longest
+            cut = before_open_match(text, cut + 1) - 1
+            if cut < 0:
+                carry = text  # one shape match or keyed value runs from the start
+                wait = len(text) + TRACE_HOLD
+                continue
             cut = _clear_cut(text, cut, material)
         target.write(_masked(text[: cut + 1], material))
         carry = text[cut + 1 :]
+        wait = 0
     if carry:
         target.write(_masked(carry, material))
 
