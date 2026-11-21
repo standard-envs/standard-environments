@@ -25,6 +25,7 @@ from ge_core.adapters.factory import build_services
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.config import Settings
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.pytest_isolation import read_fifo_line
 from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
 
@@ -116,7 +117,7 @@ async def test_a_sigkilled_supervisor_with_live_runtime_wakes_and_fails_on_exit(
         stored.output_dir = str(handle.output_dir) if handle.output_dir else None
     harbor_pid: int | None = None
     try:
-        harbor_pid = int((await asyncio.to_thread(started_fifo.read_text)).strip())
+        harbor_pid = int((await read_fifo_line(started_fifo)).strip())
         os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
         first_wake = await asyncio.wait_for(wakes.get(), timeout=2)
         assert first_wake == [row.job_id]
@@ -217,7 +218,7 @@ async def test_a_restarted_worker_adopts_a_runtime_whose_supervisor_already_died
 
     harbor_pid: int | None = None
     try:
-        harbor_pid = int((await asyncio.to_thread(started_fifo.read_text)).strip())
+        harbor_pid = int((await read_fifo_line(started_fifo)).strip())
         os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
         await asyncio.wait_for(reaped.wait(), timeout=2)
 
@@ -443,7 +444,7 @@ async def test_dead_supervisor_post_reap_zombie_recovers_on_sweep_no_false_inact
         assert still_zombie.due_at is None
 
         await asyncio.to_thread(reap_gate.write_text, "reap\n")
-        assert (await asyncio.to_thread(reaped_done.read_text)).strip() == "reaped"
+        assert (await read_fifo_line(reaped_done)).strip() == "reaped"
 
         assert await activities.sweep_batch_status() == 1
         await asyncio.wait_for(sweep_woke.wait(), timeout=2.0)

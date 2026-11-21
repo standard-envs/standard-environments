@@ -1,8 +1,10 @@
-"""Test isolation every suite's conftest imports, so a fixture body is written once."""
+"""Test isolation and helpers every suite imports, so each body is written once."""
 
 from __future__ import annotations
 
+import asyncio
 import os
+from pathlib import Path
 
 import pytest
 
@@ -53,9 +55,32 @@ def fresh_runner_snapshot() -> None:
     _checkout_snapshot.cache_clear()
 
 
+async def read_fifo_line(fifo: Path, timeout: float = 30.0) -> str:
+    """Read a writer's line from *fifo* on the loop, failing after *timeout* s; it opens
+    the FIFO read-write, so a writer that exits first blocks no thread."""
+    loop = asyncio.get_running_loop()
+    fd = os.open(fifo, os.O_RDWR | os.O_NONBLOCK)
+    line: asyncio.Future[str] = loop.create_future()
+    chunks: list[bytes] = []
+
+    def readable() -> None:
+        """Collect what arrived; the writer's newline completes the line."""
+        chunks.append(os.read(fd, 4096))
+        if b"\n" in chunks[-1] and not line.done():
+            line.set_result(b"".join(chunks).decode())
+
+    loop.add_reader(fd, readable)
+    try:
+        return await asyncio.wait_for(line, timeout)
+    finally:
+        loop.remove_reader(fd)
+        os.close(fd)
+
+
 __all__ = [
     "LIVE_MARKERS",
     "fresh_runner_snapshot",
     "isolated_data_dir",
     "isolated_docker",
+    "read_fifo_line",
 ]

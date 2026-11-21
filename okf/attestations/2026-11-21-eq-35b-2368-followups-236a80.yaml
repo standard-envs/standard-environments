@@ -1,0 +1,42 @@
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:17Z"
+  kind: reread
+  status: pass
+  method: "read item 9 against local_runner_waiters.py and local_runner.py"
+  details: "Item 9's staged-publication and adoption sentences now say the flock waiter's exit proof retires only the launch intent for its staged nonce, and adoption closes a just-opened exit handle when the post-arm check raises; both read against _await_publication_lock, _runtime_state_sync and adopt_or_exited."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Searched for _runtime_state_sync, abandon_owned_launch_intent, launch intent, publication waiter, adopt_or_exited and exit handle: no matches, so the nonce keyword on _runtime_state_sync changes nothing it states. The rest of the note was not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Searched for _runtime_state_sync, abandon_owned_launch_intent, launch intent, publication waiter, adopt_or_exited and exit handle: no matches, so the nonce keyword on _runtime_state_sync changes nothing it states. The rest of the note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Searched for _runtime_state_sync, abandon_owned_launch_intent, launch intent, publication waiter, adopt_or_exited and exit handle: no matches, so the nonce keyword on _runtime_state_sync changes nothing it states. The rest of the note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Searched for _runtime_state_sync, abandon_owned_launch_intent, launch intent, publication waiter, adopt_or_exited and exit handle: no matches, so the nonce keyword on _runtime_state_sync changes nothing it states. The rest of the note was not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/eq/35b-2368-followups"
+  at: "2026-11-21T03:23:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note"
+  details: "Named only because live-events.md changed; searched for live-events, waiter, launch intent, exit handle and staged and found nothing about local runtime waiters, so the item 9 wording change alters nothing it states. The rest of the note was not read."

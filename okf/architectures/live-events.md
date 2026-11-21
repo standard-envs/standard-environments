@@ -871,7 +871,8 @@ authorization and durable evidence rules.
    exited siblings that have neither `look_at` nor `due_at`, while `retry_beside` retries
    any row whose adoption raised, reusing already-armed live supervisor waiters) to arm
    kernel exit waiters (`pidfd_open` on Linux, `kqueue` `NOTE_EXIT` on macOS, implemented
-   in `local_runner_waiters.py`) before the dead-pid check on live supervisors. Separate
+   in `local_runner_waiters.py`) before the dead-pid check on live supervisors, closing the
+   just-opened exit handle when that check raises. Separate
    supervisor and runtime registrations, each fenced by the job's launch epoch (an object
    `clear_job` drops, so a retired job leaves no per-job entry), keep kernel-confirmed
    supervisor exit proof across `_status_sync` even when a runtime waiter arms
@@ -882,7 +883,9 @@ authorization and durable evidence rules.
    publication is in flight (adopting a committed record, and removing only the `.tmp`
    stage whose launch nonce the caller observed: the matching launch intent is first renamed
    over that stage, so a crash between the two steps leaves the revoked nonce on disk for
-   the next look to finish; a later launch's stage and ambiguous metadata stay blocked),
+   the next look to finish; a later launch's stage and ambiguous metadata stay blocked, and
+   the waiter's supervisor-exit proof then retires only the launch intent carrying that
+   nonce, since a relaunch writes its own intent before its launch epoch exists),
    sets a one-shot `due_at` for an unclaimed dead-owner
    launch intent, or arms a kernel exit waiter on a live non-zombie group member.
    In-group members with an unreadable start identity remain armed as wake-hint-only

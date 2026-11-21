@@ -56,7 +56,11 @@ class LocalRunnerHost(Protocol):
         ...
 
     def _runtime_state_sync(
-        self, job_id: UUID, *, supervisor_exited: bool = False
+        self,
+        job_id: UUID,
+        *,
+        supervisor_exited: bool = False,
+        nonce: str | None = None,
     ) -> RuntimeState:
         """Return *job_id*'s current `RuntimeState`."""
         ...
@@ -264,6 +268,10 @@ class LocalSupervisorWaiters:
                     self._launch_epoch.get(job_id) is registration[0]
                 )
                 if is_supervisor:
+                    # Review note: a failed wait on a live adopted supervisor arms no
+                    # new waiter; after it exits, the `exited` sweep wakes the row, and
+                    # only the host worker adopts, so the batch phase's forced
+                    # `supervisor_exited` never follows this failure.
                     if registration is not None:
                         if self._supervisor_tokens.get(job_id) == registration:
                             del self._supervisor_tokens[job_id]
@@ -430,9 +438,13 @@ class LocalSupervisorWaiters:
             recover_staged_publication_blocking(runtime_path, nonce)
             with self._lock:
                 current = self._launch_epoch.get(job_id) is registration[0]
+            # A relaunch writes its intent before its epoch exists, so the exit
+            # proof covers only the launch intent for the staged *nonce* seen here.
             if (
                 current
-                and runner._runtime_state_sync(job_id, supervisor_exited=True)
+                and runner._runtime_state_sync(
+                    job_id, supervisor_exited=True, nonce=nonce
+                )
                 is RuntimeState.ACTIVE
             ):
                 self._arm_runtime_member_waiter(runner, job_id)
@@ -569,7 +581,12 @@ class LocalSupervisorWaiters:
                         self._exited_supervisors[job_id] = pid
                     else:
                         wait_exit, close_wait = armed
-                        if not runner.exited(job_id):
+                        try:
+                            exited = runner.exited(job_id)
+                        except BaseException:
+                            close_wait()
+                            raise
+                        if not exited:
                             reg = (self._epoch(job_id), object())
                             self.watched_supervisors[job_id] = pid
                             self._supervisor_tokens[job_id] = reg
