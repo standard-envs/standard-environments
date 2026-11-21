@@ -1153,10 +1153,11 @@ async def test_a_revoke_commits_before_it_destroys_the_secret(
     ).json()
     path = f"/settings/credentials/{created['credential_id']}"
     ref = await _secret_ref(session, created["credential_id"])
-    real_delete, asked = secret_store.delete, []
+    real_delete, asked, open_at_delete = secret_store.delete, [], []
 
     async def refuse_the_first(secret_ref: str) -> None:
         asked.append(secret_ref)
+        open_at_delete.append(session.in_transaction())
         if len(asked) == 1:
             raise OSError("vault unavailable")
         await real_delete(secret_ref)
@@ -1167,6 +1168,7 @@ async def test_a_revoke_commits_before_it_destroys_the_secret(
 
     assert first.status_code == 200, first.text
     assert first.json()["revoked_at"] is not None
+    assert open_at_delete == [False]  # the revoke had committed when the delete began
     assert await secret_store.get(ref)
 
     again = await client.delete(path, headers=headers)
@@ -7440,6 +7442,56 @@ async def test_the_sweep_keeps_a_live_plugin_runs_gateway_key(
 
     assert await collect_orphaned_secrets(session, secret_store) == []
     assert await secret_store.get(run_key) == "sk-run-key-for-the-plugin"
+
+
+async def test_the_sweep_keeps_a_released_plugin_runs_key_a_resumed_chat_rewrote(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """A resumed conversation rewrites its route's key at the same ref before its commit
+    clears `released_at`, so the sweep never treats a released plugin route as gone."""
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_api.db.tables import PluginRunGatewayRoute
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="resumed_key",
+        secret=FAKE_ANTHROPIC_KEY,
+        salt=SALT,
+    )
+    run_key = await secret_store.put("sk-rewritten-by-the-resume")
+    analysis_id = uuid4()
+    session.add(
+        PluginRunGatewayRoute(
+            run_id=analysis_id,
+            gateway_id="gateway-test",
+            key_alias=f"ge-job-{analysis_id}",
+            model="anthropic/claude-x",
+            cli_model="claude-x",
+            protocol="anthropic_compatible",
+            secret_ref=run_key,
+            credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
+            provider=CredentialProvider.ANTHROPIC,
+            upstream_model="anthropic/claude-x",
+            deployment_alias="ge-own-test-claude-x",
+            input_cost_per_token=1e-6,
+            output_cost_per_token=5e-6,
+            catalog_observed_at=datetime.now(UTC),
+            minted_at=datetime.now(UTC),
+            released_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+    assert await collect_orphaned_secrets(session, secret_store) == []
+    assert await secret_store.get(run_key) == "sk-rewritten-by-the-resume"
 
 
 # Review (2026-11-21), shown invalid: these extend the submit and gate credential tests

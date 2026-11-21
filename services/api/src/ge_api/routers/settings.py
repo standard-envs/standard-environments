@@ -898,9 +898,9 @@ async def delete_user_credential(
             ),
         ) from exc
     # Commit the revoke, then destroy the blob; a failed delete leaves a revoked row
-    # whose blob the next DELETE or the orphan sweep removes. Every reader refuses a
-    # revoked row, so that blob is unreachable meanwhile, and the endpoint edit above
-    # answers a failed delete the same way.
+    # whose blob the next DELETE or the orphan sweep removes. Everything that runs a
+    # credential refuses a revoked row; only the scrubber reads its blob, to mask it.
+    # The endpoint edit above answers a failed delete the same way.
     await session.commit()
     try:
         await services.secrets.delete(credential.secret_ref)

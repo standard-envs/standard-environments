@@ -340,6 +340,8 @@ _SECRET_OWNER_RETIRED = {
     JobLogRedactionContext.__tablename__: JobLogRedactionContext.purged_at,
     ModelEndpoint.__tablename__: ModelEndpoint.revoked_at,
 }
+#: Rows whose marker a resumed conversation clears again; the sweep keeps their refs.
+_SECRET_OWNER_REVIVABLE = frozenset({PluginRunGatewayRoute.__tablename__})
 _SECRET_REGISTRY_LOCK = "ge:secret-reference-registry"
 #: Refs only settings hold, which no column names; the orphan sweep keeps them.
 #: Empty since the Batch worker key was retired (OQ4): its vault copy is now an orphan.
@@ -1952,11 +1954,12 @@ async def revoke_credential(
 async def _referenced_secret_refs(
     session: AsyncSession, *, retired: bool = True
 ) -> set[str]:
-    """Every ref a row names; `retired=False` drops rows whose material is gone."""
+    """Every ref a row names; `retired=False` drops rows whose material is gone, except
+    those a resumed conversation can revive."""
     referenced: set[str] = set()
     for column in _SECRET_REFERENCE_COLUMNS:
         stmt = sa.select(column)
-        if not retired:
+        if not retired and column.class_.__tablename__ not in _SECRET_OWNER_REVIVABLE:
             stmt = stmt.where(
                 _SECRET_OWNER_RETIRED[column.class_.__tablename__].is_(None)
             )

@@ -237,6 +237,7 @@ async def test_a_revoked_credential_or_released_route_does_not_block_the_move(
         credential_id=credential.credential_id,
         user_id=users["contributor"],
     )
+    await files.delete(gone)  # the route's delete after the commit
     job = JobSubmission(
         job_id=uuid4(),
         kind="harbor_run",

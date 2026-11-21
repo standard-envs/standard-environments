@@ -95,7 +95,10 @@ by their hex, not their backend prefix, so after a migration the file store's
 rollback copy survives. A blob that only a revoked, released, purged or revoked-endpoint
 row names is swept too (2026-11-21): the row's marker records that its material was
 destroyed on purpose, and a revoke whose delete failed after its commit leaves exactly
-that blob.
+that blob. A plugin run's released route is the exception and is kept
+(`_SECRET_OWNER_REVIVABLE`): a resumed conversation rewrites its key at the same ref
+and clears `released_at` only at its later commit, so a sweep in between would read the
+row as retired and reap the new key.
 `--limit` (zero or more; a negative one is refused) bounds one pass, since the registry lock it holds blocks credentialed launch captures. Only a missing
 object is a missing secret: a key wrapped for another reference, a tampered body,
 a KMS fault or a response failing Google's CRC32C checks raises, so a masking
