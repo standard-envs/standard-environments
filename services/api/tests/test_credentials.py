@@ -7526,7 +7526,7 @@ _SIGN_INS = {
 }
 
 
-#: The one pair whose key the task's own LiteLLM judge reads (ruling of 2026-11-21).
+#: The one pair the task's own LiteLLM judge reads, so it judges with no selector.
 _TASK_JUDGE_PAIR = (CredentialProvider.GOOGLE, CredentialKind.API_KEY)
 
 

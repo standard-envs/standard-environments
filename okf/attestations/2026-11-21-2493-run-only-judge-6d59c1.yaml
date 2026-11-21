@@ -115,3 +115,10 @@
   status: unknown
   method: "Dependency-only: named by the impact check because test_jobs_api.py changed. Searched the note for jobs, credential, judge, regrade, retry, fixture and sign-in: the hits are the sign-in and setup-retry steps and the line that users register provider credentials in Settings, Credentials; none describes judge-credential admission, regrade or retry behavior. Not read: the remaining lines of the note."
   details: "Google judge key tests (2026-11-21, issue 2493 round 1): test_jobs_api.py gains a regrade test, two agent-retry tests and a key helper; no WorkOS setup step changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T07:02:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the run-group retry sentences of the judge-refusal paragraph (platform-gateway.md) against run_group_retries.py (the retained-trial regrade calls _trial_regrade_job then retry_grading_job, which applies the judge pairing check; the agent-retry and grader-stage branch replays bindings through reresolve_for_retry) and _is_grader_regrade; did not re-read the rest of the note."
+  details: "The run-group exception no longer covers a regrade of a retained trial: that path is refused like any regrade (2026-11-21, issue 2493 round 2, Devin)."
