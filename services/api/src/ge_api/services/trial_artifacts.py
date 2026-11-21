@@ -3149,6 +3149,7 @@ _ATIF_SCHEMA_CHILD_KINDS = {
     "contains": "schema",
     "contentSchema": "schema",
     "definitions": "map",
+    "dependencies": "map",
     "dependentSchemas": "map",
     "else": "schema",
     "if": "schema",

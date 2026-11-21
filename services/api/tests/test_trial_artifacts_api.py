@@ -4250,6 +4250,15 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
                                 }
                             }
                         ],
+                        "dependencies": {
+                            "request": {
+                                "description": "x" * (span + 500),
+                                "properties": {
+                                    "session": {"default": saved_login},
+                                },
+                            },
+                            "path": ["basePath"],
+                        },
                     },
                 },
             },
@@ -4331,6 +4340,9 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
     expected_function["parameters"]["allOf"][0]["properties"]["filter"]["default"] = (
         "[redacted:credential]"
     )
+    expected_function["parameters"]["dependencies"]["request"]["properties"]["session"][
+        "default"
+    ] = "[redacted:credential]"
     expected_document["agent"]["tool_definitions"][1]["parameters"]["properties"][
         "query"
     ]["default"] = "[redacted:credential]"
