@@ -128,10 +128,13 @@ class _Owned:
         self.installed = False
 
     def clean(self) -> None:
-        """Remove the folder once, whoever asks first."""
+        """Remove the folder once, whoever asks first, unless a lane still uses it."""
         if self.done:
             return
         self.done = True
+        if _lanes_alive(self.path):
+            # Its lanes outlived this scope: the next gate's prune finds it by marker.
+            return
         _remove(self.path)
 
     def install(self) -> None:
@@ -328,6 +331,16 @@ def prune_gate_temp_dirs(
     for tree in _registrations():
         folder = tree.parent
         if folder.parent != root or not _is_gate_folder(folder):
+            continue
+        if not folder.exists():
+            # The folder is gone, so nothing is testing there: its registration stays
+            # only if it is not ours to drop.
+            subprocess.run(
+                ["git", "worktree", "remove", "--force", str(tree)],
+                capture_output=True,
+                check=False,
+            )
+            removed.append(tree)
             continue
         if not (folder / OWNER_FILE).exists():
             # A gate on the older code writes no marker and may be testing right now.

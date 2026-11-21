@@ -220,7 +220,8 @@ def check(pr: int, remote: str) -> int:
     ):
         if code := _tier_one():
             return code
-        gate_tmpdir = gate.make_gate_temp_dir()
+        # The recorded root, not one derived again after entering the pushed tree.
+        gate_tmpdir = os.environ.get(gate.GATE_ROOT_ENV) or gate.make_gate_temp_dir()
         done = subprocess.run(
             [*PYTHON, "-c", GATE_RUNNER],
             input=json.dumps(

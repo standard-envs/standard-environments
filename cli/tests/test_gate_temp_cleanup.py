@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -327,6 +328,62 @@ def test_a_cleaned_scope_is_left_alone_while_its_lanes_run(tmp_path) -> None:
 
     assert prune_gate_temp_dirs(root=root) == []
     assert folder.is_dir()
+
+
+def test_an_orphaned_registration_goes_even_without_a_folder(tmp_path, monkeypatch):
+    """Git lists a worktree whose folder a kill removed: nothing is testing there, so
+    the registration is dropped rather than carried by every later gate."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-gone"
+    folder.mkdir()
+    tree = folder / "tree"
+    tree.mkdir()
+    monkeypatch.setattr(gate_temp, "_registrations", lambda: [tree])
+    shutil.rmtree(folder)
+
+    removed = prune_gate_temp_dirs(root=root)
+
+    assert removed == [tree]
+
+
+def test_a_scope_keeps_its_folder_while_a_lane_uses_it(tmp_path) -> None:
+    """An interrupted gate leaves a folder its lanes still write into for the next
+    prune instead of removing it under them."""
+    root = _gate_root(tmp_path)
+    with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
+        record_lane(folder, os.getpid())
+    assert folder.is_dir(), "the exit path removed a folder a live lane uses"
+
+    # The gate that owned it has exited, so the next prune may take it.
+    forget_lane(folder, os.getpid())
+    (folder / OWNER_FILE).write_text("999999999\n")
+    assert folder in prune_gate_temp_dirs(root=root)
+    assert not folder.exists()
+
+
+def test_a_running_suite_records_its_lane_against_the_tree(
+    tmp_path, monkeypatch
+) -> None:
+    """The wiring itself: the suite runner records each lane against the checkout it
+    runs in, not only against its own scratch folder."""
+    from scripts.lanes import bounded_suite
+
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-wired"
+    tree = folder / "tree"
+    tree.mkdir(parents=True)
+    recorded: list[tuple[Path, int]] = []
+    monkeypatch.setattr(
+        bounded_suite, "record_lane", lambda where, pid: recorded.append((where, pid))
+    )
+    monkeypatch.setattr(bounded_suite, "forget_lane", lambda *_: None)
+    budget = bounded_suite.Budget("t", 1, 512, 1)
+
+    bounded_suite.run(
+        [[str(tmp_path / "test_none.py")]], budget, [], cwd=str(tree), environment={}
+    )
+
+    assert any(where == folder for where, _ in recorded), recorded
 
 
 def test_a_scope_creates_a_root_that_is_not_there_yet(tmp_path) -> None:
