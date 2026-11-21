@@ -42,6 +42,7 @@ function isRedactionMarker(value) {
   return /^(?:«redacted:[^»]+»|\[redacted:[^\]]+\])$/.test(value);
 }
 
+/** Whether a field name holds credentials under the key policy: sensitive and not listed safe. */
 export function isSensitiveKey(key) {
   const normalized = normalizedKey(key);
   return (
@@ -232,6 +233,7 @@ function redactPrepared(text, prepared) {
   return redactKeyedJsonStrings(out);
 }
 
+/** Replace each registered exact secret in text, then anything credential-shaped, with a marker. */
 export function redactSecrets(text, exactSecrets = []) {
   return redactPrepared(text, prepareExactSecrets(exactSecrets));
 }
@@ -261,9 +263,8 @@ export function redactJsonText(text, exactSecrets = []) {
 }
 
 /**
- * Scrub an artifact as data, before JSON escaping changes what the scrubber
- * can see. Numbers are never rewritten; object keys change only when the key
- * itself contains credential material.
+ * Scrub an artifact as data, before JSON escaping changes what the scrubber can see.
+ * Numbers are never rewritten; a key changes only when it holds credential material.
  */
 export function redactArtifact(value, exactSecrets = [], key = null) {
   return redactArtifactPrepared(value, prepareExactSecrets(exactSecrets), key);
