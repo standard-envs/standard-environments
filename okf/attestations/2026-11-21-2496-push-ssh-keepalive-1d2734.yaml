@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T04:33:06Z"
+  kind: reread
+  status: pass
+  method: "Read the intro (receipts, the mise hand-off, the uv environment binding) and the new SSH keepalive paragraph against .githooks/pre-push (first stage) and the Makefile install-hooks target; the Polling, Codex review, merge-result, watcher and event-hook sections were not read"
+  details: "Added the SSH keepalive paragraph: the hook's first stage refuses an SSH push with no ServerAliveInterval before mise or any lane starts, and make install-hooks sets core.sshCommand when unset (#2496)"
