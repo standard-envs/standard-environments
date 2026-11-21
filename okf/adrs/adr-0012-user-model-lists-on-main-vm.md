@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0012: Users' CLI Model Lists Are Listed on the Main VM and Stored"
-description: "codex, claude-code, agy and cursor model lists come from each user's own sign-in, listed only on the main VM by the CLI its image bakes at the newest release, and stored per user in Cloud SQL; no API process or laptop runs a vendor CLI for a list."
+description: "codex, claude-code, agy and cursor model lists come from each user's own sign-in and are stored per user; the main VM lists for Cloud SQL, and an isolated development database uses its own worker."
 resource: "packages/ge-core/src/ge_core/cli_listing.py"
 tags:
   - adr

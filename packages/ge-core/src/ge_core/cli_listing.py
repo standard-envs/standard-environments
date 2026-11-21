@@ -534,8 +534,7 @@ _PARSERS: Mapping[
 
 
 def baked_binary(row: ListingRow) -> Path | None:
-    """The CLI the main VM's image baked for `row`, found on `PATH`; None when the
-    image carries none, as on a laptop, which never lists."""
+    """The CLI for `row` on `PATH`, or None when this worker host has none."""
     found = shutil.which(row.name)
     return Path(found) if found else None
 

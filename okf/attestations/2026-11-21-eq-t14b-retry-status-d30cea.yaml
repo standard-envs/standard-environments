@@ -138,3 +138,24 @@
   status: unknown
   method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
   details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:35:29Z"
+  kind: reread
+  status: pass
+  method: "Read the listing-event and roster-observation passage against rosterReadAfter and the picker effect; the rest of the note was not reread."
+  details: "A newer roster observation triggers another read only for a fresh timestamped listing; stale and unavailable listings wait for an event."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:37:11Z"
+  kind: reread
+  status: pass
+  method: "Read the listing-consumer deployment description against the worker enablement predicate and isolated development database contract; other sections were not reread."
+  details: "The main VM owns listings for shared Cloud SQL; an isolated development database uses its own worker."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:39:50Z"
+  kind: reread
+  status: pass
+  method: "Read rosterReadAfter, the held-record effect and the clock projection; the rest of the note was not reread."
+  details: "The reread condition uses the returned listing freshness, including when a separate clock projection has aged it."

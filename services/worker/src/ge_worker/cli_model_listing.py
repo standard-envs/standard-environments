@@ -352,7 +352,7 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
     if row.kind is ListingKind.CLI:
         binary = deps.binary_for(row)
         if binary is None:
-            # This host's image bakes no such CLI; only the main VM lists.
+            # This host has no such CLI; retain any good list and record the failure.
             await _write(sessions, claim, unsupported, (), found=sign_ins)
             return False
     attempts: list[_Attempt] = []

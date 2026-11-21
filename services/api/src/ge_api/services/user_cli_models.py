@@ -72,6 +72,8 @@ class ListingGroup:
     """One user's list of one CLI for one credential kind, shared by its sign-ins, or
     for one key when the row lists each on its own (`ListingRow.per_credential`)."""
 
+    # Review (PR 2579): current per-key writers supply sign_in; an outgoing old
+    # writer's kind-only entry is recovered by the next worker start pass.
     user_id: str
     harness: str
     kind: CredentialKind
@@ -247,6 +249,8 @@ def _tried(
 ) -> bool:
     """A listing at `version` counts as a try, including a failed relist.
     A refusal counts only if it covers every live sign-in."""
+    # Review (PR 2594): a missing CLI counts as tried; Refresh queues another
+    # attempt if its binary is later installed at the same unversioned slot.
     return any(
         (listed == version or entry.get("checked_version") == version)
         and not retryable_catalog_failure(
@@ -341,6 +345,8 @@ def _after_listing(
     request: dict[str, Any], group: ListingGroup, version: str, live: Sequence[str]
 ) -> dict[str, Any] | None:
     """Remove this successful listing from a matching old or current request."""
+    # Review (PR 2579): an outgoing old claim can consume a peer's ask during
+    # rollout; PR 1 can list live, and Refresh or the next worker start repairs it.
     if request["version"] != version:
         return request
     if asks_for(request, group):
