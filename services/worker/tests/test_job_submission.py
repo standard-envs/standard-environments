@@ -2655,7 +2655,7 @@ async def test_a_saved_key_judge_launches_on_its_own_gateway_key(
     assert route.ended_at is None
 
     # A relaunch keeps the frozen route and mints a fresh key.
-    await service._judge_gateway_runtime(session, job, judge.credential_id)
+    await service._judge_gateway_runtime(session, job, judge.credential_id, selector)
     assert sum(r.job_id == route.route_id for r in lifecycle.prepared) == 2
     assert asked == ["claude-opus-5-5"]
 
@@ -2667,6 +2667,176 @@ async def test_a_saved_key_judge_launches_on_its_own_gateway_key(
     await session.refresh(route)
     assert route.released_at is not None
     assert any(r.job_id == route.route_id for r in lifecycle.released)
+
+
+def _rubric_toml(judge: str | None) -> str:
+    """A rubric TOML in the shape `tests/rubric/judge.toml` ships, naming *judge*."""
+    line = f'judge = "{judge}"\n' if judge else ""
+    return (
+        f"[judge]\n{line}files = []\ntimeout = 5\n\n[[criterion]]\n"
+        'id = "c1"\nname = "c1"\ndescription = "It is correct."\ntype = "binary"\n'
+    )
+
+
+async def _task_with_rubric(
+    session, bundle_storage, tmp_path, judge: str | None, script: str | None = None
+):
+    """One ingested task whose rubric TOML names *judge* (or no judge) and whose
+    `tests/grade.py` holds *script*."""
+    root = write_bundle(tmp_path / f"rubric-{judge or 'none'}".replace("/", "-"))
+    (root / "tests" / "rubric").mkdir(parents=True, exist_ok=True)
+    (root / "tests" / "rubric" / "judge.toml").write_text(_rubric_toml(judge))
+    with (root / "task.toml").open("a") as task_toml:
+        # The standard template declares every provider key without reading it.
+        task_toml.write("\n[verifier.env]\n")
+        for name in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"):
+            task_toml.write(f'{name} = "${{{name}:-}}"\n')
+    if script is not None:
+        (root / "tests" / "grade.py").write_text(script)
+    return (
+        await ingest_bundle(session, bundle_storage, CONTRIBUTOR, root, layered=True)
+    ).task
+
+
+async def _launch_task_default_judge(
+    session,
+    bundle_storage,
+    tmp_path,
+    monkeypatch,
+    judge: str | None,
+    script: str | None = None,
+    provider: CredentialProvider = CredentialProvider.ANTHROPIC,
+):
+    """Submit a task with a saved *provider* key as judge and no selector; drive it."""
+    from ge_core.ports.model_gateway import ModelTarget
+
+    _own_key_price(monkeypatch)
+    task = await _task_with_rubric(session, bundle_storage, tmp_path, judge, script)
+    runner = FakeRunner(
+        job_result([rung_trial("goose", 0.0, task_name=task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "task-default-judge",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    key = await _saved_key(session, service, provider)
+    job = await submit_task_job(
+        session,
+        task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+        judge_credential_id=key.credential_id,
+        cheaperinference_byok_enabled=True,
+        may_spend_owner_keys=True,
+    )
+    await session.commit()
+    await drive(service)
+    return job, runner, key
+
+
+async def test_a_task_default_judge_gets_a_job_scoped_gateway_key_never_the_saved_key(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """With no selector, the model the rubric names routes on the saved key's own-key
+    gateway route: the verifier holds a per-job key, not the saved one (#2527)."""
+    job, runner, key = await _launch_task_default_judge(
+        session, bundle_storage, tmp_path, monkeypatch, "anthropic/claude-opus-5-5"
+    )
+
+    route = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
+    assert route is not None and route.credential_id == key.credential_id
+    assert route.cli_model == "byok/anthropic/claude-opus-5-5"
+    spec = runner.submissions[0]
+    assert spec.judge_credential is None
+    assert spec.judge_gateway_runtime is not None
+    assert spec.judge_gateway_runtime.key == "sk-runtime-only"
+    assert spec.extra_env["REWARDKIT_JUDGE"] == "openai/byok/anthropic/claude-opus-5-5"
+
+
+async def test_a_task_default_judge_naming_no_model_runs_as_before_without_the_key(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Reward Kit refuses to guess a judge, so a rubric naming none is unjudged on main
+    with or without the key; the key just never reaches the verifier."""
+    job, runner, _ = await _launch_task_default_judge(
+        session, bundle_storage, tmp_path, monkeypatch, None
+    )
+
+    assert await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE)) is None
+    spec = runner.submissions[0]
+    assert spec.judge_credential is None
+    assert spec.judge_gateway_runtime is None
+    assert "REWARDKIT_JUDGE" not in spec.extra_env
+
+
+async def test_a_task_default_judge_the_saved_key_cannot_serve_refuses_the_launch(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """An OpenAI judge on an Anthropic key has no route: the launch names why, and no
+    raw key goes to the verifier."""
+    job, runner, _ = await _launch_task_default_judge(
+        session, bundle_storage, tmp_path, monkeypatch, "openai/gpt-5-mini"
+    )
+
+    await session.refresh(job)
+    assert runner.submissions == []
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "credential_unusable"
+    assert "openai/gpt-5-mini" in (job.last_error or "")
+
+
+async def test_a_grader_script_reading_the_saved_key_refuses_the_launch_without_advice(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A script that reads the key itself cannot get it on any route, so the launch
+    names the script and key, and does not suggest a judge that would not help."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        "openai/gpt-5-mini",
+        script='import os\nkey = os.environ["OPENAI_API_KEY"]\n',
+        provider=CredentialProvider.OPENAI,
+    )
+
+    await session.refresh(job)
+    assert runner.submissions == []
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "credential_unusable"
+    assert "tests/grade.py reads OPENAI_API_KEY itself" in (job.last_error or "")
+    assert "a saved key never reaches task code" in (job.last_error or "")
+    assert "REWARDKIT_JUDGE" not in (job.last_error or "")
+
+
+async def test_a_verifier_env_only_declaring_the_key_still_routes_the_rubric_judge(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The standard template declares every provider key in `[verifier.env]` without
+    reading it in a script, so the rubric's judge still routes (#2527)."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        "anthropic/claude-opus-5-5",
+        script="print('graded by the rubric')\n",
+    )
+
+    assert (
+        await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE)) is not None
+    )
+    assert runner.submissions[0].judge_credential is None
 
 
 async def test_a_deepseek_entry_saved_before_the_field_drop_is_rewritten(

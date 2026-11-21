@@ -9,9 +9,13 @@ import pytest
 
 from ge_core.models.credential import CredentialKind
 from ge_core.task_judge import (
+    UnroutableTaskJudge,
+    grader_script_key_read,
     harness_judges,
     names_no_judge_selector,
     pick_judge_env,
+    rubric_judge_names,
+    task_default_judge_selector,
     task_forwards_judge,
 )
 
@@ -167,3 +171,121 @@ def test_a_job_leaves_the_judge_to_the_task_only_without_a_non_empty_selector(
     """Only a non-empty `REWARDKIT_JUDGE` names a judge; a model alone or an empty
     selector leaves the task's own judge in place."""
     assert names_no_judge_selector(env) is expected
+
+
+def test_reward_kit_refuses_to_guess_a_judge_a_selector_driven_rubric_never_got(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rubric naming no judge is unjudged on main with or without a saved key: Reward
+    Kit raises when neither the launch nor `[judge].judge` names one."""
+    from rewardkit.models import JudgeConfig
+    from rewardkit.runner import NoJudgeError, _choose_judge_name
+
+    monkeypatch.delenv("REWARDKIT_JUDGE", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-saved-key")
+    with pytest.raises(NoJudgeError):
+        _choose_judge_name(JudgeConfig(), "tests/rubric/judge.toml")
+    assert _choose_judge_name(JudgeConfig(judge="openai/gpt-5-mini"), "x") == (
+        "openai/gpt-5-mini"
+    )
+
+
+def _rubric(judge: str | None) -> bytes:
+    """A rubric TOML shaped like `tests/rubric/judge.toml`, naming *judge* or none."""
+    line = f'judge = "{judge}"\n' if judge else ""
+    return f'[judge]\n{line}\n[[criterion]]\nname = "c"\n'.encode()
+
+
+def test_a_rubric_toml_names_the_judge_reward_kit_reads_from_it() -> None:
+    """Only a TOML with a `[judge]` table and criteria counts, as Reward Kit has it."""
+    files = {
+        "tests/rubric/a.toml": _rubric("openai/gpt-5-mini"),
+        "steps/validator/tests/rubric/b.toml": _rubric(None),
+        "tests/reward.toml": b"[settings]\nx = 1\n",
+        "tests/rubric/broken.toml": b"[judge\n",
+    }
+    assert sorted(rubric_judge_names(files), key=str) == [None, "openai/gpt-5-mini"]
+
+
+@pytest.mark.parametrize(
+    ("names", "provider", "expected"),
+    [
+        (["openai/gpt-5-mini"], "openai", "openai/byok/openai/gpt-5-mini"),
+        (
+            ["anthropic/claude-opus-5-5"],
+            "anthropic",
+            "openai/byok/anthropic/claude-opus-5-5",
+        ),
+        (
+            ["openai/gpt-5-mini", "openai/gpt-5-mini"],
+            "openai",
+            "openai/byok/openai/gpt-5-mini",
+        ),
+        ([], "openai", None),
+        ([None, None], "openai", None),
+    ],
+    ids=["openai", "anthropic", "same_twice", "no_rubric", "names_none"],
+)
+def test_a_task_default_judge_routes_on_the_one_model_its_rubrics_name(
+    names: list[str | None], provider: str, expected: str | None
+) -> None:
+    """One model across every rubric becomes the own-key route; a grader that names
+    no judge stays as it is, since Reward Kit refuses to guess one."""
+    assert task_default_judge_selector(names, provider) == expected
+
+
+@pytest.mark.parametrize(
+    ("names", "provider"),
+    [
+        (["openai/gpt-5-mini", "openai/gpt-5"], "openai"),
+        (["openai/gpt-5-mini", None], "openai"),
+        (["openai/gpt-5-mini", "codex"], "openai"),
+        (["openai/gpt-5-mini"], "anthropic"),
+        (["openai/gpt-5-mini"], "cheaperinference"),
+        (["gemini/gemini-3-pro"], "google"),
+        (["codex"], "openai"),
+        (["${REWARDKIT_MODEL}"], "openai"),
+        (["gpt-5-mini"], "openai"),
+        (["openai/gpt 5 mini"], "openai"),
+        (["openai/sk-proj-abc123"], "openai"),
+        (["openai/"], "openai"),
+    ],
+    ids=[
+        "two_models",
+        "one_unnamed",
+        "agent_beside_model",
+        "other_providers_key",
+        "gateway_reseller_key",
+        "google_has_no_gateway_route",
+        "cli_judge",
+        "env_reference",
+        "bare_model",
+        "shape_the_route_refuses",
+        "key_shaped_model",
+        "empty_model",
+    ],
+)
+def test_a_task_default_judge_the_gateway_cannot_carry_is_refused(
+    names: list[str | None], provider: str
+) -> None:
+    """Never a raw key: what no single own-key route serves is refused, with why."""
+    with pytest.raises(UnroutableTaskJudge):
+        task_default_judge_selector(names, provider)
+
+
+def test_a_grader_script_naming_the_bound_keys_variable_is_found_by_path() -> None:
+    """Only the variables the saved key would land under count, whole words only."""
+    files = {
+        "tests/b.py": b'os.environ["OPENAI_API_KEY"]',
+        "tests/a.sh": b'echo "$OPENAI_API_KEY"',
+        "tests/c.py": b"MY_OPENAI_API_KEY_FILE = 1",
+    }
+    assert grader_script_key_read(files, {"OPENAI_API_KEY"}) == (
+        "tests/a.sh",
+        "OPENAI_API_KEY",
+    )
+    assert grader_script_key_read(files, {"ANTHROPIC_API_KEY"}) is None
+    assert (
+        grader_script_key_read({"tests/c.py": files["tests/c.py"]}, {"OPENAI_API_KEY"})
+        is None
+    )

@@ -653,6 +653,11 @@ which runs the same `LocalHarborRunner`) now fill those names in `_credential_ch
   `REWARDKIT_JUDGE`) is set to the empty string under the task's own key, through the
   channel's explicit `blank` list. Undeclared names are never emptied. Harbor skips
   a task key the job-level `verifier.env` already holds, so its preflight passes.
+- A saved API key judging a task's own judge (no `REWARDKIT_JUDGE`) never reaches the verifier
+  raw (2026-11-21, #2527): the worker adds `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` to the
+  spec's verifier selectors, not to the job's env rows, and the grader holds a per-job gateway
+  key; a grader script that reads the key's variable itself fails the launch; rules and
+  refusals are in the platform gateway note's task-default judge bullet.
 - A task's own Compose services get the run's judge through a third channel. Its
   names are `SERVICE_CHANNEL_NAMES` (the fill names, the selector and the gateway base
   URLs), taken from the verifier channel. The owner-only file stays in place while
