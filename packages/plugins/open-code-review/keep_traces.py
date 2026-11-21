@@ -127,6 +127,8 @@ for label, patterns in sources.items():
             continue
         if not path.is_file():
             continue
+        # Review (deep-alert-triage PR 41), not changed: a trace is read whole, and the largest file in the
+        # last 50 trace artifacts was 0.8 MB (2026-11-21); a size bound waits for a measured incident.
         try:
             data = path.read_bytes()
             # A NUL stands for each blanked run until the end, so a short needle cannot match

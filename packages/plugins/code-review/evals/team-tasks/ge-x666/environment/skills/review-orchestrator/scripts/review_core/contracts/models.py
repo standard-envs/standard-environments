@@ -175,6 +175,8 @@ def _finding(doc, where: str, *, need_fingerprint: bool) -> Finding:
         raise ContractError(f"{where}.quote: must not be blank")
     fingerprint = _str(d, "fingerprint", where, nullable=not need_fingerprint)
     # The report files a finding under its category, and each reviewer files under its own name.
+    # Review (deep-alert-triage PR 41), not in the schemas: a Codex --output-schema cannot compare
+    # two fields, so their `category` description states this rule and the check stays here.
     reviewer = _enum(d, "reviewer", where, REVIEWERS)
     if (category := _enum(d, "category", where, REVIEWERS)) != reviewer:
         raise ContractError(f"{where}.category: {category!r} is not the reviewer {reviewer!r}")

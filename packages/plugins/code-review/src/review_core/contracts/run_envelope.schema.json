@@ -234,7 +234,7 @@
               "compliance",
               "language"
             ],
-            "description": "Kind of issue."
+            "description": "Kind of issue: the finding's own reviewer. The loader drops a finding filed under another reviewer's category, a rule this schema cannot hold, since a Codex --output-schema cannot compare two fields."
           },
           "reviewer": {
             "type": "string",

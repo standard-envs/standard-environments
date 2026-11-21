@@ -112,6 +112,15 @@ def test_a_finding_filed_under_another_reviewers_category_is_dropped() -> None:
         load_findings({"schema_version": 1, "reviewer": "security", "findings": [wrong]})
 
 
+def test_each_schema_says_a_findings_category_is_its_own_reviewer() -> None:
+    """The loader drops a finding filed under another reviewer's category; a Codex output schema
+    cannot compare two fields, so each schema says so (Review, deep-alert-triage PR 41)."""
+    for name in ("findings", "run_envelope"):
+        schema = json.loads((PACKAGE / f"src/review_core/contracts/{name}.schema.json").read_text())
+        category = schema["properties"]["findings"]["items"]["properties"]["category"]
+        assert "the finding's own reviewer" in category["description"], name
+
+
 def test_no_reviewer_skill_asks_for_a_field_the_findings_contract_lacks() -> None:
     """These fields come from the format the skills were ported from; a file using one fails."""
     absent = ("suggested_fix", "autofix_class", "residual_risks", "testing_gaps")
