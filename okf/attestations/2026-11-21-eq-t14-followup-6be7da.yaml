@@ -1,0 +1,21 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:00:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on subscriptions and readUntil against LiveEvents in web/src/lib/live-events.tsx (heardRevision, the ready, resync and onmessage handlers, close); the rest of the note was not re-read."
+  details: "Follow-up to PR 2552: heardAt became heardRevision, a count, so events in one millisecond differ."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:01:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the own-key route paragraph against model_catalogs.listed_catalog (a refused key reads credential_unusable, or listing while its group is queued) and the picker paragraph against agent-selector.tsx and live-events.tsx; other sections were not re-read."
+  details: "Follow-up to PR 2552: refused key's pending state named; heardRevision replaces heardAt."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:01:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for live-events, LiveEvents, heardAt, heardRevision, listings and resync mentions and read its Live subjects section; it covers documentation live subjects and says nothing about callback subscriptions or ready replay. The rest of the note was not read."
+  details: "Named only because live-events.md changed again in the follow-up to PR 2552 (heardRevision)."

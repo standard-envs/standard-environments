@@ -26,8 +26,10 @@ export class LiveEvents {
   private readonly gates = new Map<string, () => void>();
   private stopCache: (() => void) | undefined;
   private dropped = false;
-  // When the stream last recovered from a gap (a reconnect or a resync), which may have missed frames.
-  private recoveredAt = 0;
+  // One count of frames and recoveries (a reconnect or a resync, which may have missed frames); a subject keeps the count at its last frame.
+  private revision = 0;
+  private readonly heardRevisions = new Map<string, number>();
+  private recoveryRevision = 0;
   private hidden = false;
   private held = new Set<string>();
   private heldReads = new Set<Subscription>();
@@ -61,10 +63,10 @@ export class LiveEvents {
     };
   }
 
-  /** When a frame last named *subject* or the stream last recovered from a gap, whichever is
-   *  later (ms since epoch), or 0: a newly heard subject's first ready replay is neither. */
-  heardAt(subject: string): number {
-    return Math.max(this.changedAt.get(subject) ?? 0, this.recoveredAt);
+  /** A number that rises with each frame naming *subject* and each recovery from a gap, so two
+   *  in one millisecond still differ; a newly heard subject's first ready replay raises none. */
+  heardRevision(subject: string): number {
+    return Math.max(this.heardRevisions.get(subject) ?? 0, this.recoveryRevision);
   }
 
   /** Close every stream and forget what it heard; a later add starts afresh, as when a
@@ -80,10 +82,11 @@ export class LiveEvents {
     this.subscriptions.clear();
     this.readySet = new Set();
     this.changedAt.clear();
+    this.heardRevisions.clear();
     this.fetchedAt.clear();
     this.gates.clear();
     this.dropped = false;
-    this.recoveredAt = 0;
+    this.recoveryRevision = 0;
     this.hidden = false;
     this.held.clear();
     this.heldReads.clear();
@@ -140,6 +143,7 @@ export class LiveEvents {
     this.streamSet = set;
     clearTimeout(this.retry);
     for (const subject of this.changedAt.keys()) if (!subjects.includes(subject)) this.changedAt.delete(subject);
+    for (const subject of this.heardRevisions.keys()) if (!subjects.includes(subject)) this.heardRevisions.delete(subject);
     if (subjects.length === 0) {
       this.retire();
       this.stream = undefined;
@@ -166,13 +170,13 @@ export class LiveEvents {
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
       if (this.dropped) {
-        this.recoveredAt = Date.now();
+        this.recoveryRevision = ++this.revision;
         this.onChange();
       } else if (fresh.size > 0) this.onChange(fresh);
       this.dropped = false;
     });
     stream.addEventListener("resync", () => {
-      this.recoveredAt = Date.now();
+      this.recoveryRevision = ++this.revision;
       this.onChange();
     });
     // The server's one heartbeat timer retries a failed read, so a change whose re-read
@@ -183,7 +187,11 @@ export class LiveEvents {
     stream.onmessage = (event: MessageEvent<string>) => {
       const changed = new Set<string>(JSON.parse(event.data) as string[]);
       const now = Date.now();
-      for (const subject of changed) this.changedAt.set(subject, now);
+      const revision = ++this.revision;
+      for (const subject of changed) {
+        this.changedAt.set(subject, now);
+        this.heardRevisions.set(subject, revision);
+      }
       this.onChange(changed);
     };
     stream.onerror = () => {

@@ -59,6 +59,32 @@ describe("LiveEvents", () => {
     expect(invalidate).toHaveBeenCalledTimes(6);
   });
 
+  it("counts each frame and each recovery of a subject apart, even in one millisecond, and not its first ready", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const live = new LiveEvents(client, "/live");
+      live.add(["job:a"], ["job", "a"]);
+      await tick();
+      const stream = FakeSource.instances[0];
+      stream.emit("ready");
+      expect(live.heardRevision("job:a")).toBe(0);
+      stream.changed(["job:a"]);
+      const afterFrame = live.heardRevision("job:a");
+      stream.changed(["job:a"]);
+      const afterSecondFrame = live.heardRevision("job:a");
+      stream.emit("resync");
+      const afterResync = live.heardRevision("job:a");
+      expect(afterFrame).toBeGreaterThan(0);
+      expect(afterSecondFrame).toBeGreaterThan(afterFrame);
+      expect(afterResync).toBeGreaterThan(afterSecondFrame);
+      stream.onerror?.();
+      stream.emit("ready");
+      expect(live.heardRevision("job:a")).toBeGreaterThan(afterResync);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("re-reads a read that failed on the server's next heartbeat, and never one the API refused", async () => {
     const fails = (error: Error) => () => Promise.reject(error);
     await client.prefetchQuery({ queryKey: ["job", "a"], queryFn: fails(new ApiRequestError("down", 503)), retry: false });

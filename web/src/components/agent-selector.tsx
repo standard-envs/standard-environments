@@ -812,9 +812,9 @@ export function AgentSelector({
   useEffect(() => {
     const subject = liveSubject.listings(viewerId);
     if (!live || !subject || targetCredentialIds === "") return undefined;
-    let handled = live.heardAt(subject);
+    let handled = live.heardRevision(subject);
     return live.add([subject], () => {
-      const heard = live.heardAt(subject);
+      const heard = live.heardRevision(subject);
       if (heard <= handled) return;
       handled = heard;
       for (const controller of inFlightRef.current.values()) controller.abort();

@@ -655,10 +655,10 @@ load form's progress follow run one read at a time (`oneAtATime`): a change that
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
 `readUntil` can also hand its caller that gate (`onReread`), which the Studio form's
 progress sample uses. A callback subscription is also called when the stream first confirms
-it hears a subject; `LiveEvents.heardAt(subject)` is the later of the last frame naming it
-and the last recovery (a reconnect or a `resync`), so a callback that must not act on that
-first replay compares it with the value it saw at subscribe (the model picker's credential
-listings do, T14).
+it hears a subject; `LiveEvents.heardRevision(subject)` counts the frames naming it and the
+recoveries (a reconnect or a `resync`), so a callback that must not act on that first replay
+compares it with the value it saw at subscribe (the model picker's credential listings do,
+T14). It is a count, not a time, so two events in one millisecond still differ.
 
 For an AuthKit-backed `GET /live/stream`, the web bridge ends its upstream at the
 verified access token's `exp` with one deadline independent of private writes. A fresh

@@ -1332,6 +1332,8 @@ describe("AgentSelector", () => {
 
   it("asks a held credential listing again when the viewer's listings change (PR 2552)", async () => {
     installFakeEventSource();
+    // The clock stands still, so every event below lands in one millisecond: each is still a change.
+    vi.useFakeTimers({ toFake: ["Date"] });
     const { Wrapper } = liveWrapper();
     const providerModelId = "cheaperinference/acme-model";
     const routed: AgentRosterEntry = {
