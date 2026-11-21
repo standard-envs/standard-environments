@@ -389,6 +389,8 @@ def legacy_request_sign_ins(requested: Sequence[Mapping[str, Any]]) -> list[UUID
 
 # Review (PR 2579): request normalization shares this module's row and lease logic;
 # the repository does not impose a module line limit.
+# During the one-release overlap, old and new writers may queue one extra listing
+# for the same key; the resulting write replaces that key's existing result.
 def _grouped(
     requested: Sequence[dict[str, Any]],
     user_id: str,

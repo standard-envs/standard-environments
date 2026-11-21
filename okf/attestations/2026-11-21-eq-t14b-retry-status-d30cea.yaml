@@ -159,3 +159,10 @@
   status: pass
   method: "Read rosterReadAfter, the held-record effect and the clock projection; the rest of the note was not reread."
   details: "The reread condition uses the returned listing freshness, including when a separate clock projection has aged it."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:54:50Z"
+  kind: reread
+  status: pass
+  method: "Read the transient-failure and selector passages against rosterWithListings and the parent-to-picker regression; other sections were not reread."
+  details: "The parent roster merge carries a retained list provider failure through to the picker."
