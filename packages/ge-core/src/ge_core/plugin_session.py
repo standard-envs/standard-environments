@@ -404,6 +404,9 @@ def masked_prefix(buffer: str, material: tuple[str, ...]) -> tuple[str, str]:
         return "", buffer
     cut = _unsplit_cut(buffer, candidate, material)
     if cut < 0:
+        # Review (PR 2519, Gitar) shown invalid: text before an open match was already
+        # sent; the match waits for its end or the turn's, unbounded by the principal's
+        # call (2026-11-21), rescanned only as it doubles and sent if the turn fails.
         return "", buffer
     return _masked(buffer[: cut + 1], material), buffer[cut + 1 :]
 
