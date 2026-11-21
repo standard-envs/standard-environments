@@ -47,3 +47,17 @@
   status: pass
   method: "Re-read the picker paragraph's heardRevision phrase against live-events.tsx; other sections were not re-read."
   details: "Wording fix on PR 2562 round 1."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:31:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the own-key paragraph against StoredAccountCatalogs.read (a refused key now reads its refusal before the owner check) and the picker paragraph against agent-selector.tsx (the roster drop aborts the read in flight); other sections were not re-read."
+  details: "PR 2562 round 2: refused key reads its refusal whoever owns the list; a roster read replaces a read already asking again."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:31:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the heardRevision sentences against LiveEvents (frames map cleared in close and pruned in open); the rest of the note was not re-read."
+  details: "PR 2562 round 2: the 'only rises' guarantee is qualified to a subject on the stream."

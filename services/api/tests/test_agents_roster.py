@@ -771,9 +771,8 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     users: dict[str, str],
     case: str,
 ) -> None:
-    """Issue 1784: every own key is a route, but a read lists the default (else the
-    newest) and named keys, and a provider's others only when those list no model.
-    PR 2552: the key that took the stored list reads it, any other asks its provider."""
+    """Issue 1784: every own key is a route; a read lists the default (else newest) and
+    named keys, others if those list no model. PR 2552: the list's key reads it."""
     from test_credential_models_api import _store_listing
 
     from ge_api.deps import get_harness_registry, get_model_catalogs

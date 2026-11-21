@@ -59,7 +59,8 @@ describe("LiveEvents", () => {
     expect(invalidate).toHaveBeenCalledTimes(6);
   });
 
-  it("counts each frame and each recovery of a subject apart, even in one millisecond, and not its first ready", async () => {
+  /** `heardRevision` rises with each frame and recovery of a subject, whatever the clock says. */
+  it("tells each frame and each recovery of a subject apart, even in one millisecond, and not its first ready", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       const live = new LiveEvents(client, "/live");

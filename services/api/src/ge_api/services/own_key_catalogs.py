@@ -64,8 +64,8 @@ async def own_key_catalogs(
     credentials: Sequence[UserCredential],
     credential_ids: frozenset[UUID],
 ) -> list[tuple[UserCredential, ModelCatalog | None]]:
-    """Each runnable own API key and its stored listing (None: offered, not listed).
-    Named and default keys are listed; a provider's others only when none offers one."""
+    """Each runnable own key and its listing (None: offered, not listed), from the
+    stored list if it owns it, else live. Named and default keys; others if none do."""
     catalogs = catalogs.reading(StoredAccountCatalogs(session))
     keys = [
         (credential, row)

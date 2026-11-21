@@ -1259,6 +1259,7 @@ describe("AgentSelector", () => {
 
   it("asks a held listing again once the roster is read after it, once per roster read (PR 2552)", async () => {
     const providerModelId = "cheaperinference/acme-model";
+    /** A goose roster whose own-key route the roster read at `observedAt`. */
     const routedAt = (observedAt: string): AgentRosterEntry => ({
       ...openRouterAgent("goose", []),
       credentialProvider: undefined,
@@ -1303,6 +1304,7 @@ describe("AgentSelector", () => {
         // Still older than the roster read, so only the once-per-read guard stops a loop.
         observedAt: "2026-11-21T11:00:00Z",
       });
+    /** The picker over that roster, as read at `observedAt`. */
     const selector = (observedAt: string) => (
       <AgentSelector
         {...selectorRoster([routedAt(observedAt)])}

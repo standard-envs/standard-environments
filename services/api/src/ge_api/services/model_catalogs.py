@@ -221,8 +221,8 @@ class StoredAccountCatalogs:
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef
     ) -> ModelCatalog | None:
-        """The group's stored list for the key it was listed with; None to list live,
-        for another key, a gone one, or a group with only failed listings."""
+        """The group's stored list for the key it was listed with, or a refused key's
+        own refusal; None to list live: another key, a gone one or a failed group."""
         async with self._turn:
             row = await self._session.get(UserCredential, credential.credential_id)
             if row is None:
@@ -233,16 +233,13 @@ class StoredAccountCatalogs:
                 harness=listing_provider_id(provider),
             )
             versions = stored.versions if stored is not None else {}
-            taken = last_listed_with(versions, row.kind.value)
-            if taken is not None and taken != str(row.credential_id):
-                return None
-            # A group with only failed listings names no owner, so no key is bound to
-            # its failure; a refused key still reads its own refusal.
-            if (
-                taken is None
-                and group_entries(versions, row.kind.value)
-                and str(row.credential_id)
-                not in unusable_sign_ins(versions, row.kind.value)
+            kind, mine = row.kind.value, str(row.credential_id)
+            taken = last_listed_with(versions, kind)
+            # A refused key reads its own refusal, whoever owns the list; a failed-only
+            # group names no owner, so no other key is bound to its failure.
+            if mine not in unusable_sign_ins(versions, kind) and (
+                (taken is not None and taken != mine)
+                or (taken is None and group_entries(versions, kind))
             ):
                 return None
             return await listed_catalog(
