@@ -8,7 +8,7 @@ import { TrialGradingRetryControl } from "./trial-grading-retry-control";
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 const TRIAL_DETAIL = {
   trial_id: TRIAL,
-  task_id: null,
+  task_id: "c61c94ce-d236-4d78-a6a0-5c9d6ecb474c",
   agent_name: "codex",
   model_name: "gpt-5.4",
   exception_type: null,
@@ -392,6 +392,7 @@ it("replays the same key when a rerun response is lost", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Use latest version" }));
 
   await vi.waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[0].idempotency_key).toEqual(expect.any(String));
   expect(posts[0].idempotency_key).toBe(posts[1].idempotency_key);
   expect(posts[0].newer_task_id).toBe(NEWER_TASK);
   expect(
@@ -621,9 +622,18 @@ it("keeps a second trial pending when the first finishes", async () => {
 
   aDone = true;
   releaseA?.(Response.json(rerunGroupWire(), { status: 202 }));
-  await vi.waitFor(() =>
-    expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled(),
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
   );
+  await screen.findByRole("status", { name: "Use latest version result" });
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
   releaseB?.(Response.json(rerunGroupWire("73e9790c-66c5-489b-90de-09fe18ed07fa"), { status: 202 }));
 });
 
@@ -663,6 +673,7 @@ it("replays the same key after a 5xx rerun response", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Use latest version" }));
 
   await vi.waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[0].idempotency_key).toEqual(expect.any(String));
   expect(posts[0].idempotency_key).toBe(posts[1].idempotency_key);
   expect(
     await screen.findByRole("status", { name: "Use latest version result" }),
