@@ -89,7 +89,7 @@ def test_openrouter_receives_the_selected_responses_effort(model, effort) -> Non
 @pytest.mark.parametrize("effort", ["low", "medium", "high", "xhigh"])
 def test_openrouter_receives_claude_code_adaptive_effort(effort) -> None:
     """Claude Code's adaptive effort survives the Anthropic-to-chat bridge."""
-    from litellm.llms.anthropic.experimental_pass_through.adapters import transformation
+    from litellm.llms.anthropic.messages.adapters import transformation
 
     outgoing = {"model": "openrouter/anthropic/claude-haiku-5.5"}
     transformation.LiteLLMAnthropicMessagesAdapter()._translate_thinking_to_openai(
