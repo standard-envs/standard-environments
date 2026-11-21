@@ -125,6 +125,8 @@ def test_managed_probe_and_private_wheels_execute_verified_backend(
         probe.setenv("UV_PROJECT_ENVIRONMENT", str(caller_environment))
         probe_environment = dict(os.environ)
     probe_environment.pop("PYTHONPATH", None)
+    # The gate passes a host checkout venv; the managed probe binds a container venv.
+    # Without this pop, uv creates caller-venv and fails the assertion below.
     probe_environment.pop("UV_PROJECT_ENVIRONMENT", None)
     result = subprocess.run(
         [
