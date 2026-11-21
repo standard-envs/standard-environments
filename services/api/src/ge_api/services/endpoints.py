@@ -964,7 +964,15 @@ async def _reprobe(
         # The pool is shared with every request: a slow server must not hold a
         # connection (PR 1906). The gate covers every gateway write of the merge.
         probed_at = datetime.now(UTC)
-        probed = (probed_at, *await _probe_at(*route, store, resolver, transport))
+        try:
+            # 2026-11-21, PR 1906 review (reproduced): a server dripping bytes under the
+            # 10 s per-read bound held this probe past its claim, so it ends first.
+            async with asyncio.timeout(REPROBE_BACKOFF.total_seconds() / 2):
+                found = await _probe_at(*route, store, resolver, transport)
+        except TimeoutError:
+            reason = CatalogUnavailableReason.PROVIDER_TIMEOUT
+            found = (reason, ProbeResult(None, (), False, reason))
+        probed = (probed_at, *found)
         async with gate, sessions() as session:
             endpoint = await read_endpoint(
                 session, endpoint_id=endpoint_id, user_id=user_id
@@ -1000,9 +1008,8 @@ async def _reprobe(
         raise
 
 
-# Review (ticket 39, a >2 min probe expires its claim and `result.ok` clears a newer
-# claim) does not hold: `_probe_at` ends within half of REPROBE_BACKOFF, expiry
-# recovers dead probes without a timer, and `result.ok` dates `last_probe_at` fresh
+# Review (ticket 39, a >2 min probe expires its claim) does not hold: `_reprobe` ends
+# its probe within half of REPROBE_BACKOFF, and `result.ok` dates `last_probe_at` fresh
 # (`CATALOG_FRESH`, 30 min) so reads skip the row and any second probe stands down
 # under `skip_if_fresh`.
 def _unclaimed(now: datetime) -> sa.ColumnElement[bool]:
@@ -1081,18 +1088,14 @@ async def _probe_at(
     resolver: Resolver | None,
     transport: EndpointTransport | None,
 ) -> tuple[ProbeTarget | CatalogUnavailableReason, ProbeResult]:
-    """Resolve the destination and probe it within half of REPROBE_BACKOFF, so a
-    re-probe ends before its claim expires; a timeout reads as PROVIDER_TIMEOUT."""
+    """Resolve the destination and probe it; a timeout reads as PROVIDER_TIMEOUT."""
     try:
-        # One deadline over DNS, the secret and every request: the transport's 10 s
-        # bounds each read, so a server dripping bytes would otherwise never end.
-        async with asyncio.timeout(REPROBE_BACKOFF.total_seconds() / 2):
-            target = await probe_target_for_url(
-                base_url, access, secret_ref, store, resolver or Resolver()
-            )
-            if isinstance(target, CatalogUnavailableReason):
-                return target, ProbeResult(None, (), False, target)
-            return target, await probe_endpoint(target, transport)
+        target = await probe_target_for_url(
+            base_url, access, secret_ref, store, resolver or Resolver()
+        )
+        if isinstance(target, CatalogUnavailableReason):
+            return target, ProbeResult(None, (), False, target)
+        return target, await probe_endpoint(target, transport)
     except TimeoutError:
         reason = CatalogUnavailableReason.PROVIDER_TIMEOUT
         return reason, ProbeResult(None, (), False, reason)

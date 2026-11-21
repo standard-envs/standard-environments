@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: searched the body for settings-credentials, re-check and self-hosted; the hits describe other paragraphs and the guide layout, none this sentence. Not re-read otherwise."
   details: "settings-credentials.json's self-hosted re-check paragraph gains one sentence on the one-minute check deadline."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-sec-1906-probe-deadline"
+  at: "2026-11-21T04:23:25Z"
+  kind: reread
+  status: pass
+  method: "Pre-push review fixes (2026-11-21): re-read the Endpoint service row's re-probe sentence against _reprobe (the asyncio.timeout now wraps only its _probe_at call) and refresh_endpoint (no deadline); the rest of the note was not re-read."
+  details: "Says the one-minute deadline bounds only the background re-probe; an owner's refresh, create and edit keep the per-read bound."

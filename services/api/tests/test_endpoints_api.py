@@ -4771,3 +4771,35 @@ async def test_a_background_reprobe_ends_before_its_claim_expires(
         session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
     )
     assert held.probe_reason == "provider_timeout"
+
+
+async def test_an_owners_refresh_is_not_held_to_the_background_deadline(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    monkeypatch,
+) -> None:
+    """Pre-push review, PR 1906: the deadline bounds only the unattended re-probe, so
+    an owner's refresh of a server slower than it still lists the server's models."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", timedelta(seconds=1))
+    server = GatedServer(LLAMA_CPP_ROUTES)
+    api_app.state.endpoint_transport = server
+
+    async def open_late() -> None:
+        """Answer after the re-probe deadline (half a second here) has passed."""
+        await asyncio.sleep(1.0)
+        server.gate.set()
+
+    late = asyncio.create_task(open_late())
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh",
+        headers=as_user(users["contributor"]),
+    )
+    await late
+
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["probe_reason"] is None, refreshed.text
+    assert refreshed.json()["models"], refreshed.text
