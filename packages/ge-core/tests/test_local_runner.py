@@ -1921,6 +1921,32 @@ time.sleep(30)
 async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
     tmp_path: Path,
 ) -> None:
+    """Wait for a complete PID before testing orphan recovery."""
+    loop = asyncio.get_running_loop()
+    pid_file_opened: asyncio.Future[None] = loop.create_future()
+    pid_written: asyncio.Future[int] = loop.create_future()
+    allow_write = asyncio.Event()
+
+    async def record_pid(
+        reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        """Release the opened file's writer, then receive its completed PID."""
+        try:
+            assert await reader.readline() == b"opened\n"
+            if not pid_file_opened.done():
+                pid_file_opened.set_result(None)
+            await allow_write.wait()
+            writer.write(b"g")
+            await writer.drain()
+            pid = int(await reader.readline())
+            if not pid_written.done():
+                pid_written.set_result(pid)
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    readiness_server = await asyncio.start_server(record_pid, "127.0.0.1", 0)
+    readiness_port = readiness_server.sockets[0].getsockname()[1]
     child_pids = tmp_path / "harbor-runtime-pids"
     stubborn = tmp_path / "stubborn-harbor"
     stubborn.write_text(
@@ -1928,11 +1954,16 @@ async def test_sigkilled_supervisor_does_not_orphan_or_duplicate_harbor(
 import os
 import pathlib
 import signal
+import socket
 import time
 
 signal.signal(signal.SIGTERM, signal.SIG_IGN)
-with pathlib.Path({str(child_pids)!r}).open("a") as stream:
-    stream.write(f"{{os.getpid()}}\\n")
+with socket.create_connection(("127.0.0.1", {readiness_port})) as ready:
+    with pathlib.Path({str(child_pids)!r}).open("a") as stream:
+        ready.sendall(b"opened\\n")
+        ready.recv(1)
+        stream.write(f"{{os.getpid()}}\\n")
+    ready.sendall(f"{{os.getpid()}}\\n".encode())
 while True:
     time.sleep(1)
 """
@@ -1952,18 +1983,16 @@ while True:
             secret,
         )
     )
-    handle = await runner.submit(spec)
-    assert handle.external_ref is not None
-    supervisor_pid = int(handle.external_ref)
+    supervisor_pid: int | None = None
     harbor_pid: int | None = None
 
     try:
-        deadline = asyncio.get_running_loop().time() + 5
-        while not child_pids.exists():
-            if asyncio.get_running_loop().time() >= deadline:
-                raise AssertionError("stubborn Harbor runtime did not start")
-            await asyncio.sleep(0.01)
-        harbor_pid = int(child_pids.read_text().splitlines()[0])
+        handle = await runner.submit(spec)
+        assert handle.external_ref is not None
+        supervisor_pid = int(handle.external_ref)
+        await asyncio.wait_for(pid_file_opened, timeout=5)
+        allow_write.set()
+        harbor_pid = await asyncio.wait_for(pid_written, timeout=5)
         secret_file = runner.job_dir(spec.job_id) / "secrets" / "codex-auth.json"
         runtime_record = runner.job_dir(spec.job_id) / "runtime.json"
         assert secret_file.exists()
@@ -2001,10 +2030,21 @@ while True:
         runner.discard_secrets(spec.job_id)
         assert not secret_file.exists()
     finally:
-        if _pid_alive_for_test(supervisor_pid):
+        allow_write.set()
+        if harbor_pid is None:
+            with contextlib.suppress(asyncio.TimeoutError):
+                harbor_pid = await asyncio.wait_for(
+                    asyncio.shield(pid_written), timeout=5
+                )
+        readiness_server.close()
+        await readiness_server.wait_closed()
+        if supervisor_pid is not None and _pid_alive_for_test(supervisor_pid):
             with contextlib.suppress(ProcessLookupError, ChildProcessError):
                 os.killpg(os.getpgid(supervisor_pid), signal.SIGKILL)
                 os.waitpid(supervisor_pid, 0)
+        if harbor_pid is not None:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(harbor_pid, signal.SIGKILL)
         for pid in child_pids.read_text().splitlines() if child_pids.exists() else []:
             with contextlib.suppress(ProcessLookupError, PermissionError):
                 os.killpg(int(pid), signal.SIGKILL)
