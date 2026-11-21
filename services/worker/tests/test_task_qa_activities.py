@@ -58,7 +58,8 @@ from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.user import Role
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
-from ge_core.run_plugins import DEFAULT_ROLE
+from ge_core.run_plugins import DEFAULT_ROLE, plugins_root
+from ge_core.run_plugins import plugin as run_plugin
 from ge_worker import task_qa as task_qa_module
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.service import JobService
@@ -294,6 +295,8 @@ async def test_a_tombstone_whose_marks_fail_is_not_written(
 
 
 PAYER = "plugin-payer"
+#: A shipped plugin with roles after the first, whose launch writes a pick and a route.
+MULTI_ROLE_PLUGIN, LATER_ROLE = "alert-triage", "executor"
 
 
 @pytest.mark.parametrize("paid", ["run-role", "chat"])
@@ -316,18 +319,30 @@ async def test_a_tombstone_marks_what_the_deleted_account_only_pays_for(
             salt=SALT,
         )
         if paid == "run-role":
+            root = plugins_root()
+            assert root is not None
+            version = run_plugin(MULTI_ROLE_PLUGIN, root).version
+            analysis = await db.get(Analysis, analysis_id)
+            analysis.producer = f"{MULTI_ROLE_PLUGIN}@{version}"
             db.add(
                 AnalysisRolePick(
                     analysis_id=analysis_id,
-                    role="reviewer",
+                    role=LATER_ROLE,
                     agent="codex",
                     model="openai/gpt-6-luna",
                     credential_id=credential.credential_id,
                 )
             )
+            db.add(_route_row(analysis_id, credential, FakeGateway(), LATER_ROLE))
         else:
             row = await db.get(TaskQaSession, session_id)
             row.credential_id = credential.credential_id
+            await db.execute(
+                sa.delete(PluginRunGatewayRoute).where(
+                    PluginRunGatewayRoute.run_id == session_id
+                )
+            )
+            db.add(_route_row(session_id, credential, FakeGateway()))
     async with sessions() as db, db.begin():
         for model in (Analysis, TaskQaSession):
             await db.execute(sa.update(model).values(look_at=None))
