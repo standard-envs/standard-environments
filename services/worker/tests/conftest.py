@@ -30,7 +30,8 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
 )
 from ge_core.config import RunnerEnvironment
 
-_ref_guard = SimpleNamespace(armed=True)
+# Armed only while a worker test runs, so a sibling suite in one session is not judged.
+_ref_guard = SimpleNamespace(armed=False)
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -59,9 +60,8 @@ def _decode_gcpbatch_ref(kind: str, ref: str) -> None:
         pytest.fail(f"creation kind {kind!r} has no gcpbatch ref reader; add one above")
 
 
-# ORM writes only: a bulk `sa.update` may set a ref without naming the row's lane, so
-# only a database trigger could judge it; a one-off trigger audit of the files that
-# reach a gcpbatch row found no such write left (2026-11-21).
+# ORM writes only: a bulk `sa.update` may set a ref without naming the row's lane,
+# so only a database trigger could judge it.
 @event.listens_for(JobSubmission, "before_insert")
 @event.listens_for(JobSubmission, "before_update")
 def _refuse_undecodable_gcpbatch_ref(
@@ -88,11 +88,12 @@ def _refuse_undecodable_gcpbatch_ref(
 
 @pytest.fixture(autouse=True)
 def gcpbatch_ref_guard(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Arm the ref guard for each test unless it carries `corrupt_gcpbatch_ref`."""
+    """Arm the ref guard for each worker test unless it carries `corrupt_gcpbatch_ref`,
+    and disarm it after."""
     marker = request.node.get_closest_marker("corrupt_gcpbatch_ref")
     _ref_guard.armed = marker is None
     yield
-    _ref_guard.armed = True
+    _ref_guard.armed = False
 
 
 class _Wakes(list[str]):

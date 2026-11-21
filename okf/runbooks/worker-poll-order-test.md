@@ -58,9 +58,11 @@ inserts or updates one, a gcpbatch `JobSubmission` whose ref the production read
 its kind cannot decode (`_parse_handle` for ordinary kinds, `ConversionHandle` for
 `skill2env_generate`; a new creation kind needs a reader added there), and
 `test_gcpbatch_ref_guard.py` pins that. A bulk `sa.update` is not checked, because it
-can set a ref without naming the row's lane. A test that writes an undecodable ref on
-purpose carries `@pytest.mark.corrupt_gcpbatch_ref`; only `test_batch_sweep.py`'s
-unparseable-handle test does.
+can set a ref without naming the row's lane. The guard is armed only while a worker
+test runs. A test that must store an undecodable ref past the flush carries
+`@pytest.mark.corrupt_gcpbatch_ref`, which turns the guard off for that test; a test
+that expects the guard's refusal never does. Only `test_batch_sweep.py`'s
+unparseable-handle test carries it.
 
 `test_capacity_lock_is_released_before_runner_submit` in the same file waits on
 the blocking runner's `started` event, never on elapsed time. Admission commits

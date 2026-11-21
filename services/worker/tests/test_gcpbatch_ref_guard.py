@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -17,6 +18,20 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.testing import batch_handle_json
 
 REFUSED = "not a handle production can decode"
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _guard_is_off_outside_a_worker_test(
+    request: pytest.FixtureRequest,
+) -> Iterator[None]:
+    """The guard is off before this module's first test and after its last, so an API
+    test collected in the same session is not judged by it."""
+    path = str(Path(__file__).with_name("conftest.py"))
+    plugins = request.config.pluginmanager.get_plugins()
+    guard = next(p for p in plugins if getattr(p, "__file__", None) == path)._ref_guard
+    assert not guard.armed
+    yield
+    assert not guard.armed
 
 
 def _row(**values) -> JobSubmission:

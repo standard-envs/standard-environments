@@ -3705,7 +3705,7 @@ async def test_transient_gateway_control_plane_failure_remains_retryable(
 
 
 async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
-    session, users, ingested_task, bundle_storage, tmp_path
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
 ) -> None:
     """A job whose gateway raises the transport error 3 times then succeeds
     launches on the 4th tick, with the expected backoff between attempts."""
@@ -3742,15 +3742,25 @@ async def test_gateway_transport_retries_with_growing_backoff_then_succeeds(
     )
     await session.commit()
 
-    expected_backoffs = [60, 120, 240]
-    for expected_backoff in expected_backoffs:
+    real_defer = store.defer_unstarted_launch
+    stamps: list[tuple[datetime, datetime]] = []
+
+    async def timed_defer(*args: Any, **kwargs: Any) -> None:
+        """Record the two readings the retry's one `available_at` stamp lies between."""
         before = datetime.now(UTC)
+        await real_defer(*args, **kwargs)
+        stamps.append((before, datetime.now(UTC)))
+
+    monkeypatch.setattr(store, "defer_unstarted_launch", timed_defer)
+    expected_backoffs = [60, 120, 240]
+    for tick, expected_backoff in enumerate(expected_backoffs, start=1):
         await drive(service)
-        after = datetime.now(UTC)
         await session.refresh(job)
         assert job.status is RunStatus.PENDING
-        # The retry stamps `available_at` once, between these two readings, however
-        # long the drive takes on a loaded machine.
+        # The stamp lies inside the one store call timed above, however long the rest
+        # of the drive takes on a loaded machine.
+        assert len(stamps) == tick
+        before, after = stamps[-1]
         backoff = timedelta(seconds=expected_backoff)
         assert before + backoff <= job.available_at <= after + backoff
         job.available_at = datetime.now(UTC) - timedelta(seconds=1)

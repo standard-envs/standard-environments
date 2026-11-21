@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: searched the 205-line body for retry-agent, agent entry, model_name, model route, hermes, judge, test_jobs_api and the two test names. The only hits are setup prose (retrying a failed setup, using your own provider credentials) and this note's frontmatter. The body was not read end to end."
   details: "T132 (#2528): two model-route retry tests in services/api/tests/test_jobs_api.py now freeze the agent entry with model_name as _agent_entries writes it. No WorkOS setup step reads those tests."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T19:09:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph (lines 49-66) against the guard in services/worker/tests/conftest.py (_ref_guard defaults to armed=False, the gcpbatch_ref_guard autouse fixture arms it for a worker test unless the closest marker is corrupt_gcpbatch_ref and disarms it after, the listeners, the readers table), test_gcpbatch_ref_guard.py (the module fixture asserting the guard is off outside a worker test, and its refusal cases that never carry the marker), and the one marker use in test_batch_sweep.py. Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
+  details: "T132 review round 1: the paragraph now says the guard is armed only while a worker test runs, and that the marker turns it off for a test that must store an undecodable ref past the flush while a test expecting the guard's refusal never carries it. The rest is unchanged."
