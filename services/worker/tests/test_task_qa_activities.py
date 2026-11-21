@@ -349,7 +349,19 @@ async def _as_alert_triage_run(db, analysis_id, executor_key) -> None:  # noqa: 
             analysis_id=analysis_id,
             plugin=MULTI_ROLE_PLUGIN,
             event_key="m1",
-            verdict={"gmail_message_id": "m1"},
+            verdict={
+                "gmail_message_id": "m1",
+                "mailbox": "alerts@example.com",
+                "sender": "hello@aikido.dev",
+                "auth_result": "pass",
+                "source": "aikido",
+                "source_ref": "AIK-1",
+                "subject": "New vulnerability",
+                "received_at": "2026-11-21T12:00:00+00:00",
+                "text": "A vulnerability was found.",
+                "links": [],
+                "sites": [],
+            },
         )
     )
     first_key = await db.get(UserCredential, analysis.credential_id)
