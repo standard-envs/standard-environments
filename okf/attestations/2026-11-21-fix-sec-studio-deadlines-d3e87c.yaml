@@ -108,3 +108,9 @@
   kind: reread
   status: pass
   method: "Reread the load/unload refresh paragraph against studio_control.load's run (probe before refresh_endpoint's lock) and unload (_lock before its probe), and the lane-refresh paragraph against service._joint_admission's one refresh_deadline shared by every pass; corrected both."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T21:29:59Z"
+  kind: reread
+  status: pass
+  method: "Reread the unload sentence against studio_control.unload (_lock before probe through refresh_endpoint) and relay_plugin.decide (NEW_PROXY clears last_probe_at without the endpoint lock); narrowed the claim to catalog refreshes."
