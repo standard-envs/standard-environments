@@ -308,14 +308,16 @@ def test_a_push_that_stays_connected_reaches_the_gate(tmp_path, url, keepalive) 
     [
         ("-o ServerAliveInterval=0 -o ServerAliveInterval=60", False),
         ("-o ServerAliveInterval=60 -o ServerAliveInterval=0", True),
+        ("-o ServerAliveInterval=600", False),
+        ("-o ServerAliveInterval=360", True),
     ],
-    ids=["zero-first", "keepalive-first"],
+    ids=["zero-first", "keepalive-first", "past-cutoff", "under-cutoff"],
 )
-def test_the_first_keepalive_ssh_is_given_decides(
+def test_the_keepalive_the_real_ssh_sends_decides(
     tmp_path, options, reaches_gate
 ) -> None:
-    """Review: OpenSSH keeps the first ServerAliveInterval it is given, so the real ssh
-    git runs is asked, and a zero ahead of a keepalive refuses the push."""
+    """Review: OpenSSH keeps the first ServerAliveInterval it is given, and GitHub drops
+    an SSH push idle for 361 s, so only a first interval under that reaches the gate."""
     ssh = shutil.which("ssh")
     if ssh is None:
         pytest.skip("ssh is not installed")
@@ -327,6 +329,28 @@ def test_the_first_keepalive_ssh_is_given_decides(
 
     assert done.returncode == (5 if reaches_gate else 1), done.stderr
     assert called.exists() == reaches_gate
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "corp-ssh -o ServerAliveInterval=0 -o ServerAliveInterval=60",
+        "corp-ssh -o ServerAliveInterval=600",
+    ],
+    ids=["zero-first", "past-cutoff"],
+)
+def test_a_wrapper_is_judged_by_the_first_interval_it_names(tmp_path, command) -> None:
+    """Review: a wrapper's first ServerAliveInterval is the one ssh would keep, so a
+    zero or one past GitHub's 361 s cutoff refuses the push though plain ssh has one."""
+    done, called = _ssh_push(
+        tmp_path,
+        "git@github.com:acme/repo.git",
+        env={"GIT_SSH_COMMAND": command},
+        keepalive_argv=GITHUB,
+    )
+
+    assert done.returncode == 1, done.stderr
+    assert not called.exists()
 
 
 def test_install_hooks_gives_an_ssh_push_its_keepalive(tmp_path) -> None:

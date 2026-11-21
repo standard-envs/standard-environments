@@ -105,8 +105,10 @@ lane starts, when `scripts/ssh_keepalive.sh` finds no keepalive. For the ssh com
 runs (`GIT_SSH_COMMAND`, else `core.sshCommand`, else `ssh`), only its answer to
 `ssh -G [-p <port>] -- <host>` counts. That answer reads the command's own `-F` and
 `-o` and the URL's port, and OpenSSH keeps the first `ServerAliveInterval` it is given, so
-`-o ServerAliveInterval=0 -o ServerAliveInterval=60` sends none and is refused. A command
-that is not `ssh` is checked by its text and by plain `ssh -G`. A `GIT_SSH` program,
+`-o ServerAliveInterval=0 -o ServerAliveInterval=60` sends none and is refused. An
+interval counts only above zero and under that 361 s cutoff, so `ServerAliveInterval=600`
+is refused too. A command that is not `ssh` is judged by the first `ServerAliveInterval`
+its text names, else by plain `ssh -G`. A `GIT_SSH` program,
 which git runs only when neither command is set, is not checked. The refusal names the
 setting to change: `GIT_SSH_COMMAND` or `core.sshCommand` when one is set, with
 `-o ServerAliveInterval=60` ahead of any interval it has, else `make install-hooks`. That
