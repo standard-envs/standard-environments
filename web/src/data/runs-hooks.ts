@@ -233,7 +233,8 @@ function useOmittedReread(
   const omitted = useMemo(() => {
     if (!Array.isArray(live)) return undefined;
     const answered = new Set(live.map((row) => row.jobId));
-    return searchIds.filter((id) => !answered.has(id)).join(",");
+    // Sorted, so a re-sorted page leaving out the same runs is the same set.
+    return searchIds.filter((id) => !answered.has(id)).sort().join(",");
   }, [searchIds, live]);
   // The omitted set last re-read, for the query it was read for: a new search or page starts its own.
   const reread = useRef({ key: "", omitted: "" });

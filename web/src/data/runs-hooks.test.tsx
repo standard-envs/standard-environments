@@ -21,6 +21,8 @@ const replica = vi.hoisted(() => ({
   byIdsHeld: false,
   byIdsAsked: [] as string[][],
 }));
+// The fake `runs.byIds` answer last handed out, so an unchanged answer keeps its identity as the replica's does.
+const answered = vi.hoisted(() => ({ source: undefined as unknown, key: "", rows: undefined as unknown }));
 vi.mock("@/lib/zero-reads", () => ({
   useZeroConnected: () => replica.connected,
   useZeroReplica: () => replica.mounted,
@@ -37,7 +39,13 @@ vi.mock("@/lib/zero-reads", () => ({
   },
   useZeroRunsByIds: (jobIds: string[]) => {
     replica.byIdsAsked.push(jobIds);
-    return { rows: jobIds.length === 0 ? undefined : replica.byIds, held: replica.byIdsHeld };
+    // As `runs.byIds` does, the answer holds only rows for the ids asked, and is the same array until either changes.
+    const key = jobIds.join(",");
+    if (answered.source !== replica.byIds || answered.key !== key) {
+      const rows = Array.isArray(replica.byIds) ? replica.byIds.filter((row) => jobIds.includes(row.jobId)) : replica.byIds;
+      Object.assign(answered, { source: replica.byIds, key, rows });
+    }
+    return { rows: jobIds.length === 0 ? undefined : answered.rows, held: replica.byIdsHeld };
   },
 }));
 
@@ -765,6 +773,20 @@ describe("a search the replica keeps live", () => {
     await settle();
     await settle();
     expect(view.result.current.data?.items.map((run) => run.jobId)).toEqual([rowId(1), rowId(2)]);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not re-read REST when a re-sorted page leaves out the same runs", async () => {
+    const three = [...listed, { jobId: rowId(3), status: "running" as const }];
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValueOnce(page(three)).mockResolvedValue(page([...three].reverse()));
+    replica.connected = true;
+    replica.byIds = [stored(1, "succeeded")];
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { q: "gpt" }), { wrapper: Wrapper });
+    await settle();
+    await settle();
+    await settle();
+    // The first read, then one re-read for runs 2 and 3; the re-read's page lists them in reverse.
     expect(read).toHaveBeenCalledTimes(2);
   });
 
