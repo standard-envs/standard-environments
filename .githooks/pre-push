@@ -48,7 +48,7 @@ if [ -z "${GE_PRE_PUSH_PYTHON-}" ]; then
     keepalive='serveraliveinterval[[:space:]=]+[1-9]'
     if ! printf '%s\n' "$ssh_command" | grep -Eiq "$keepalive" &&
       ! ssh -G "$ssh_host" 2>/dev/null | grep -Eiq "^$keepalive"; then
-      echo "pre-push: $2 is an SSH remote with no keepalive; GitHub closes it while the gate runs, and git then exits 141 without pushing" >&2
+      echo "pre-push: $2 is an SSH remote with no keepalive; GitHub closes the idle connection while the gate runs, and git then exits 141 without pushing" >&2
       echo "pre-push: add -o ServerAliveInterval=60 to core.sshCommand (\`make install-hooks\` in $checkout sets it when unset), or push over HTTPS" >&2
       exit 1
     fi

@@ -232,7 +232,7 @@ def test_a_push_that_stays_connected_reaches_the_gate(tmp_path, url, keepalive) 
 
 def test_install_hooks_gives_an_ssh_push_its_keepalive(tmp_path) -> None:
     """#2496: `make install-hooks` sets a keepalive the hook accepts, so a clone that
-    runs it pushes over SSH without the gate's idle connection being closed."""
+    runs it pushes over SSH without GitHub closing the connection during the gate."""
     if shutil.which("make") is None:
         pytest.skip("make is not installed")
 
