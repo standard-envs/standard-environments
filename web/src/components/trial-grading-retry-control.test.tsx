@@ -358,24 +358,28 @@ it("replays the same key when a rerun response is lost", async () => {
   /** A network failure may leave the run created; the kept key must be resendable. */
   const posts: Record<string, unknown>[] = [];
   let attempt = 0;
+  let launched = false;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
         attempt += 1;
         posts.push(JSON.parse(String(init.body)));
-        if (attempt === 1) throw new TypeError("Failed to fetch");
+        if (attempt === 1) {
+          // The run was created; only the response was lost, so a refresh of the
+          // detail would no longer offer the version.
+          launched = true;
+          throw new TypeError("Failed to fetch");
+        }
         return Response.json(rerunGroupWire(), { status: 202 });
       }
       return Response.json({
         ...TRIAL_DETAIL,
         grading_retryable: false,
         grading_retry_reason: "agent execution did not complete",
-        latest_version_rerun: {
-          group_id: RERUN_GROUP,
-          task_id: NEWER_TASK,
-          version: 5,
-        },
+        latest_version_rerun: launched
+          ? null
+          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
       });
     }),
   );

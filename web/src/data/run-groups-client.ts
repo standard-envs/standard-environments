@@ -1250,6 +1250,7 @@ export async function resumeRunGroup(groupId: string): Promise<RunGroup> {
 
 /** A refused rerun with its HTTP status, so a caller can tell a refusal from a lost response. */
 export class RerunRefused extends Error {
+  /** A refusal's message and HTTP status. */
   constructor(message: string, readonly status: number) {
     super(message);
     this.name = "RerunRefused";
