@@ -1050,7 +1050,10 @@ def test_a_streamed_trajectory_masks_a_saved_json_login_whole():
     from ge_api.services import trial_artifacts
     from ge_api.services.job_logs import scrubber_for_materials
 
-    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN, indent=2)])
+    wider = {"wrapped": SAVED_LOGIN, "padding": "p" * 10_000}
+    run, _ = scrubber_for_materials(
+        [json.dumps(SAVED_LOGIN, indent=2), json.dumps(wider)]
+    )
     ((scope, entry),) = SAVED_LOGIN.items()
     reordered = {scope: dict(reversed(entry.items()))}
     documents = [
@@ -1074,9 +1077,8 @@ def test_a_streamed_trajectory_masks_a_saved_json_login_whole():
             assert "41fa0659" not in streamed and "[redacted:" in streamed
 
 
-def test_a_streamed_trajectory_nested_past_the_stack_still_streams():
-    """With a JSON login saved, a trajectory nested deeper than Python recurses streams
-    as it does with none saved, and a login at the bottom of it is still one marker."""
+def test_a_streamed_trajectory_nested_past_the_stack_fails_closed():
+    """A deep trajectory streams within the hold span and fails closed beyond it."""
     from ge_api.services import trial_artifacts
     from ge_api.services.job_logs import scrubber_for_materials
 
@@ -1093,9 +1095,11 @@ def test_a_streamed_trajectory_nested_past_the_stack_still_streams():
 
     for depth in (600, 3000):
         opened, closed = '{"steps":[{"observation":' + "[" * depth, "]" * depth + "}]}"
-        assert streamed(f"{opened}0{closed}", run) == streamed(
-            f"{opened}0{closed}", lambda text: text
-        )
+        output = streamed(f"{opened}0{closed}", run)
+        if depth == 600:
+            assert output == streamed(f"{opened}0{closed}", lambda text: text)
+        else:
+            assert json.loads(output) == "[redacted:credential]"
         masked = streamed(opened + json.dumps(login) + closed, run)
         assert "someone@example.com" not in masked and "[redacted:" in masked
 
@@ -1108,15 +1112,20 @@ def test_a_streamed_trajectory_masks_a_login_spelled_with_repeated_keys():
 
     ((scope, entry),) = SAVED_LOGIN.items()
     outer = {"wrapped": [SAVED_LOGIN], "note": "n"}
-    run, _ = scrubber_for_materials([json.dumps(SAVED_LOGIN), json.dumps(outer)])
+    wider = {"wrapped": outer, "padding": "p" * 1000}
+    run, _ = scrubber_for_materials(
+        [json.dumps(SAVED_LOGIN), json.dumps(outer), json.dumps(wider)]
+    )
     fields = ", ".join(f"{json.dumps(k)}: {json.dumps(v)}" for k, v in entry.items())
-    # Held only while no larger than the longest login, so the repeats stay small.
+    # The repeated member and trajectory stay within the registered outer
+    # credential span.
     repeated = f'{{"key": 0, "key": 1, {fields}}}'
     text = f'{{"steps": [{{{json.dumps(scope)}: {repeated}}}]}}'
     tokens = trial_artifacts._JsonTokens([text])
     streamed = "".join(trial_artifacts._scrubbed_json_tokens(tokens, run))
     parsed = "".join(trial_artifacts._scrubbed_json_chunks(json.loads(text), run))
-    assert json.loads(streamed) == json.loads(parsed)
+    assert json.loads(streamed) == "[redacted:credential]"
+    assert json.loads(parsed) == {"steps": ["[redacted:credential]"]}
     assert "41fa0659" not in streamed and "[redacted:" in streamed
     # The outer login masks whole: its marker stands where the array's only item was.
     tokens = trial_artifacts._JsonTokens([json.dumps([outer])])
@@ -1181,7 +1190,8 @@ def test_a_streamed_trajectory_checks_only_a_matching_container_length(monkeypat
 
     ((scope, entry),) = SAVED_LOGIN.items()
     login = {scope: {**entry, "key": entry["key"] + "c2lnbmF0dXJl" * 500}}
-    run, _ = scrubber_for_materials([json.dumps(login, indent=2)])
+    wider = {"wrapped": login, "padding": "p" * 20_000}
+    run, _ = scrubber_for_materials([json.dumps(login, indent=2), json.dumps(wider)])
     materialize = trial_artifacts._held_value
     materialized = 0
 
@@ -1210,9 +1220,12 @@ def test_a_streamed_trajectory_matches_wide_siblings_in_linear_time():
 
     small = {"abc": "xy"}
     small_secret = json.dumps(small) + (" " * 40)
-    large = {"large": "abc123XYZ-" * 30_000}
+    large = {"large": "abc123XYZ-" * 60_000}
     large_secret = json.dumps(large, separators=(",", ":"))
-    run = Scrubber([small_secret, large_secret])
+    wider_secret = json.dumps(
+        {"large": large["large"], "padding": "p" * 200_000}, separators=(",", ":")
+    )
+    run = Scrubber([small_secret, large_secret, wider_secret])
 
     def spent(siblings: int) -> float:
         """Return the median CPU time for a trajectory with *siblings* matches."""

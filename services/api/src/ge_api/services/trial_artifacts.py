@@ -3095,11 +3095,16 @@ class _CompositeCandidate:
     key: str | None = None  # an object's current member key
 
 
+# Review note (PR 2449): `_composite_events` has one private caller,
+# `_scrubbed_json_tokens`. `_JsonTokens` and `_json_events` already serve
+# artifact readers; extraction would add a single-use boundary without a change
+# burden.
 def _composite_events(
     events: Iterator[tuple[str, str, Any]], scrubber: Callable[[str], str]
 ) -> Iterator[tuple[str, str, Any]]:
-    """*events*, with each outermost container equal to a registered JSON credential as
-    one ``masked`` event; each event is read once and at most the longest one held."""
+    """Match each outermost registered JSON credential; fail closed on
+    ambiguity or size.
+    """
     lengths_of = getattr(scrubber, "composite_lengths", None)
     match = getattr(scrubber, "scrub_composite", None)
     if not callable(lengths_of) or not callable(match) or not (lengths := lengths_of()):
@@ -3111,6 +3116,31 @@ def _composite_events(
     candidates: deque[_CompositeCandidate] = deque()  # open, outermost first
     masked: dict[int, tuple[int, str]] = {}  # a held match: start -> (end, marker)
     masked_starts: deque[int] = deque()  # match starts in document order
+    fail_closed_marker = "[redacted:credential]"
+    skip_depth = 0
+
+    def flush_before(stop: int) -> Iterator[tuple[str, str, Any]]:
+        """Emit buffered events before the container being failed closed."""
+        nonlocal first
+        while first < stop:
+            if first in masked:
+                end, marker = masked.pop(first)
+                masked_starts.popleft()
+                yield "masked", "", marker
+                first = end
+            else:
+                yield held[first - held_start]
+                first += 1
+
+    def clear_skipped(next_index: int) -> None:
+        """Discard the skipped container's buffer and reset candidate counts."""
+        nonlocal held_start, first, weight, length
+        held.clear()
+        candidates.clear()
+        masked.clear()
+        masked_starts.clear()
+        held_start = first = next_index
+        weight = length = 0
 
     def end_member(top: _CompositeCandidate) -> None:
         """Count *top*'s finished member once: a repeated key keeps only its last."""
@@ -3123,7 +3153,24 @@ def _composite_events(
         top.members[top.key] = size
 
     for index, (role, token, value) in enumerate(events):
+        if skip_depth:
+            skip_depth += int(role == "open") - int(role == "close")
+            if skip_depth == 0:
+                clear_skipped(index + 1)
+            continue
         top = candidates[-1] if candidates else None
+        if (
+            role == "key"
+            and top is not None
+            and top.members is not None
+            and value in top.members
+        ):
+            start = candidates[0].start
+            skip_depth = len(candidates)
+            yield from flush_before(start)
+            yield "masked", "", fail_closed_marker
+            clear_skipped(index + 1)
+            continue
         if role == "key":
             size = canonical_json_length(value)
         elif role == "value":
@@ -3149,9 +3196,13 @@ def _composite_events(
             top.key = value
         elif role in ("open", ",") and candidates:
             candidates[-1].member_start = length
-        # The outermost open container is the heaviest, so it stops being one first.
-        while candidates and weight - candidates[0].weight > span:
-            candidates.popleft()
+        if candidates and weight - candidates[0].weight > span:
+            start = candidates[0].start
+            skip_depth = len(candidates) - int(role == "close")
+            yield from flush_before(start)
+            yield "masked", "", fail_closed_marker
+            clear_skipped(index + 1)
+            continue
         if role == "close" and candidates:
             closed = candidates.pop()
             # A nest's containers differ in length: one per length is canonicalised.
