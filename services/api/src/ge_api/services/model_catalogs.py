@@ -244,8 +244,7 @@ class StoredAccountCatalogs:
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef
     ) -> ModelCatalog | None:
-        """The key's own stored list, its refusal or its pending listing; None only for
-        a key that is gone, so no read lists live."""
+        """The key's stored list or refusal; a missing or failed list reads live."""
         async with self._turn:
             row = await self._session.get(UserCredential, credential.credential_id)
             if row is None:
@@ -255,9 +254,15 @@ class StoredAccountCatalogs:
                 user_id=row.user_id,
                 harness=listing_provider_id(provider),
             )
-            return await listed_catalog(
+            catalog = await listed_catalog(
                 self._session, provider, row, stored, version=None
             )
+            if catalog.reason not in (
+                None,
+                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+            ):
+                return None
+            return catalog
 
 
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:

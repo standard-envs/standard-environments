@@ -1074,7 +1074,9 @@ async def test_a_stored_account_read_answers_from_one_snapshot_of_its_group(
     assert [model.provider_model_id for model in stored.models] == ["glm-5.3"]
 
 
+@pytest.mark.parametrize("missing", [False, True])
 async def test_a_failed_key_listing_does_not_hide_another_keys_stored_models(
+    missing,
     client: httpx.AsyncClient,
     api_app,
     session,
@@ -1108,19 +1110,20 @@ async def test_a_failed_key_listing_does_not_hide_another_keys_stored_models(
     )
     await _store_listing(session, ids["second"], service, "cheaperinference")
     asked.clear()
-    await record_listing(
-        session,
-        group=ListingGroup(
-            user_id=user_id,
-            harness=listing_provider_id(MODEL_PROVIDERS["cheaperinference"]),
-            kind=CredentialKind.API_KEY,
-            sign_in=ids["first"],
-        ),
-        version="*",
-        models=[],
-        reason="provider_unavailable",
-        reported_version=None,
-    )
+    if not missing:
+        await record_listing(
+            session,
+            group=ListingGroup(
+                user_id=user_id,
+                harness=listing_provider_id(MODEL_PROVIDERS["cheaperinference"]),
+                kind=CredentialKind.API_KEY,
+                sign_in=ids["first"],
+            ),
+            version="*",
+            models=[],
+            reason="provider_unavailable",
+            reported_version=None,
+        )
     await session.flush()
     api_app.dependency_overrides[get_model_catalogs] = lambda: service
     try:
@@ -1141,10 +1144,10 @@ async def test_a_failed_key_listing_does_not_hide_another_keys_stored_models(
     assert {
         name: [item["provider_model_id"] for item in response.json()["items"]]
         for name, response in listed.items()
-    } == {"first": [], "second": ["glm-5.3"]}
-    assert listed["first"].json()["reason"] == "provider_unavailable"
+    } == {"first": ["claude-opus-5"], "second": ["glm-5.3"]}
+    assert listed["first"].json()["reason"] is None
     assert listed["second"].json()["reason"] is None
-    assert asked == []
+    assert asked == ["first"]
 
 
 async def test_a_refused_key_reads_its_refusal_though_another_key_owns_the_list(

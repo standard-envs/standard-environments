@@ -95,7 +95,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
    keeps the queued requests, which the claim folds into their groups (2026-11-18);
    the downgrade drops them, since main reads only per-sign-in requests.
    T14b moves an attributable direct-provider kind entry to its live `listed_with`
-   key; other keys wait for their own listing. It keeps requests, including old
+   key; a page read for another key can list it live until its own list is stored. It keeps requests, including old
    kind-wide requests, which a new claim expands to the named keys or to all live
    keys when none was named. An outgoing old writer can still store a kind entry
    during deploy; the new reader ignores that entry until the key is listed again.
@@ -103,7 +103,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
 2. **The main VM maintains stored lists.** Its CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), runs vendor CLIs or calls a
    provider's models API. The API also calls a provider for a mandatory key check
-   at save and for paid admission; page reads use stored direct-provider lists.
+   at save and for paid admission; page reads use the key's stored direct-provider list, or list live when it is missing or failed.
    No laptop or `mise` task installs a vendor CLI.
    An HTTP catalog response containing the credential sent to the provider is
    rejected as `invalid_response` before any of its models can be stored.

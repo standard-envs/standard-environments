@@ -114,7 +114,7 @@ own (Everyone until saved). The Plugins guide's outside-the-app list names the O
 and its model-list section explains that a key awaiting its first check stays pending
 if a different key was refused. It distinguishes shared CLI-kind lists from each
 Anthropic, CheaperInference, DeepSeek, Google and OpenAI API key's stored provider list,
-which page reads do not fetch live. Its catalog refresh description says the public list serves all pickers,
+which page reads use when available and fetch live when missing or failed. Its catalog refresh description says the public list serves all pickers,
 while each gateway list serves pickers using that gateway. Its `settings-credentials-expiry-stops-conversations` paragraph says a
 conversation on a key or sign-in that is never refreshed stops when its expiry passes, and a Codex or
 Grok sign-in sets no such stop (`task-qa.md`). The CLI guide's Set up says `se` is not published and
