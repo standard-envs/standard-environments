@@ -640,6 +640,17 @@ async def _finished_trial_missing(
     return False
 
 
+async def stored_rounds_behind(
+    session: AsyncSession, benchmark_id: UUID, owner: Principal
+) -> bool:
+    """Whether the stored rounds page lacks a finished eligible trial its owner reads;
+    a benchmark with no stored page reads live and lacks none."""
+    header = await session.get(StoredBenchmarkRounds, benchmark_id)
+    return header is not None and await _finished_trial_missing(
+        session, header, owner, None
+    )
+
+
 async def _stored_rounds_flags(
     session: AsyncSession,
     header: StoredBenchmarkRounds,

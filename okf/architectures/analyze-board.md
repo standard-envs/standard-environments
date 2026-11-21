@@ -131,7 +131,10 @@ A custom benchmark's rounds are stored once, in the owner's principal, at the en
 stored signal: no header means the read is still live, and a covered reader
 (`viewer_may_read_stored_page`) is served the stored rows while anyone else gets the live
 build. A completed run outside every saved comparison still asks for that rebuild, so
-the next pass refreshes the stored rounds. Dataset rounds are not this route. The rounds
+the next pass refreshes the stored rounds. A pause asks it only while the stored page
+lacks a finished trial the owner reads (`stored_rounds_behind`), as it builds only held
+boards, so a second pause with nothing new asks no rebuild (2026-11-21; #2405 asked one
+on every pause). Dataset rounds are not this route. The rounds
 phase is that store; a dataset pass does not lap it and logs `rounds_ms=0`.
 
 Zero serves the page through `leaderboards.modelPage` (benchmark) or
@@ -1057,7 +1060,8 @@ the summary pass still sees it as running leaves another summary ask. This cover
 case where the worker read the group just before Pause committed.
 
 `mark_family_boards(held_only=True)` marks `data` only for boards and model setups
-that carry a score mark and asks their rebuilds. A public listing holds its parts in
+that carry a score mark and asks their rebuilds, plus a benchmark whose stored rounds
+lack a finished trial. A public listing holds its parts in
 its refresh and keeps no score mark. The summary pass also asks the listed benchmark
 to refresh. A listing can merge multiple asks into one refresh through its existing
 workflow. A resume asks nothing and makes the run going again: its

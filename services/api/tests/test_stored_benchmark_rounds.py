@@ -630,6 +630,29 @@ async def test_a_going_run_outside_saved_comparisons_stays_settled(
     assert str(going_id) not in {row["group_id"] for row in body["items"]}
 
 
+async def test_a_pause_asks_for_rounds_only_while_the_stored_page_lacks_a_trial(
+    session, users
+) -> None:
+    """A pause's held-only marking asks the rounds store for a run outside every saved
+    comparison while its trial is missing from the stored page, and not once stored."""
+    benchmark, tasks = await _benchmark(session, count=2)
+    kept = await _group(session, benchmark, tasks[:1])
+    await _trial(session, kept, tasks[0], reward=1.0)
+    await drain_score_queue(session, rebuild=False)
+    await _save_comparisons(session, benchmark, [_comparison_on(tasks[0])])
+    benchmark_id = benchmark.benchmark_id
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    missed = await _group(session, benchmark, tasks[1:])
+    launch, _ = await _trial(session, missed, tasks[1], reward=0.5)
+    await drain_score_queue(session, rebuild=False)
+    family, jobs = [(tasks[1].org, tasks[1].name)], [launch.job_id]
+    owner = ("benchmark", benchmark_id)
+    assert owner in await mark_family_boards(session, family, jobs=jobs, held_only=True)
+    await rebuild_benchmark(worker_sessions(session), benchmark_id)
+    session.expire_all()
+    assert not await mark_family_boards(session, family, jobs=jobs, held_only=True)
+
+
 async def test_a_hidden_run_does_not_light_stored_round_flags(
     client, session, users
 ) -> None:

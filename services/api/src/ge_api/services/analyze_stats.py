@@ -98,6 +98,7 @@ from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmark_run_scores import (
     private_group_scope,
     rounds_for_store,
+    stored_rounds_behind,
 )
 from ge_api.services.dataset_groups import readable_group, score_saved_group
 from ge_api.services.dataset_leaderboard import (
@@ -2781,6 +2782,7 @@ async def _rounds_owner(
     benchmark_id: UUID,
     families: set[Family],
     counted: CountedBy | None,
+    held_only: bool,
 ) -> bool:
     """Whether a finished run on this benchmark changes /rounds and its owner may
     count it, so the pass stores that run even when no comparison board is marked."""
@@ -2791,9 +2793,15 @@ async def _rounds_owner(
             CustomBenchmark.benchmark_id == benchmark_id
         )
     )
-    if owner is None:
+    if owner is None or (counted is not None and not await counted(session, owner)):
         return False
-    return counted is None or await counted(session, owner)
+    if not held_only:
+        return True
+    # A pause stores only what its stored page lacks, as it builds only held boards.
+    principal = await DatabasePrincipalRepository.read_principal(session, owner)
+    return principal is not None and await stored_rounds_behind(
+        session, benchmark_id, principal
+    )
 
 
 async def mark_family_boards(
@@ -2856,7 +2864,7 @@ async def mark_family_boards(
                 kind.kind == "benchmark"
                 and not boards
                 and not models
-                and await _rounds_owner(session, owner_id, held, counted)
+                and await _rounds_owner(session, owner_id, held, counted, held_only)
             )
             if boards or models or rounds:
                 owners.append((kind.kind, owner_id))
