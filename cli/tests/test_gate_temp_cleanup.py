@@ -1,0 +1,116 @@
+"""A gate's throwaway folders leave with the gate: on clean exit, on failure, and
+when a lane kills the gate's process group with SIGTERM."""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO))
+
+from scripts.gate_temp import (  # noqa: E402
+    OWNER_FILE,
+    gate_temp_dir,
+    prune_gate_temp_dirs,
+)
+
+
+def _gate_root(tmp_path: Path) -> Path:
+    """A gate temp root of the test's own, so every folder it sees is its own."""
+    root = tmp_path / "ge-gate-tmp" / REPO.name
+    root.mkdir(parents=True)
+    return root
+
+
+def test_a_gate_folder_is_removed_on_a_clean_exit(tmp_path, monkeypatch) -> None:
+    """The ordinary path takes the folder and its owner marker with it."""
+    root = _gate_root(tmp_path)
+    with gate_temp_dir("ge-bounded-suite-", root=root) as folder:
+        assert folder.is_dir()
+        assert (folder / OWNER_FILE).read_text().strip() == str(os.getpid())
+        made = folder
+    assert not made.exists()
+    assert list(root.glob("ge-bounded-suite-*")) == []
+
+
+def test_a_gate_tree_is_removed_when_the_gate_is_killed(tmp_path, monkeypatch) -> None:
+    """Killing the gate's process group with SIGTERM leaves no folder and no
+    worktree registration, which is how the disk filled: today both survive."""
+    root = _gate_root(tmp_path)
+    script = (
+        "import subprocess, sys, time\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(REPO)!r})\n"
+        "from scripts.gate_temp import gate_temp_dir\n"
+        f"with gate_temp_dir('ge-prepush-tree-', root=Path({str(root)!r})) as folder:\n"
+        "    tree = folder / 'tree'\n"
+        "    subprocess.run(['git', 'worktree', 'add', '--detach', '--quiet',\n"
+        "                    str(tree), 'HEAD'], check=True)\n"
+        "    print(folder, flush=True)\n"
+        "    time.sleep(120)\n"
+    )
+    started = subprocess.Popen(
+        [sys.executable, "-c", script],
+        cwd=REPO,
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+        env=dict(os.environ),
+    )
+    try:
+        assert started.stdout is not None
+        folder = Path(started.stdout.readline().strip())
+        assert folder.is_dir() and (folder / "tree" / ".git").exists()
+        os.killpg(os.getpgid(started.pid), signal.SIGTERM)
+        started.wait(timeout=60)
+    finally:
+        if started.poll() is None:
+            os.killpg(os.getpgid(started.pid), signal.SIGKILL)
+
+    assert not folder.exists(), "the killed gate left its tree folder behind"
+    listed = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert str(folder / "tree") not in listed
+
+
+def test_the_prune_removes_only_the_gates_own_dead_folders(
+    tmp_path, monkeypatch
+) -> None:
+    """A stale gate folder goes; one whose owner still runs stays, and so does a
+    folder the gate never named."""
+    root = _gate_root(tmp_path)
+    dead = root / "ge-prepush-tree-dead"
+    alive = root / "ge-bounded-suite-alive"
+    other = root / "some-other-tool"
+    for folder in (dead, alive, other):
+        folder.mkdir()
+    (dead / OWNER_FILE).write_text("999999999\n")
+    (alive / OWNER_FILE).write_text(f"{os.getpid()}\n")
+    (other / OWNER_FILE).write_text("999999999\n")
+
+    removed = prune_gate_temp_dirs(root=root)
+
+    assert not dead.exists()
+    assert alive.is_dir() and other.is_dir()
+    assert removed == [dead]
+
+
+def test_the_prune_leaves_a_live_gates_folder_alone(tmp_path, monkeypatch) -> None:
+    """A folder a running gate owns is never removed under it."""
+    root = _gate_root(tmp_path)
+    held = root / "ge-prepush-contracts-live"
+    held.mkdir()
+    (held / OWNER_FILE).write_text(f"{os.getpid()}\n")
+    (held / "temp-guard-passed").write_text("")
+
+    assert prune_gate_temp_dirs(root=root) == []
+    assert (held / "temp-guard-passed").is_file()

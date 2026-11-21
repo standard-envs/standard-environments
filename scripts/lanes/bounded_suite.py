@@ -17,7 +17,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from collections import Counter
@@ -27,6 +26,7 @@ from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts.gate_temp import gate_temp_dir
 from scripts.lanes.lane_plugin.lane_share import OVER_BUDGET, SHARE, SKIP_FILE
 from scripts.suite_lock import (
     CloneLease,
@@ -662,7 +662,9 @@ def run(
             end_lanes(pids)
 
     with (
-        tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs,
+        gate_temp_dir(
+            "ge-bounded-suite-", root=Path(make_gate_temp_dir()), signals=False
+        ) as logs,
         contextlib.closing(_Exits()) as exits,
     ):
         try:

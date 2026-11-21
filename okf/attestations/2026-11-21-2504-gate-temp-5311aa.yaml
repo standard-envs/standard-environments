@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2504-gate-temp"
+  at: "2026-11-21T05:23:02Z"
+  kind: reread
+  status: pass
+  method: "Read the merge-check temp paragraph against scripts/gate_temp.py, run_touched_tests._pushed_tree and the contracts scratch, and bounded_suite's log folder; the rest of the note was not re-read."
+  details: "Gate folders are owned by gate_temp.py: owner.pid, cleanup on every exit path including SIGTERM/SIGINT/SIGHUP, TMPDIR and pytest basetemps inside the folder, and one bounded start pass for dead owners only."

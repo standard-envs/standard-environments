@@ -11,7 +11,6 @@ import os
 import re
 import shlex
 import subprocess
-import tempfile
 import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -24,6 +23,7 @@ from typing import Any
 try:
     import surface_map
     from compile_graph import compile_graph, reached, reads_graph
+    from gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from polling_parser_install import ensure_parser_installed
@@ -32,6 +32,7 @@ try:
 except ModuleNotFoundError:
     from scripts import surface_map
     from scripts.compile_graph import compile_graph, reached, reads_graph
+    from scripts.gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
     from scripts.polling_parser_install import ensure_parser_installed
@@ -1462,14 +1463,11 @@ def _pushed_tree(sha: str) -> Iterator[Path]:
     if _tree_is_represented(sha):
         yield Path.cwd()
         return
-    scratch = use_gate_temp_dir()
-    with tempfile.TemporaryDirectory(prefix="ge-prepush-tree-", dir=scratch) as parent:
-        tree = Path(parent) / "tree"
+    use_gate_temp_dir()
+    with gate_temp_dir("ge-prepush-tree-") as parent:
+        tree = parent / "tree"
         run(["git", "worktree", "add", "--detach", "--quiet", str(tree), sha])
-        try:
-            yield tree
-        finally:
-            run(["git", "worktree", "remove", "--force", str(tree)])
+        yield tree
 
 
 @contextmanager
@@ -1694,9 +1692,7 @@ def execute_gate(
         if {"lint", "lint-web"}.intersection(targets.split()) and not owns_link:
             link_zero_packages()
         if any(target.startswith("contracts") for target in targets.split()):
-            with tempfile.TemporaryDirectory(
-                prefix="ge-prepush-contracts-", dir=make_gate_temp_dir()
-            ) as scratch:
+            with gate_temp_dir("ge-prepush-contracts-") as scratch:
                 completion = Path(scratch) / "temp-guard-passed"
                 run(["make", *targets.split(), f"{TEMP_GUARD_DONE}={completion}"])
                 _run_shared_contracts(completion)
@@ -1798,6 +1794,9 @@ def main() -> int:
     if args.run_gate:
         args.paths_file.unlink(missing_ok=True)
         use_gate_temp_dir()
+        # One bounded pass: a gate killed before this fix left its folder and its
+        # worktree registration behind. Only the gate's own names are considered.
+        prune_gate_temp_dirs()
         execute_groups(paths, groups, gate=True)
         return 0
     if not paths or any(test_kind(path) is None for path in paths):
