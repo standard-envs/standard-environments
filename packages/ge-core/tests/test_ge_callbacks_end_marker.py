@@ -237,9 +237,11 @@ async def test_a_client_marked_first_turn_keeps_only_its_system_marker() -> None
 
 
 async def test_a_call_marked_short_of_its_end_gets_the_end_marker() -> None:
-    """LiteLLM stands its end marker down for a client-marked system prompt, so the hook
-    adds it: Anthropic then gets the system marker and the end marker."""
+    """The hook supplies the end marker after disabling configured injection."""
     kwargs = _short_of_its_end()
+    # LiteLLM 1.109.0 applies the configured end point beside the client's marker.
+    assert _sent_markers(kwargs) == 2
+
     sent = await _filled(kwargs)
 
     assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
@@ -363,7 +365,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
 
 
 @pytest.mark.parametrize(
-    "kwargs",
+    ("kwargs", "keeps_injection_points"),
     [
         pytest.param(
             _chat(
@@ -372,6 +374,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("assistant"),
                 {"role": "user", "content": [{**_text("x"), "cache_control": HOUR}]},
             ),
+            False,
             id="the end block is already marked, as the client chose",
         ),
         pytest.param(
@@ -381,6 +384,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("assistant"),
                 {"role": "user", "content": "x", "cache_control": HOUR},
             ),
+            False,
             id="the end message is marked itself",
         ),
         pytest.param(
@@ -391,6 +395,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 tools=[{"name": "f", "cache_control": MARK}],
             ),
+            False,
             id="four markers, a tool among them",
         ),
         pytest.param(
@@ -401,6 +406,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 tools=[{"type": "function", "function": {"cache_control": MARK}}],
             ),
+            False,
             id="four markers, a tool marked under function",
         ),
         pytest.param(
@@ -411,6 +417,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 tools=[{"name": "f", "prompt_cache_breakpoint": {"mode": "explicit"}}],
             ),
+            False,
             id="four markers, a tool holding a prompt_cache_breakpoint",
         ),
         pytest.param(
@@ -429,6 +436,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                     ],
                 },
             ),
+            False,
             id="the end block holds a marker nested in its own content",
         ),
         pytest.param(
@@ -441,10 +449,12 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                     "content": [{**_text("a"), "cache_control": HOUR}, _text("b")],
                 },
             ),
+            False,
             id="the end message's first block holds a 1h marker, its last none",
         ),
         pytest.param(
             _chat(_msg("system"), _msg("user"), _msg("assistant"), _msg("user")),
+            True,
             id="the client marked nothing",
         ),
         pytest.param(
@@ -455,6 +465,7 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 points=[{"location": "message", "role": "system"}],
             ),
+            False,
             id="the deployment marks the system prompt only",
         ),
         pytest.param(
@@ -465,18 +476,22 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 _msg("user"),
                 points=[],
             ),
+            True,
             id="the deployment names no points",
         ),
         pytest.param(
             _chat(_msg("system", marked=True), _msg("user")),
+            False,
             id="a one-shot request holds no assistant turn",
         ),
         pytest.param(
             _chat(_msg("system", marked=True), _msg("user"), _msg("assistant")),
+            False,
             id="the only assistant turn is the end, a prefill",
         ),
         pytest.param(
             _short_of_its_end() | {"model": "openai/gpt-6", "api_base": OPENAI_BASE},
+            False,
             id="OpenAI's own API with a model that takes its breakpoint",
         ),
         pytest.param(
@@ -486,28 +501,24 @@ async def test_the_end_marker_goes_on_a_messages_calls_last_tool_result() -> Non
                 "api_base": CHEAPER_BASE,
                 "prompt_cache_options": {"mode": "explicit"},
             },
+            False,
             id="the call opts in to OpenAI's explicit prompt cache on another host",
         ),
     ],
 )
 async def test_a_call_the_rule_does_not_reach_goes_as_the_client_sent_it(
     kwargs: dict,
+    keeps_injection_points: bool,
 ) -> None:
     """The fill needs one to three client markers, an unmarked end, an assistant turn,
     the deployment's own last-message point and a `cache_control` provider."""
-    before = copy.deepcopy(kwargs)
+    expected = copy.deepcopy(kwargs)
+    if not keeps_injection_points:
+        del expected["cache_control_injection_points"]
 
     sent = await _filled(kwargs)
 
-    assert sent.get("cache_control_injection_points") in (
-        None,
-        before.pop("cache_control_injection_points"),
-    )
-    assert {
-        key: value
-        for key, value in sent.items()
-        if key != "cache_control_injection_points"
-    } == before
+    assert sent == expected
 
 
 @pytest.mark.parametrize(
