@@ -8,6 +8,7 @@ import os
 import signal
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -143,6 +144,27 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
         check=True,
     ).stdout
     assert str(folder / "tree") not in listed
+
+
+def test_a_folder_is_never_visible_without_its_owner(tmp_path, monkeypatch) -> None:
+    """A concurrent gate's prune must never see a gate-named folder with no marker:
+    the folder is built under a name the prune ignores and renamed once it has one."""
+    root = _gate_root(tmp_path)
+    seen: list[list[str]] = []
+    real_mkdtemp = tempfile.mkdtemp
+
+    def watch(*args, **kwargs):
+        made = real_mkdtemp(*args, **kwargs)
+        seen.append(sorted(path.name for path in root.iterdir()))
+        return made
+
+    monkeypatch.setattr(tempfile, "mkdtemp", watch)
+    with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
+        assert folder.name.startswith("ge-prepush-tree-")
+        assert (folder / OWNER_FILE).read_text().strip() == str(os.getpid())
+    assert all(
+        not name.startswith("ge-prepush-tree-") for names in seen for name in names
+    ), seen
 
 
 def test_the_prune_drops_a_stale_tree_of_another_clone(tmp_path) -> None:

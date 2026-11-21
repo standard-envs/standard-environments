@@ -23,7 +23,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
 
-from scripts.suite_lock import make_gate_temp_dir
+# Run as a script the sibling is importable; as `scripts.gate_temp` it is not.
+try:
+    from scripts.suite_lock import make_gate_temp_dir
+except ModuleNotFoundError:  # pragma: no cover - the hook's script path
+    from suite_lock import make_gate_temp_dir  # type: ignore[no-redef]
 
 __all__ = [
     "GATE_TEMP_PREFIXES",
@@ -152,10 +156,12 @@ def gate_temp_dir(
     passes `signals=False`, so this leaves its handlers alone.
     """
     root = Path(make_gate_temp_dir(worktree)) if root is None else root
-    path = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
-    # The marker goes in first: the prune reads a missing marker as a dead owner, so a
-    # folder must never be visible without one.
-    (path / OWNER_FILE).write_text(f"{os.getpid()}\n", encoding="utf-8")
+    # A folder is built under a name the prune ignores, given its marker, then renamed:
+    # a concurrent gate can never see a gate-named folder that has no owner yet.
+    staging = Path(tempfile.mkdtemp(prefix=f".{prefix}", dir=root))
+    (staging / OWNER_FILE).write_text(f"{os.getpid()}\n", encoding="utf-8")
+    path = staging.with_name(staging.name[1:])
+    staging.rename(path)
     saved = {name: os.environ.get(name) for name in _ENV}
     os.environ["TMPDIR"] = str(path)
     pytest_root = path / "pytest"
@@ -209,8 +215,11 @@ def _registrations() -> list[Path]:
 
 
 def _is_gate_folder(path: Path) -> bool:
-    """Whether *path* is one of this module's own folders, by its name."""
-    return path.name.startswith(GATE_TEMP_PREFIXES)
+    """Whether *path* is one of this module's own folders, by its name; a folder still
+    being built carries a leading dot and an owner marker."""
+    return path.name.startswith(GATE_TEMP_PREFIXES) or path.name.startswith(
+        tuple(f".{prefix}" for prefix in GATE_TEMP_PREFIXES)
+    )
 
 
 def prune_gate_temp_dirs(
