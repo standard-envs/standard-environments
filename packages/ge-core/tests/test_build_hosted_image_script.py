@@ -1304,12 +1304,19 @@ def test_a_newer_ca_bundle_names_a_new_image(
 
 
 def test_a_control_plane_hit_requires_the_baked_runner_contract(
-    monkeypatch, capsys
+    tmp_path, monkeypatch, capsys
 ) -> None:
     """A runner-contract change renames the image, and a mismatched hit builds."""
     mod = _load()
     row = mod.IMAGES["control-plane"]
-    source = _git(mod.REPO_ROOT, "rev-parse", "HEAD").strip()
+    _git(tmp_path, "init", "-q")
+    _commit(tmp_path, "scripts/hosted_image_apt.sh", "apt program")
+    _commit(tmp_path, "Dockerfile", row.dockerfile.read_text())
+    parent = _git(tmp_path, "rev-parse", "HEAD").strip()
+    _commit(tmp_path, "README.md", "release")
+    source = _git(tmp_path, "rev-parse", "HEAD").strip()
+    monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)
+    baked_source = [parent]
     contract = ["old-contract"]
     registry: dict[str, str] = {}
     builds: list[str] = []
@@ -1330,7 +1337,11 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
         )
         return 0
 
-    monkeypatch.setitem(mod.IMAGES, "control-plane", replace(row, stage=stage))
+    monkeypatch.setitem(
+        mod.IMAGES,
+        "control-plane",
+        replace(row, dockerfile=tmp_path / "Dockerfile", stage=stage),
+    )
     monkeypatch.setattr(mod, "_refuse_if_dirty", lambda **_: None)
     monkeypatch.setattr(mod, "apt_fingerprint", lambda *_: "e" * 64, raising=False)
     monkeypatch.setattr(mod, "pushed_reference", registry.get)
@@ -1339,7 +1350,7 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
     monkeypatch.setattr(
         mod,
         "read_runner_metadata",
-        lambda _: {"contract": "old-contract", "source_commit": source},
+        lambda _: {"contract": "old-contract", "source_commit": baked_source[0]},
         raising=False,
     )
 
@@ -1357,6 +1368,12 @@ def test_a_control_plane_hit_requires_the_baked_runner_contract(
     registry[first] = "r/ge/control-plane@sha256:" + "f" * 64
     assert mod.main(args) == 0
     assert len(builds) == 1 and len(aliases) == 1
+    baked_source[0] = _git(
+        tmp_path, "commit-tree", "HEAD^{tree}", "-m", "other root"
+    ).strip()
+    assert mod.main(args) == 0
+    assert builds[-1] == "r/ge/control-plane:sha-abc" and len(aliases) == 1
+    baked_source[0] = parent
     contract[0] = "new-contract"
     assert mod.main(args) == 0
     second = builds[-1]
@@ -1449,10 +1466,15 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
     assert mod.main(args) == 0
     fourth = builds[-1][builds[-1].index("--tag") + 1]
     assert fourth not in (first, second, third)
+    registry[fourth] = ref
+    _commit(tmp_path, "scripts/hosted_image_apt.sh", "updated apt program")
+    assert mod.main(args) == 0
+    fifth = builds[-1][builds[-1].index("--tag") + 1]
+    assert fifth not in (first, second, third, fourth)
 
     def refuse_content_tag(tag: str) -> str | None:
         """Simulate a registry failure after the package plan was resolved."""
-        if tag == fourth:
+        if tag == fifth:
             raise SystemExit("registry unavailable during content lookup")
         return registry.get(tag)
 
@@ -1467,6 +1489,15 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
     assert mod.main(args) == 0
     assert builds[-1][builds[-1].index("--tag") + 1] == f"r/ge/{name}:sha-abc"
     assert not any(arg.startswith("GE_APT_PLAN_SHA256=") for arg in builds[-1])
+    if name == "plugin-run":
+        assert f"BASE={base}" in builds[-1]
+        before = len(builds)
+        registry.pop("r/ge/control-plane:sha-abc")
+        with pytest.raises(
+            SystemExit, match="control-plane release digest is unavailable"
+        ):
+            mod.main(args)
+        assert len(builds) == before
 
 
 @pytest.mark.parametrize("name", ["control-plane", "web"])
@@ -1516,19 +1547,41 @@ def test_the_debian_plan_rejects_changed_bytes_before_install(
     apt.write_text(
         '#!/bin/sh\ncase "$*" in\n'
         '  *--print-uris*) printf "%s\\n" "$APT_ROW";;\n'
-        '  *install*) touch "$APT_INSTALL";;\n'
+        '  *install*) printf "%s\\n" "$@" > "$APT_INSTALL";;\n'
         "esac\n"
     )
     apt.chmod(0o755)
     monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
     marker = tmp_path / "install"
+    cleanup = tmp_path / "cleanup"
+    rm = tmp_path / "rm"
+    rm.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$APT_CLEANUP"\n')
+    rm.chmod(0o755)
     monkeypatch.setenv("APT_INSTALL", str(marker))
+    monkeypatch.setenv("APT_CLEANUP", str(cleanup))
     plan = SCRIPTS / "hosted_image_apt.sh"
     args = ["sh", str(plan)]
     monkeypatch.setenv("APT_ROW", "'http://example.test/a' a.deb 17 SHA256:" + "a" * 64)
     fingerprint = subprocess.check_output(
         [*args, "fingerprint", "ca-certificates"], text=True
     ).strip()
+    subprocess.run([*args, "install", fingerprint, "ca-certificates"], check=True)
+    assert marker.read_text().splitlines() == [
+        "-o",
+        "Acquire::ForceHash=SHA256",
+        "install",
+        "--no-install-recommends",
+        "-y",
+        "ca-certificates",
+    ]
+    flags, *paths = cleanup.read_text().splitlines()
+    assert (
+        flags == "-rf"
+        and paths
+        and all(path.startswith("/var/lib/apt/lists/") for path in paths)
+    )
+    marker.unlink()
+    cleanup.unlink()
     monkeypatch.setenv("APT_ROW", "'http://example.test/a' a.deb 17 SHA256:" + "b" * 64)
     refused = subprocess.run(
         [*args, "install", fingerprint, "ca-certificates"],
@@ -1537,7 +1590,7 @@ def test_the_debian_plan_rejects_changed_bytes_before_install(
     )
     assert refused.returncode == 1
     assert "package plan changed" in refused.stderr
-    assert not marker.exists()
+    assert not marker.exists() and not cleanup.exists()
 
 
 def test_an_apt_image_preview_and_fallback_use_the_commit_tag(

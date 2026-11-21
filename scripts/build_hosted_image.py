@@ -495,6 +495,50 @@ def trusted_runner_source(ref: str, contract: str, head: str) -> bool:
         return False
 
 
+def prepare_debian_content(
+    image: HostedImage,
+    context: Path,
+    source_commit: str,
+    environment: Mapping[str, str],
+    base_ref: str | None,
+    apt_program: bytes,
+) -> tuple[str | None, str | None, str | None, bool]:
+    """Resolve the content version, package plan, runner contract and staged context."""
+    try:
+        apt_digest = apt_fingerprint(image, base_ref, apt_program)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(
+            f"{image.repository}: unresolved inputs; building ({exc})", file=sys.stderr
+        )
+        return None, None, None, False
+
+    extra = {
+        **environment,
+        "apt": apt_digest,
+        "apt_packages": " ".join(image.apt_packages),
+        "apt_program": hashlib.sha256(apt_program).hexdigest(),
+    }
+    if base_ref:
+        extra["base"] = base_ref
+    staged = not image.inputs
+    if staged:
+        image.stage(context)
+    runner_contract = None
+    try:
+        if staged:
+            extra["context"], runner_contract = control_plane_context(
+                context, source_commit
+            )
+        version = content_version(image, {}, extra=extra)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(
+            f"{image.repository}: missing fingerprint; building ({exc})",
+            file=sys.stderr,
+        )
+        version = None
+    return version, apt_digest, runner_contract, staged
+
+
 def build_command(
     image: HostedImage,
     tag: str,
@@ -706,40 +750,15 @@ def main(argv: list[str] | None = None) -> int:
         )
         environment = {name: os.environ.get(name, "") for name in image.build_args}
         if image.apt_packages and push:
-            try:
-                if base_release := base_tag(image, commit_tag):
-                    base_ref = pushed_reference(base_release)
-                    if base_ref is None:
-                        raise ValueError("control-plane release digest is unavailable")
-                apt_digest = apt_fingerprint(image, base_ref, apt_program)
-            except (OSError, ValueError, subprocess.SubprocessError, SystemExit) as exc:
-                print(
-                    f"{image.repository}: unresolved inputs; building ({exc})",
-                    file=sys.stderr,
-                )
-            if apt_digest is not None:
-                extra = {
-                    **environment,
-                    "apt": apt_digest,
-                    "apt_packages": " ".join(image.apt_packages),
-                    "apt_program": hashlib.sha256(apt_program).hexdigest(),
-                }
-                if base_ref:
-                    extra["base"] = base_ref
-                if not image.inputs:
-                    image.stage(context)
-                    staged = True
-                try:
-                    if staged:
-                        extra["context"], runner_contract = control_plane_context(
-                            context, source_commit
-                        )
-                    tag = f"{repository}:{content_version(image, {}, extra=extra)}"
-                except (OSError, ValueError, subprocess.SubprocessError) as exc:
-                    print(
-                        f"{image.repository}: missing fingerprint; building ({exc})",
-                        file=sys.stderr,
-                    )
+            if base_release := base_tag(image, commit_tag):
+                base_ref = pushed_reference(base_release)
+                if base_ref is None:
+                    raise SystemExit("control-plane release digest is unavailable")
+            version, apt_digest, runner_contract, staged = prepare_debian_content(
+                image, context, source_commit, environment, base_ref, apt_program
+            )
+            if version:
+                tag = f"{repository}:{version}"
 
         release = commit_tag if tag != commit_tag and uses_commit_tag else None
         if args.reuse and (

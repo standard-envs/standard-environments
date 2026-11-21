@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched for plugin-run, job image, hosted image, deploy and release references. The full benchmark-builder and comparison notes were not reread."
   details: "The Task QA note now links to plugin-run image reuse. The release alias and the consuming job interface stay the same."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/agent4"
+  at: "2026-11-21T17:58:26Z"
+  kind: reread
+  status: pass
+  method: "Read image build, recovery and cleanup paragraphs against both workflows, the image builder and the image pruner. The rest of the note was outside this re-read."
+  details: "Describe recovery checkout ancestry, the required published plugin-run base digest, and holds for the current and preceding successful payloads and their child manifests."

@@ -421,11 +421,17 @@ def test_apply_checks_merge_order_before_releasing() -> None:
 
 def test_a_rollback_is_judged_against_the_database_head() -> None:
     """The head is read from the scripts of the commit the database last migrated to."""
-    script = _apply_script()
+    (resolve,) = [
+        step
+        for step in _workflow()["jobs"]["apply"]["steps"]
+        if step.get("name", "").startswith("Resolve the release")
+    ]
+    script = resolve["run"]
     assert "last-release.sh schema-sha" in script
     assert 'git archive "$applied" services/api/migrations' in script
     assert "python -m ge_api.db.schema_revision" in script
     assert "last-release.sh payload > " not in script
+    assert '--current "$RUNNER_TEMP/current.json"' in script
 
 
 def test_the_head_read_syncs_with_beasts_own_git_login() -> None:
@@ -1166,9 +1172,10 @@ def test_both_workflows_build_the_zero_image(filename: str) -> None:
     assert 'build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse' in text
 
 
-def test_build_checkout_can_verify_an_older_images_runner_source() -> None:
-    """The Beast checkout needs the ancestry of the baked runner source."""
-    build = _workflow(WORKFLOWS / "build-images.yml")
+@pytest.mark.parametrize("filename", ["build-images.yml", "deploy.yml"])
+def test_build_checkout_can_verify_an_older_images_runner_source(filename: str) -> None:
+    """Build and Deploy recovery need the ancestry of the baked runner source."""
+    build = _workflow(WORKFLOWS / filename)
     checkout = next(
         step
         for step in build["jobs"]["build"]["steps"]

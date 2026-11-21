@@ -29,6 +29,7 @@ FROM ${BASE}
 # uid 1000: the VM's web-egress rule and compose's user key on it.
 RUN groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node
 COPY --from=node /opt/node/bin/node /usr/local/bin/node
+# The release version refreshes apt when the package plan is unavailable.
 ARG GE_CONTENT_VERSION
 ARG GE_APT_PACKAGES
 ARG GE_APT_PLAN_SHA256
