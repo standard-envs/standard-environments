@@ -2,6 +2,7 @@
 
 import json
 
+import pytest
 import sqlalchemy as sa
 from alembic import command
 from test_migrations import _alembic_config
@@ -170,5 +171,215 @@ def test_direct_lists_move_only_to_their_live_lister_and_downgrade(database_url)
                     )
                 )
             assert versions["*"]["api_key"] == entry
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "case", ["lister", "fields", "chronology", "chronology_refused"]
+)
+def test_direct_refusals_survive_upgrade_and_downgrade(database_url, case):
+    """Mixed and failed-only legacy entries retain each live key's refusal."""
+    a = "51d63db1-0000-4000-8000-0000000000b1"
+    b = "51d63db1-0000-4000-8000-0000000000b2"
+    good = {
+        "models": [
+            {
+                "id": "own-model",
+                "harbor_model_name": "openai/own-model",
+                "display_name": "own-model",
+                "efforts": [],
+                "default_effort": None,
+            }
+        ],
+        "listed_at": "2026-11-20T00:00:00+00:00",
+        "reason": None,
+        "reported_version": None,
+        "cause": None,
+        "listed_with": b,
+        "unusable": [a],
+    }
+    failed = {
+        **good,
+        "models": [],
+        "listed_with": None,
+        "reason": "credential_unusable",
+    }
+    newer = {
+        **good,
+        "listed_at": "2026-11-21T00:00:00+00:00",
+        "listed_with": a,
+        "unusable": [],
+    }
+    with temporary_migrated_database(database_url, purpose="per-key-refusal") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as conn:
+                for index, (owner, entry, with_newer) in enumerate(
+                    (
+                        ("mixed", good, False),
+                        ("failed", failed, False),
+                        ("newer", good, True),
+                        (
+                            "self_refused",
+                            {
+                                **good,
+                                "checked_at": "2026-11-22T00:00:00+00:00",
+                                "checked_version": "*",
+                            },
+                            False,
+                        ),
+                        (
+                            "chronology",
+                            {
+                                **good,
+                                "checked_at": "2026-11-22T00:00:00+00:00",
+                                "checked_version": "*",
+                            },
+                            False,
+                        ),
+                        (
+                            "chronology_refused",
+                            {
+                                **good,
+                                "checked_at": "2026-11-22T00:00:00+00:00",
+                                "checked_version": "*",
+                            },
+                            False,
+                        ),
+                    )
+                ):
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO users (user_id, role) "
+                            "VALUES (:u, 'contributor')"
+                        ),
+                        {"u": owner},
+                    )
+                    ids = (
+                        [a, b]
+                        if index == 0
+                        else [
+                            f"51d63db1-0000-4000-800{index}-0000000000b1",
+                            f"51d63db1-0000-4000-800{index}-0000000000b2",
+                        ]
+                    )
+                    for key in ids:
+                        conn.execute(
+                            sa.text(
+                                "INSERT INTO user_credentials "
+                                "(credential_id,user_id,provider,kind,label,"
+                                "secret_ref,fingerprint,hint) "
+                                "VALUES (CAST(:id AS uuid),:u,'openai','api_key',"
+                                ":id,:id,:id,'test')"
+                            ),
+                            {"id": key, "u": owner},
+                        )
+                    old = {
+                        **entry,
+                        "listed_with": ids[1] if entry["listed_with"] else None,
+                        "unusable": [ids[0]],
+                    }
+                    if owner in ("self_refused", "chronology_refused"):
+                        old["unusable"] = ids
+                    groups = {"api_key": old}
+                    if with_newer:
+                        groups[ids[0]] = {**newer, "listed_with": ids[0]}
+                    if owner in ("chronology", "chronology_refused"):
+                        groups[ids[1]] = {
+                            **newer,
+                            "listed_with": ids[1],
+                            "models": [{**good["models"][0], "id": "newer-model"}],
+                        }
+                    conn.execute(
+                        sa.text(
+                            "INSERT INTO user_cli_models (user_id,harness,versions) "
+                            "VALUES (:u,'openai',CAST(:versions AS jsonb))"
+                        ),
+                        {"u": owner, "versions": json.dumps({"*": groups})},
+                    )
+            command.upgrade(config, REVISION)
+            with engine.connect() as conn:
+                rows = dict(
+                    conn.execute(
+                        sa.text(
+                            "SELECT user_id,versions FROM user_cli_models "
+                            "WHERE user_id IN "
+                            "('mixed','failed','newer','self_refused','chronology',"
+                            "'chronology_refused')"
+                        )
+                    ).all()
+                )
+            mixed = rows["mixed"]["*"]
+            assert mixed[b]["models"] == good["models"]
+            assert mixed[a]["models"] == []
+            assert mixed[a]["unusable"] == [a]
+            failed_key = "51d63db1-0000-4000-8001-0000000000b1"
+            assert rows["failed"]["*"][failed_key]["unusable"] == [failed_key]
+            newer_key = "51d63db1-0000-4000-8002-0000000000b1"
+            assert rows["newer"]["*"][newer_key]["models"] == good["models"]
+            assert rows["newer"]["*"][newer_key]["unusable"] == []
+            refused_other = "51d63db1-0000-4000-8003-0000000000b1"
+            refused_lister = "51d63db1-0000-4000-8003-0000000000b2"
+            if case == "lister":
+                assert rows["self_refused"]["*"][refused_lister]["unusable"] == [
+                    refused_lister
+                ]
+            if case == "fields":
+                refusal = rows["self_refused"]["*"][refused_other]
+                assert refusal["models"] == [] and refusal["listed_with"] is None
+                assert "checked_version" not in refusal and "checked_at" not in refusal
+            if case == "chronology":
+                newer_lister = "51d63db1-0000-4000-8004-0000000000b2"
+                assert (
+                    rows["chronology"]["*"][newer_lister]["models"][0]["id"]
+                    == "newer-model"
+                )
+            if case == "chronology_refused":
+                newer_lister = "51d63db1-0000-4000-8005-0000000000b2"
+                entry = rows["chronology_refused"]["*"][newer_lister]
+                assert entry["models"][0]["id"] == "newer-model"
+                assert entry["unusable"] == [newer_lister]
+            import asyncio
+            from uuid import UUID
+
+            from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+            from ge_api.db.tables import UserCredential
+            from ge_api.services.model_catalogs import user_listed_catalog
+            from ge_core.models.model_providers import MODEL_PROVIDERS
+
+            async def read_lister():
+                """Read the migrated lister through the real account reader."""
+                async_engine = create_async_engine(url)
+                try:
+                    async with async_sessionmaker(async_engine)() as session:
+                        credential = await session.get(
+                            UserCredential, UUID(refused_lister)
+                        )
+                        return await user_listed_catalog(
+                            session, MODEL_PROVIDERS["openai"], credential, version=None
+                        )
+                finally:
+                    await async_engine.dispose()
+
+            assert asyncio.run(read_lister()).reason == "credential_unusable"
+            command.downgrade(config, BEFORE)
+            with engine.connect() as conn:
+                rows = dict(
+                    conn.execute(
+                        sa.text(
+                            "SELECT user_id,versions FROM user_cli_models "
+                            "WHERE user_id IN "
+                            "('mixed','failed','newer','self_refused','chronology',"
+                            "'chronology_refused')"
+                        )
+                    ).all()
+                )
+            assert rows["mixed"]["*"]["api_key"]["unusable"] == [a]
+            assert rows["failed"]["*"]["api_key"]["unusable"] == [failed_key]
+            assert rows["newer"]["*"]["api_key"]["unusable"] == []
         finally:
             engine.dispose()

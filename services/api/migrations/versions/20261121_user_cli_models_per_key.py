@@ -1,4 +1,4 @@
-"""Store direct-provider model lists under their credential IDs."""
+"""Store direct lists by credential; an unattributable model list cannot be moved."""
 
 import json
 from collections.abc import Sequence
@@ -61,17 +61,55 @@ def _write(user_id: str, harness: str, versions: dict[str, Any]) -> None:
     )
 
 
+def _last(entry: dict[str, Any]) -> str:
+    """The newest listing or failed recheck recorded in an entry."""
+    return entry.get("checked_at") or entry["listed_at"]
+
+
+def _refusal(entry: dict[str, Any], key: str) -> dict[str, Any]:
+    """A key's refusal without another key's listing metadata."""
+    return {
+        "models": [],
+        "listed_at": _last(entry),
+        "reason": "credential_unusable",
+        "cause": None,
+        "reported_version": None,
+        "listed_with": None,
+        "unusable": [key],
+        "tried_catalog_fields": [],
+    }
+
+
 def upgrade() -> None:
-    """Move attributable direct lists to the key that listed them."""
+    """Move attributable lists and each live key's refusal to its own entry."""
     for user_id, harness, versions, live_keys in _rows():
         updated = {}
         for version, groups in versions.items():
             kept = {key: value for key, value in groups.items() if key != "api_key"}
             entry = groups.get("api_key")
-            if entry and (lister := entry.get("listed_with")) in live_keys:
-                current = kept.get(lister)
-                if current is None or current["listed_at"] < entry["listed_at"]:
-                    kept[lister] = entry
+            if entry:
+                lister = entry.get("listed_with")
+                if lister in live_keys:
+                    current = kept.get(lister)
+                    if current is None or current["listed_at"] < entry["listed_at"]:
+                        kept[lister] = {
+                            **entry,
+                            "unusable": (
+                                [lister] if lister in entry.get("unusable", ()) else []
+                            ),
+                        }
+                for key in set(entry.get("unusable", ())) & live_keys:
+                    current = kept.get(key)
+                    if current is None or _last(current) < _last(entry):
+                        if current is not None and current.get("models"):
+                            kept[key] = {
+                                **current,
+                                "unusable": [key],
+                                "checked_at": _last(entry),
+                                "checked_version": version,
+                            }
+                        else:
+                            kept[key] = _refusal(entry, key)
             if kept:
                 updated[version] = kept
         _write(user_id, harness, updated)
@@ -92,8 +130,31 @@ def downgrade() -> None:
                 for key, value in groups.items()
                 if (key in live_keys or key == "api_key") and value.get("models")
             ]
+            legacy = groups.get("api_key")
+            refused = []
+            for key in live_keys:
+                current = groups.get(key)
+                if legacy is not None and (
+                    current is None or _last(legacy) > _last(current)
+                ):
+                    verdict = legacy
+                else:
+                    verdict = current
+                if verdict is not None and key in verdict.get("unusable", ()):
+                    refused.append(key)
             if candidates:
-                kept["api_key"] = max(candidates, key=lambda value: value["listed_at"])
+                kept["api_key"] = {
+                    **max(candidates, key=lambda value: value["listed_at"]),
+                    "unusable": sorted(refused),
+                }
+            elif refused:
+                verdicts = [groups[key] for key in refused if key in groups]
+                if legacy is not None:
+                    verdicts.append(legacy)
+                kept["api_key"] = {
+                    **_refusal(max(verdicts, key=_last), refused[0]),
+                    "unusable": sorted(refused),
+                }
             if kept:
                 updated[version] = kept
         _write(user_id, harness, updated)

@@ -40,3 +40,45 @@
   status: pass
   method: "Read the migration and queued-request passages against request_covers, _grouped and request_unlisted_groups; other sections were not re-read."
   details: "Old per-sign-in and kind-wide requests preserve key identity and prevent duplicate start-pass requests during a mixed-version rollout."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:03:41Z"
+  kind: reread
+  status: pass
+  method: "Read the migration, listing and credential replacement passages against the updated migration, request_covers, _per_key, record_listing, _write and the Credentials guide; other sections were not re-read."
+  details: "Mixed-version requests retain all keys; live refusals survive migration, and a replaced direct key retains its prior list only until a definite result for its new secret."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:03:41Z"
+  kind: reread
+  status: pass
+  method: "Read the migration, listing and credential replacement passages against the updated migration, request_covers, _per_key, record_listing, _write and the Credentials guide; other sections were not re-read."
+  details: "Mixed-version requests retain all keys; live refusals survive migration, and a replaced direct key retains its prior list only until a definite result for its new secret."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:03:41Z"
+  kind: reread
+  status: pass
+  method: "Read the migration, listing and credential replacement passages against the updated migration, request_covers, _per_key, record_listing, _write and the Credentials guide; other sections were not re-read."
+  details: "Mixed-version requests retain all keys; live refusals survive migration, and a replaced direct key retains its prior list only until a definite result for its new secret."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:03:41Z"
+  kind: reread
+  status: pass
+  method: "Read the migration, listing and credential replacement passages against the updated migration, request_covers, _per_key, record_listing, _write and the Credentials guide; other sections were not re-read."
+  details: "Mixed-version requests retain all keys; live refusals survive migration, and a replaced direct key retains its prior list only until a definite result for its new secret."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:06:07Z"
+  kind: reread
+  status: pass
+  method: "Read the updated migration and stored-list passages against _refusal, upgrade, downgrade, the per-key reader and the real-Postgres migration cases; other sections were not re-read."
+  details: "The migration preserves live refusals without copying another key\u2019s listing metadata and does not replace a newer per-key model list with an older list after a later failed check."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:08:42Z"
+  kind: reread
+  status: pass
+  method: "Read the listing and migration passages against the final upgrade, downgrade, _refusal, record_listing and the real-Postgres mixed-version cases; other sections were not re-read."
+  details: "A refused lister keeps only its own refusal; refusal entries use named fields; a newer per-key list remains with its own later refusal."

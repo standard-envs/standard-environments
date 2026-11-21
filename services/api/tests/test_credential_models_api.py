@@ -1071,6 +1071,7 @@ async def test_a_stored_account_read_answers_from_one_snapshot_of_its_group(
     )
 
     assert stored is not None
+    assert reads == 1
     assert [model.provider_model_id for model in stored.models] == ["glm-5.3"]
 
 
@@ -1431,3 +1432,56 @@ async def test_a_new_stored_list_reaches_the_picker_with_no_provider_call(
     after = await picker()
 
     assert (before, after, asked) == (["gpt-5.4"], ["gpt-5.5"], [])
+
+
+async def test_a_refused_key_with_a_queued_refresh_does_not_list_live(
+    client, api_app, session, monkeypatch, users
+):
+    """A refused key stays pending until its queued refresh actually runs."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services.user_cli_models import (
+        ListingGroup,
+        record_listing,
+        request_listing,
+    )
+    from ge_core.models.credential import CredentialKind
+
+    ids, asked, service = await _two_cheaperinference_keys(
+        client, api_app, session, monkeypatch, users
+    )
+    key = await session.get(UserCredential, ids["first"])
+    await record_listing(
+        session,
+        group=ListingGroup(
+            user_id=key.user_id,
+            harness="cheaperinference",
+            kind=CredentialKind.API_KEY,
+            sign_in=key.credential_id,
+        ),
+        version="*",
+        models=[],
+        reason="credential_unusable",
+        reported_version=None,
+        refused=[key.credential_id],
+    )
+    await request_listing(
+        session,
+        user_id=key.user_id,
+        harness="cheaperinference",
+        kind=CredentialKind.API_KEY,
+        version="*",
+        asked=key.credential_id,
+        sign_in=key.credential_id,
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        response = await client.get(
+            f"/settings/credentials/{ids['first']}/models",
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+    assert response.status_code == 200
+    assert response.json()["items"] == []
+    assert response.json()["reason"] == "listing"
+    assert asked == []

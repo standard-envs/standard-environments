@@ -99,13 +99,17 @@ keeps no state on its host and Harbor already installs the picked release per tr
    kind-wide requests, which a new claim expands to the named keys or to all live
    keys when none was named. Old per-sign-in asks cannot merge into another key's
    request, and the start pass recognizes old pending asks before queueing a new one.
-   An outgoing old writer can still store a kind entry
-   during deploy; the new reader ignores that entry until the key is listed again.
-   Downgrade restores the newest good live-key entry to the shared kind.
+   An old writer's extra asked keys on a per-key request become separate requests.
+   Each live key's refusal moves without another key's models or listing metadata;
+   a newer per-key success keeps its models despite a later failed legacy recheck.
+   An outgoing old writer can still store a kind entry during deploy; the new reader
+   ignores it until the key is listed again. Downgrade restores the newest good live
+   list and authoritative live-key refusals to the shared kind.
 2. **The main VM maintains stored lists.** Its CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), runs vendor CLIs or calls a
-   provider's models API. The API also calls a provider for a mandatory key check
-   at save and for paid admission; page reads use the key's stored direct-provider list, or list live when it is missing or failed.
+   provider's models API. Gateway-only keys get a mandatory provider check at save;
+   paid admission checks separately. Page reads use the key's stored direct-provider
+   list, or list live when it is missing or failed.
    No laptop or `mise` task installs a vendor CLI.
    An HTTP catalog response containing the credential sent to the provider is
    rejected as `invalid_response` before any of its models can be stored.

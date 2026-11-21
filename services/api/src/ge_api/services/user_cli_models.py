@@ -305,10 +305,9 @@ def request_covers(request: Mapping[str, Any], group: ListingGroup) -> bool:
     own = str(group.sign_in)
     if request.get("credential_id") == own and "kind" not in request:
         return True
-    return (
-        request.get("kind") == group.kind.value
-        and request.get("sign_in") is None
-        and (not request["asked"] or own in request["asked"])
+    return request.get("kind") == group.kind.value and (
+        own in request["asked"]
+        or (request.get("sign_in") is None and not request["asked"])
     )
 
 
@@ -415,7 +414,21 @@ def _per_key(
 ) -> list[dict[str, Any]]:
     """Expand an old group request to its asked keys or all live keys of the kind."""
     if "sign_in" in request:
-        return [request]
+        own = request["sign_in"]
+        extra = dict.fromkeys(key for key in request["asked"] if key != own)
+        return [
+            {**request, "asked": [own]},
+            *(
+                {
+                    **request,
+                    "sign_in": key,
+                    "asked": [key],
+                    "claimed_until": None,
+                    "attempts": 0,
+                }
+                for key in extra
+            ),
+        ]
     keys = request["asked"] or live_by_kind.get(request["kind"], ())
     return [{**request, "sign_in": key, "asked": [key]} for key in keys]
 
@@ -479,9 +492,8 @@ async def request_listing(
     asked: UUID | None = None,
     sign_in: UUID | None = None,
 ) -> bool:
-    """Queue a listing of the user's `kind` group, or of the one key `sign_in`, tried
-    with `asked` first; False when one already waits, which then tries `asked` too.
-    Locks the row."""
+    """Queue a kind or key listing with `asked` first; False if one already waits.
+    Lock the row."""
     row = await _locked_row(session, user_id=user_id, harness=harness, create=True)
     assert row is not None
     mine = [] if asked is None else [str(asked)]
@@ -666,7 +678,13 @@ async def record_listing(
     } | {str(sign_in) for sign_in in refused}
     kept = _kept_list(row.versions, version, key)
     tried = bound_catalog_fields(group.harness)
-    if reason is not None and kept is not None:
+    replacement_done = (
+        group.sign_in is not None
+        and kept is not None
+        and kept[1].get("replacement_pending", False)
+        and reason != CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+    )
+    if reason is not None and kept is not None and not replacement_done:
         entry = _checked(kept[1], now, version, unusable, tried)
         row.versions = _with_entry(row.versions, kept[0], key, entry)
     else:
@@ -1014,9 +1032,8 @@ async def forget_sign_in(
     provider: CredentialProvider,
     kind: CredentialKind,
 ) -> None:
-    """Take a revoked or replaced sign-in out of its groups' `unusable` and `asked`;
-    a group with no live sign-in left loses its lists and requests, and a revoked
-    key loses its own. Locks by harness."""
+    """Remove a sign-in from its groups, locking by harness; drop lists and requests
+    when its group has no live key or the per-key sign-in is revoked."""
     key = str(credential_id)
     # Register, replace and revoke each hold the secret registry lock until commit,
     # so no sign-in joins the group between this read and the row locks below.
@@ -1055,6 +1072,7 @@ async def forget_sign_in(
                     name: {
                         **entry,
                         "unusable": [s for s in entry["unusable"] if s != key],
+                        **({"replacement_pending": True} if own is not None else {}),
                     }
                     if name == group.key
                     else entry

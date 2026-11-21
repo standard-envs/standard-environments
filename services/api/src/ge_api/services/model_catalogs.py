@@ -249,10 +249,14 @@ class StoredAccountCatalogs:
             catalog = await listed_catalog(
                 self._session, provider, row, stored, version=None
             )
+            refused = str(row.credential_id) in unusable_sign_ins(
+                stored.versions if stored is not None else {},
+                _group_of(provider, row).key,
+            )
             if catalog.reason not in (
                 None,
                 CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
-            ):
+            ) and not (refused and catalog.reason is CatalogUnavailableReason.LISTING):
                 return None
             return catalog
 

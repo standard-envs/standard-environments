@@ -189,7 +189,9 @@ listing of each group it joins, tried with it first, since a different login may
 or see other models (2026-11-17), except for a gateway-only key (`cheaperinference`,
 `deepseek`), whose mandatory registration or replacement catalog check stores its `*`
 key's own list directly instead of queueing a second listing (2026-11-19, per-key
-since T14b). The PATCH handler commits and then deletes
+since T14b). A replaced direct key keeps its old list until the new key lists, is
+refused or returns no supported models; a provider-unavailable result keeps it.
+The PATCH handler commits and then deletes
 the replaced blob, as the endpoint edit does; a failed delete is logged and left
 for the `collect_orphaned_secrets` sweep. A launch whose read raced that delete follows the row in
 `resolve_for_run` (up to three replacements) and applies the health gate to each. A launch stamps the row's

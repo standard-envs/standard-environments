@@ -473,3 +473,28 @@ async def test_legacy_key_does_not_narrow_an_old_all_keys_request(session):
     row = await read_listing(session, user_id=user_id, harness=OPENAI)
     assert claim.sign_in in {A, B}
     assert {request["sign_in"] for request in row.requested} == {str(A), str(B)}
+
+
+async def test_an_old_writer_adds_a_second_key_to_a_new_request(session):
+    """A kind-only writer's second ask survives on a per-key request."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+    await _ask(session, user_id, A)
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    row.requested = [{**row.requested[0], "asked": [str(A), str(B)]}]
+    await session.flush()
+    assert await request_unlisted_groups(session, baked={OPENAI: "*"}) == 0
+    [first] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert first.sign_in == A
+    await record_listing(
+        session,
+        group=first,
+        version="*",
+        models=MODELS,
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    [second] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert second.sign_in == B
