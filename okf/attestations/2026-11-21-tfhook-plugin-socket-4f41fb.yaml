@@ -5,3 +5,17 @@
   status: pass
   method: "Read the note's frontmatter and the contracts, temp-guard and gate temp paragraphs (about lines 480-540) against Makefile, cli/tests/test_contracts_terraform_socket.py and scripts/gate_temp.py; ran make contracts-terraform with a 103-char TMPDIR through real terraform (10 passed) and the new test (4 passed). Did not re-read the review-receipt, lane or merge-check sections."
   details: "Added the paragraph on why Terraform's plugin sockets get a short folder (macOS 104-byte limit, #2526 gate folder names) and listed the new test in sources."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/tfhook-plugin-socket"
+  at: "2026-11-21T22:08:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for prepare_database_target, terraform output, output -raw, plugin socket, PLUGIN_UNIX and TMPDIR: neither describes that script's terraform output call or plugin sockets (gcp-control-plane.md has only frontmatter attestation text and unrelated terraform mentions). Not read in full."
+  details: "prepare_database_target.sh gained a three-line comment only; its behavior is unchanged."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/tfhook-plugin-socket"
+  at: "2026-11-21T22:08:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for prepare_database_target, terraform output, output -raw, plugin socket, PLUGIN_UNIX and TMPDIR: neither describes that script's terraform output call or plugin sockets (gcp-control-plane.md has only frontmatter attestation text and unrelated terraform mentions). Not read in full."
+  details: "prepare_database_target.sh gained a three-line comment only; its behavior is unchanged."
