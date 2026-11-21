@@ -184,7 +184,11 @@ from ge_api.services.bundles import (
 )
 from ge_api.services.fork_run_returns import revalidate_returns
 from ge_api.services.images import ResolvedImage, record_image, resolve_image
-from ge_api.services.results import _read_trial_results, ingest_job_result
+from ge_api.services.results import (
+    _checks_agent_lock,
+    _read_trial_results,
+    ingest_job_result,
+)
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import get_settings
 from ge_core.models.catalog import ComponentKind, ImageOrigin
@@ -1489,10 +1493,18 @@ async def ingest_job(
     )
     report.trial_dirs = len(trial_dirs)
 
+    # The agent lock is read only for a job the source check applies to, as ingest reads
+    # it; a submission this import creates names no source agent.
+    existing = await _imported_submission(session, job_payload)
     # The shared filesystem reader merges each lock digest while carrying
     # sidecars in private typed candidates, separate from forgeable mappings.
     # An operator's local corpus: its tasks sit under this machine's bundle root.
-    batch = _read_trial_results(job_dir, task_bundle_root=get_settings().bundle_root)
+    batch = _read_trial_results(
+        job_dir,
+        task_bundle_root=get_settings().bundle_root,
+        read_agent_lock=existing is not None
+        and await _checks_agent_lock(session, existing.job_id),
+    )
     candidates = {}
     payloads: dict[str, dict[str, Any]] = {}
     for candidate in batch.candidates:
@@ -1632,6 +1644,21 @@ async def _classify_trial(
     return outcome
 
 
+async def _imported_submission(
+    session: AsyncSession, payload: dict[str, Any]
+) -> JobSubmission | None:
+    """The submission whose job row carries *payload*'s Harbor id, which an earlier
+    ingest of the same job wrote, or None."""
+    harbor_job_id = _as_uuid(payload.get("id"))
+    if harbor_job_id is None:
+        return None
+    return await session.scalar(
+        sa.select(JobSubmission)
+        .join(Job, Job.job_id == JobSubmission.job_id)
+        .where(Job.harbor_job_id == harbor_job_id)
+    )
+
+
 async def _ensure_submission(
     session: AsyncSession,
     principal: Principal,
@@ -1650,15 +1677,9 @@ async def _ensure_submission(
     job row we already wrote and reuses its `job_id` rather than creating a
     second submission that would split one job's trials across two records.
     """
-    harbor_job_id = _as_uuid(payload.get("id"))
-    if harbor_job_id is not None:
-        existing = await session.scalar(
-            sa.select(JobSubmission)
-            .join(Job, Job.job_id == JobSubmission.job_id)
-            .where(Job.harbor_job_id == harbor_job_id)
-        )
-        if existing is not None:
-            return existing, False
+    existing = await _imported_submission(session, payload)
+    if existing is not None:
+        return existing, False
 
     finished_at = _as_datetime(payload.get("finished_at"))
     submission = JobSubmission(

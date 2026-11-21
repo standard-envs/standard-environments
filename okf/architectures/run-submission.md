@@ -1065,10 +1065,37 @@ since in production they were mostly quotas that reset hours later.
   above; ingest stores an errored grade with its reason when the source check refuses.
   An unknown provenance record and a legacy row with no record both use the existing
   source-evidence path. Unattested source trials on that path are tracked in #2472.
+  On that path a GCP Batch source-only grade that scores is stored errored unless its
+  retained agent trial's `result.json` was read and its `lock.json` names the source
+  job's own task digest (#2524), so a source job with no task is errored too; the grader
+  may still run another version of the task. Ingest applies this check to every such
+  grade it reads from a Batch phase tree (`_TrialEvidence.batch_tree`), so an agent
+  `result.json` whose read fails, or that is not JSON, also stores the errored grade.
+  A grade with a verified (`succeeded`) source record skips this check, since the request
+  already verified that source from its attested trial or by reading the answer and lock
+  (`retained_agent_provenance`), so a later failed read does not withhold it. For this
+  check, ingest reads the agent `lock.json` only for a job it applies to
+  (`_checks_agent_lock`, before the tree read), so this read cannot fail the ingest of a
+  verified grade or of a job that is not a source-only regrade. A local corpus import
+  (`ingest_job`) asks the same of the job an earlier ingest wrote under its Harbor id, and a
+  submission the import creates names no source agent. The gate covers no other lock read:
+  the Batch phase check (`_trial_reason`) treats an agent lock it cannot read as a
+  task-digest mismatch, and a storage error reading a trial's own `lock.json` fails the
+  ingest, which retries. Ingest finds the retained agent trial under the source job's id, the
+  layout of the agent digest a regrade-only job mounts (`regrade_source_job_id`). A
+  missing `lock.json`, or one that is not JSON or holds no `task` object, also stores
+  the errored grade; any other read failure fails the ingest, which retries.
   Payload and resolved-source refusals use the same mapping in `regrade_policy.py`.
   If an ordinary source trial is later reclassified as an agent failure, that root
   refuses further regrades and its queued replacement grades are errored, even when a
-  replacement recorded an earlier successful source outcome.
+  replacement recorded an earlier successful source outcome. The backfill that stores
+  that failure (`fail_stored_attempt`) also errors, in the same write, the scored
+  grades of replacements already graded from that trial, and of the replacements
+  graded from those (#2524); a replacement whose provenance names no trial is included
+  only when its source job ran one trial, as ingest reads it. A trial stored with no
+  job is no job's source, so only its own retries are included. The backfill report
+  and CLI list these replacement trials (`replacement: <id>`), and a `--dry-run` lists
+  the same ones without writing.
   This also applies to a source-only CAS replacement when its verified source trial
   or a stored grader trial linked to it has an agent failure; an absent trial alone
   does not undo the verified outcome.
@@ -1082,7 +1109,8 @@ since in production they were mostly quotas that reset hours later.
   trial to record a verified outcome; current platform Docker trials lack that
   attestation. GCP Batch can also use a uniquely bound, attested agent-phase CAS result
   when no source trial was ingested. Operator and automatic group retries read that
-  Batch evidence before their retry locks, then refuse it if the source reference,
+  Batch evidence before their retry locks, closing the session after the row reads so no
+  transaction is open while storage answers, then refuse it if the source reference,
   task or handle changed before the locked decision. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
@@ -2975,8 +3003,10 @@ lane, whichever lane produced it (2026-10-18, `jobs.source_output_tree`): a
 worker-local run's shipped tree (`LOCAL_SHIP_PHASE`) or a remote run's
 `cas:<digest>:<job_id>` retained output, the trial filed under
 `jobs/<job_id>/<trial>/` in both. A docker regrade rebuilds the one trial from it;
-a gcpbatch regrade names it as its CAS source. Since 2026-10-28 a run folder that held a
-link or special file the tree could not carry lists those paths in its own
+a gcpbatch regrade names it as its CAS source. Ingest reads a regrade-only gcpbatch
+job's agent trial from that mounted digest under `jobs/<regrade_source_job_id>/`, the
+source job's folder, not its own (#2524). Since 2026-10-28 a run folder that
+held a link or special file the tree could not carry lists those paths in its own
 `unshipped-paths.json`, at the folder's root beside `harbor.log` (`put_run_tree`).
 
 Task QA stores masked native rollouts and Harbor ATIF conversions in shared CAS.

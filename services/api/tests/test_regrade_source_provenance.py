@@ -26,7 +26,7 @@ from test_run_groups_api_regrade import (
 
 from ge_api.db.tables import JobSubmission, RunnerHandle
 from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import SuiteSession, as_user, write_bundle
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.ports.identity import Principal, Role
@@ -180,15 +180,15 @@ async def test_regrade_prefetch_reads_only_the_selected_reason(
     from ge_api.services import run_group_retries
 
     group_id, source, *_ = batch_source_case
-    original = run_group_retries.source_agent_provenance
+    original = run_group_retries.retained_agent_provenance
     reads = []
 
-    async def record_read(session, job, storage):
+    async def record_read(job_id, *args):
         """Observe real provenance reads without changing their behavior."""
-        reads.append(job.job_id)
-        return await original(session, job, storage)
+        reads.append(job_id)
+        return await original(job_id, *args)
 
-    monkeypatch.setattr(run_group_retries, "source_agent_provenance", record_read)
+    monkeypatch.setattr(run_group_retries, "retained_agent_provenance", record_read)
     response = await client.post(
         f"/run-groups/{group_id}/retry",
         json={
@@ -208,7 +208,7 @@ async def test_regrade_prefetch_reads_only_the_selected_reason(
 async def test_batch_provenance_reads_storage_before_retry_locks(
     api_app, isolated_engine, bundle_storage, monkeypatch, path
 ) -> None:
-    """A slow Batch tree read holds none of the retry's database locks."""
+    """A slow Batch tree read holds no transaction and none of the retry's locks."""
     import test_run_groups_api_retry as retry_tests
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -275,7 +275,16 @@ async def test_batch_provenance_reads_storage_before_retry_locks(
     async with factory() as retry:
 
         async def probe(*args, **kwargs):
-            """Check this retry transaction's locks at the real tree-read entrypoint."""
+            """Check the retry holds no transaction and no locks at the tree read."""
+            async with isolated_engine.connect() as observer:
+                open_transactions = await observer.scalar(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = "
+                        "current_database() AND pid <> pg_backend_pid() AND "
+                        "state LIKE 'idle in transaction%'"
+                    )
+                )
+            assert open_transactions == 0
             rows = await retry.scalars(
                 sa.text(
                     "SELECT coalesce(c.relname, 'advisory') FROM pg_locks l "
@@ -335,8 +344,9 @@ async def test_prefetched_batch_provenance_refuses_a_changed_source(
     from ge_api.services.run_groups import RunGroupRefused
 
     _, source, _, _, _, _ = batch_source_case
+    # A route's session: its close() ends the request's work but keeps this test's rows.
     snapshots = await _prefetch_source_provenance(
-        session, [source.job_id], bundle_storage
+        SuiteSession(session), [source.job_id], bundle_storage
     )
     assert snapshots[source.job_id].outcome["outcome"] == "succeeded"
     if changed == "ref":

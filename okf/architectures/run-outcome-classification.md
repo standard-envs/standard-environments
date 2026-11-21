@@ -638,7 +638,10 @@ Rules that keep it honest:
   which counts like `verifier_isolation_unproven` and stores the per-criterion
   results of each trial that finished grading, while agent model calls stay
   untrusted; a trial that raised or whose verifier result holds no rewards reads no sidecars, and
-  its stdout is read for diagnosis the same way. A failed grader phase stays
+  its stdout is read for diagnosis the same way. Its mounted agent digest is laid out
+  under the source job's id (`regrade_source_job_id`), and ingest reads the source
+  agent trial there (#2524): the stored trial takes that run's window, token usage and
+  retained metrics, and its `lock.json` task digest. A failed grader phase stays
   `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
   ingested under the older stamp. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
   detail adds the exception that ends a traceback, or the last line when none
@@ -1195,7 +1198,17 @@ Trials ingested before the classification existed keep their stored document.
 `ge-ingest attempt-outcome-backfill [--dry-run] [--job-id] [--limit] [--after
 <trial-id>]` applies `classify_agent_phase` to those documents (agent phase
 only: verifier stdout was not retained), rewrites their scored rewards to
-`errored`, and is idempotent. Pages are keyed on `trial_id`: a bounded run
+`errored`, and is idempotent. In the same write it rewrites each scored replacement
+graded from such a trial, and the replacements graded from those, as ingest does once
+the source failure is stored (`fail_stored_attempt`, #2524). A replacement whose
+provenance names no trial is rewritten only when its source job ran one trial, the case
+ingest reads, and a trial rewritten this way is not classified again later in the same
+page. A trial stored with no job is no job's source, so only its own retries are
+rewritten. The report lists the replacements (`replacement: <id>`), and `--dry-run`
+lists the same ones, read without writing, so a pass scoped by `--job-id` still names
+the trials it would rewrite in other jobs. A replacement whose ingest
+read its source before that write committed, and stored its score after, stays scored;
+a recheck after ingest's write, with no lock, is #2534. Pages are keyed on `trial_id`: a bounded run
 prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.
 It was run once for the d29caaad group that motivated the ticket.

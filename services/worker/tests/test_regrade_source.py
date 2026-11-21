@@ -439,6 +439,8 @@ async def test_source_only_regrade_counts_a_verified_agent(
         submitted_by="dev-contributor",
         _evidence=_TrialEvidence(
             agent_record=agent_record,
+            # A Batch tree's agent record comes with that trial's lock.json.
+            agent_lock_digest=ingested_task.digest if agent_record else None,
             agent_model_calls=1 if source_kind == "multi-step-trusted" else None,
             agent_model_calls_trusted=source_kind == "multi-step-trusted",
         ),
@@ -512,7 +514,9 @@ async def test_grading_replacement_step_failure_is_ingested_and_demoted_as_grade
                         },
                     }
                 ]
-            }
+            },
+            # A Batch tree's agent record comes with that trial's lock.json.
+            agent_lock_digest=ingested_task.digest,
         ),
     )
     await session.refresh(trial)
@@ -656,3 +660,258 @@ async def test_unknown_source_follows_legacy_ingestion(
         await session.flush()
     assert observed[0] == observed[1] == observed[2]
     assert observed[0][0] == expected
+
+
+@pytest.mark.parametrize("source_trial", [False, True], ids=["no-trial", "trial"])
+@pytest.mark.parametrize(
+    ("lock_task", "expected"),
+    [
+        ("source", "scored"),
+        ("other", "errored"),
+        ("sourceless", "errored"),
+        ("missing", "errored"),
+        ("malformed", "errored"),
+        ("unreadable", "errored"),
+        ("verified", "scored"),
+        ("verified-lock", "scored"),
+        ("verified-failed", "errored"),
+    ],
+)
+async def test_unknown_source_only_regrade_checks_the_retained_task(
+    session,
+    users,
+    ingested_task,
+    tmp_path,
+    monkeypatch,
+    lock_task,
+    expected,
+    source_trial,
+) -> None:
+    """An unreadable retained answer or lock, or a lock missing, malformed or naming
+    another task, scores only if the request verified it and its source later recorded
+    no agent failure."""
+    import json
+    from pathlib import Path
+
+    from test_ingest import RECOVERY, _shipped_batch_job
+
+    from ge_api.db.tables import Job, JobSubmission, TrialReward
+    from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
+    from ge_core.models.market import CredentialSource
+    from ge_worker.ingest import ingest_job_result
+
+    source = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        environment="gcpbatch",
+        # A source with no task cannot show which task its answer was to.
+        task_id=None if lock_task == "sourceless" else ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+    )
+    session.add(source)
+    await session.flush()
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+        source_agent_job_id=source.job_id,
+        source_agent_provenance={"outcome": "unknown", "trial_id": None},
+    )
+    session.add(job)
+    await session.flush()
+    other = "sha256:" + "f" * 64
+    # The grader may run a later task version; only the agent's lock must match.
+    graded, _ = _shipped_batch_job(
+        tmp_path / "vm",
+        job.job_id,
+        task_digest=other if lock_task == "source" else ingested_task.digest,
+        agent_task_digest=other if lock_task == "other" else ingested_task.digest,
+        regrade_source=source.job_id,
+        agent_lock={"missing": "", "malformed": "[]"}.get(lock_task),
+    )
+    lock = json.loads(next(graded.glob("*/lock.json")).read_text())
+    retained = lock["source_trial"]["trial_id"]
+    stored = uuid4()
+    if source_trial or lock_task == "verified-failed":
+        # A source trial that recorded its agent's answer, as ingested Batch runs do.
+        payload: dict[str, object] = {"agent_result": {"n_input_tokens": 10}}
+        if lock_task == "verified-failed":
+            payload[ATTEMPT_FAILURE_KEY] = {
+                "phase": "agent",
+                "code": "agent_no_model_calls",
+            }
+            if not source_trial:
+                # Stored after the request, a Batch grader trial names the retained one.
+                payload["config"] = {"source_trial": {"trial_id": retained}}
+        session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+        session.add(
+            Trial(
+                trial_id=stored,
+                job_id=source.job_id,
+                trial_name="source-trial",
+                task_name=ingested_task.name,
+                agent_name="nop",
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload=payload,
+            )
+        )
+    if lock_task.startswith("verified"):
+        # The request verified the stored trial if any, otherwise the retained one.
+        job.source_agent_provenance = {
+            "outcome": "succeeded",
+            "trial_id": str(stored) if source_trial else retained,
+        }
+    await session.flush()
+    dropped_file = {
+        "unreadable": "result.json",
+        "verified": "result.json",
+        "verified-lock": "lock.json",
+    }.get(lock_task)
+    if dropped_file is not None:
+        real = Path.read_text
+
+        def dropped(self, *args, **kwargs):
+            """Fail a source agent file's read as a dropped storage link does."""
+            if self.name == dropped_file and str(source.job_id) in self.parts:
+                raise ConnectionError("tree store connection dropped")
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", dropped)
+    document = json.loads((RECOVERY / "result.json").read_text())
+    await ingest_job_result(session, job.job_id, document, output_dir=graded)
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    statuses = set(
+        await session.scalars(
+            sa.select(TrialReward.status).where(TrialReward.trial_id == trial.trial_id)
+        )
+    )
+    assert statuses == {expected}
+
+
+async def test_a_corpus_import_of_an_unknown_source_regrade_reads_its_agent_lock(
+    session, users, ingested_task, tmp_path
+) -> None:
+    """Importing a regrade's Batch tree as a local corpus into its job checks the agent
+    lock as worker ingest does, so an answer to the source's task scores."""
+    import json
+    from uuid import UUID
+
+    from test_ingest import _shipped_batch_job
+
+    from ge_api.db.tables import Job, JobSubmission, TrialReward
+    from ge_api.services.ingest import ingest_job
+    from ge_core.ports.identity import Principal, Role
+
+    source = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+    )
+    session.add(source)
+    await session.flush()
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+        source_agent_job_id=source.job_id,
+        source_agent_provenance={"outcome": "unknown", "trial_id": None},
+    )
+    session.add(job)
+    await session.flush()
+    graded, _ = _shipped_batch_job(
+        tmp_path / "vm",
+        job.job_id,
+        task_digest="sha256:" + "f" * 64,
+        agent_task_digest=ingested_task.digest,
+        regrade_source=source.job_id,
+    )
+    harbor_job_id = UUID(json.loads((graded / "result.json").read_text())["id"])
+    # The job row an earlier ingest wrote, which the import matches by Harbor's id.
+    session.add(
+        Job(
+            job_id=job.job_id,
+            harbor_job_id=harbor_job_id,
+            harbor_payload={},
+            n_total_trials=1,
+        )
+    )
+    await session.flush()
+
+    principal = Principal(user_id=users["contributor"], role=Role.CONTRIBUTOR)
+    await ingest_job(session, object(), principal, graded)
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    statuses = set(
+        await session.scalars(
+            sa.select(TrialReward.status).where(TrialReward.trial_id == trial.trial_id)
+        )
+    )
+    assert statuses == {"scored"}
+
+
+async def test_a_source_only_regrade_reports_its_source_agents_window_and_usage(
+    session, users, ingested_task, tmp_path
+) -> None:
+    """A Batch regrade-only job reads the agent trial its source archived, so the stored
+    trial carries that run's window and token usage instead of the grading's."""
+    import json
+    from datetime import UTC, datetime
+
+    from test_ingest import RECOVERY, _shipped_batch_job
+
+    from ge_api.db.tables import JobSubmission
+    from ge_worker.ingest import ingest_job_result
+
+    source = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+    )
+    session.add(source)
+    await session.flush()
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+        source_agent_job_id=source.job_id,
+        source_agent_provenance={"outcome": "unknown", "trial_id": None},
+    )
+    session.add(job)
+    await session.flush()
+    agent_run = {
+        "started_at": "2026-01-02T03:04:05Z",
+        "finished_at": "2026-01-02T03:14:05Z",
+        "agent_result": {
+            "n_input_tokens": 987654,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 321,
+            "cost_usd": None,
+        },
+    }
+    graded, _ = _shipped_batch_job(
+        tmp_path / "vm",
+        job.job_id,
+        task_digest=ingested_task.digest,
+        regrade_source=source.job_id,
+        agent_result=agent_run,
+    )
+    document = json.loads((RECOVERY / "result.json").read_text())
+    await ingest_job_result(session, job.job_id, document, output_dir=graded)
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    assert trial.started_at == datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
+    assert trial.n_input_tokens == 987654

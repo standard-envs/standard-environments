@@ -437,6 +437,10 @@ class _TrialEvidence:
     verifier_stdout: str | None = None
     #: The agent VM's own trial record when this is a regrade trial (166).
     agent_record: Mapping[str, Any] | None = None
+    #: The task digest that agent trial's `lock.json` names, when it names one.
+    agent_lock_digest: str | None = None
+    #: Whether the trial was read from a Batch phase tree, which keeps its agent trial.
+    batch_tree: bool = False
     receipt_digest: str | None = None
     replay_payload_hmac: Callable[[object], str | None] | None = None
     #: Batch regrade trial's own window; the row carries the agent trial's.
@@ -530,8 +534,10 @@ def _read_trial_results(
     task_trees: Mapping[str, TaskPath] | None = None,
     task_bundle_root: Path | None = None,
     expected_task_digests: frozenset[str] | None = None,
+    read_agent_lock: bool = False,
 ) -> _TrialReadBatch:
-    """Read trials and retain an explicit count of files that could not parse."""
+    """Read trials and retain an explicit count of files that could not parse; read
+    the agent trial's lock only with *read_agent_lock*, since a failed read raises."""
     if output_dir is None:
         return _TrialReadBatch([], 0)
     root: TaskPath = (
@@ -710,6 +716,12 @@ def _read_trial_results(
                     agent_model_calls_trusted=(evidence.authority == "batch_attested"),
                     verifier_stdout=verifier_stdout,
                     agent_record=agent_record,
+                    agent_lock_digest=(
+                        _read_lock_digest(agent_trial / "lock.json")
+                        if agent_trial is not None and read_agent_lock
+                        else None
+                    ),
+                    batch_tree=batch_tree,
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     agent_trial_name=agent_trial.name if agent_trial else None,
@@ -880,13 +892,14 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
 
 
 def _read_lock_digest(lock_path: TaskPath) -> str | None:
-    """`task.digest` from a trial's `lock.json`, if present and well-formed."""
+    """`task.digest` from a trial's `lock.json`, None if it is missing or malformed;
+    any other read error propagates, so a storage outage stays retryable."""
     try:
         lock = json.loads(lock_path.read_text())
-    except (OSError, json.JSONDecodeError, RecursionError):
+    except (FileNotFoundError, ValueError, RecursionError):
         return None
-    digest = (lock.get("task") or {}).get("digest")
-    return _digest(digest)
+    task = lock.get("task") if isinstance(lock, dict) else None
+    return _digest(task.get("digest")) if isinstance(task, dict) else None
 
 
 def _quality_run_query(job_id: UUID) -> Any:
@@ -1241,6 +1254,7 @@ async def ingest_job_result(
             task_trees=task_trees,
             task_bundle_root=task_bundle_root,
             expected_task_digests=expected_task_digests,
+            read_agent_lock=await _checks_agent_lock(session, job_id),
         )
         trial_candidates = batch.candidates
         n_unreadable = batch.unreadable
@@ -1621,6 +1635,26 @@ class _TrialIngestionContext:
     harbor_replay_costs: dict[UUID, tuple[float, bool] | None] | None = None
 
 
+async def _checks_agent_lock(session: AsyncSession, job_id: UUID) -> bool:
+    """Whether `_regrade_source_failure` reads the agent lock: a source-only regrade
+    with no provenance decision, a decision stored only when the regrade is made."""
+    lineage = (
+        await session.execute(
+            sa.select(
+                JobSubmission.retry_of_trial_id,
+                JobSubmission.source_agent_job_id,
+                JobSubmission.source_agent_provenance,
+            ).where(JobSubmission.job_id == job_id)
+        )
+    ).one_or_none()
+    return (
+        lineage is not None
+        and lineage.retry_of_trial_id is None
+        and lineage.source_agent_job_id is not None
+        and not has_provenance_decision(lineage.source_agent_provenance)
+    )
+
+
 async def _regrade_source_failure(
     session: AsyncSession,
     *,
@@ -1629,6 +1663,8 @@ async def _regrade_source_failure(
     provenance: Mapping[str, Any] | None,
     source_payload: Mapping[str, Any] | None,
     agent_record: Mapping[str, Any] | None,
+    agent_lock_digest: str | None,
+    batch_tree: bool,
     trial_result: Mapping[str, Any],
     reward_errors: Mapping[str, Any] | None,
     scored_error: bool,
@@ -1688,11 +1724,27 @@ async def _regrade_source_failure(
             )
             if failure is None and source_agent_refusal(root.trial.harbor_payload):
                 failure = unknown_source_agent_failure()
+    # A stored-trial regrade gets no task check: its source Trial's task can be a later
+    # grading version than the agent's lock, so requiring a match refuses valid ones.
     if retry_of_trial_id is None and source_agent_job_id is not None:
         rows = await source_agent_trial_payloads(session, {source_agent_job_id})
         failure = source_agent_trial_failure(
             rows.get(source_agent_job_id, []), agent_record=agent_record
         )
+        if failure is None and batch_tree:
+            # As admission does, a Batch answer must be read and its lock must name the
+            # source's task (a source with no task fails); the grader's task may differ.
+            source_digest = await session.scalar(
+                sa.select(Task.digest)
+                .join(JobSubmission, JobSubmission.task_id == Task.task_id)
+                .where(JobSubmission.job_id == source_agent_job_id)
+            )
+            if (
+                agent_record is None
+                or agent_lock_digest is None
+                or agent_lock_digest != source_digest
+            ):
+                failure = unknown_source_agent_failure()
     if failure is not None or agent_record is None:
         return failure
     # Ignoring a failed source agent step could count its answer.
@@ -1893,6 +1945,8 @@ async def ingest_trial_result(
             provenance=lineage.source_agent_provenance,
             source_payload=lineage.source_payload,
             agent_record=evidence.agent_record,
+            agent_lock_digest=evidence.agent_lock_digest,
+            batch_tree=evidence.batch_tree,
             trial_result=scrubbed_trial,
             reward_errors=reward_errors,
             scored_error=scored_error,

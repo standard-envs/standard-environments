@@ -462,6 +462,7 @@ the worker's `run_result_missing`/`agent` default and reran nine finished agents
    plus `regrade_source_job_id` (the id that digest's layout actually uses)
    -- the same state a normal job reaches once its own agent phase
    completes, so placement (KTD5/KTD10/KTD13) needs no changes to place it.
+   Ingest reads the source agent trial under that id too (#2524).
 
 The agent phase is never placed for such a job. `RunHandle.retained_output_ref`
 (`cas:<digest>:<job_id>`) is populated from `typed.agent.output_digest` and
@@ -477,7 +478,11 @@ outcome only after the source handle, successful agent phase, shipped tree, shim
 task digest and unique trial result agree. Later replacements copy that outcome and
 trial id. If this evidence cannot be verified, the outcome is unknown and the existing
 source-evidence check applies (#2472); old replacements are not backfilled. This is
-source evidence, not a `batch_attested` stamp for the replacement's grader.
+source evidence, not a `batch_attested` stamp for the replacement's grader. A storage
+outage while reading it (the agent phase's manifest, or the trial's `result.json` and
+`lock.json`) records nothing: the retry answers 503 "Can't reach task storage right now;
+retry in a moment.", and the operator retries once the store answers. A missing file or
+unparsable JSON still records unknown.
 
 Nothing of a finished phase is materialised on the worker since SN-U11
 (2026-10-01): `_materialise`, its per-job `.materialise.lock` and the race it
