@@ -472,10 +472,10 @@ row whether or not it uses OpenRouter, so while a row is expired every submit of
 kind fetches once, until one stores a usable list. Concurrent misses each fetch and
 store, and the advisory lock below keeps the newest list. Plugin runs and Harbor checks
 read the row when first needed and, on a miss, fetch live without storing,
-once per check, so a plugin run fetches once per role. They are not primed: rows are
-locked before their check (a Harbor check's task or draft, a watched board's group and
-watch), so a prime would have to sit above the lock in both Harbor check routes and all
-four plugin-run callers. On a miss their fetch holds the transaction their earlier reads
+once per check, so a plugin run fetches once per role. They are not primed, because
+their callers lock rows before the check (a Harbor check its task or draft, a watched
+board's launch its group and watch). A prime would have to run before that lock in both
+Harbor check routes and all four plugin-run callers. On a miss their fetch holds the transaction their earlier reads
 opened, as it did before ticket 37. Own-key pricing does not read
 the row: `own_key_catalog` asks OpenRouter live once per job, primed or not, as before
 this change, so an own-key run group of 4 tasks asks 4 times. A model OpenRouter retires

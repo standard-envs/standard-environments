@@ -3039,9 +3039,9 @@ class ModelAdmission:
         """Read each stored public list before the request's first write; a missing or
         day-old row is fetched once, with no transaction open, and stored."""
         # Review (PR 2570: an import cycle) does not hold: platform_catalogs imports
-        # this module through live_changes, so it is imported here, as
-        # `run_group_lanes` and `run_group_retries` are; breaking the cycle moves the
-        # `platform_models` notify.
+        # this module through live_changes, so this method imports it at call time,
+        # as `run_group_lanes` and `run_group_retries` do. Breaking the cycle would
+        # move the `platform_models` notify.
         from ge_api.services.platform_catalogs import (
             admission_snapshot,
             refresh_stored_catalog,
@@ -3080,9 +3080,9 @@ class ModelAdmission:
                 provider_id, credential=credential, freshness=freshness
             )
         # Review (PR 2570: the live fetch holds a connection) does not hold: plugin runs
-        # and Harbor checks reach here unprimed with their transaction open from earlier
-        # reads, and on a miss fetch once per check holding it, as main did at
-        # b853bed68b; a session of its own would take a second connection.
+        # and Harbor checks reach here unprimed, their transaction already open from
+        # earlier reads. On a miss each check fetches once inside it, as main did at
+        # b853bed68b, and a separate session would take a second connection.
         if provider_id not in self._public:
             self._public[provider_id] = await admission_snapshot(
                 session, provider_id

@@ -539,7 +539,7 @@ async def test_an_own_key_launch_takes_no_price_from_a_day_old_row(
 
 
 def _stored_service(api_app, session, gateway: _Gateway) -> None:
-    """Production's catalog wiring over *gateway*, OpenRouter's list a stored row."""
+    """Wire the catalogs as production does over *gateway*, OpenRouter stored."""
     api_app.state.model_catalogs = build_model_catalog_service(
         gateway,
         secret_store=api_app.state.services.secrets,
@@ -562,7 +562,7 @@ async def test_a_rerun_refreshes_a_missing_row_before_it_locks_its_source(
     commits: list[tuple[int, bool]] = []
 
     def note(sync_session) -> None:
-        """The fetches before this commit, and whether it holds the rerun's lock."""
+        """Record the fetches so far and whether this commit holds the rerun lock."""
         held = sync_session.connection().scalar(
             sa.text(
                 "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory'"
@@ -586,7 +586,7 @@ async def test_a_rerun_refreshes_a_missing_row_before_it_locks_its_source(
 
     assert again.status_code == 202, again.text
     assert len(gateway.asked) == 1
-    # The suite's xact locks outlive its savepoint commits, so a held lock shows here.
+    # The suite's xact locks outlive its savepoint commits, so pg_locks shows them.
     before_fetch = [held for asked, held in commits if asked == 0]
     assert before_fetch and not any(before_fetch), commits
     assert await session.get(PlatformCatalog, "openrouter", populate_existing=True)
@@ -613,7 +613,7 @@ async def test_a_campaign_start_stores_a_missing_row_before_its_reservation(
     commits: list[tuple[int, bool]] = []
 
     def note(sync_session) -> None:
-        """The fetches before this commit, and whether it would write a campaign."""
+        """Record the fetches so far and whether this commit would write a campaign."""
         held = [*sync_session.new, *sync_session.identity_map.values()]
         commits.append((len(gateway.asked), any(isinstance(o, Campaign) for o in held)))
 
