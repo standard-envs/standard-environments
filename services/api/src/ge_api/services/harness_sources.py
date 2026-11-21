@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from functools import partial
 from typing import Literal
 from urllib.parse import urlsplit
 
@@ -86,7 +87,13 @@ def installed_harbor_source() -> tuple[str, dict[str, bytes]]:
 
 def source_location(name: str, view: Literal["original", "adapter"]) -> SourceLocation:
     """Resolve the catalog's upstream or the actual maintained Harbor adapter."""
-    item = catalog_item(name)
+    return item_location(catalog_item(name), view)
+
+
+def item_location(item, view: Literal["original", "adapter"]) -> SourceLocation:
+    """`source_location` for a catalog entry already in hand, so a walk over the catalog
+    builds it once rather than once per entry."""
+    name = item.id
     binding = custom_agent_binding(name)
     if view == "adapter" and binding:
         # GE adapters are shipped as package resources, independently of the upstream.
@@ -138,6 +145,26 @@ def source_location(name: str, view: Literal["original", "adapter"]) -> SourceLo
         revision=item.upstream_revision or None,
         paths=item.source_paths,
     )
+
+
+def catalog_pins(repo: str) -> set[str]:
+    """Every commit a catalog GitHub location pins in one repository, across all the
+    catalog entries that share it."""
+    pins = set()
+    for item in list_agent_catalog().items:
+        try:
+            location = item_location(item, "original")
+        # A Harbor agent whose optional import fails stays in the catalog
+        # (`harbor_roster`), and a Harbor location is never a GitHub pin.
+        except (LookupError, ImportError):
+            continue
+        if (
+            location.kind == "github"
+            and location.revision
+            and repository_name(location.repository) == repo
+        ):
+            pins.add(location.revision)
+    return pins
 
 
 def package_source_files(paths: list[str]) -> dict[str, bytes]:
@@ -199,10 +226,12 @@ async def source_tree(
     # The catalog pin and a HEAD resolved here are server-chosen; any other is not.
     chosen = not requested_revision or requested_revision == revision
     revision = requested_revision or (None if refresh else revision)
+    keep = None
     if not revision:
         revision = await harness_upstream.head_commit(client, repo)
+        keep = partial(catalog_pins, repo)
     sizes = await harness_upstream.tree_sizes(
-        session, client, repo, revision, store=chosen
+        session, client, repo, revision, store=chosen, keep=keep
     )
     paths = sorted(sizes)
     entrypoints = [
