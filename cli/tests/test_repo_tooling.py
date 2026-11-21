@@ -48,6 +48,8 @@ GE_CORE_SRC = Path(__file__).parents[2] / "packages/ge-core/src"
 
 def _ge_core_imports(source: Path) -> set[str]:
     """The `ge_core` modules *source* imports, leaving out `except` fallbacks."""
+    # Review finding shown invalid: a TYPE_CHECKING-only import is copied too, which
+    # costs a file and breaks nothing; a real checkout carries it anyway.
     found: set[str] = set()
     nodes: list[ast.AST] = [ast.parse(source.read_text())]
     while nodes:
@@ -96,6 +98,43 @@ def _copy_ge_core(checkout: Path) -> None:
         target = checkout / "packages/ge-core/src" / source.relative_to(GE_CORE_SRC)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+
+
+def test_ge_core_imports_leave_out_except_fallbacks(tmp_path: Path) -> None:
+    """The import tried first is derived; the one in its `except` handler is not."""
+    source = tmp_path / "tool.py"
+    source.write_text(
+        "try:\n    from ge_core.process_identity import x\n"
+        "except ModuleNotFoundError:\n    from ge_core.harbor_runtime import x\n"
+    )
+
+    found = {name for name in _ge_core_imports(source) if _ge_core_file(name)}
+
+    assert found == {"ge_core.process_identity"}
+
+
+def test_the_copied_hook_tooling_imports_on_a_bare_interpreter(tmp_path: Path) -> None:
+    """With no site-packages, the copied `gate_temp` finds `ge_core` in the copy."""
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    for name in HOOK_TOOLING_FILES:
+        shutil.copy2(Path(__file__).parents[2] / "scripts" / name, scripts / name)
+    _copy_ge_core(tmp_path)
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-S",
+            "-c",
+            "import sys; sys.path[:0] = ['.']; import gate_temp",
+        ],
+        cwd=scripts,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def _load_suite_lock():
