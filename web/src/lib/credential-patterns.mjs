@@ -254,7 +254,7 @@ function pemWindow(text) {
   return 0;
 }
 
-/** Shapes whose regex rescans the rest of the text from every failed start (scrubber.py `_LINEAR_RULES`). */
+/** Shapes whose regex rescans the rest of the text from every failed start (linear_shapes.py `_LINEAR_RULES`). */
 const LINEAR_RULES = {
   "oauth-jwt": { literal: "eyJ", resume: jwtResume, window: (text) => text.length },
   "private-key": { literal: "-----BEGIN ", resume: (_text, start) => start + 1, window: pemWindow },

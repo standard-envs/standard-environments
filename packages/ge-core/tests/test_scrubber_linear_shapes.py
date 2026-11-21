@@ -5,13 +5,14 @@ from __future__ import annotations
 
 import random
 import re
-import time
 
 import pytest
 import regex
+from secret_scan_support import grows_linearly
 
+from ge_core.linear_shapes import LinearShape, linear_shape
 from ge_core.scrub_cuts import before_open_match
-from ge_core.scrubber import SHAPES, LinearShape, linear_shape, scrub
+from ge_core.scrubber import SHAPES, scrub
 
 _PIECES = (
     "eyJ",
@@ -89,10 +90,11 @@ def test_a_linear_shape_finds_the_same_partial_matches_as_the_regex_module(name)
 def test_hostile_text_scrubs_in_linear_time(unit):
     """2026-11-21 (PR 2568, Greptile): on main 256 KiB of these took 7.6 s to scrub
     and 8 to 53 s to cut, holding the GIL; linear search takes about 20 ms."""
-    text = unit * (256 * 1024 // len(unit))
-    started = time.perf_counter()
-    scrub(text)
-    before_open_match(text, len(text))
-    # Review (pre-push, Sonnet) shown invalid: a wall-clock bound is not flaky here; the
-    # linear search takes 20 to 50 ms and main 7.6 to 53 s, so 0.5 s sits 10x from each.
-    assert time.perf_counter() - started < 0.5
+
+    def work(size: int) -> None:
+        """Scrub and cut *size* bytes of the repeated unit."""
+        text = unit * (size // len(unit))
+        scrub(text)
+        before_open_match(text, len(text))
+
+    assert grows_linearly(work, 32 * 1024)

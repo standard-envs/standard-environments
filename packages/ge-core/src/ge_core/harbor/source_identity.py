@@ -34,6 +34,7 @@ _COMMON_SOURCE_PATHS = (
     "benchmark_agents/port_keys.py",
     "benchmark_agents/artifacts.py",
     "scrubber.py",
+    "linear_shapes.py",
     "sensitive-key-policy.json",
 )
 _DECLARATION_SOURCE_PATH = "harbor/custom_agents.py"

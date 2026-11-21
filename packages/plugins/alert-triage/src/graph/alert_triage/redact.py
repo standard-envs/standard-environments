@@ -8,7 +8,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
-from ge_core.scrubber import linear_shape
+from ge_core.linear_shapes import linear_shape
 
 
 def _shapes(policy: dict[str, Any]) -> list[tuple[str, re.Pattern[str]]]:

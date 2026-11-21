@@ -56,13 +56,25 @@ describe("linear credential shapes", () => {
   // 2026-11-21 (PR 2568, Greptile): on main 256 KiB of `eyJ-` took 17 s to redact;
   // V8 already ran the PEM case in 48 ms, which this keeps linear.
   for (const unit of ["eyJ-", "-----BEGIN RSA PRIVATE KEY-----\n"]) {
-    it(`redacts 256 KiB of ${JSON.stringify(unit)} in linear time`, () => {
-      const text = unit.repeat(Math.floor((256 * 1024) / unit.length));
-      const started = performance.now();
-      redactSecrets(text);
-      // Review (pre-push, Sonnet) shown invalid: not flaky; linear redaction runs in
-      // milliseconds and main's `eyJ-` took 17 s, so 500 ms is far from both.
-      expect(performance.now() - started).toBeLessThan(500);
+    it(`redacts ${JSON.stringify(unit)} in linear time`, () => {
+      const work = (size: number) => redactSecrets(unit.repeat(Math.floor(size / unit.length)));
+      expect(growsLinearly(work, 32 * 1024)).toBe(true);
     });
   }
 });
+
+/** Whether *work* at four times *size* takes under 8x its time at *size*: linear work
+ * takes about 4x and quadratic 16x. Best of three by the process's CPU time. */
+function growsLinearly(work: (size: number) => unknown, size: number): boolean {
+  /** The least CPU time of three runs of *work* at *n*. */
+  const best = (n: number) =>
+    Math.min(
+      ...[0, 1, 2].map(() => {
+        const started = process.cpuUsage();
+        work(n);
+        const spent = process.cpuUsage(started);
+        return spent.user + spent.system;
+      }),
+    );
+  return best(4 * size) < 8 * best(size);
+}
