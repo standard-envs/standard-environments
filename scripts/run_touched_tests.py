@@ -1136,28 +1136,57 @@ NODE_PACKAGES: dict[str, tuple[tuple[str, ...], ...]] = {
 }
 
 
-# Files outside a package's prefix that its checks read: landing copies the app's brand
-# mark and sector hues, and Motion type-checks the web files it imports.
+# Files outside a package's prefix that its checks read and no compiler lists: landing
+# copies the app's brand mark and sector hues as text.
 NODE_PACKAGE_INPUTS: dict[str, tuple[str, ...]] = {
     "landing/": (
         "web/src/components/brand-mark.tsx",
         "web/src/components/analyze-board/board-theme.ts",
     ),
-    # Review finding shown invalid: only motion's direct `@/` imports are listed. Web's
-    # tsc already checks every file motion compiles; motion alone breaks when an export
-    # its sources call changes shape, and those exports live in these files. tsc reads
-    # no CSS, so the web styles motion's style.css pulls in select nothing.
-    "motion/": (
-        "web/src/components/campaign-board/campaign-setup.tsx",
-        "web/src/components/campaign-board/scoreboard.tsx",
-        "web/src/components/campaign-board/task-grid.tsx",
-        "web/src/components/ui/button.tsx",
-        "web/src/components/workspace-header.tsx",
-        "web/src/data/campaigns-client.ts",
-        "web/src/lib/campaign-standing.ts",
-        "web/src/lib/campaign-target.ts",
-    ),
 }
+
+# Each package's tsconfig, whose `tsc --listFilesOnly` names the files outside the
+# package's prefix that it compiles. The next one is a row.
+NODE_PACKAGE_GRAPHS: dict[str, str] = {"motion/": "motion/tsconfig.json"}
+
+# What tsc can compile or resolve; a change to anything else never reads a graph.
+TSC_SUFFIXES = frozenset(
+    {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".json"}
+)
+
+
+@functools.cache
+def compile_graph(root: str, prefix: str) -> frozenset[str] | None:
+    """The repository files under *root* that *prefix*'s own tsc compiles, or None
+    when that tsc is not installed or fails, so the caller selects the package."""
+    tsc = Path(root, prefix, "node_modules", ".bin", "tsc")
+    if not tsc.is_file():
+        return None
+    listed = subprocess.run(
+        [str(tsc), "-p", NODE_PACKAGE_GRAPHS[prefix], "--listFilesOnly"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if listed.returncode:
+        return None
+    files = (Path(line).resolve() for line in listed.stdout.splitlines() if line)
+    return frozenset(
+        path.relative_to(root).as_posix()
+        for path in files
+        if path.is_relative_to(root) and "node_modules" not in path.parts
+    )
+
+
+def _compiles(prefix: str, paths: list[str]) -> bool:
+    """Whether *prefix*'s compile graph holds a changed TS, JS or JSON path; a missing
+    graph or a deleted path the graph cannot place selects the package."""
+    compiled = [p for p in paths if Path(p).suffix in TSC_SUFFIXES]
+    if prefix not in NODE_PACKAGE_GRAPHS or not compiled:
+        return False
+    graph = compile_graph(str(Path.cwd().resolve()), prefix)
+    return graph is None or any(p in graph or not Path(p).exists() for p in compiled)
 
 
 def node_packages(paths: list[str]) -> list[str]:
@@ -1169,6 +1198,7 @@ def node_packages(paths: list[str]) -> list[str]:
             p.startswith(prefix) or p in NODE_PACKAGE_INPUTS.get(prefix, ())
             for p in paths
         )
+        or _compiles(prefix, paths)
     ]
 
 

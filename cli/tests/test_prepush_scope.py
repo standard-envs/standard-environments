@@ -13,6 +13,15 @@ import pytest
 
 from scripts import run_touched_tests as gate
 
+REAL_COMPILE_GRAPH = gate.compile_graph
+
+
+@pytest.fixture(autouse=True)
+def _empty_compile_graph(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give every selection here an empty Motion graph, whatever tsc this machine has;
+    a test of the graph itself puts `REAL_COMPILE_GRAPH` back."""
+    monkeypatch.setattr(gate, "compile_graph", lambda root, prefix: frozenset())
+
 
 def _commit(repo: Path, files: dict[str, str]) -> str:
     """Write *files* into *repo*, commit them, and return the commit."""
@@ -1802,7 +1811,7 @@ def test_landing_code_is_owned_by_its_node_package() -> None:
         [],
     )
     assert gate.node_packages(paths) == ["landing/"]
-    assert gate.node_packages(["web/src/app.tsx"]) == []
+    assert gate.node_packages(["web/src/app/page.tsx"]) == []
 
 
 def test_the_app_brand_mark_also_runs_the_landing_package() -> None:
@@ -1821,6 +1830,8 @@ def test_execute_gate_runs_the_landing_check_and_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A landing change installs its lockfile, then runs its check and tests."""
+    (tmp_path / "landing/worker").mkdir(parents=True)
+    (tmp_path / "landing/worker/contact.ts").write_text("export {};\n")
     monkeypatch.chdir(tmp_path)
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
@@ -2096,26 +2107,108 @@ def test_motion_sources_are_owned_by_their_node_package() -> None:
     assert gate.node_packages(paths) == ["motion/"]
 
 
-def test_a_web_file_motion_imports_also_runs_the_motion_package() -> None:
+ROOT = Path(__file__).resolve().parents[2]
+needs_motion_tsc = pytest.mark.skipif(
+    not (ROOT / "motion/node_modules/.bin/tsc").is_file(),
+    reason="motion's tsc is not installed (pnpm --dir motion install)",
+)
+
+
+@needs_motion_tsc
+def test_a_web_file_motion_imports_also_runs_the_motion_package(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Changing a web component Motion renders runs Motion's type check."""
+    monkeypatch.setattr(gate, "compile_graph", REAL_COMPILE_GRAPH)
+    monkeypatch.chdir(ROOT)
     changed = ["web/src/components/campaign-board/campaign-setup.tsx"]
     assert gate.node_packages(changed) == ["motion/"]
 
 
-def test_every_web_file_motion_imports_is_a_registered_motion_input() -> None:
-    """The Motion inputs are exactly the web files its sources import through `@/`."""
-    root = Path(__file__).resolve().parents[2]
+@needs_motion_tsc
+def test_a_web_file_motion_compiles_through_another_import_runs_motion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A web file motion compiles only through another web file's import runs Motion's
+    type check (#2518: #2410 changed `client.ts` and none ran)."""
+    monkeypatch.setattr(gate, "compile_graph", REAL_COMPILE_GRAPH)
+    monkeypatch.chdir(ROOT)
+    assert gate.node_packages(["web/src/data/client.ts"]) == ["motion/"]
+
+
+@needs_motion_tsc
+def test_a_web_page_motion_does_not_compile_leaves_motion_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A web file outside motion's compile graph runs no Motion check."""
+    monkeypatch.setattr(gate, "compile_graph", REAL_COMPILE_GRAPH)
+    monkeypatch.chdir(ROOT)
+    assert gate.node_packages(["web/src/app/page.tsx"]) == []
+
+
+@needs_motion_tsc
+def test_motions_graph_holds_every_web_file_its_sources_import() -> None:
+    """Each web file motion imports through `@/` is in the graph its tsc lists."""
     imported = {
         name
-        for source in (root / "motion/src").rglob("*.ts*")
+        for source in (ROOT / "motion/src").rglob("*.ts*")
         for name in re.findall(r'from "@/([^"]+)"', source.read_text())
     }
     files = {
-        str(path.relative_to(root))
+        str(path.relative_to(ROOT))
         for name in imported
-        for path in (root / "web/src").glob(f"{name}.ts*")
+        for path in (ROOT / "web/src").glob(f"{name}.ts*")
     }
-    assert files == set(gate.NODE_PACKAGE_INPUTS["motion/"])
+    graph = REAL_COMPILE_GRAPH(str(ROOT), "motion/")
+    assert files and graph is not None and files <= graph
+
+
+def test_without_motions_tsc_a_web_change_runs_motion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With motion's tsc missing, then failing, a changed TS path outside motion runs
+    Motion's check."""
+    (tmp_path / "web/src").mkdir(parents=True)
+    (tmp_path / "web/src/page.tsx").write_text("export {};\n")
+    monkeypatch.setattr(gate, "compile_graph", REAL_COMPILE_GRAPH)
+    monkeypatch.chdir(tmp_path)
+    assert gate.node_packages(["web/src/page.tsx"]) == ["motion/"]
+
+    tsc = tmp_path / "motion/node_modules/.bin/tsc"
+    tsc.parent.mkdir(parents=True)
+    tsc.write_text("#!/bin/sh\nexit 2\n")
+    tsc.chmod(0o755)
+    REAL_COMPILE_GRAPH.cache_clear()
+    assert gate.node_packages(["web/src/page.tsx"]) == ["motion/"]
+
+
+def test_a_deleted_ts_path_runs_motion_but_a_present_one_outside_its_graph_does_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deleted path is in no graph of the pushed tree, so it runs Motion's check;
+    a present one the graph leaves out runs nothing."""
+    (tmp_path / "web/src").mkdir(parents=True)
+    (tmp_path / "web/src/kept.ts").write_text("export {};\n")
+    monkeypatch.chdir(tmp_path)
+    assert gate.node_packages(["web/src/kept.ts"]) == []
+    assert gate.node_packages(["web/src/gone.ts"]) == ["motion/"]
+
+
+def test_a_python_and_markdown_change_never_runs_tsc(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a TS, JS or JSON path reads a compile graph, so a Python push starts no
+    tsc."""
+
+    def no_process(*args: object, **kwargs: object) -> None:
+        """Fail the test if anything starts a process."""
+        raise AssertionError(f"started {args!r}")
+
+    monkeypatch.setattr(gate, "compile_graph", REAL_COMPILE_GRAPH)
+    monkeypatch.setattr(gate.subprocess, "run", no_process)
+    REAL_COMPILE_GRAPH.cache_clear()
+    paths = ["services/api/src/ge_api/main.py", "okf/runbooks/pre-push-reviews.md"]
+    assert gate.node_packages(paths) == []
 
 
 def test_motion_installs_web_and_its_lockfile_then_type_checks(

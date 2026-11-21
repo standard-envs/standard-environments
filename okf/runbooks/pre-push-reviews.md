@@ -315,10 +315,13 @@ database URL is local, a `ge_test*` name and free of a query or fragment is
 `is_local_test_database` in `scripts/local_test_database.py`, which
 `scripts/time_board_rebuild.py` calls too with a narrower list of drivers. Motion changes install
 web's packages (its imports resolve from web), then its own lockfile, then run its type check and tests;
-a web change runs motion's check only when it touches a web file motion imports
-(`NODE_PACKAGE_INPUTS["motion/"]` in `scripts/run_touched_tests.py`, held to motion's `@/` imports by
-`test_every_web_file_motion_imports_is_a_registered_motion_input`, 2026-11-12: PR 1804 added two required
-props to `CampaignSetupFields` and broke motion's type check with no check selected).
+a change outside `motion/` runs motion's check when it touches a file motion's own tsc compiles.
+`NODE_PACKAGE_GRAPHS["motion/"]` in `scripts/run_touched_tests.py` names the tsconfig, and the hook lists the
+graph with `motion/node_modules/.bin/tsc -p motion/tsconfig.json --listFilesOnly`, once per hook process, in
+about a second. PR 1804 (2026-11-12) broke motion through a web file it imports, and #2410 through
+`web/src/data/client.ts`, which it compiles but never imports. Only a changed `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs` or `.json` path reads
+the graph, a web one included, so a Python or Markdown push never starts tsc. When motion's tsc is not
+installed or exits non-zero, or a changed path of those kinds was deleted, motion's check runs.
 Landing's check and tests run for two web files it copies (`NODE_PACKAGE_INPUTS["landing/"]`): the brand mark
 `web/src/components/brand-mark.tsx` and the sector hues `web/src/components/analyze-board/board-theme.ts`.
 An unknown renamed-away Python source can
