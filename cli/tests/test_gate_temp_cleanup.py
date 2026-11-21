@@ -35,10 +35,9 @@ def _gate_root(tmp_path: Path) -> Path:
     return root
 
 
-def _claim(folder: Path) -> int:
-    """Hold *folder*'s owner marker as a running gate does, and return its lock."""
-    (folder / OWNER_FILE).write_text("0\n")
-    return gate_temp._hold(folder / OWNER_FILE)
+def _claim(folder: Path) -> None:
+    """Write *folder*'s owner marker as a running gate does: this pid and identity."""
+    (folder / OWNER_FILE).write_text(gate_temp._marker_text(os.getpid()))
 
 
 def test_a_gate_folder_is_removed_on_a_clean_exit(tmp_path, monkeypatch) -> None:
@@ -280,11 +279,17 @@ def test_every_nested_scope_is_cleaned_before_a_signal_ends_the_gate(tmp_path) -
     assert not inner.exists(), "the inner scope survived"
 
 
-def test_a_stale_registration_waits_while_its_lanes_run(tmp_path) -> None:
+def test_a_stale_registration_waits_while_its_lanes_run(tmp_path, monkeypatch) -> None:
     """A SIGKILLed owner's workers keep running in their own sessions; their tree must
     not be pulled out from under them."""
     root = _gate_root(tmp_path)
     repo = _own_repo(tmp_path)
+    real_run = gate_temp.subprocess.run
+
+    def in_repo(command, *args, **kwargs):
+        """Run the module's git in the test's own repository."""
+        return real_run(command, *args, **{**kwargs, "cwd": repo})
+
     folder = root / "ge-prepush-tree-stale"
     folder.mkdir()
     (folder / OWNER_FILE).write_text("999999999\n")
@@ -295,9 +300,19 @@ def test_a_stale_registration_waits_while_its_lanes_run(tmp_path) -> None:
         check=True,
     )
     record_lane(folder, os.getpid())
+    monkeypatch.setattr(gate_temp, "_registrations", lambda: [tree])
+    monkeypatch.setattr(gate_temp.subprocess, "run", in_repo)
 
     assert str(tree) not in [str(path) for path in prune_gate_temp_dirs(root=root)]
     assert tree.is_dir()
+    listed = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert str(tree) in listed, "the lane's checkout left git"
 
     forget_lane(folder, os.getpid())
     prune_gate_temp_dirs(root=root)
@@ -366,9 +381,9 @@ def test_a_running_lane_is_recorded_until_its_group_ends(tmp_path, monkeypatch) 
     assert {pid for _, pid in seen} == {pid for _, pid in dropped}
 
 
-def test_a_lane_whose_process_ended_holds_no_lock(tmp_path) -> None:
-    """Liveness is the lock, not the pid: a lane that ended — zombie, or a pid reused
-    later — holds nothing, so its folder is leftover."""
+def test_a_lane_that_became_a_zombie_reads_as_dead(tmp_path) -> None:
+    """A lane that exited but was never reaped writes nothing, so its folder is
+    leftover: the pid is there, the process is not."""
     root = _gate_root(tmp_path)
     folder = root / "ge-prepush-tree-zombie"
     folder.mkdir()
@@ -494,7 +509,6 @@ def test_the_next_prune_removes_it_once_its_lane_is_gone(tmp_path) -> None:
     gate_temp._ACTIVE.remove(owned)
 
     forget_lane(folder, os.getpid())
-    gate_temp._release(owned.held)
     removed = prune_gate_temp_dirs(root=root)
 
     assert folder in removed
@@ -587,12 +601,9 @@ def test_a_staging_folder_killed_before_its_marker_is_pruned(tmp_path) -> None:
     dead.mkdir()
     live = root / f".ge-prepush-tree-{os.getpid()}-xyz789"
     live.mkdir()
-    lock = _claim(live)
+    _claim(live)
 
-    try:
-        removed = prune_gate_temp_dirs(root=root)
-    finally:
-        gate_temp._release(lock)
+    removed = prune_gate_temp_dirs(root=root)
 
     assert not dead.exists()
     assert live.is_dir()
@@ -611,14 +622,31 @@ def test_the_prune_leaves_a_marker_less_finished_folder_alone(tmp_path) -> None:
 
 
 def test_the_prune_leaves_a_folder_building_before_its_marker(tmp_path) -> None:
-    """Another gate may be between mkdtemp and writing its marker: a staging folder
-    without one is still in use, so the prune must not take it."""
+    """Another gate may be between mkdtemp and writing its marker: its hidden name
+    carries the pid and identity it started with, so the prune keeps it."""
     root = _gate_root(tmp_path)
-    staging = root / ".ge-prepush-tree-building"
-    staging.mkdir()
+    building = Path(
+        tempfile.mkdtemp(prefix=gate_temp._staging_prefix("ge-prepush-tree-"), dir=root)
+    )
 
     assert prune_gate_temp_dirs(root=root) == []
-    assert staging.is_dir()
+    assert building.is_dir()
+
+
+def test_the_prune_takes_a_staging_folder_whose_builder_reused_its_pid(
+    tmp_path,
+) -> None:
+    """The same pid with a different start identity is another process, so the folder
+    a killed builder left is leftover."""
+    root = _gate_root(tmp_path)
+    stale = Path(
+        tempfile.mkdtemp(prefix=f".ge-prepush-tree-{os.getpid()}-deadbeef-", dir=root)
+    )
+
+    removed = prune_gate_temp_dirs(root=root)
+
+    assert stale in removed
+    assert not stale.exists()
 
 
 def test_the_prune_keeps_a_dead_owners_folder_while_its_lane_runs(tmp_path) -> None:
@@ -718,13 +746,10 @@ def test_the_prune_removes_only_the_gates_own_dead_folders(
     for folder in (dead, alive, other):
         folder.mkdir()
     (dead / OWNER_FILE).write_text("999999999\n")
-    held = _claim(alive)
+    _claim(alive)
     (other / OWNER_FILE).write_text("999999999\n")
 
-    try:
-        removed = prune_gate_temp_dirs(root=root)
-    finally:
-        gate_temp._release(held)
+    removed = prune_gate_temp_dirs(root=root)
 
     assert not dead.exists()
     assert alive.is_dir() and other.is_dir()
@@ -736,11 +761,8 @@ def test_the_prune_leaves_a_live_gates_folder_alone(tmp_path, monkeypatch) -> No
     root = _gate_root(tmp_path)
     held = root / "ge-prepush-contracts-live"
     held.mkdir()
-    lock = _claim(held)
+    _claim(held)
     (held / "temp-guard-passed").write_text("")
 
-    try:
-        assert prune_gate_temp_dirs(root=root) == []
-    finally:
-        gate_temp._release(lock)
+    assert prune_gate_temp_dirs(root=root) == []
     assert (held / "temp-guard-passed").is_file()

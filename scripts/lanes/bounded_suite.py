@@ -658,6 +658,7 @@ def run(
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)
     running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
+    markers: dict[int, list[Path]] = {}
     # A slot index is the worker id. Callers that hold no slot keep gw0, gw1, ...
     # and their own database, since only a slot's holder may use the slot's.
     free = list(range(budget.lanes) if workers is None else workers)
@@ -734,6 +735,7 @@ def run(
                         # A killed owner's folder and its tree wait for this lane.
                         inside = enclosing_gate_folder(cwd or os.getcwd())
                         vouched = [logs, *filter(None, [inside])]
+                        markers[process.pid] = vouched
                         for vouched_folder in vouched:
                             record_lane(vouched_folder, process.pid)
                         if not exits.add(process.pid):
@@ -747,7 +749,7 @@ def run(
                 end([pid])  # the unreaped leader pins its process group
                 _, status = os.waitpid(pid, 0)
                 running.pop(pid)
-                for vouched_folder in vouched:
+                for vouched_folder in markers.pop(pid, []):
                     forget_lane(vouched_folder, pid)
                 process.returncode = code = exit_code(pid, status, over)
                 free.append(lane)
@@ -785,7 +787,14 @@ def run(
                     end(list(running))
         finally:
             stop.set()
-            end(list(running))
+            # A stop before the completion loop still reaps every lane and drops the
+            # markers that keep its folders: nothing is left behind on a SIGTERM.
+            for pid in list(running):
+                end([pid])  # the unreaped leader pins its process group
+                with contextlib.suppress(ChildProcessError):
+                    os.waitpid(pid, 0)
+                for vouched_folder in markers.get(pid, []):
+                    forget_lane(vouched_folder, pid)
             stops.restore()
     skipped += [row for rows in held.values() for row in rows]
     if skipped:

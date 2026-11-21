@@ -7,8 +7,9 @@ marker, never a mutex.
 from __future__ import annotations
 
 import atexit
-import fcntl
+import hashlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -17,6 +18,9 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import FrameType
+
+# Run as a script the sibling is importable; as `scripts.gate_temp` it is not.
+from ge_core.harbor_runtime import process_start_identity
 
 # Run as a script the sibling is importable; as `scripts.gate_temp` it is not.
 try:
@@ -44,7 +48,6 @@ GATE_ROOT_ENV = "GATE_TEMP_ROOT"
 #: The marker naming the process that owns a folder; a dead pid means a dead run.
 OWNER_FILE = "owner.pid"
 #: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
-_LANE_LOCKS: dict[tuple[str, int], int] = {}
 LANES_DIR = "lanes"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 #: Scopes open in this process, innermost last: one signal reaps them all.
@@ -125,7 +128,6 @@ class _Owned:
     def __init__(self, path: Path) -> None:
         """Own *path*: hold its marker's lock until the scope ends."""
         self.path = path
-        self.held = _hold(path / OWNER_FILE)
         self.previous: dict[int, _Handler] = {}
         self.done = False
         self.installed = False
@@ -138,7 +140,6 @@ class _Owned:
         if _lanes_alive(self.path):
             # Its lanes outlived this scope: the next gate's prune finds it by marker.
             return
-        _release(self.held)
         _remove(self.path)
 
     def install(self) -> None:
@@ -192,8 +193,8 @@ def gate_temp_dir(
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     # A folder is built under a name the prune ignores, given its marker, then renamed:
     # a concurrent gate can never see a gate-named folder that has no owner yet.
-    staging = Path(tempfile.mkdtemp(prefix=f".{prefix}{os.getpid()}-", dir=root))
-    (staging / OWNER_FILE).write_text(f"{os.getpid()}\n", encoding="utf-8")
+    staging = Path(tempfile.mkdtemp(prefix=_staging_prefix(prefix), dir=root))
+    (staging / OWNER_FILE).write_text(f"{_marker_text(os.getpid())}\n")
     path = staging.with_name(staging.name[1:])
     staging.rename(path)
     saved = {name: os.environ.get(name) for name in _ENV}
@@ -220,8 +221,8 @@ def gate_temp_dir(
 
 
 def _owner_alive(path: Path) -> bool:
-    """Whether *path*'s owner still holds its marker; no marker means no owner."""
-    return _probe(path / OWNER_FILE)
+    """Whether *path*'s owner marker names a live process; no marker means no owner."""
+    return _marker_alive(path / OWNER_FILE)
 
 
 def _in_use(path: Path) -> bool:
@@ -240,18 +241,14 @@ def enclosing_gate_folder(path: Path | str) -> Path | None:
 
 
 def record_lane(folder: Path, pid: int) -> None:
-    """Record lane *pid* under *folder*, holding its marker's lock while it runs."""
+    """Record lane *pid* under *folder* while it runs, so a prune leaves it alone."""
     lanes = folder / LANES_DIR
     lanes.mkdir(mode=0o700, exist_ok=True)
-    marker = lanes / str(pid)
-    _LANE_LOCKS[(str(folder), pid)] = _hold(marker)
+    (lanes / str(pid)).write_text(_marker_text(pid), encoding="utf-8")
 
 
 def forget_lane(folder: Path, pid: int) -> None:
     """Drop lane *pid*'s record once that lane ended."""
-    fd = _LANE_LOCKS.pop((str(folder), pid), None)
-    if fd is not None:
-        _release(fd)
     (folder / LANES_DIR / str(pid)).unlink(missing_ok=True)
 
 
@@ -277,58 +274,92 @@ def _is_gate_folder(path: Path) -> bool:
     return path.name.startswith(GATE_TEMP_PREFIXES)
 
 
+def _staging_prefix(prefix: str) -> str:
+    """A hidden name the prune can judge before the marker exists: the pid and the
+    hash of the identity it started with, never the raw `ps` text."""
+    identity = _identity(os.getpid())
+    return f".{prefix}{os.getpid()}-{identity or 'none'}-"
+
+
+_STAGING_NAME = re.compile(
+    r"^\.(?:ge-prepush-[a-z]+-|ge-bounded-suite-)(\d+)-(?P<identity>[0-9a-f]{16}|none)-"
+)
+
+
+def _staging_alive(path: Path) -> bool:
+    """Whether the builder of staging folder *path* still runs: its marker, else the
+    pid and identity hash its own name carries."""
+    marker = path / OWNER_FILE
+    if marker.exists():
+        return _marker_alive(marker)
+    found = _STAGING_NAME.match(path.name)
+    if found is None:
+        return False
+    identity = found.group("identity")
+    return _alive(found.group(1), None if identity == "none" else identity)
+
+
 def _is_staging(path: Path) -> bool:
     """Whether *path* is a folder still being built: a leading dot, no prefix match."""
     return path.name.startswith(tuple(f".{prefix}" for prefix in GATE_TEMP_PREFIXES))
 
 
-def _staging_owner(path: Path) -> int | None:
-    """The pid a staging folder's name carries, for one killed before its marker."""
-    try:
-        return int(path.name.rstrip("/").rsplit("-", 2)[-2])
-    except (ValueError, IndexError):
-        return None
-
-
 def _abandoned_staging(path: Path) -> bool:
-    """A staging folder whose builder is gone: its marker's lock, else the pid in its
-    name, which no process has claimed by holding a lock."""
-    if (path / OWNER_FILE).exists():
-        return not _owner_alive(path)
-    return _staging_owner(path) is not None
+    """A staging folder whose builder is gone, judged without any lock."""
+    return not _staging_alive(path)
 
 
-def _probe(marker: Path) -> bool:
-    """Whether some process still holds *marker*'s lock: the kernel drops it when that
-    process ends, so a zombie or a reused pid cannot look alive."""
+def _identity(pid: int) -> str | None:
+    """A short, filesystem-safe form of *pid*'s kernel-backed start identity: the same
+    pid reused later hashes differently, and a gone pid has none."""
+    identity = process_start_identity(pid)
+    if identity is None:
+        return None
+    return hashlib.sha256(identity.encode()).hexdigest()[:16]
+
+
+def _alive(pid_text: str, identity_text: str | None = None) -> bool:
+    """Whether *pid_text* names a live, non-zombie process whose identity matches the
+    recorded one: no identity, a reused pid and a zombie all read as dead."""
     try:
-        fd = os.open(marker, os.O_RDONLY)
+        pid = int(pid_text)
+    except ValueError:
+        return False
+    if pid <= 0:
+        return False
+    current = _identity(pid)
+    if current is None:
+        return False
+    if identity_text is not None and identity_text != current:
+        return False
+    return not _zombie(pid)
+
+
+def _zombie(pid: int) -> bool:
+    """Whether *pid* has exited and only its table row is left."""
+    done = subprocess.run(
+        ["ps", "-o", "stat=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.returncode == 0 and done.stdout.strip().startswith("Z")
+
+
+def _marker_text(pid: int) -> str:
+    """A marker for *pid*: its pid and the hash of the identity it started with."""
+    identity = _identity(pid)
+    return f"{pid} {identity}".strip() if identity else f"{pid} -"
+
+
+def _marker_alive(marker: Path) -> bool:
+    """Whether the marker file *marker* names a live process."""
+    try:
+        text = marker.read_text(encoding="utf-8").strip()
+        pid_text, _, identity = text.partition(" ")
     except OSError:
         return False
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return True
-    except OSError:
-        return False
-    finally:
-        os.close(fd)
-    return False
-
-
-def _hold(marker: Path) -> int:
-    """Open *marker* and keep its lock for as long as this process runs."""
-    fd = os.open(marker, os.O_CREAT | os.O_RDWR, 0o600)
-    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    return fd
-
-
-def _release(fd: int) -> None:
-    """Drop a marker's lock and its descriptor."""
-    try:
-        fcntl.flock(fd, fcntl.LOCK_UN)
-    finally:
-        os.close(fd)
+    return _alive(pid_text, None if identity in ("", "-") else identity)
 
 
 def _lanes_alive(folder: Path) -> bool:
@@ -336,7 +367,7 @@ def _lanes_alive(folder: Path) -> bool:
     lanes = folder / LANES_DIR
     if not lanes.is_dir():
         return False
-    return any(_probe(marker) for marker in lanes.iterdir())
+    return any(_marker_alive(marker) for marker in lanes.iterdir())
 
 
 def prune_gate_temp_dirs(
