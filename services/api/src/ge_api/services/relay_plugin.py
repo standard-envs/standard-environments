@@ -100,6 +100,7 @@ async def decide(
             ["status", "last_seen_at", "relay_run_id", "last_probe_at", "probed_at"],
             with_for_update=True,
         )
+        now = datetime.now(UTC)
         new_session = bool(
             request.run_id
             and endpoint.relay_run_id
@@ -111,13 +112,18 @@ async def decide(
         ):
             # What the server offers may have changed while it was away.
             endpoint.last_probe_at = None
-            endpoint.probed_at = now
+            # Never back past a refresh that dated it later, as refresh_endpoint does.
+            if endpoint.probed_at is None or endpoint.probed_at < now:
+                endpoint.probed_at = now
         endpoint.status = EndpointStatus.CONNECTED
         endpoint.relay_run_id = request.run_id or None
         endpoint.last_seen_at = now
         await session.flush()
         return accept()
     if request.op is PluginOp.CLOSE_PROXY:
+        # Review (2026-11-21), shown invalid: a close needs no lock like a bind.
+        # One that flushes after a refresh is newer, so DISCONNECTED is right, and
+        # the refresh reads `last_seen_at` under its lock to see one mid-probe.
         if _owns_proxy(endpoint, request):
             endpoint.status = EndpointStatus.DISCONNECTED
             endpoint.relay_run_id = None

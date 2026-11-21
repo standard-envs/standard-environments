@@ -689,6 +689,9 @@ async def begin_load(
                 except EndpointRefused as exc:
                     # A partial gateway refusal flushes its registered rows first, and
                     # ProbeSuperseded leaves a newer outcome: commit, then check status.
+                    # Review (2026-11-21), shown invalid: a null catalog here has
+                    # one cause. ProbeSuperseded means a newer writer committed, and
+                    # only a failed refresh or a reconnect leaves it null after one.
                     voided = (
                         isinstance(exc, ProbeSuperseded)
                         and fresh_endpoint is not None
@@ -804,7 +807,7 @@ async def unload(
             prior_probe=probed,
         )
     except ProbeSuperseded:
-        # A relay reconnect (it takes no lock) voided the catalog mid-probe.
+        # A relay reconnect (it skips the advisory lock) voided the catalog mid-probe.
         return endpoint
     return refreshed
 

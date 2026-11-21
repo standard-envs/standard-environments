@@ -1,0 +1,6 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T23:11:49Z"
+  kind: reread
+  status: pass
+  method: "Reread the refresh paragraph against relay_plugin.decide's NEW_PROXY branch: locked re-read, now taken after it, probed_at written only when null or older."

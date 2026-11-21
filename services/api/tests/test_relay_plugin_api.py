@@ -800,3 +800,60 @@ async def test_a_reconnect_voids_a_catalog_committed_after_its_lookup(
         )
     )
     assert dated is None
+
+
+async def test_a_bind_never_moves_a_newer_probe_date_back(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refresh that dated `probed_at` past the bind's stamp keeps that date, so a
+    probe started before it still yields; the bind clears the catalog either way."""
+    from ge_api.services import relay_plugin
+
+    user, token, port = await _registered(client, users["contributor"])
+
+    def bind(run_id: str) -> dict[str, Any]:
+        """A NewProxy for this connector run."""
+        return _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            run_id=run_id,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r1"))).json()[
+        "reject"
+    ] is False
+    real_authenticated = relay_plugin._authenticated
+    later = sa.func.clock_timestamp() + sa.text("interval '1 hour'")
+
+    async def authenticated(db, *args, **kwargs):
+        """The real lookup, then a refresh committing a later probe date behind it."""
+        endpoint = await real_authenticated(db, *args, **kwargs)
+        await (await db.connection()).execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+            .values(probed_at=later, last_probe_at=later)
+        )
+        return endpoint
+
+    monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r2"))).json()[
+        "reject"
+    ] is False
+    headers = as_user(users["contributor"])
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    probed_at, last_probe_at = (
+        await session.execute(
+            sa.select(ModelEndpoint.probed_at, ModelEndpoint.last_probe_at).where(
+                ModelEndpoint.endpoint_id == UUID(row["endpoint_id"])
+            )
+        )
+    ).one()
+    assert last_probe_at is None
+    assert probed_at > datetime.now(UTC)
