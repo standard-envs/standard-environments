@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -4739,3 +4740,137 @@ async def test_a_refresh_registers_one_model_at_a_time(
         assert peak == 1
     finally:
         api_app.state.services = services
+
+
+async def test_a_background_reprobe_ends_before_its_claim_expires(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    beside,
+    monkeypatch,
+) -> None:
+    """Codex, PR 1906: a server that keeps each read inside the transport's per-read
+    timeout must not hold a re-probe past its claim; it ends as a provider timeout."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    claim = timedelta(seconds=4)
+    monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", claim)
+    probe_at, ends = endpoints_service._probe_at, []
+
+    async def timed(*args):
+        """Record when the probe ends, apart from the merge after it."""
+        try:
+            return await probe_at(*args)
+        finally:
+            ends.append(time.monotonic())
+
+    monkeypatch.setattr(endpoints_service, "_probe_at", timed)
+    server = GatedServer(LLAMA_CPP_ROUTES)
+    api_app.state.endpoint_transport = server
+    try:
+        read = await client.get("/agents", headers=as_user(users["contributor"]))
+        # The gate never opens: only a whole-probe deadline ends the re-probe.
+        claimed = time.monotonic()  # the deferred re-probe claims its row first
+        await asyncio.wait_for(beside(), timeout=10)
+    finally:
+        server.gate.set()
+
+    # From before the claim to the probe's end, well inside the claim, so a deadline
+    # as long as the claim fails here.
+    assert len(ends) == 1 and ends[0] - claimed < claim.total_seconds() * 0.75, ends
+
+    assert read.status_code == 200, read.text
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.probe_reason == "provider_timeout"
+
+
+async def test_a_reprobe_with_no_time_left_skips_rather_than_disconnecting(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    api_app,
+    beside,
+    monkeypatch,
+) -> None:
+    """A re-probe whose claim spent its whole budget never asks the server, so it
+    leaves the endpoint connected for the next read to retry (PR 2499 review)."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
+    monkeypatch.setattr(endpoints_service, "_claim_left", lambda claimed_at: 0.0)
+    server = GatedServer(LLAMA_CPP_ROUTES)
+    server.gate.set()
+    api_app.state.endpoint_transport = server
+
+    read = await client.get("/agents", headers=as_user(users["contributor"]))
+    await asyncio.wait_for(beside(), timeout=10)
+
+    assert read.status_code == 200, read.text
+    assert not server.asked.is_set()
+    session.expire_all()
+    held = await read_endpoint(
+        session, endpoint_id=UUID(endpoint_id), user_id=users["contributor"]
+    )
+    assert held.status == "connected" and held.probe_reason is None
+
+
+def test_a_reprobe_deadline_counts_from_its_claim(monkeypatch) -> None:
+    """Time spent between dating the claim and starting the probe comes out of the
+    probe's deadline, so a late start cannot run past the claim (PR 2499 review)."""
+    from ge_api.services import endpoints as endpoints_service
+
+    monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", timedelta(seconds=4))
+    now = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
+
+    class Frozen(datetime):
+        """The service's clock, held at *now* so the arithmetic is exact."""
+
+        @classmethod
+        def now(cls, tz=None):  # type: ignore[override]
+            """Always *now*."""
+            return now
+
+    monkeypatch.setattr(endpoints_service, "datetime", Frozen)
+
+    assert endpoints_service._claim_left(now) == 2.0
+    assert endpoints_service._claim_left(now - timedelta(seconds=1.5)) == 0.5
+    assert endpoints_service._claim_left(now - timedelta(seconds=3)) == 0.0
+
+
+async def test_an_owners_refresh_is_not_held_to_the_background_deadline(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    monkeypatch,
+) -> None:
+    """Pre-push review, PR 1906: the deadline bounds only the unattended re-probe, so
+    an owner's refresh of a server slower than it still lists the server's models."""
+    from ge_api.services import endpoints as endpoints_service
+
+    endpoint_id = await _public_endpoint(client, users, api_app)
+    monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", timedelta(seconds=1))
+    server = GatedServer(LLAMA_CPP_ROUTES)
+    api_app.state.endpoint_transport = server
+
+    async def open_late() -> None:
+        """Answer after the re-probe deadline (half a second here) has passed."""
+        await asyncio.sleep(1.0)
+        server.gate.set()
+
+    late = asyncio.create_task(open_late())
+    refreshed = await client.post(
+        f"/settings/endpoints/{endpoint_id}/refresh",
+        headers=as_user(users["contributor"]),
+    )
+    await late
+
+    assert refreshed.status_code == 200, refreshed.text
+    assert refreshed.json()["probe_reason"] is None, refreshed.text
+    assert refreshed.json()["models"], refreshed.text

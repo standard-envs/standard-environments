@@ -1,0 +1,21 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-sec-1906-probe-deadline"
+  at: "2026-11-21T04:06:56Z"
+  kind: reread
+  status: pass
+  method: "Read the Endpoint service row's re-probe sentences against _reprobe, _probe_at and _unclaimed in services/endpoints.py; test_a_background_reprobe_ends_before_its_claim_expires red then green. The rest of the note was not re-read."
+  details: "PR 1906 security finding (2026-11-21): the Endpoint service row says _probe_at bounds DNS, key read and every probe request by half of REPROBE_BACKOFF, reading as provider_timeout, for re-probes and owner refresh/create/edit alike; a probe no longer outlives its claim."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-sec-1906-probe-deadline"
+  at: "2026-11-21T04:06:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for settings-credentials, re-check and self-hosted; the hits describe other paragraphs and the guide layout, none this sentence. Not re-read otherwise."
+  details: "settings-credentials.json's self-hosted re-check paragraph gains one sentence on the one-minute check deadline."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-sec-1906-probe-deadline"
+  at: "2026-11-21T04:23:25Z"
+  kind: reread
+  status: pass
+  method: "Pre-push review fixes (2026-11-21): re-read the Endpoint service row's re-probe sentence against _reprobe (the asyncio.timeout now wraps only its _probe_at call) and refresh_endpoint (no deadline); the rest of the note was not re-read."
+  details: "Says the one-minute deadline bounds only the background re-probe; an owner's refresh, create and edit keep the per-read bound."
