@@ -173,3 +173,10 @@
   status: pass
   method: "Re-read the trajectory-redaction passage and Traces summary against dependentRequired maps, examples value arrays, extension-key handling, and the focused regressions."
   details: "Confirmed recognized schema containers remain preserved and the guide/note describe the credential boundary accurately."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent6"
+  at: "2026-11-21T20:00:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory-redaction passage against schema-map scalar handling and the Draft 7 dependencies array path, using the focused download regressions."
+  details: "The note now documents Draft 7 dependency-array preservation and masking of invalid non-boolean scalar values in schema maps."

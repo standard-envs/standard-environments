@@ -3141,7 +3141,7 @@ _ATIF_SCHEMA_ROOT_PATHS = frozenset(
         ("agent", "tool_definitions", "[]", "function", "parameters"),
     }
 )
-# Review PR 2561: Code rule 12 needs a dated incident for a cap; none is recorded.
+# Code rule 12 needs a dated incident for a cap; none is recorded.
 # The 8 MiB MCP catalog admits this schema size, so preserve stored ATIF metadata.
 _ATIF_SCHEMA_CHILD_KINDS = {
     "$anchor": "value",
@@ -3166,7 +3166,7 @@ _ATIF_SCHEMA_CHILD_KINDS = {
     "contentSchema": "schema",
     "default": "value",
     "definitions": "map",
-    "dependencies": "map",
+    "dependencies": "schema_or_value_array_map",
     "dependentRequired": "value_map",
     "dependentSchemas": "map",
     "deprecated": "value",
@@ -3297,8 +3297,15 @@ def _composite_events(
         parent = frames[-1]
         if parent.schema_kind == "value_map" and parent.is_object and token == "[":
             return "value_array"
-        if parent.schema_kind == "map" and parent.is_object:
-            return "schema" if token == "{" else None
+        if (
+            parent.schema_kind in {"map", "schema_or_value_array_map"}
+            and parent.is_object
+        ):
+            if token == "{":
+                return "schema"
+            if parent.schema_kind == "schema_or_value_array_map" and token == "[":
+                return "value_array"
+            return None
         if parent.schema_kind == "array" and not parent.is_object:
             return "schema" if token == "{" else None
         if parent.schema_kind != "schema" or not parent.is_object:
@@ -3306,7 +3313,10 @@ def _composite_events(
         kind = _ATIF_SCHEMA_CHILD_KINDS.get(parent.key or "")
         if kind == "schema_or_array":
             return {"{": "schema", "[": "array"}.get(token)
-        if kind in {"schema", "map", "value_map"} and token == "{":
+        if (
+            kind in {"schema", "map", "value_map", "schema_or_value_array_map"}
+            and token == "{"
+        ):
             return kind
         if kind in {"array", "value_array"} and token == "[":
             return kind
@@ -3317,9 +3327,11 @@ def _composite_events(
     ) -> bool:
         """Whether this direct trajectory container is structural ATIF data."""
         if schema_kind is not None:
-            return (token == "{" and schema_kind in {"map", "schema", "value_map"}) or (
-                token == "[" and schema_kind in {"array", "value_array"}
-            )
+            return (
+                token == "{"
+                and schema_kind
+                in {"map", "schema", "value_map", "schema_or_value_array_map"}
+            ) or (token == "[" and schema_kind in {"array", "value_array"})
         if path is None:
             return False
         if token == "[":
@@ -3429,6 +3441,13 @@ def _composite_events(
             and frames[-1].schema_over_span
             and frames[-1].key not in _ATIF_SCHEMA_CHILD_KINDS
         )
+        invalid_schema_map_scalar = (
+            role == "value"
+            and bool(frames)
+            and frames[-1].schema_kind
+            in {"map", "schema_or_value_array_map", "value_map"}
+            and not isinstance(value, bool)
+        )
         duplicate_key = role == "key" and (
             (top is not None and top.members is not None and value in top.members)
             or (
@@ -3506,7 +3525,7 @@ def _composite_events(
                     frame.seen_key_length += key_weight
         elif role in ("open", ",") and candidates:
             candidates[-1].member_start = length
-        if duplicate_scalar or unknown_schema_scalar:
+        if duplicate_scalar or unknown_schema_scalar or invalid_schema_map_scalar:
             install_mask(index, index + 1, fail_closed_marker)
         if candidates and weight - candidates[0].weight > span:
             failed_closed = False
