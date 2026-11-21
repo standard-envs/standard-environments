@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: Searched the note for live-events, LiveEvents, heardAt, heardRevision, listings and resync mentions and read its Live subjects section; it covers documentation live subjects and says nothing about callback subscriptions or ready replay. The rest of the note was not read."
   details: "Named only because live-events.md changed again in the follow-up to PR 2552 (heardRevision)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:03:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the re-wrapped picker paragraph against agent-selector.tsx and live-events.tsx (heardRevision); the own-key paragraph was attested earlier in this file; other sections were not re-read."
+  details: "Follow-up to PR 2552: line wrap only after review nit."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:03:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the heardRevision sentence against LiveEvents after the frames registry fold (one map holds the time and the revision); the rest of the note was not re-read."
+  details: "Follow-up to PR 2552: registry fold after review nit; text unchanged."
