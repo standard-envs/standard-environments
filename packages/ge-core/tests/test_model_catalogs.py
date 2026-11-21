@@ -332,7 +332,11 @@ def test_the_service_builds_no_source_for_a_user_listed_row() -> None:
         if row.catalog_source is CatalogSource.USER_LISTED
     }
     # The listing rows are a registry apart from the provider flag, so this fails for a
-    # flagged provider with no row and for a row whose provider is not flagged.
+    # flagged provider with no row and for a CLI row whose provider is not flagged.
     assert listed
-    assert listed == {row.provider_id for row in LISTING_ROWS.values()}
+    assert listed == {
+        row.provider_id
+        for row in LISTING_ROWS.values()
+        if MODEL_PROVIDERS[row.provider_id].harness is not None
+    }
     assert not listed & set(service._sources)

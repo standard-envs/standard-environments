@@ -630,6 +630,54 @@ async def test_claude_lists_over_anthropics_models_api(
     assert row.requested == []
 
 
+async def test_google_reflected_key_never_reaches_stored_models(
+    isolated_engine, sessions, store, tmp_path, monkeypatch
+) -> None:
+    """The shared listing boundary rejects a model carrying its credential."""
+    import ge_core.adapters.provider_http_catalogs as catalogs
+
+    secret = "goog-test-sensitive-key-123456789"
+    await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret=secret,
+    )
+    # Simulate a future adapter without its own response-level secret check.
+    monkeypatch.setattr(
+        catalogs, "_parse_catalog", lambda body, key: catalogs._parse_json(body)
+    )
+    body = {
+        "error": {"message": "provider-rejected-response-marker"},
+        "models": [
+            {
+                "name": "models/gemini-3.1-pro",
+                "displayName": secret,
+                "supportedGenerationMethods": ["generateContent"],
+            }
+        ],
+    }
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(200, json=body))
+    ) as api:
+        await run_listing_sweep(
+            _deps(isolated_engine, store, tmp_path, cli, api), limit=2
+        )
+
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="google")
+    stored = json.dumps(row.versions)
+    assert secret not in stored
+    assert "gemini-3.1-pro" not in stored
+    assert "provider-rejected-response-marker" not in stored
+    assert row.versions["*"]["api_key"]["models"] == []
+    assert row.versions["*"]["api_key"]["reason"] == "invalid_response"
+
+
 async def test_the_baked_clis_version_names_the_list_whatever_was_asked(
     isolated_engine, sessions, store, tmp_path, http
 ) -> None:

@@ -1,0 +1,28 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/agent5"
+  at: "2026-11-21T02:28:32Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 against _parse_json and each HTTP catalog fetch; other decisions not reread."
+  details: "Provider HTTP responses reflecting their sent credential are invalid before model storage."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/agent5"
+  at: "2026-11-21T02:44:03Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 against _parse_catalog and each HTTP catalog fetch; other decisions not reread."
+  details: "Provider HTTP responses reflecting their sent credential are invalid before model storage."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/agent5"
+  at: "2026-11-21T02:50:35Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 against the shared _attempt boundary, _parse_catalog, and the worker database regression; other decisions not reread."
+  details: "The sweep rejects credential-bearing models before serialization, including adapters without their own response guard."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/agent5"
+  at: "2026-11-21T02:52:35Z"
+  kind: reread
+  status: pass
+  method: "Read decision 2 against _enumerate, _parse_catalog, both model_to_json call sites, and the worker database regression; other decisions not reread."
+  details: "The shared catalog enumerator rejects credential-bearing models before serialization, including adapters without their own response guard."

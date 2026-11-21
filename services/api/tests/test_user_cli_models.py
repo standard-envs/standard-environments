@@ -18,6 +18,7 @@ from ge_api.services.user_cli_models import (
     ListingGroup,
     claim_listings,
     drop_listing_group,
+    listing_groups,
     next_listing_delay,
     read_listing,
     record_listing,
@@ -372,6 +373,12 @@ async def test_recording_a_group_drops_only_its_leased_request(session) -> None:
     row = await read_listing(session, user_id=user_id, harness="codex")
     assert claim.kind is SUB
     assert _asks(row) == [("api_key", [str(B)])]
+    await _record(session, user_id=user_id, kind=KEY, version="*")
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert _asks(row) == [("api_key", [str(B)])]
+    await _record(session, user_id=user_id, kind=KEY, version="0.157.1")
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert _asks(row) == []
 
 
 async def test_a_second_version_for_a_queued_group_adds_no_request(session) -> None:
@@ -1481,3 +1488,25 @@ async def test_a_transient_failure_that_keeps_a_good_list_retains_prior_refusals
     assert entry["models"] == MODELS
     assert entry["listed_with"] == str(B)
     assert unusable_sign_ins(row.versions, SUB.value) == frozenset({str(A)})
+
+
+def test_anthropic_listing_groups_follow_harness_lock_order() -> None:
+    """A refresh takes the same ordered group locks as revocation and startup."""
+    rows = listing_groups(CredentialProvider.ANTHROPIC, KEY)
+    assert [row.harness or row.id for row in rows] == ["anthropic", "claude-code"]
+
+
+async def test_a_direct_list_invalidates_an_older_claim(session) -> None:
+    """A late worker cannot overwrite a list stored after its lease was taken."""
+    user_id = await _user(session)
+    await _ask(session, user_id=user_id, kind=KEY, asked=A)
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    await _record(session, user_id=user_id, kind=KEY, sign_in=B, models=MODELS[:1])
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    direct = copy.deepcopy(row.versions)
+
+    await _record(session, user_id=user_id, kind=KEY, sign_in=A, claim=claim)
+
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.versions == direct
+    assert row.requested == []

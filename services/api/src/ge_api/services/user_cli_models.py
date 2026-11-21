@@ -19,14 +19,10 @@ from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.identity import User
 from ge_api.db.tables.user_cli_models import UserCliModels
 from ge_api.services.harness_releases import is_cataloged, newest_release
-from ge_core.cli_listing import ListingCause, listing_row
+from ge_core.cli_listing import ListingCause, listing_provider_id, listing_row
 from ge_core.harbor.harness_releases import harness_release
 from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.models.model_providers import (
-    MODEL_PROVIDERS,
-    CatalogSource,
-    ModelProvider,
-)
+from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 __all__ = [
@@ -88,14 +84,21 @@ class ListingClaim(ListingGroup):
 def listing_groups(
     provider: CredentialProvider, kind: CredentialKind
 ) -> tuple[ModelProvider, ...]:
-    """The `USER_LISTED` rows a sign-in of `provider` and `kind` is listed under;
-    each keeps one list per user and kind, shared by every such sign-in."""
+    """The rows with a stored listing that a sign-in of `provider` and `kind` belongs
+    to; each keeps one list per user and kind, shared by every such sign-in."""
+    # Direct API rows keep LIVE_ENUMERATED until the stored-list reader cutover.
+    # Shared listing rows are locked in harness order across every writer.
     return tuple(
-        row
-        for row in MODEL_PROVIDERS.values()
-        if row.catalog_source is CatalogSource.USER_LISTED
-        and row.credential_provider is provider
-        and kind in row.catalog_credential_kinds
+        sorted(
+            (
+                row
+                for row in MODEL_PROVIDERS.values()
+                if listing_row(listing_provider_id(row)) is not None
+                and row.credential_provider is provider
+                and kind in row.catalog_credential_kinds
+            ),
+            key=listing_provider_id,
+        )
     )
 
 
@@ -104,7 +107,7 @@ async def listing_key(
 ) -> str | None:
     """The `versions` key a read of `provider` uses: `*` for an unversioned list,
     the picked version once it is a cataloged release, else the newest live one."""
-    harness = provider.harness or ""
+    harness = listing_provider_id(provider)
     row = listing_row(harness)
     if row is not None and not row.per_version:
         return UNVERSIONED
@@ -448,7 +451,7 @@ async def request_sign_in_listings(
     release, else the newest cataloged one; returns the (harness, version) pairs."""
     asked: list[tuple[str, str]] = []
     for row in listing_groups(provider, kind):
-        harness = row.harness or ""
+        harness = listing_provider_id(row)
         held = await read_listing(session, user_id=user_id, harness=harness)
         entries = group_entries({} if held is None else held.versions, kind.value)
         # The launcher waits on the release its card's list came from, as before.
@@ -580,6 +583,12 @@ async def record_listing(
         row.versions = _with_entry(row.versions, version, kind, entry)
     if claim is not None:
         row.requested = [r for r in row.requested if not _holds(r, claim)]
+    elif reason is None:
+        row.requested = [
+            r
+            for r in row.requested
+            if not (r.get("kind") == kind and r["version"] == version)
+        ]
     row.updated_at = now
     await session.flush()
 
@@ -862,7 +871,7 @@ async def forget_sign_in(
         .where(
             UserCliModels.user_id == user_id,
             UserCliModels.harness.in_(
-                [row.harness for row in listing_groups(provider, kind)]
+                [listing_provider_id(row) for row in listing_groups(provider, kind)]
             ),
         )
         .order_by(UserCliModels.harness)

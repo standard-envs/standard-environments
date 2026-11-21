@@ -262,8 +262,12 @@ VM lists only the CLI its image bakes. A group with no list at all reads
 consumer's start pass queued is stored; since 2026-11-17 no read queues one. When the newest
 entry failed it reads that reason, or `listing` while the group has a request queued.
 A sign-in in the group's `unusable` reads `credential_unusable`, or `listing` while
-the group is queued, and the group's other sign-ins read its list. `claude-code`
-keeps one unversioned (`*`) list per group. `POST
+the group is queued, and the group's other sign-ins read its list. `claude-code`,
+`grok-build`, `cursor-cli` and the five direct API-key rows (`openai`, `anthropic`,
+`google`, `deepseek`, `cheaperinference`; `openrouter` uses the shared `platform_catalogs`
+row) keep one unversioned (`*`) list per group, and registering or replacing a
+gateway-only key (`cheaperinference`, `deepseek`) stores its validated catalog at `*`
+without queueing a second listing (2026-11-19). `POST
 /settings/credentials/{id}/models/refresh` queues a listing of each group a live
 sign-in belongs to, tried with it first. No window counts refreshes (removed 2026-11-19,
 ticket 41): a group keeps one waiting request however often it is asked. The durable worker queue permits

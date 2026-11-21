@@ -261,7 +261,7 @@ async def test_admission_names_a_timed_out_listing(
 
     await _release(session, "codex", "0.157.1", age=5)
     credential = await _codex_key(session, secret_store, users)
-    for _ in range(3):
+    for _ in range(6):
         await claim_listings(session, lease=timedelta(seconds=-1), limit=10)
 
     with pytest.raises(JobSubmissionRefused, match=r"\(listing_timed_out\)"):
@@ -414,7 +414,7 @@ async def test_a_timed_out_listing_of_a_new_release_keeps_the_good_list(
     """Review (Gitar, PR 776): a listing whose leases all expire stamps the kept list,
     so the next read still serves it."""
     credential = await _new_release_queued(session, secret_store, users)
-    for _ in range(3):
+    for _ in range(6):
         await claim_listings(session, lease=timedelta(seconds=-1), limit=10)
 
     catalog = await user_listed_catalog(session, CODEX, credential, version="0.161.0")
@@ -685,15 +685,16 @@ def test_no_catalog_service_holds_a_source_for_a_user_listed_row() -> None:
     [
         (CredentialProvider.OPENAI, CredentialKind.API_KEY, True),
         (CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION, True),
+        (CredentialProvider.DEEPSEEK, CredentialKind.API_KEY, True),
         (CredentialProvider.OPENAI, CredentialKind.ADMIN_KEY, False),
-        (CredentialProvider.DEEPSEEK, CredentialKind.API_KEY, False),
+        (CredentialProvider.OPENROUTER, CredentialKind.API_KEY, False),
     ],
 )
 def test_settings_offers_refresh_models_only_on_a_key_a_cli_lists_with(
     provider: CredentialProvider, kind: CredentialKind, lists: bool
 ) -> None:
-    """Settings shows Refresh models from this flag; a key no CLI lists models with,
-    like an admin key or a DeepSeek key, has no list to refresh."""
+    """Settings shows Refresh models from this flag; a key no row lists models with,
+    like an admin key or an OpenRouter key, has no per-key list."""
     from uuid import uuid4
 
     from ge_api.db.tables import UserCredential
@@ -945,7 +946,10 @@ async def test_refresh_lists_again_only_the_group_its_sign_in_belongs_to(
 
     assert response.status_code == 200, response.text
     # One listing of the baked CLI lists the group again for every version it holds.
-    assert response.json()["requested"] == [{"harness": "codex", "version": "0.159.3"}]
+    assert response.json()["requested"] == [
+        {"harness": "codex", "version": "0.159.3"},
+        {"harness": "openai", "version": "*"},
+    ]
     assert await _asks(session, users["contributor"], "codex") == [
         ("api_key", [mine], "0.159.3")
     ]
@@ -969,7 +973,10 @@ async def test_refresh_names_the_release_its_group_last_listed_at(
     )
 
     assert response.status_code == 200, response.text
-    assert response.json()["requested"] == [{"harness": "codex", "version": "0.159.3"}]
+    assert response.json()["requested"] == [
+        {"harness": "codex", "version": "0.159.3"},
+        {"harness": "openai", "version": "*"},
+    ]
     assert await _asks(session, users["contributor"], "codex") == [
         ("api_key", [mine], "0.159.3")
     ]
@@ -1019,7 +1026,10 @@ async def test_refresh_of_a_sign_in_with_no_list_queues_its_group(
 
     assert response.status_code == 200, response.text
     assert response.json() == {
-        "requested": [{"harness": "codex", "version": "0.159.3"}]
+        "requested": [
+            {"harness": "codex", "version": "0.159.3"},
+            {"harness": "openai", "version": "*"},
+        ]
     }
     assert before == []
     assert await _asks(session, users["contributor"], "codex") == [
@@ -1034,6 +1044,9 @@ async def test_refresh_of_a_revoked_sign_in_asks_for_nothing(
     await _release(session, "codex", "0.159.3", age=1)
     mine = await _codex_key_via_api(client, users)
     headers = as_user(users["contributor"])
+    assert await _asks(session, users["contributor"], "openai") == [
+        ("api_key", [mine], "*")
+    ]
     revoked = await client.delete(f"/settings/credentials/{mine}", headers=headers)
     assert revoked.status_code == 200, revoked.text
 
@@ -1044,6 +1057,7 @@ async def test_refresh_of_a_revoked_sign_in_asks_for_nothing(
     assert response.status_code == 200, response.text
     assert response.json() == {"requested": []}
     assert await _asks(session, users["contributor"], "codex") == []
+    assert await _asks(session, users["contributor"], "openai") == []
 
 
 async def test_refresh_of_another_users_sign_in_is_refused(client, users) -> None:
@@ -1056,3 +1070,180 @@ async def test_refresh_of_another_users_sign_in_is_refused(client, users) -> Non
     )
 
     assert response.status_code == 403, response.text
+
+
+async def test_adding_an_api_key_queues_its_unversioned_group_and_stores_its_list(
+    session, secret_store, users
+) -> None:
+    """An API key joins its direct API row's `*` group alongside any CLI group,
+    and a list recorded for that group is stored at version `*`."""
+    from ge_api.services.user_cli_models import listing_groups
+
+    assert [
+        row.id
+        for row in listing_groups(CredentialProvider.OPENAI, CredentialKind.API_KEY)
+    ] == ["codex", "openai"]
+    assert listing_groups(CredentialProvider.OPENROUTER, CredentialKind.API_KEY) == ()
+    credential = await _codex_key(session, secret_store, users)
+
+    assert await _asks(session, users["contributor"], "openai") == [
+        ("api_key", [str(credential.credential_id)], "*")
+    ]
+    await seed_cli_listing(
+        session, credential, harness="openai", version="*", slugs=["gpt-5.4"]
+    )
+    stored = await user_listed_catalog(
+        session, MODEL_PROVIDERS["openai"], credential, version=None
+    )
+    assert stored.freshness is CatalogFreshness.FRESH
+    assert [m.provider_model_id for m in stored.models] == ["gpt-5.4"]
+    assert stored.listed_release is None
+
+
+async def test_registering_or_replacing_a_gateway_key_stores_its_validated_list_once(
+    client, api_app, session, users, monkeypatch
+) -> None:
+    """A gateway-only key's registration check stores its group's list at `*` and
+    queues no request, so the sweep never lists the key a second time."""
+    import dataclasses
+    import json
+    from decimal import Decimal
+    from pathlib import Path
+    from uuid import UUID
+
+    import httpx
+
+    from ge_api.db.tables import UserCredential
+    from ge_api.services.credentials import validate_credential_material
+
+    body = (
+        Path(__file__).resolve().parents[3]
+        / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"
+    ).read_bytes()
+    ci_body = json.dumps(
+        {
+            "pricing_version": "2026-11-19",
+            "pricing_checked_at": datetime.now(UTC).isoformat(),
+            "data": [
+                {
+                    "id": "claude-sonnet-5-5",
+                    "provider": "Anthropic",
+                    "type": "text",
+                    "endpoint": "/v1/chat/completions",
+                    "context_length": 200_000,
+                    "capabilities": {"streaming": True},
+                    "pricing": {
+                        "currency": "USD",
+                        "input_per_million": "3.00",
+                        "output_per_million": "15.00",
+                    },
+                }
+            ],
+        }
+    ).encode()
+    calls: list[str] = []
+    transport = httpx.MockTransport(
+        lambda req: (
+            calls.append(str(req.url))
+            or httpx.Response(
+                200,
+                content=ci_body if "cheaperinference" in str(req.url) else body,
+            )
+        )
+    )
+
+    async def validate_with_mock_http(provider, kind, secret, store):
+        """Run the real `validate_credential_material` over the mocked HTTP client."""
+        async with httpx.AsyncClient(transport=transport) as http:
+            return await validate_credential_material(
+                provider, kind, secret, store, http=http
+            )
+
+    monkeypatch.setattr(
+        "ge_api.routers.settings.validate_credential_material", validate_with_mock_http
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
+    headers = as_user(users["contributor"])
+
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "deepseek",
+            "kind": "api_key",
+            "label": "deepseek_once",
+            "secret": "sk-deepseek-" + "F1rstK3y" * 5,
+        },
+        headers=headers,
+    )
+    assert created.status_code == 201, created.text
+    credential_id = UUID(created.json()["credential_id"])
+    assert len(calls) == 1
+    assert await _asks(session, users["contributor"], "deepseek") == []
+    credential = await session.get(UserCredential, credential_id)
+    assert credential is not None
+    stored = await user_listed_catalog(
+        session, MODEL_PROVIDERS["deepseek"], credential, version=None
+    )
+    assert [m.provider_model_id for m in stored.models] == [
+        "deepseek-flash",
+        "deepseek-v4-pro",
+    ]
+    assert stored.models[0].price is not None
+    assert stored.models[0].price.input_usd_per_token == Decimal("0.30") / 1_000_000
+
+    await request_listing(
+        session,
+        user_id=users["contributor"],
+        harness="deepseek",
+        kind=CredentialKind.API_KEY,
+        version="*",
+        asked=credential_id,
+    )
+    await session.commit()
+    replaced = await client.patch(
+        f"/settings/credentials/{credential_id}",
+        json={"secret": "sk-deepseek-" + "S3condKy" * 5},
+        headers=headers,
+    )
+    assert replaced.status_code == 200, replaced.text
+    assert len(calls) == 2
+    assert await _asks(session, users["contributor"], "deepseek") == []
+
+    ci_secret = "sk-ci-" + "Ch3ap3rK" * 5
+    conflict = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "cheaperinference",
+            "kind": "api_key",
+            "label": "deepseek_once",
+            "secret": ci_secret,
+        },
+        headers=headers,
+    )
+    assert conflict.status_code == 409, conflict.text
+    retried = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "cheaperinference",
+            "kind": "api_key",
+            "label": "ci_once",
+            "secret": ci_secret,
+        },
+        headers=headers,
+    )
+    assert retried.status_code == 201, retried.text
+    assert await _asks(session, users["contributor"], "cheaperinference") == []
+    ci_cred = await session.get(UserCredential, UUID(retried.json()["credential_id"]))
+    assert ci_cred is not None
+    ci_stored = await user_listed_catalog(
+        session, MODEL_PROVIDERS["cheaperinference"], ci_cred, version=None
+    )
+    assert [m.provider_model_id for m in ci_stored.models] == ["claude-sonnet-5-5"]
+    assert ci_stored.models[0].vendor == "Anthropic"
+    assert ci_stored.models[0].price is not None
+    assert ci_stored.models[0].price.input_usd_per_token == Decimal("3.00") / 1_000_000

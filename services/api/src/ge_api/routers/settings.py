@@ -192,6 +192,7 @@ from ge_core.pinned_clis import pinned_cli
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
 from ge_core.plugin_exec import run_files
 from ge_core.ports.identity import Principal
+from ge_core.ports.model_gateway import ModelCatalog
 from ge_core.ports.secrets import SecretStore
 from ge_core.run_plugins import DEFAULT_ROLE, Plugin, published_skill_files
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
@@ -224,11 +225,11 @@ async def _validate_registration_material(
     kind: CredentialKind,
     secret: str,
     store: SecretStore,
-) -> None:
+) -> ModelCatalog | None:
     """One validation per user at a time, four per process; no verdict is kept."""
     tenant_slot = _VALIDATION_TENANT_SLOTS.setdefault(user_id, asyncio.Semaphore(1))
     async with tenant_slot, _VALIDATION_PROCESS_SLOTS:
-        await validate_credential_material(provider, kind, secret, store)
+        return await validate_credential_material(provider, kind, secret, store)
 
 
 @router.get(
@@ -581,7 +582,7 @@ async def create_user_credential(
         # The provider call must not hold a pool connection; nothing is written yet,
         # so ending the read transaction here gives up nothing.
         await session.commit()
-        await _validate_registration_material(
+        listed = await _validate_registration_material(
             user_id=principal.user_id,
             provider=body.provider,
             kind=body.kind,
@@ -600,6 +601,7 @@ async def create_user_credential(
             expires_at=body.expires_at,
             admin_credential_id=body.admin_credential_id,
             stated=_stated(body.stated_balance, body.stated_balance_on),
+            listed=listed,
         )
     return _read(credential)
 
@@ -809,7 +811,7 @@ async def update_user_credential(
                 )
                 # As in POST: no pool connection waits on the provider call.
                 await session.commit()
-                await _validate_registration_material(
+                listed = await _validate_registration_material(
                     user_id=principal.user_id,
                     provider=credential.provider,
                     kind=credential.kind,
@@ -823,6 +825,7 @@ async def update_user_credential(
                     user_id=principal.user_id,
                     secret=body.secret,
                     salt=salt,
+                    listed=listed,
                 )
     if "admin_credential_id" in body.model_fields_set:
         with _material_refusals():

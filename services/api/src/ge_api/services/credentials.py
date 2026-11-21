@@ -60,8 +60,16 @@ from ge_api.services.gateway_cleanup import (
     start_gateway_cleanup,
 )
 from ge_api.services.last_used import stamp_last_used
-from ge_api.services.user_cli_models import forget_sign_in, request_sign_in_listings
+from ge_api.services.user_cli_models import (
+    UNVERSIONED,
+    ListingGroup,
+    forget_sign_in,
+    listing_groups,
+    record_listing,
+    request_sign_in_listings,
+)
 from ge_core.adapters.provider_http_catalogs import http_catalog_adapter
+from ge_core.cli_listing import listing_provider_id, model_to_json
 from ge_core.config import Settings
 from ge_core.credentials.live_probe import ProbeVerdict, probe_credential
 from ge_core.credentials.oauth_refresh import (
@@ -107,6 +115,7 @@ from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogUnavailableReason,
     FreshnessRequirement,
+    ModelCatalog,
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import (
@@ -214,9 +223,9 @@ async def validate_credential_material(
     store: SecretStore,
     *,
     http: httpx.AsyncClient | None = None,
-) -> None:
+) -> ModelCatalog | None:
     """Require a positive live verdict where registration mandates a probe:
-    every gateway-only key lists its row's live catalog first (460)."""
+    every gateway-only key lists its row's live catalog first (460) and returns it."""
     # Reviewed (PR 763): the save route looks up duplicates before taking the
     # per-user probe slot for every probed provider; that order predates compute
     # credentials and only a signed-in user flooding their own saves reaches it.
@@ -226,7 +235,7 @@ async def validate_credential_material(
         # A kind outside the row is left to registration's own shape refusal.
         if kind in compute_kinds:
             await _validate_compute_credential(provider, kind, secret, http=http)
-        return
+        return None
     row = (
         litellm_byok_provider(provider)
         if provider in gateway_only_credential_providers()
@@ -234,12 +243,12 @@ async def validate_credential_material(
     )
     adapter = http_catalog_adapter(row) if row is not None else None
     if row is None or adapter is None or kind is not CredentialKind.API_KEY:
-        return
+        return None
     catalog = await adapter(
         row, store, transport=http, platform_key=secret
     ).list_models(None, FreshnessRequirement.ADMISSION_FRESH)
     if catalog.freshness is CatalogFreshness.FRESH and catalog.models:
-        return
+        return catalog
     name = provider_display_name(provider)
     if catalog.reason in {
         CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
@@ -1367,6 +1376,40 @@ async def _reject_taken_name(
         )
 
 
+async def _store_or_request_listings(
+    session: AsyncSession,
+    *,
+    credential: UserCredential,
+    listed: ModelCatalog | None,
+) -> None:
+    """Store a gateway key's validated catalog as its group's list, or queue its
+    groups for the main VM's sweep."""
+    if listed is None:
+        await request_sign_in_listings(
+            session,
+            user_id=credential.user_id,
+            credential_id=credential.credential_id,
+            provider=credential.provider,
+            kind=credential.kind,
+        )
+        return
+    models = [model_to_json(model) for model in listed.models]
+    for row in listing_groups(credential.provider, credential.kind):
+        await record_listing(
+            session,
+            group=ListingGroup(
+                user_id=credential.user_id,
+                harness=listing_provider_id(row),
+                kind=credential.kind,
+            ),
+            version=UNVERSIONED,
+            models=models,
+            reason=None,
+            reported_version=None,
+            listed_with=credential.credential_id,
+        )
+
+
 async def register_credential(
     session: AsyncSession,
     store: SecretStore,
@@ -1381,6 +1424,7 @@ async def register_credential(
     expires_at: datetime | None = None,
     admin_credential_id: UUID | None = None,
     stated: StatedBalance | None = None,
+    listed: ModelCatalog | None = None,
 ) -> UserCredential:
     """Store a credential and return its metadata row.
 
@@ -1469,14 +1513,11 @@ async def register_credential(
             session.expunge(credential)
         await store.delete(ref)
         raise
-    # Queue a listing of each group it joins, trying it first (2026-11-17: one list
-    # per user, CLI and kind).
-    await request_sign_in_listings(
+    # Store a gateway key's validated list at once, or queue each group it joins.
+    await _store_or_request_listings(
         session,
-        user_id=user_id,
-        credential_id=credential.credential_id,
-        provider=provider,
-        kind=kind,
+        credential=credential,
+        listed=listed,
     )
     return credential
 
@@ -1565,6 +1606,7 @@ async def replace_credential_secret(
     user_id: str,
     secret: str,
     salt: str,
+    listed: ModelCatalog | None = None,
 ) -> tuple[UserCredential, str | None]:
     """Swap this credential's material in place behind registration's checks.
 
@@ -1614,12 +1656,10 @@ async def replace_credential_secret(
         provider=credential.provider,
         kind=credential.kind,
     )
-    await request_sign_in_listings(
+    await _store_or_request_listings(
         session,
-        user_id=user_id,
-        credential_id=credential_id,
-        provider=credential.provider,
-        kind=credential.kind,
+        credential=credential,
+        listed=listed,
     )
     replaced = credential.secret_ref
     ref = await store.put(secret)

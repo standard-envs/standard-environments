@@ -218,7 +218,8 @@ async def test_the_preferred_credential_catalog_is_enumerated_once(
     assert codex["satisfying_credential_id"] == created.json()["credential_id"]
     assert codex["model_catalog"]["reason"] == "listing"
     assert await _requested(session, users["dev"]) == {
-        "codex": [("api_key", [created.json()["credential_id"]], "0.159.3")]
+        "codex": [("api_key", [created.json()["credential_id"]], "0.159.3")],
+        "openai": [("api_key", [created.json()["credential_id"]], "*")],
     }
 
 

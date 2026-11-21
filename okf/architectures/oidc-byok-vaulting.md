@@ -165,7 +165,9 @@ credential out of its model-list groups (`forget_sign_in` on `user_cli_models`,
 [ADR-0012](../adrs/adr-0012-user-model-lists-on-main-vm.md)), and revoking a kind's last live
 sign-in drops that group's lists. A replaced secret, like a new credential, then queues a
 listing of each group it joins, tried with it first, since a different login may be refused
-or see other models (2026-11-17). The PATCH handler commits and then deletes
+or see other models (2026-11-17), except for a gateway-only key (`cheaperinference`,
+`deepseek`), whose mandatory registration or replacement catalog check stores its `*`
+group list directly instead of queueing a second listing (2026-11-19). The PATCH handler commits and then deletes
 the replaced blob, as the endpoint edit does; a failed delete is logged and left
 for the `collect_orphaned_secrets` sweep. A launch whose read raced that delete follows the row in
 `resolve_for_run` (up to three replacements) and applies the health gate to each. A launch stamps the row's
@@ -174,8 +176,8 @@ A stamp whose committed time is recent asks for no row lock of its own, and one 
 edited. A revoked row refuses a new secret; a label-only rename of it is allowed,
 as the rename endpoint always allowed it. The settings Edit button is behind the
 vault module's `allowEdit` flag, which the settings layout turns on. Since 2026-11-17 a
-live row whose provider and kind a CLI lists models with (`lists_models` on the
-`GET /settings/credentials` row) carries **Refresh models**, which calls
+live row carries **Refresh models**, including a billing-only key; only keys with
+a listable CLI or direct API group queue a listing. The button calls
 `POST /settings/credentials/{id}/models/refresh` and shows the CLIs it queued, "No stored
 list to refresh." in warning color when it queued none, or the refusal in error color,
 and nothing when the module's host no-ops the write. An empty queue also re-reads

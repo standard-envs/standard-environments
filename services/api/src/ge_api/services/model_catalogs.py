@@ -32,7 +32,7 @@ from ge_api.services.user_cli_models import (
 )
 from ge_core.adapters.model_catalogs import ModelCatalogService, unavailable_catalog
 from ge_core.adapters.provider_http_catalogs import HTTP_CATALOG_ADAPTERS
-from ge_core.cli_listing import model_from_json
+from ge_core.cli_listing import listing_provider_id, model_from_json
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     credential_source_for,
@@ -130,7 +130,7 @@ async def user_listed_catalog(
 ) -> ModelCatalog:
     """The list of `credential`'s group (its user, CLI and kind) at `version`, default
     the newest release, else the group's newest list; no read asks for a listing."""
-    harness = provider.harness or ""
+    harness = listing_provider_id(provider)
     key = await listing_key(session, provider, version)
     endpoint = f"{harness} {key}" if key is not None else harness
 
@@ -510,6 +510,8 @@ async def credential_models_catalog(
         )
     if provider.catalog_source is CatalogSource.USER_LISTED:
         return await user_listed_catalog(session, provider, credential, version=None)
+    # Review (PR 2388): this live reader can show cached models after Refresh;
+    # 2a extends the gap to direct OpenAI, and T14 owns the stored-reader change.
     for _ in range(_LISTING_FOLLOWS):
         listed = credential.secret_ref
         catalog = (

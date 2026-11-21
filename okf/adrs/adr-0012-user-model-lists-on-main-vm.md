@@ -97,6 +97,10 @@ keeps no state on its host and Harbor already installs the picked release per tr
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), is the one place a vendor CLI
    or a provider's models API is called for a list. The API builds no catalog source
    for the listed rows, and no laptop or `mise` task installs a vendor CLI.
+   An HTTP catalog response containing the credential sent to the provider is
+   rejected as `invalid_response` before any of its models can be stored.
+   The shared catalog enumerator also rejects any model containing the supplied
+   sign-in before serialization, including when an adapter did not reject its response.
    cursor-cli lists the same way (2026-11-16): `agent models` for that sign-in,
    stored once under `*` because the account decides the list, not the binary.
    A login is passed as `CURSOR_AUTH_TOKEN` from the file's `accessToken`
@@ -111,7 +115,12 @@ keeps no state on its host and Harbor already installs the picked release per tr
    failed entry while it is queued, reads `listing`. A request names a group, the
    sign-ins it was asked through (`asked`) and a release, and a second ask joins the
    group's waiting request. Four things queue one. Registering a sign-in, or
-   replacing its secret, queues each group it joins; the platform's token refresh
+   replacing its secret, queues each group it joins (for a gateway-only key such as
+   `cheaperinference` or `deepseek`, registration's mandatory live catalog check
+   stores its `*` group list directly instead of queueing a second listing,
+   2026-11-19). A direct store removes the matching waiting or leased request, so
+   an older worker claim cannot overwrite that list; group locks use harness order.
+   The platform's token refresh
    and a CLI's own rotation do not. Settings' Refresh models
    (`POST /settings/credentials/{id}/models/refresh`) queues each group of a live
    sign-in at the group's newest listed release, else the newest cataloged one. The
@@ -202,9 +211,12 @@ keeps no state on its host and Harbor already installs the picked release per tr
    with no list of its own reads the group's newest list, named by its release;
    Harbor installs the picked release in the trial container. A `models_api` row
    lists each group through its provider's HTTP catalog instead of a CLI: claude-code
-   through Anthropic's models API and, since 2026-10-19, grok-build through the Grok
-   chat proxy's `/v1/models` (storing each model's `context_windows` in `user_cli_models`
-   since 2026-11-19). cursor-cli's channel names a version and no linux
+   through Anthropic's models API and grok-build through the Grok chat proxy's
+   `/v1/models`, including `context_windows`. Five direct API-key rows (`openai`,
+   `anthropic`, `google`, `deepseek`, `cheaperinference`) list under their catalog id
+   at version `*`, retaining optional price, modality, parameter and provider fields.
+   OpenRouter uses its shared `platform_catalogs` row, not a per-user row.
+   cursor-cli's channel names a version and no linux
    digest, so its listing binary stays the digest-pinned package in
    `pinned_clis.toml` and its list is stored under `*`. A version outside the
    catalog is refused, never listed.
