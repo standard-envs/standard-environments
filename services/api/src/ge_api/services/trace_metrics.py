@@ -28,7 +28,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import TraceProjectionRead
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.trace_metrics_missing_output import (
-    # Review note: kept private to read as a move, as owned_run_deletion.py's imports
+    # Review note: private, as only this module uses them (see owned_run_deletion.py)
     _local_output_absent,
     _mark_missing_local_output,
     _marker_still_current,
