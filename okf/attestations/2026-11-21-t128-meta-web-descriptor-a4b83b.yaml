@@ -1,7 +1,7 @@
 - note: "okf/architectures/oidc-byok-vaulting.md"
   by: "claude/T128-meta-web-descriptor"
-  at: "2026-11-21T09:39:09Z"
+  at: "2026-11-21T09:51:40Z"
   kind: reread
   status: pass
-  method: "Read the Meta passage of Selection and delivery against the META case of env_for and the META label in credential.py, and against the new meta row of PROVIDER_DESCRIPTORS in credential-catalog.ts; ran credential-catalog.test.ts (2 failed before the change, 22 passed after). The other sections of the note were not re-read."
-  details: "Meta credential form (2026-11-21): the Selection and delivery paragraph now says the form names Meta with one API-key paste field and no OAuth field, and that a web test holds the form's provider list to the API's CredentialProvider enum, less self_hosted."
+  method: "Read the Meta form sentences this PR adds to Selection and delivery (from \"The credential form names it\" to \"which is never a vault row\") against the meta row of PROVIDER_DESCRIPTORS and the providerLabel and secretDescriptor fallbacks in web/src/lib/credential-catalog.ts, KNOWN_CREDENTIAL_PROVIDERS in web/src/contracts/index.ts, the META entry of CredentialProvider in credential.py, and the API enum in services/api/openapi.json; ran credential-catalog.test.ts (2 failed before the change, 22 passed after). Not read against the code: the rest of Selection and delivery (the grok-build, plugin-run and other providers sentences) and every other section of the note."
+  details: "Meta credential form (2026-11-21): Selection and delivery now says the form names Meta and offers one API-key paste field and no OAuth field, that before this change it showed the lower-case id and a generic hint, and that a web test checks the client's known-provider list and descriptor table against the API's CredentialProvider enum, except self_hosted."
