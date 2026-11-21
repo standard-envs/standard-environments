@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import NoReturn
 
 import httpx
 import pytest
@@ -392,27 +393,42 @@ async def test_judge_picker_makes_no_cheaperinference_account_request(
     assert [str(request.url) for request in requests] == []
 
 
+class _UntouchedGateway:
+    """A gateway stand-in that records every attribute the code reaches for."""
+
+    def __init__(self) -> None:
+        """Start with nothing reached for."""
+        self.reached: list[str] = []
+
+    def __getattr__(self, name: str) -> NoReturn:
+        """Record *name*, then fail as a missing attribute does."""
+        self.reached.append(name)
+        raise AttributeError(name)
+
+
 async def test_a_configured_gateway_before_its_first_sync_is_unavailable_and_quiet(
     client: httpx.AsyncClient,
     api_app,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
-    """The start-up state: the gateway is set but no sync has stored a row, so the
-    picker says unavailable with no models and nothing goes out to the proxy."""
+    """Start-up, a gateway set and no row stored: the picker is unavailable with no
+    models, and neither the account catalog nor the gateway is asked."""
     import dataclasses
 
     from ge_api.deps import get_model_catalogs
 
     requests: list[httpx.Request] = []
+    gateway = _UntouchedGateway()
 
     def respond(request: httpx.Request) -> httpx.Response:
+        """Record the account catalog request and answer with the recorded catalog."""
         requests.append(request)
         return httpx.Response(200, json=_recorded_catalog_now())
 
     await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
     api_app.state.services = dataclasses.replace(
-        api_app.state.services, litellm_proxy=object()
+        api_app.state.services, litellm_proxy=gateway
     )
     api_app.dependency_overrides[get_model_catalogs] = lambda: (
         _service_with_real_cheaperinference(respond)
@@ -431,6 +447,7 @@ async def test_a_configured_gateway_before_its_first_sync_is_unavailable_and_qui
     assert source["state"] == "unavailable"
     assert source["models"] == []
     assert [str(request.url) for request in requests] == []
+    assert gateway.reached == []
 
 
 async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
