@@ -36,7 +36,7 @@ import {
 } from "./agent-selector.test-support";
 import { modelsFrom, verdictOf } from "@/data/roster.test-support";
 import { LISTING_DEADLINE_MS, cardRowKey } from "@/lib/harness-versions";
-import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 const NO_ROWS: ReadonlyMap<string, AgentRosterEntry> = new Map();
 
@@ -1397,6 +1397,17 @@ describe("AgentSelector", () => {
       emitChange(["listings:dev-contributor"]);
     });
     await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(2));
+
+    // A resync, or a reconnect after a gap, may have missed a stored list: asked again too.
+    await act(async () => {
+      FakeSource.instances.at(-1)?.emit("resync");
+    });
+    await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(3));
+    await act(async () => {
+      FakeSource.instances.at(-1)?.onerror?.();
+      markReady();
+    });
+    await waitFor(() => expect(loadCredentialModels).toHaveBeenCalledTimes(4));
   });
 
   it("offers another harness after the first target is selected", async () => {

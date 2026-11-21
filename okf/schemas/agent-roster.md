@@ -107,8 +107,8 @@ credential listing and asks again once, per roster read, when a route of that cr
 was observed after the listing (`rosterObservedAt`), and `rosterWithListings` leaves such
 a route to the roster until then. A `listings:{viewer}` frame (a sweep or Refresh models
 storing a group list, or a refresh queued or claimed) drops every held listing and aborts
-the reads in flight; the stream's ready replay is no frame (`LiveEvents.heardAt`) and
-asks nothing. A read loads these rows only for a full (not `defer_models`) read by a caller who
+the reads in flight, as does a reconnect or resync, which may have missed one; the first
+ready replay of the subject is neither (`LiveEvents.heardAt`) and asks nothing. A read loads these rows only for a full (not `defer_models`) read by a caller who
 may spend owner keys and not on a `plugin_picks` read, in a deployment with the gateway
 route lifecycle and LiteLLM proxy configured; whether a harness then lists the platform
 route still depends on its retained gateway proof. A sync whose stored

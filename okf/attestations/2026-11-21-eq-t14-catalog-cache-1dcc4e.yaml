@@ -138,3 +138,24 @@
   status: pass
   method: "Re-read the edited stored-list sentence against StoredAccountCatalogs.read (a refused key keeps its own refusal); other sections were not re-read."
   details: "A key not refused of a failed-only group lists live (PR 2552 round 4)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:53:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on subscriptions and readUntil against LiveEvents in web/src/lib/live-events.tsx (add, rerun, the ready and resync handlers, heardAt); the rest of the note was not re-read."
+  details: "Round 4 of PR 2552: heardAt and the recovery time a callback subscription can compare."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:53:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph against agent-selector.tsx and live-events.tsx (heardAt covers frames, reconnects and resync); other sections were not re-read."
+  details: "Round 4 of PR 2552: a reconnect or resync re-asks held listings; the first ready replay does not."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for live-events, LiveEvents, heardAt, listings and resync mentions and read its Live subjects section (lines 69-80); it covers documentation live subjects and says nothing about callback subscriptions or ready replay. The rest of the note was not read."
+  details: "Named only because live-events.md changed in PR 2552 (heardAt, recovery time for callback subscriptions)."
