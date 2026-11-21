@@ -399,6 +399,55 @@ async def test_a_key_deleted_during_the_unblock_is_revoked(
     assert store.live == set()
 
 
+async def test_an_unblock_whose_answer_was_lost_is_revoked(
+    client, session, users, gateway, api_app
+):
+    """LiteLLM may unblock the key and lose its answer; the grant cannot tell whether it
+    applied, so it revokes the key and confirms nothing."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+
+    async def answer_lost() -> None:
+        """LiteLLM unblocked the key, and its answer never arrived."""
+        raise LiteLlmProxyError("LiteLLM's answer timed out")
+
+    store.during["unblock_se_key"] = answer_lost
+
+    made = await _se_key(client)
+
+    prefix = made["api_key"]["prefix"]
+    assert made["reaches_models"] is False
+    assert store.named("unblock_se_key") != []
+    assert store.live == set()
+    assert await _minted_at(session, prefix) is None
+
+
+async def test_a_lost_unblock_whose_revoke_failed_is_stopped_with_its_se_key(
+    client, session, users, gateway, api_app
+):
+    """The grant leaves the row unreleased when its revoke fails too, so revoking
+    the SE key still deletes the unblocked key."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+
+    async def answer_lost_and_gateway_down() -> None:
+        """Lose the unblock's answer, then fail the grant's revoke."""
+        store.failing.add("revoke_se_key")
+        raise LiteLlmProxyError("LiteLLM's answer timed out")
+
+    store.during["unblock_se_key"] = answer_lost_and_gateway_down
+
+    made = await _se_key(client)
+
+    prefix = made["api_key"]["prefix"]
+    assert made["reaches_models"] is False
+    assert store.live == {prefix}
+    store.failing.discard("revoke_se_key")
+    await client.delete(f"{KEYS}/{prefix}", headers=as_user(OWNER))
+    await _drain(session, store, api_app)
+    assert store.live == set()
+
+
 async def test_a_saved_key_is_copied_into_litellm_on_its_first_call(
     client, session, users, gateway
 ):

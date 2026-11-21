@@ -1284,7 +1284,14 @@ that deletes the key before the unblock, or a key deleted during it, leaves no l
 (`test_a_stop_landing_before_the_unblock_leaves_no_live_key`,
 `test_a_key_deleted_during_the_unblock_is_revoked`). A key LiteLLM makes after its answer was
 lost therefore serves no call, so no recorded call confirms it through `store_call_records` as
-one did before; its owner, told the key reaches no models, issues another. `/key/list` still returns a blocked key, so a later stop finds and
+one did before; its owner, told the key reaches no models, issues another. A call on it gets
+LiteLLM's 401 `Key is blocked`, which the API keys guide's refusal table lists with the step to
+revoke it and create a new key (`test_the_guide_lists_each_refusal_the_gateway_gives`). If the
+grant's revoke fails after an unblock LiteLLM applied but never answered, the row stays
+unreleased, so revoking the SE key still deletes the key
+(`test_an_unblock_whose_answer_was_lost_is_revoked`,
+`test_a_lost_unblock_whose_revoke_failed_is_stopped_with_its_se_key`). `/key/list` still returns
+a blocked key, so a later stop finds and
 deletes it. Before 2026-11-21 such a key was minted unblocked and served its owner's calls. Job
 route and judge-certification keys are not minted blocked: LiteLLM picks their text and returns
 it only in its answer, so a key made after a lost answer is held by no one. A failed revoke

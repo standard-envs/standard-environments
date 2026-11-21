@@ -56,6 +56,8 @@ REFUSALS = (
     (503, "is unreachable; try again"),
     (404, "Not found"),
 )
+#: What LiteLLM itself answers before the hook runs, for an SE key minted blocked.
+LITELLM_REFUSALS = ((401, "Key is blocked"),)
 
 
 def _guide() -> dict:
@@ -265,8 +267,9 @@ def test_the_guide_lists_each_refusal_the_gateway_gives() -> None:
             "infra/litellm/callbacks/ge_callbacks.py",
         )
     )
-    for status, text in REFUSALS:
+    for status, text in REFUSALS + LITELLM_REFUSALS:
         assert any(r[0] == str(status) and text in r[1] for r in rows), (status, text)
+    for status, text in REFUSALS:
         assert _sent_with(source, status, text), (status, text)
 
 

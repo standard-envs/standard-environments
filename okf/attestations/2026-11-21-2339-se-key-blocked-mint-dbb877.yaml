@@ -12,3 +12,17 @@
   status: pass
   method: "Re-read the review-round sentences of the SE key grant/stop paragraph against grant_se_key's confirm branch and except path in services/api/src/ge_api/services/se_key_access.py, store_call_records in services/worker/src/ge_worker/batch_events.py, and the three new tests in services/api/tests/test_se_key_access.py. The rest of the note was not re-read."
   details: "The grant commits its re-check's read before the unblock call; a stop or delete at the unblock leaves no live key; a lost mint's blocked key can no longer be confirmed by a recorded call, so its owner issues another."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2339-se-key-blocked-mint"
+  at: "2026-11-21T04:35:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new round-1 sentences of the SE key grant/stop paragraph against grant_se_key's except path in services/api/src/ge_api/services/se_key_access.py, the refusal table in services/api/src/ge_api/docs_seed/settings-api-keys.json, and the two new tests in services/api/tests/test_se_key_access.py. The rest of the note was not re-read."
+  details: "A blocked key's 401 is listed in the guide's refusal table with the step to revoke it and create a new key; a lost unblock answer is revoked, and with a failed revoke the row stays unreleased so revoking the SE key deletes the key."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2339-se-key-blocked-mint"
+  at: "2026-11-21T04:35:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the API keys guide Call models passage against test_the_guide_lists_each_refusal_the_gateway_gives and LITELLM_REFUSALS in services/api/tests/test_call_models_guide.py and the refusal table in settings-api-keys.json. The rest of the note was not re-read."
+  details: "The guide test also checks the row for LiteLLM's own 401 Key is blocked, whose sender is LiteLLM, so only its row is checked."
