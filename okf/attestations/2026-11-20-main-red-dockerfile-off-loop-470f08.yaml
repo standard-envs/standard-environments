@@ -1,0 +1,35 @@
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/main-red-dockerfile-off-loop"
+  at: "2026-11-20T21:53:26Z"
+  kind: reread
+  status: pass
+  method: "Read the off-loop sentences (the recipe parse, TaskImageBuilder construction, make_task_image_builder's discard) against make_task_image_builder, _discard_unclaimed and TaskImageBuilder.build_recipe; the rest of the note was not re-read."
+  details: "Names the new worker-thread hop: build_recipe runs tool_proxied, whose stage rewrite parses the recipe's Dockerfile, in a worker thread (2026-11-20)."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/main-red-dockerfile-off-loop"
+  at: "2026-11-20T21:53:27Z"
+  kind: reread
+  status: pass
+  method: "Read the proxy-copy paragraph (with_stage_arg, the GE_BUILD_PROXY_ names, ARG scoping) against tool_proxied, with_stage_arg and TOOL_PROXY_ARG; the rest of the note was not re-read."
+  details: "Nothing this note says changes: build_recipe now runs tool_proxied in a worker thread, with the same copy and build arguments."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/main-red-dockerfile-off-loop"
+  at: "2026-11-20T21:53:28Z"
+  kind: reread
+  status: pass
+  method: "Read the tool-proxy paragraph (per-stage ARG copy, private GE_BUILD_PROXY_ names, ARG scoping) against tool_proxied, with_stage_arg and tool_proxy_variables; the JVM option string, allowlist, none-mode and listener passages were not re-read."
+  details: "Nothing this note says changes: the copy and its arguments are the same, built in a worker thread."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/main-red-dockerfile-off-loop"
+  at: "2026-11-20T21:53:30Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on Java, corepack and Yarn proxy variables against tool_proxied; the rest of the runbook was not re-read."
+  details: "Nothing this runbook says changes: tool_proxied still gives each stage the same default, now computed in a worker thread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/main-red-dockerfile-off-loop"
+  at: "2026-11-20T21:53:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for build_recipe, tool_proxied, TaskImageBuilder, to_thread, event loop, parse and synchronous; its only image-build passage is the setup and recipe failure classification (task_image_build_setup_failed, task_image_build_failed), which the hop leaves as it was since errors from the thread propagate as before. The other 1,860 lines were not read."
+  details: "Named because image_build.py, a source it depends on, changed: build_recipe now runs tool_proxied in a worker thread."
