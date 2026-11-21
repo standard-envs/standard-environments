@@ -180,6 +180,15 @@ def _forget_settled_runs(session: Session) -> None:
         session.info.pop(SETTLED_KEY, None)
 
 
+@event.listens_for(Session, "after_transaction_end")
+def _forget_failed_locks(session: Session, transaction: SessionTransaction) -> None:
+    """The outermost transaction's end clears the queue rows whose lock failed."""
+    from ge_api.services.score_projection import LOCK_FAILED_KEY
+
+    if transaction.parent is None:
+        session.info.pop(LOCK_FAILED_KEY, None)
+
+
 # Registered after `_project_scores` and `_ask_for_settled_runs`, so a pass that either
 # of them asks has its listing asked in the same commit.
 @event.listens_for(Session, "before_commit")

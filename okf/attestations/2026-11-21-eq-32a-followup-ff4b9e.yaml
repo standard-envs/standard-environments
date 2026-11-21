@@ -1,10 +1,3 @@
-- note: "okf/architectures/analyze-board.md"
-  by: "claude/eq-32a-followup"
-  at: "2026-11-21T03:48:08Z"
-  kind: reread
-  status: pass
-  method: "Re-read the lock-order paragraph and the drain bullets (A run is scored; drain_queued and project_queued) against lock_order.py, score_projection._drain and _isolated, and analyze_stats.lock_family_owners; did not re-read the note's leaderboard, comparison, Zero or UI sections."
-  details: "States that the drain takes its family locks under _isolated (a lock that still fails leaves the rows queued and stamped and the caller's write commits) and that lock_family_owners re-reads owners until none is new, naming the projection-time LockOrderError race that remains."
 - note: "okf/architectures/campaigns.md"
   by: "claude/eq-32a-followup"
   at: "2026-11-21T03:48:09Z"
@@ -47,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Searched each note for the old sentence 'benchmark either creates', 'benchmark it creates', create_custom_benchmark(mark=False) and 'not marked at creation'; no match in any. Did not read them beyond that."
   details: "Named only because benchmark-builder.md changed; its change is one pronoun fixed in a single sentence."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-32a-followup"
+  at: "2026-11-21T04:13:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lock-order paragraph and the drain bullets (A run is scored; drain_queued and project_queued) against lock_order.py, score_projection._drain, _isolated and project_pending, and analyze_stats.lock_family_owners; did not re-read the note's leaderboard, comparison, Zero or UI sections."
+  details: "States that lock_family_owners locks owners in one sorted statement inside a savepoint and restarts whole when the re-read finds a new owner, that planned owners (PLAN_OWNERS) are locked even when no board holds the family, that the drain takes its family locks under _isolated, and that a failed family lock leaves its rows queued while the same transaction's commit leaves them (LOCK_FAILED_KEY); the projection-time LockOrderError race that remains is still named."
