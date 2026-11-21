@@ -2720,7 +2720,7 @@ async def test_concurrent_retry_replay_creates_one_physical_replacement(
 # These integration tests use API-created rows to exercise worker recovery
 # against the same run-group retry contract as the scheduler.
 async def test_startup_drain_decides_more_than_one_batch_and_a_held_source(
-    api_app, isolated_engine
+    api_app, isolated_engine, bundle_storage
 ) -> None:
     """Startup drains every stranded source; one locked past the decision's lock
     timeout fails its wait, and the drain decides it after the failure backoff."""
@@ -2790,7 +2790,7 @@ async def test_startup_drain_decides_more_than_one_batch_and_a_held_source(
     worker = SimpleNamespace(
         _sessionmaker=factory,
         _settings=WorkerSettings(_env_file=None),
-        _services=SimpleNamespace(gateway_route_lifecycle=None),
+        _services=SimpleNamespace(gateway_route_lifecycle=None, storage=bundle_storage),
         deployment=deployment,
         prepare_human_reviews=AsyncMock(),
     )
@@ -2833,7 +2833,7 @@ async def test_startup_drain_decides_more_than_one_batch_and_a_held_source(
 
 
 async def test_startup_drain_continues_after_another_finish_decides_its_batch(
-    api_app, isolated_engine
+    api_app, isolated_engine, bundle_storage
 ) -> None:
     """A stale candidate decided after selection must not strand the next source."""
     from functools import partial
@@ -2933,7 +2933,7 @@ async def test_startup_drain_continues_after_another_finish_decides_its_batch(
         _settings=WorkerSettings(
             _env_file=None, max_run_group_retry_sources_per_tick=1
         ),
-        _services=SimpleNamespace(gateway_route_lifecycle=None),
+        _services=SimpleNamespace(gateway_route_lifecycle=None, storage=bundle_storage),
         deployment=deployment,
         prepare_human_reviews=AsyncMock(),
     )
@@ -2955,7 +2955,7 @@ async def test_startup_drain_continues_after_another_finish_decides_its_batch(
 
 
 async def test_drain_progresses_past_held_source(
-    api_app, isolated_engine, caplog
+    api_app, isolated_engine, caplog, bundle_storage
 ) -> None:
     """Startup drains past a locked source, then waits in Postgres for its lock and
     decides it as the holder ends, never sleeping on a timer."""
@@ -3027,7 +3027,7 @@ async def test_drain_progresses_past_held_source(
         _settings=WorkerSettings(
             _env_file=None, max_run_group_retry_sources_per_tick=1
         ),
-        _services=SimpleNamespace(gateway_route_lifecycle=None),
+        _services=SimpleNamespace(gateway_route_lifecycle=None, storage=bundle_storage),
         deployment=deployment,
         prepare_human_reviews=AsyncMock(),
     )
