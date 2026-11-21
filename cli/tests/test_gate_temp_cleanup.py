@@ -15,6 +15,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 
 from scripts.gate_temp import (  # noqa: E402
+    GATE_ROOT_ENV,
     OWNER_FILE,
     gate_temp_dir,
     prune_gate_temp_dirs,
@@ -144,6 +145,89 @@ def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
         check=True,
     ).stdout
     assert str(folder / "tree") not in listed
+
+
+def test_a_nested_scope_lands_under_the_recorded_root(tmp_path, monkeypatch) -> None:
+    """A gate that stepped into its pushed tree keeps the root it started from, so a
+    nested contracts folder is still under the folder the next gate prunes."""
+    root = _gate_root(tmp_path)
+    monkeypatch.setenv(GATE_ROOT_ENV, str(root))
+    pushed = root / "ge-prepush-tree-inner" / "tree"
+    pushed.mkdir(parents=True)
+
+    monkeypatch.chdir(pushed)
+    with gate_temp_dir("ge-prepush-contracts-") as inner:
+        assert inner.parent == root
+    assert not inner.exists()
+
+
+def test_an_ignored_signal_leaves_its_scope_in_use(tmp_path) -> None:
+    """A caller that ignores SIGHUP keeps running, so its folder stays: cleaning it
+    would delete scratch the gate is still writing to."""
+    root = _gate_root(tmp_path)
+    script = (
+        "import signal, sys, time\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(REPO)!r})\n"
+        "from scripts.gate_temp import gate_temp_dir\n"
+        "signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
+        f"with gate_temp_dir('ge-prepush-tree-', root=Path({str(root)!r})) as folder:\n"
+        "    print(folder, flush=True)\n"
+        "    time.sleep(1.5)\n"
+        "    print('alive' if folder.is_dir() else 'removed', flush=True)\n"
+    )
+    started = subprocess.Popen(
+        [sys.executable, "-c", script],
+        cwd=REPO,
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        assert started.stdout is not None
+        folder = Path(started.stdout.readline().strip())
+        os.killpg(os.getpgid(started.pid), signal.SIGHUP)
+        assert started.stdout.readline().strip() == "alive"
+    finally:
+        started.wait(timeout=60)
+    assert not folder.exists()
+
+
+def test_every_nested_scope_is_cleaned_before_a_signal_ends_the_gate(tmp_path) -> None:
+    """An outer scope whose signal has no earlier handler reaps every open scope,
+    the inner one included, before the process dies."""
+    root = _gate_root(tmp_path)
+    script = (
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(REPO)!r})\n"
+        "from scripts.gate_temp import gate_temp_dir\n"
+        "with gate_temp_dir('ge-prepush-tree-',\n"
+        f"                    root=Path({str(root)!r})) as outer:\n"
+        "    with gate_temp_dir('ge-prepush-contracts-',\n"
+        f"                        root=Path({str(root)!r})) as inner:\n"
+        "        print(outer, inner, flush=True)\n"
+        "        time.sleep(120)\n"
+    )
+    started = subprocess.Popen(
+        [sys.executable, "-c", script],
+        cwd=REPO,
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        assert started.stdout is not None
+        outer, inner = (Path(part) for part in started.stdout.readline().split())
+        assert outer.is_dir() and inner.is_dir()
+        os.killpg(os.getpgid(started.pid), signal.SIGTERM)
+        started.wait(timeout=60)
+    finally:
+        if started.poll() is None:
+            os.killpg(os.getpgid(started.pid), signal.SIGKILL)
+
+    assert not outer.exists(), "the outer scope survived"
+    assert not inner.exists(), "the inner scope survived"
 
 
 def test_a_folder_is_never_visible_without_its_owner(tmp_path, monkeypatch) -> None:

@@ -520,7 +520,10 @@ out however the gate ends, SIGTERM, SIGINT and SIGHUP included, with `TMPDIR` an
 pytest's numbered basetemps inside it; one bounded pass at gate start removes a
 gate folder whose owner is gone and its own worktree registration, never another
 checkout's; on a signal an earlier Python handler stops the children that write into
-the folder and the context manager's own exit removes it afterwards. `run_touched_tests._pushed_tree` also sets `TMPDIR` there for tier 1. The gate subprocess inherits the caller's environment, including
+the folder and the context manager's own exit removes it afterwards, a signal nobody
+handles reaps every open scope first, an ignored signal leaves them in use, and a run
+records its gate root so a scope opened after stepping into the pushed tree still
+lands under it. `run_touched_tests._pushed_tree` also sets `TMPDIR` there for tier 1. The gate subprocess inherits the caller's environment, including
 `PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate
 scratch before importing or executing the merged gate. The one value it does not inherit is
 `UV_PROJECT_ENVIRONMENT`: the check binds it to the merge tree's own `.venv` for tier 1 and

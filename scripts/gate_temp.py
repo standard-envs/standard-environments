@@ -30,6 +30,7 @@ except ModuleNotFoundError:  # pragma: no cover - the hook's script path
     from suite_lock import make_gate_temp_dir  # type: ignore[no-redef]
 
 __all__ = [
+    "GATE_ROOT_ENV",
     "GATE_TEMP_PREFIXES",
     "OWNER_FILE",
     "gate_temp_dir",
@@ -38,12 +39,28 @@ __all__ = [
 
 #: The folders this module creates, so the prune recognises only what the gate left.
 GATE_TEMP_PREFIXES = ("ge-prepush-", "ge-bounded-suite-")
+#: The gate's temp root, recorded once per run so a nested scope uses the same one.
+GATE_ROOT_ENV = "GATE_TEMP_ROOT"
 #: The marker naming the process that owns a folder; a dead pid means a dead run.
 OWNER_FILE = "owner.pid"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+#: Scopes open in this process, innermost last: the one signal reaps them all.
+_ACTIVE: list[_Owned] = []
 #: What `signal.signal` returns and accepts: an earlier handler.
 _Handler = Callable[[int, FrameType | None], object] | int | None
 _ENV = ("TMPDIR", "PYTEST_DEBUG_TEMPROOT")
+
+
+def _gate_root(worktree: str | None, root: Path | None) -> Path:
+    """The gate's temp root: the caller's, else the one this run recorded, else the
+    worktree's own folder. A gate that stepped into its pushed tree keeps the root it
+    started from, so a nested scope lands under the folder the next gate prunes."""
+    if root is not None:
+        return Path(root)
+    recorded = os.environ.get(GATE_ROOT_ENV)
+    if recorded:
+        return Path(recorded)
+    return Path(make_gate_temp_dir(worktree))
 
 
 def _tree_of(path: Path) -> Path:
@@ -87,6 +104,12 @@ def _forget_worktree(path: Path) -> None:
     )
 
 
+def _clean_all() -> None:
+    """Remove every scope this process still holds, innermost first."""
+    for owned in reversed(list(_ACTIVE)):
+        owned.clean()
+
+
 def _remove(path: Path) -> None:
     """Take *path*'s worktree registration, then the folder; never raise."""
     _forget_worktree(path)
@@ -115,11 +138,13 @@ class _Owned:
             number: signal.signal(number, self._on_signal) for number in _SIGNALS
         }
         self.installed = True
-        atexit.register(self.clean)
+        _ACTIVE.append(self)
+        atexit.register(_clean_all)
 
     def restore(self) -> None:
         """Put the previous handlers back and drop the exit hook."""
-        atexit.unregister(self.clean)
+        if self in _ACTIVE:
+            _ACTIVE.remove(self)
         if self.installed is False:
             return
         for number, handler in self.previous.items():
@@ -127,17 +152,22 @@ class _Owned:
 
     def _on_signal(self, number: int, frame: FrameType | None) -> None:
         """Hand the signal to an earlier handler first, so it stops the children that
-        write into the folder; clean here only when nobody else will, then re-raise."""
+        write into the folder; clean every scope only when the process will end."""
         earlier = self.previous.get(number)
-        self.restore()
+        if earlier is signal.SIG_IGN:
+            # The caller ignores this signal, so its scopes stay open and in use.
+            return
         if callable(earlier):
             # Its own stop path unwinds this context manager, whose `finally` cleans:
             # removing the folder from here would race the children it is stopping.
+            # The handler stays installed, so a scope that delegates to another of ours
+            # still reaches the inward-most cleanup through `_ACTIVE`.
             earlier(number, frame)
             return
-        self.clean()
-        if earlier is signal.SIG_IGN:
-            return
+        # Nothing unwinds from here, so every open scope is reaped before the process
+        # dies; the innermost is cleaned first.
+        _clean_all()
+        self.restore()
         os.kill(os.getpid(), number)
 
 
@@ -155,7 +185,7 @@ def gate_temp_dir(
     A caller that already turns SIGTERM, SIGINT and SIGHUP into an unwinding stop
     passes `signals=False`, so this leaves its handlers alone.
     """
-    root = Path(make_gate_temp_dir(worktree)) if root is None else root
+    root = _gate_root(worktree, root)
     # A folder is built under a name the prune ignores, given its marker, then renamed:
     # a concurrent gate can never see a gate-named folder that has no owner yet.
     staging = Path(tempfile.mkdtemp(prefix=f".{prefix}", dir=root))
@@ -230,7 +260,7 @@ def prune_gate_temp_dirs(
     Only folders this module names under the gate's temp root are considered, and only
     their own worktree registrations, so a lane's checkout is never touched.
     """
-    root = Path(make_gate_temp_dir(worktree)) if root is None else root
+    root = _gate_root(worktree, root)
     removed: list[Path] = []
     for tree in _registrations():
         folder = tree.parent

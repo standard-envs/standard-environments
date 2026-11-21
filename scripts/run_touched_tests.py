@@ -22,12 +22,11 @@ from typing import Any
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
     import surface_map
-<<<<<<< HEAD
     from compile_graph import compile_graph, reached, reads_graph
     from gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
 =======
-    from gate_temp import gate_temp_dir, prune_gate_temp_dirs
->>>>>>> 50c62c3e5 (Fix the gate import path, hand the owned TMPDIR to lanes, and drop another clone's stale tree)
+    from gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
+>>>>>>> 29795af6a (Keep a nested scope under the gate's root, honor an ignored signal, and reap every open scope)
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from polling_parser_install import ensure_parser_installed
@@ -35,7 +34,10 @@ try:
     from surface_map import test_roots
 except ModuleNotFoundError:
     from scripts import surface_map
+<<<<<<< HEAD
     from scripts.compile_graph import compile_graph, reached, reads_graph
+=======
+>>>>>>> 29795af6a (Keep a nested scope under the gate's root, honor an ignored signal, and reap every open scope)
     from scripts.gate_temp import GATE_ROOT_ENV, gate_temp_dir, prune_gate_temp_dirs
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
@@ -1426,6 +1428,9 @@ def use_gate_temp_dir() -> Path:
     gate's own temp folder, never the OS one, and return it."""
     scratch = Path(make_gate_temp_dir())
     os.environ["TMPDIR"] = str(scratch)
+    # Recorded once: a gate that stepped into its pushed tree still finds this root,
+    # so a nested scope lands where the next gate's prune looks.
+    os.environ[GATE_ROOT_ENV] = str(scratch)
     return scratch
 
 
