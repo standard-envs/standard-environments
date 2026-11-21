@@ -2843,41 +2843,30 @@ def test_a_muse_sign_in_lands_as_an_owner_only_file(tmp_path: Path) -> None:
     assert "MUSE_AUTH_JSON_PATH" not in child_env
 
 
-async def test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file(
+def _pinned_agent_env(
     tmp_path: Path,
-) -> None:
-    """Given our channel's env, the pinned adapter uploads the runner's file to the
-    auth.json it names as MUSE_AUTH_PATH, ignoring a contributor's key and path."""
-    from pathlib import PurePosixPath
-    from unittest.mock import AsyncMock, patch
-
-    from harbor.agents.installed.muse_code import MuseCode
-    from harbor.models.agent.context import AgentContext
-
+    provider: CredentialProvider,
+    sign_in: str,
+    contributor_env: dict[str, str],
+) -> dict[str, Any]:
+    """The agent env our channel hands Harbor for a saved sign-in, laid over the env a
+    contributor's own job config named."""
     from ge_core.harbor_process import _inject_channels
 
     runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
     spec = _spec(
-        credential=env_for(
-            CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION, _MUSE_LOGIN
-        )
+        credential=env_for(provider, CredentialKind.OAUTH_SUBSCRIPTION, sign_in)
     )
     agent_channel, _ = runner._credential_channels(spec, runner.job_dir(spec.job_id))
-    config: dict[str, Any] = {
-        "agents": [
-            {
-                "env": {
-                    "MUSE_AUTH_JSON_PATH": "/contributor/auth.json",
-                    "META_API_KEY": "contributor-key",
-                }
-            }
-        ]
-    }
+    config: dict[str, Any] = {"agents": [{"env": dict(contributor_env)}]}
     _inject_channels(config, agent_channel, RoleCredentialChannel())
-    resolved_agent_env = config["agents"][0]["env"]
-    assert "META_API_KEY" not in resolved_agent_env
+    return config["agents"][0]["env"]
 
-    uploads: dict[str, str] = {}
+
+def _recording_sandbox(uploads: dict[str, str]) -> Any:
+    """A sandbox double whose commands all succeed (printing an agent uid for `id -u`)
+    and which records each uploaded file's text by its sandbox path."""
+    from unittest.mock import AsyncMock
 
     async def upload(source: Path, target: str) -> None:
         """Record what the adapter copies into the sandbox, by sandbox path."""
@@ -2887,20 +2876,108 @@ async def test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file(
     environment.default_user = None
     environment.exec.return_value = AsyncMock(return_code=0, stdout="1001\n", stderr="")
     environment.upload_file.side_effect = upload
-    # A host META_API_KEY would win over the file, so the adapter sees none.
+    return environment
+
+
+def _statements_after(environment: Any, marker: str) -> list[str]:
+    """The last shell statement of each command the sandbox ran after the one naming
+    *marker*, the CLI's own run."""
+    commands = [
+        str(call.kwargs["command"]) for call in environment.exec.await_args_list
+    ]
+    ran = next(i for i, command in enumerate(commands) if marker in command)
+    return [command.rsplit("; ", 1)[-1] for command in commands[ran + 1 :]]
+
+
+async def test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file_and_removes_it(
+    tmp_path: Path,
+) -> None:
+    """Given our channel's env, the pinned adapter passes Harbor's preflight, uploads
+    the runner's file as MUSE_AUTH_PATH, and removes it once the CLI ends."""
+    from pathlib import PurePosixPath
+    from unittest.mock import patch
+
+    from harbor.agents.factory import AgentFactory
+    from harbor.agents.installed.muse_code import MuseCode
+    from harbor.models.agent.context import AgentContext
+    from harbor.models.trial.config import AgentConfig
+
+    agent_env = _pinned_agent_env(
+        tmp_path,
+        CredentialProvider.META,
+        _MUSE_LOGIN,
+        {
+            "MUSE_AUTH_JSON_PATH": "/contributor/auth.json",
+            "META_API_KEY": "contributor-key",
+        },
+    )
+    assert "META_API_KEY" not in agent_env
+    uploads: dict[str, str] = {}
+    environment = _recording_sandbox(uploads)
+    # A host META_API_KEY would satisfy the check and win over the file, so none is set.
     with patch.dict(os.environ, clear=True):
+        AgentFactory.run_preflight(
+            AgentConfig(name="muse-code", model_name="meta/muse-3", env=agent_env)
+        )
         agent = MuseCode(
             logs_dir=tmp_path / "logs",
             environment_logs_dir=PurePosixPath("/logs/agent"),
-            extra_env=resolved_agent_env,
+            extra_env=agent_env,
         )
         await agent.run("do the task", environment, AgentContext())
 
     target = f"{agent._config_home}/muse/auth.json"
     assert uploads[target] == _MUSE_LOGIN
-    run_env = environment.exec.await_args_list[-1].kwargs["env"]
-    assert run_env["MUSE_AUTH_PATH"] == target
-    assert "META_API_KEY" not in run_env
+    run = next(
+        call
+        for call in environment.exec.await_args_list
+        if "muse exec" in call.kwargs["command"]
+    )
+    assert run.kwargs["env"]["MUSE_AUTH_PATH"] == target
+    assert "META_API_KEY" not in run.kwargs["env"]
+    # The verifier runs in this sandbox, so the sign-in must not outlive the CLI's run.
+    assert _statements_after(environment, "muse exec") == [f"rm -f {target}"]
+
+
+_CURSOR_LOGIN = '{"accessToken":"header.payload.signature"}'
+
+
+async def test_pinned_harbor_cursor_cli_seeds_the_runner_s_login_file_and_removes_it(
+    tmp_path: Path,
+) -> None:
+    """Given our channel's env, the pinned adapter passes Harbor's preflight with no
+    key, seeds the runner's login file, and removes it once cursor-agent ends."""
+    from unittest.mock import patch
+
+    from harbor.agents.factory import AgentFactory
+    from harbor.agents.installed.cursor_cli import CursorCli
+    from harbor.models.agent.context import AgentContext
+    from harbor.models.trial.config import AgentConfig
+
+    model = "cursor/grok-4.7-high-fast"
+    agent_env = _pinned_agent_env(
+        tmp_path,
+        CredentialProvider.CURSOR,
+        _CURSOR_LOGIN,
+        {"CURSOR_API_KEY": "contributor-key"},
+    )
+    assert "CURSOR_API_KEY" not in agent_env
+    uploads: dict[str, str] = {}
+    environment = _recording_sandbox(uploads)
+    with patch.dict(os.environ, clear=True):
+        AgentFactory.run_preflight(
+            AgentConfig(name="cursor-cli", model_name=model, env=agent_env)
+        )
+        agent = CursorCli(
+            logs_dir=tmp_path / "logs", model_name=model, extra_env=agent_env
+        )
+        await agent.run("do the task", environment, AgentContext())
+
+    assert _CURSOR_LOGIN in uploads.values()
+    # The verifier runs in this sandbox, so the login must not outlive the CLI's run.
+    assert _statements_after(environment, "cursor-agent") == [
+        'rm -f "$HOME/.config/cursor/auth.json"'
+    ]
 
 
 def test_the_recorded_tier_follows_what_was_injected(tmp_path: Path) -> None:

@@ -31,6 +31,7 @@ from ge_core.models.agent_roster import (
     NativeAgentDefinition,
 )
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_providers import provider_for_harness
 
 __all__ = [
     "AgentCredentialMappingUnavailable",
@@ -44,14 +45,6 @@ __all__ = [
 ]
 
 
-_OAUTH_AGENTS: dict[str, CredentialProvider] = {
-    "claude-code": CredentialProvider.ANTHROPIC,
-    "codex": CredentialProvider.OPENAI,
-    "antigravity-cli": CredentialProvider.ANTIGRAVITY,
-    # A `muse login` auth.json, which Harbor seeds when no META_API_KEY is set.
-    "muse-code": CredentialProvider.META,
-}
-
 #: Agents whose credential provider cannot be read off `MODEL_CONNECTION`.
 #:
 #: Discovery derives the provider from `MODEL_CONNECTION.default_provider`,
@@ -59,9 +52,8 @@ _OAUTH_AGENTS: dict[str, CredentialProvider] = {
 #: `antigravity-cli` is the exception -- Harbor 0.25 declares `gemini` for it,
 #: but `agy` authenticates to exactly one place through an OAuth token file.
 #: Reading Harbor's default would offer it a Google API key it cannot use, so the fact
-#: Harbor states imperatively is stated here declaratively, and
-#: `_ANNOTATED_KINDS` keeps it from being offered under a credential kind the
-#: CLI has no path for.
+#: Harbor states imperatively is stated here declaratively, and its provider
+#: row keeps it from being offered under a credential kind the CLI has no path for.
 _ANNOTATED_PROVIDERS: dict[str, CredentialProvider] = {
     "antigravity-cli": CredentialProvider.ANTIGRAVITY,
     # grok-build declares no MODEL_CONNECTION: a native xAI slug signs in with a
@@ -70,16 +62,6 @@ _ANNOTATED_PROVIDERS: dict[str, CredentialProvider] = {
     # cursor-cli declares no MODEL_CONNECTION: a key or a login file, never a
     # provider prefix Harbor could read a credential off.
     "cursor-cli": CredentialProvider.CURSOR,
-}
-
-#: Overrides the default `(API_KEY, +OAUTH if listed)` kinds. `agy` has no
-#: API-key path whatsoever (`antigravity_cli.py:216-231`), so offering one
-#: would put a credential in the picker that `env_for` refuses at launch.
-_ANNOTATED_KINDS: dict[str, tuple[CredentialKind, ...]] = {
-    "antigravity-cli": (CredentialKind.OAUTH_SUBSCRIPTION,),
-    # The session is grok-build's only vault path for now (2026-10-18).
-    "grok-build": (CredentialKind.OAUTH_SUBSCRIPTION,),
-    "cursor-cli": (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY),
 }
 
 
@@ -103,16 +85,14 @@ def _pinned_provider(name: str) -> CredentialProvider | None:
 def _credential_kinds(
     name: str, provider: CredentialProvider | None
 ) -> tuple[CredentialKind, ...]:
-    """Which credential kinds may drive *name*, given its provider."""
+    """Which credential kinds may drive *name*, given its provider: its provider row's
+    kinds when that row's credential provider is *provider*, else an API key only."""
     if provider is None:
         return ()
-    annotated = _ANNOTATED_KINDS.get(name)
-    if annotated is not None:
-        return annotated
-    declared = [CredentialKind.API_KEY]
-    if _OAUTH_AGENTS.get(name) is provider:
-        declared.insert(0, CredentialKind.OAUTH_SUBSCRIPTION)
-    return tuple(declared)
+    row = provider_for_harness(name)
+    if row is not None and row.credential_provider is provider:
+        return row.credential_kinds
+    return (CredentialKind.API_KEY,)
 
 
 _DEGRADED_RETRY_SECONDS = 30.0

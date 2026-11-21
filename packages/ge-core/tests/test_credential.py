@@ -513,7 +513,7 @@ def test_a_meta_sign_in_expires_when_its_file_says() -> None:
     """`expires_at` is Unix seconds; a file without a numeric one has no expiry."""
     from datetime import UTC, datetime
 
-    from ge_core.models.credential import muse_login_expiry
+    from ge_core.credentials.muse_login import muse_login_expiry
 
     assert muse_login_expiry(_MUSE_LOGIN) == datetime(2100, 1, 1, tzinfo=UTC)
     assert (

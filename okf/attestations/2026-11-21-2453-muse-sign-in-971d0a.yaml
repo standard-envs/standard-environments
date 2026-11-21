@@ -68,3 +68,30 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because uv.lock changed; only harbor and harbor-rewardkit moved (ac78d9da -> a054db56, same versions). Searched each for harbor-patches, ac78d9da, harbor-rewardkit and muse: hits only in local-workos-setup.md's old frontmatter stamps, none in a body. Did not read the notes."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T21:30:13Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Meta passage and the refresh passage against register_credential and _row_expiry in credentials.py (round 2 of 2578) and SIGN_IN_EXPIRY in credential.py."
+  details: "A save now keeps the file's own expiry (refresh row reader or SIGN_IN_EXPIRY) over an expires_at the request states, as a secret replace did; a Meta file without one keeps the stated expiry."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T21:30:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read item 14's secret-replace sentence against replace_credential_secret, _row_expiry, mark_expiring_sessions in task_qa_expiry.py and CONVERSATION_HARNESSES in ge_core/conversation.py; the rest of item 14 was not re-read."
+  details: "Item 14 now says _row_expiry also reads SIGN_IN_EXPIRY, so a Meta sign-in replace stores its file's expiry, and that no conversation runs on one (codex, claude-code and agy only)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T21:30:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against harbor-patches#107's muse_code.py and cursor_cli.py try/finally on the locally merged a054db56+#107+#108 tree; other rows not re-read."
+  details: "TM-05's controls now say Harbor removes a Muse or Cursor sign-in file once the CLI ends, so the verifier cannot read it, while the agent phase still can."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/2453-muse-sign-in"
+  at: "2026-11-21T21:33:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because live-events.md (its source) changed item 14's secret-replace sentence about _row_expiry and Meta sign-ins. Searched in-app-docs.md for _row_expiry, SIGN_IN_EXPIRY, replace_credential_secret, expir, Task QA, credential and sign-in: only unrelated hits (bridge sign-in uploads, proposal credentials, decisions that do not expire). Did not read the note."

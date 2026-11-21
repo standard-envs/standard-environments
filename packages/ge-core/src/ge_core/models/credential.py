@@ -55,6 +55,7 @@ from ge_core.credentials.grok_session import (
     grok_session_entry,
     grok_trial_session,
 )
+from ge_core.credentials.muse_login import muse_login_expiry, muse_meta_entry
 from ge_core.models.market import CredentialSource
 
 if TYPE_CHECKING:
@@ -83,7 +84,6 @@ __all__ = [
     "credential_source_for",
     "env_for",
     "health_of",
-    "muse_login_expiry",
     "provider_display_name",
     "reject_kind_without_a_path",
     "reject_wrong_antigravity_token",
@@ -722,20 +722,11 @@ def reject_wrong_grok_session(secret: str) -> None:
         )
 
 
-def _muse_meta_entry(secret: str) -> dict[str, object] | None:
-    """`providers.meta` of a `muse login` auth.json, or None when the JSON lacks it;
-    raises ValueError, TypeError or RecursionError when *secret* is unreadable JSON."""
-    document = json.loads(secret)
-    providers = document.get("providers") if isinstance(document, dict) else None
-    entry = providers.get("meta") if isinstance(providers, dict) else None
-    return entry if isinstance(entry, dict) else None
-
-
 def reject_wrong_muse_login(secret: str) -> None:
     """Refuse anything but a `muse login` auth.json whose `providers.meta` has an oauth
     `mechanism` and an `access_token`, the fields Muse's launcher reads."""
     try:
-        entry = _muse_meta_entry(secret) or {}
+        entry = muse_meta_entry(secret) or {}
     except (TypeError, ValueError, RecursionError):
         raise CredentialShapeRejected(
             "this is not a Muse Code sign-in; upload the auth.json `muse login` "
@@ -755,25 +746,6 @@ def reject_wrong_muse_login(secret: str) -> None:
     # Review (require `expires_at` at save) does not hold: Meta's launcher reads it as
     # optional (`muse-launcher.sh` line 506), so requiring it would refuse a file the
     # CLI accepts; a file without one is stored with an unknown expiry.
-
-
-def muse_login_expiry(secret: str) -> datetime | None:
-    """When a `muse login` sign-in's token expires, from its Unix-seconds `expires_at`;
-    None when the file or the field is unreadable."""
-    # Review (key the expiry off a refresh token) does not hold: Meta documents no
-    # refresh for this file and its launcher reads only `access_token` and `expires_at`,
-    # so a sign-in lasts one token lifetime, as the Settings guide says (#2453).
-    try:
-        entry = _muse_meta_entry(secret) or {}
-    except (TypeError, ValueError, RecursionError):
-        return None
-    raw = entry.get("expires_at")
-    if isinstance(raw, bool) or not isinstance(raw, int | float):
-        return None
-    try:
-        return datetime.fromtimestamp(raw, tz=UTC)
-    except (OverflowError, OSError, ValueError):
-        return None
 
 
 #: The expiry reader of each sign-in the platform cannot refresh but whose file states
@@ -1119,7 +1091,7 @@ def env_for(
 
         case (CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION):
             # The runner writes the blob and sets the path; with no key, Harbor seeds
-            # the run's muse/auth.json from it and sets MUSE_AUTH_PATH.
+            # the run's muse/auth.json just before the CLI runs and removes it after.
             return CredentialMaterial(
                 env={"MUSE_AUTH_JSON": secret},
                 unset=frozenset(

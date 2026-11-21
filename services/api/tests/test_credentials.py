@@ -402,6 +402,35 @@ def test_an_imported_secret_loses_the_whitespace_a_paste_would(monkeypatch) -> N
     assert found["auth.json"] == blob.strip()
 
 
+@pytest.mark.parametrize("nested_in", ["file", "access_token"])
+def test_import_reads_a_codex_file_nested_too_deep_as_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, nested_in: str
+) -> None:
+    """Import reads a Codex auth.json nested past the parser's limit, in the file or in
+    its access token's JWT, as unreadable instead of raising RecursionError."""
+    import base64
+
+    from ge_api.services import credential_import
+
+    too_deep = "[" * 100_000
+    payload = base64.urlsafe_b64encode(too_deep.encode()).decode().rstrip("=")
+    blob = {
+        "file": too_deep,
+        "access_token": json.dumps({"tokens": {"access_token": f"e30.{payload}.sig"}}),
+    }[nested_in]
+    auth = tmp_path / "auth.json"
+    auth.write_text(blob)
+    monkeypatch.setattr(credential_import, "CODEX_AUTH_FILE", auth)
+
+    found = [(d.kind, d.expires_at) for d in credential_import._discover_codex()]
+
+    expected = {
+        "file": [],
+        "access_token": [(CredentialKind.OAUTH_SUBSCRIPTION, None)],
+    }[nested_in]
+    assert found == expected
+
+
 def test_cleaning_a_secret_costs_about_its_own_size() -> None:
     """Codex security, PR 1666: a string per fragment let a crafted value cost 20x."""
     import tracemalloc
@@ -4320,6 +4349,46 @@ async def test_a_meta_sign_in_saves_its_file_expiry_and_runs_as_its_login_file(
     ) == {"MUSE_AUTH_JSON": _MUSE_LOGIN}
 
 
+_MUSE_LOGIN_NO_EXPIRY = _MUSE_LOGIN.replace(',"expires_at":4102444800', "")
+
+
+@pytest.mark.parametrize(
+    ("secret", "stated", "saved"),
+    [
+        (_MUSE_LOGIN, "2030-01-01T00:00:00+00:00", datetime(2100, 1, 1, tzinfo=UTC)),
+        (_MUSE_LOGIN_NO_EXPIRY, None, None),
+        (
+            _MUSE_LOGIN_NO_EXPIRY,
+            "2030-01-01T00:00:00+00:00",
+            datetime(2030, 1, 1, tzinfo=UTC),
+        ),
+    ],
+)
+async def test_a_meta_sign_in_saves_its_file_s_expiry_over_a_stated_one(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    secret: str,
+    stated: str | None,
+    saved: datetime | None,
+) -> None:
+    """Save keeps the file's `expires_at` over a stated expiry, as secret replacement
+    does; a file without one (optional to the CLI) keeps the stated one or none."""
+    registered = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "oauth_subscription",
+            "label": "muse_sign_in",
+            "secret": secret,
+            "expires_at": stated,
+        },
+        headers=as_user(users["contributor"]),
+    )
+    assert registered.status_code == 201, registered.text
+    expires_at = registered.json()["expires_at"]
+    assert (datetime.fromisoformat(expires_at) if expires_at else None) == saved
+
+
 async def test_a_meta_sign_in_that_is_not_an_oauth_login_is_refused_at_save(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -5316,7 +5385,7 @@ def _token_endpoint(*, exp: int, status: int = 200) -> httpx.AsyncClient:
 
 
 async def _codex_credential(session, store, *, user_id: str, exp: int):
-    from ge_api.services.credential_import import jwt_expiry
+    from ge_core.credentials.oauth_refresh import jwt_expiry
 
     blob = _codex_auth_json(exp=exp)
     return await register_credential(
@@ -5347,6 +5416,26 @@ async def test_a_saved_sign_in_records_its_token_expiry_without_one_given(
         secret=_codex_auth_json(exp=exp),
         salt="codex-refresh-test",
         label="oai_main",
+    )
+    assert credential.expires_at == datetime.fromtimestamp(exp, UTC)
+
+
+async def test_a_saved_sign_in_keeps_its_token_expiry_over_a_stated_one(
+    session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
+) -> None:
+    """A refreshable sign-in saved with a stated expiry records its token's own, as a
+    Meta file's does, so a wrong stated date cannot mark a fresh token due."""
+    exp = int(datetime.now(UTC).timestamp()) + 3_600
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth_json(exp=exp),
+        salt="codex-refresh-test",
+        label="oai_main",
+        expires_at=datetime(2001, 1, 1, tzinfo=UTC),
     )
     assert credential.expires_at == datetime.fromtimestamp(exp, UTC)
 
@@ -6309,8 +6398,8 @@ async def test_replacing_a_codex_auth_json_rederives_its_expiry(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
     """A fresh auth.json clears "expiring soon" at once, not on the next sweep."""
-    from ge_api.services.credential_import import jwt_expiry
     from ge_api.services.credentials import replace_credential_secret
+    from ge_core.credentials.oauth_refresh import jwt_expiry
 
     now = int(datetime.now(UTC).timestamp())
     credential = await _codex_credential(
@@ -7195,8 +7284,8 @@ async def test_a_rotated_sign_in_is_published_with_its_expiry(
     session: AsyncSession, secret_store: LocalFileSecretStore, users: dict[str, str]
 ) -> None:
     """A CLI that rotated `auth.json` during a listing hands it back."""
-    from ge_api.services.credential_import import jwt_expiry
     from ge_api.services.credentials import publish_rotated_sign_in
+    from ge_core.credentials.oauth_refresh import jwt_expiry
 
     now = int(datetime.now(UTC).timestamp())
     credential = await _codex_credential(

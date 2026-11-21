@@ -610,6 +610,10 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                     CredentialKind.OAUTH_SUBSCRIPTION,
                     CredentialKind.API_KEY,
                 ),
+                # Review (no Muse model input) does not hold: as for a key since #2430,
+                # both kinds get `runtime_default` with no choices; the launcher starts
+                # that card with no model (`run-setup.tsx`), submit admits the empty pick
+                # (`validate_models_for_selected_credential`) and Muse runs its default.
                 catalog_source=CatalogSource.SHAPE_ADMITTED,
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,
