@@ -44,18 +44,35 @@ def _graph_entries(root: Path, path: Path) -> list[str]:
     return [name, *runtimes, *manifests]
 
 
-def _finished(command: list[str], root: str) -> str | None:
-    """*command*'s output when it runs in *root* and exits 0; None when it cannot
-    start or exits non-zero."""
+def _unavailable(tsconfig: str, reason: str) -> None:
+    """Print the one hook line saying why *tsconfig*'s graph is missing, so the
+    fail-closed selection that follows is never silent."""
+    print(
+        f"pre-push: no compile graph for {tsconfig}, so its package's checks run: "
+        f"{reason}",
+        flush=True,
+    )
+
+
+def _finished(command: list[str], root: str, tsconfig: str) -> str | None:
+    """*command*'s output when it runs in *root* and exits 0; otherwise None, after
+    the hook line naming its exit code and last error line, or why it did not start."""
     # Review (pre-push), shown invalid: no timeout, as Code rule 12 allows no cap
     # without a recorded incident, and no tsc hang is on record.
     try:
         ran = subprocess.run(
             command, cwd=root, capture_output=True, text=True, check=False
         )
-    except OSError:
+    except OSError as error:
+        _unavailable(tsconfig, f"{command[0]} could not start ({error})")
         return None
-    return None if ran.returncode else ran.stdout
+    if ran.returncode:
+        last = (ran.stderr.strip() or ran.stdout.strip() or "no output").splitlines()
+        _unavailable(
+            tsconfig, f"`{' '.join(command)}` exited {ran.returncode}: {last[-1]}"
+        )
+        return None
+    return ran.stdout
 
 
 @functools.cache
@@ -65,11 +82,13 @@ def compile_graph(
     """The repository files under *root* that *tsconfig*'s package tsc compiles or
     installs from, running *install* when that tsc is absent; None if either fails."""
     tsc = Path(root, tsconfig).parent / "node_modules" / ".bin" / "tsc"
-    if not tsc.is_file() and (
-        _finished(list(install), root) is None or not tsc.is_file()
-    ):
-        return None
-    listed = _finished([str(tsc), "-p", tsconfig, "--listFilesOnly"], root)
+    if not tsc.is_file():
+        if _finished(list(install), root, tsconfig) is None:
+            return None
+        if not tsc.is_file():
+            _unavailable(tsconfig, f"`{' '.join(install)}` left no {tsc}")
+            return None
+    listed = _finished([str(tsc), "-p", tsconfig, "--listFilesOnly"], root, tsconfig)
     if listed is None:
         return None
     base = Path(root)

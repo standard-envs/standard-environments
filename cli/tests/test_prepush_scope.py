@@ -2232,6 +2232,37 @@ def test_an_install_or_tsc_that_cannot_start_runs_motion(
     assert gate.node_packages(["web/src/page.tsx"]) == ["motion/"]
 
 
+def test_a_fail_closed_graph_prints_one_line_saying_why(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Each fail-closed fallback prints one hook line with the command's exit code and
+    last error line, why it could not start, or that no tsc was left (#2530 review)."""
+    root = tmp_path.resolve()
+    (root / "motion").mkdir()
+    failing = ["sh", "-c", "echo progress; echo ERR_PNPM_LOCK stale >&2; exit 3"]
+    tsc = root / "motion/node_modules/.bin/tsc"
+    cases = [
+        (failing, "exited 3: ERR_PNPM_LOCK stale"),
+        (["true"], f"`true` left no {tsc}"),
+        ([str(root / "no-such-pnpm")], "no-such-pnpm could not start"),
+    ]
+    for install, why in cases:
+        _use_graph(root, monkeypatch, install)
+        assert gate.node_packages(["web/src/page.tsx"]) == ["motion/"]
+        lines = [
+            x for x in capsys.readouterr().out.splitlines() if "compile graph" in x
+        ]
+        assert len(lines) == 1 and why in lines[0], (why, lines)
+
+    tsc.parent.mkdir(parents=True)
+    tsc.write_text("#!/bin/sh\necho 'error TS5058: no tsconfig' >&2\nexit 2\n")
+    tsc.chmod(0o755)
+    _use_graph(root, monkeypatch, ["false"])
+    assert gate.node_packages(["web/src/page.tsx"]) == ["motion/"]
+    lines = [x for x in capsys.readouterr().out.splitlines() if "compile graph" in x]
+    assert len(lines) == 1 and "exited 2: error TS5058: no tsconfig" in lines[0]
+
+
 def test_a_tree_without_motion_never_selects_it_through_the_graph(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
