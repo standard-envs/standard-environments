@@ -1248,12 +1248,12 @@ export async function resumeRunGroup(groupId: string): Promise<RunGroup> {
   return controlRunGroup(groupId, "resume");
 }
 
-/** A refused rerun with its HTTP status, so a caller can tell a refusal from a lost response. */
-export class RerunRefused extends Error {
+/** A rerun HTTP error with its status, so a caller can tell a refusal from a lost response. */
+export class RerunHttpError extends Error {
   /** A refusal's message and HTTP status. */
   constructor(message: string, readonly status: number) {
     super(message);
-    this.name = "RerunRefused";
+    this.name = "RerunHttpError";
   }
 }
 
@@ -1276,7 +1276,7 @@ export async function rerunRunGroup(
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new RerunRefused(
+    throw new RerunHttpError(
       requestErrorDetail(payload, response.status, "Run group"),
       response.status,
     );

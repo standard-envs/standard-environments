@@ -20,7 +20,7 @@ import {
 import { queryKeys } from "@/data/hooks";
 import {
   latestVersionKey,
-  RerunRefused,
+  RerunHttpError,
   rerunRunGroup,
   runGroupSource,
   sourceHref,
@@ -180,7 +180,7 @@ export function TrialGradingRetryControl({
       }));
       // A refused launch leaves the version open; an ambiguous failure may have
       // started it, so keep the same-key button for a replay.
-      if (error instanceof RerunRefused && error.status < 500) {
+      if (error instanceof RerunHttpError && error.status < 500) {
         await invalidateTrialDetail(queryClient, target, devUserId);
       }
       setLatestPendingTrials((pending) => {

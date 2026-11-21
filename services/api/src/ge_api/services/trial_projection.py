@@ -284,9 +284,10 @@ async def load_trial_detail(
     grading_actions: bool = True,
     preferences: dict[UUID, HumanPreferenceRead] | None = None,
     before_io: Callable[[], Awaitable[None]] | None = None,
+    rerun_offer: bool = True,
 ) -> TrialDetail:
     """Authorized scores, criteria, retry eligibility and metadata; *grading_actions*
-    skips eligibility, *before_io* runs before its bundle reads, *preferences* batch."""
+    and *rerun_offer* skip those; *before_io* runs before reads, *preferences* batch."""
     trial = await visible_trial(session, principal, trial_id)
     rewards = await session.scalars(
         sa.select(TrialReward)
@@ -450,7 +451,7 @@ async def load_trial_detail(
                         detail.grading_retryable = chosen.refusal is None
         # The rerun does not depend on regrading: a recorded agent failure that
         # refuses a regrade still leaves this trial's task runnable at its fix.
-        if not agent_outputs_recorded(root.harbor_payload):
+        if rerun_offer and not agent_outputs_recorded(root.harbor_payload):
             detail.latest_version_rerun = await _latest_version_rerun(
                 session, principal, root
             )

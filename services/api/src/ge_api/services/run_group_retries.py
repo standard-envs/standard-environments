@@ -456,10 +456,10 @@ async def settled_failed_or_void_tasks(
     ]
 
 
-# Review finding shown invalid: this stays here as its only readers are retry state here
-# and the rerun, and it shares `_void_rerun_pairs` and the failed-slot rule with them; a
-# module of its own would need those exported and would import campaign_cells into the
-# same cycle.
+# Review finding shown invalid: this stays here for retry state, the rerun and the
+# trial detail projection, and it shares `_void_rerun_pairs` and the failed-slot rule
+# with them; a module of its own would need those exported and would import
+# campaign_cells into the same cycle.
 async def newer_version_task_ids(
     session: AsyncSession,
     group: RunGroup,

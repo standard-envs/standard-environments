@@ -766,6 +766,27 @@ async def test_use_latest_version_reruns_only_failed_tasks_the_benchmark_moved(
     assert after == []
 
 
+async def test_a_trial_gets_no_offer_when_only_another_family_moved(
+    client, session, users
+) -> None:
+    """Another failed family's newer version is not this trial's action."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "trial-other-moved")
+    await _finish(session, first)
+    jobs = await _jobs(first)
+    await _fail(session, jobs[forks[0].task_id])
+    session.add(Job(job_id=jobs[forks[0].task_id], harbor_payload={}, n_total_trials=1))
+    trial = _api_trial(jobs[forks[0].task_id], forks[0], 0, void=False)
+    session.add(trial)
+    await session.commit()
+    await _repoint(session, forks[1])  # only the other family moved
+
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["latest_version_rerun"] is None
+
+
 async def test_a_shared_reader_gets_no_trial_rerun_offer(
     client, session, users
 ) -> None:
