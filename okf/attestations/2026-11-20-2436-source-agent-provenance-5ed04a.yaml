@@ -96,3 +96,10 @@
   status: pass
   method: "Read the note and compared its worker lifecycle and Harbor-run claims with the test_durability.py change and JobService._schedule_automatic_retries: the changed test double only accepts and asserts the storage argument. Hosted conversion was not exercised or revalidated."
   details: "The automatic retry scheduler test now asserts the existing worker storage argument; Skill2Env behavior is unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "codex/2436-source-agent-provenance"
+  at: "2026-11-21T06:33:55Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-state registry and guard sections against the new test entry and the two provenance creation paths; other event subjects were not freshly checked."
+  details: "The server-owned provenance is set when a regrade is created; the fixed-field guard now names it without changing the trigger."

@@ -117,6 +117,7 @@ RETRY_FIXED: dict[str, dict[str, str]] = {
         "sandbox_graded_in_place": "set at submission (jobs, retries, harbor_checks)",
         "retry_of_trial_id": "set when a regrade job is created (jobs.py:2221)",
         "source_agent_job_id": "set on regrade creation; its source FK is RESTRICT",
+        "source_agent_provenance": "set once when a regrade job is created",
         "grading_purpose": "set when a regrade job is created (jobs.py:2222)",
         "output_dir": "`record_handle` writes it while the job runs and the read keeps "
         "only succeeded runs' trees; CLI imports' jobs join no group",
