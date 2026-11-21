@@ -392,6 +392,47 @@ async def test_judge_picker_makes_no_cheaperinference_account_request(
     assert [str(request.url) for request in requests] == []
 
 
+async def test_a_configured_gateway_before_its_first_sync_is_unavailable_and_quiet(
+    client: httpx.AsyncClient,
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """The start-up state: the gateway is set but no sync has stored a row, so the
+    picker says unavailable with no models and nothing goes out to the proxy."""
+    import dataclasses
+
+    from ge_api.deps import get_model_catalogs
+
+    requests: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json=_recorded_catalog_now())
+
+    await _register_cheaperinference_credential(client, users, monkeypatch, api_app)
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, litellm_proxy=object()
+    )
+    api_app.dependency_overrides[get_model_catalogs] = lambda: (
+        _service_with_real_cheaperinference(respond)
+    )
+    try:
+        response = await client.get(
+            "/judges/models", headers=as_user(users["contributor"])
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert response.status_code == 200, response.text
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert source["state"] == "unavailable"
+    assert source["models"] == []
+    assert [str(request.url) for request in requests] == []
+
+
 async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
