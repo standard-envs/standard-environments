@@ -29,5 +29,8 @@ class GatewayRouteLifecycleStubs:
     ) -> None:
         """Unused SE-key mint stub on `GatewayRouteLifecycle`."""
 
+    async def unblock_se_key(self, *, bearer: str) -> None:
+        """Unused SE-key unblock stub on `GatewayRouteLifecycle`."""
+
     async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
         """Unused SE-key revoke stub on `GatewayRouteLifecycle`."""

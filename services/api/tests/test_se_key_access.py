@@ -116,6 +116,10 @@ class _Gateway:
         """Note the mint."""
         await self._say("mint", prefix, bearer, user_id, days)
 
+    async def unblock_se_key(self, *, bearer: str) -> None:
+        """Note the unblock of the key minted with this bearer."""
+        await self._say("unblock_se_key", bearer)
+
     async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
         """Note the revoke by the SE key's alias and where it went."""
         await self._say("revoke_se_key", prefix, gateway_id)
@@ -286,8 +290,29 @@ async def test_an_se_key_mints_one_litellm_key_and_holds_nothing(
     made = await _se_key(client)
 
     prefix = made["api_key"]["prefix"]
+    bearer = se_key_bearer(made["key"])
     assert made["reaches_models"] is True
-    assert gateway.calls == [("mint", prefix, se_key_bearer(made["key"]), OWNER, 30)]
+    assert gateway.calls == [
+        ("mint", prefix, bearer, OWNER, 30),
+        ("unblock_se_key", bearer),
+    ]
+
+
+async def test_a_failed_unblock_revokes_the_blocked_key(
+    client, session, users, gateway
+):
+    """A key the grant could not unblock is revoked and never confirmed, so the SE
+    key reports it does not reach models."""
+    gateway.failing.add("unblock_se_key")
+
+    made = await _se_key(client)
+
+    prefix = made["api_key"]["prefix"]
+    assert made["reaches_models"] is False
+    assert gateway.named("revoke_se_key") == [
+        ("revoke_se_key", prefix, gateway.gateway_id)
+    ]
+    assert await _minted_at(session, prefix) is None
 
 
 async def test_a_saved_key_is_copied_into_litellm_on_its_first_call(
@@ -826,6 +851,7 @@ async def test_a_revoke_during_the_mint_is_still_stopped(
     assert gateway.named("revoke_se_key") == [
         ("revoke_se_key", prefix, gateway.gateway_id)
     ]
+    assert gateway.named("unblock_se_key") == []
 
 
 async def test_a_key_deleted_during_the_mint_is_still_stopped(
@@ -1108,11 +1134,11 @@ async def test_a_lost_mint_asks_a_stop_while_a_release_is_still_committing(
     assert await _minted_at(session, prefix) is None
 
 
-async def test_a_lost_mint_with_no_stop_keeps_its_working_key(
+async def test_a_lost_mint_with_no_stop_keeps_its_key_blocked(
     client, session, users, gateway, api_app
 ):
     """The ask a lost mint writes finds the key unreleased and working, so it revokes
-    nothing and the key LiteLLM made stays live and unconfirmed."""
+    nothing, and the grant never unblocks the key LiteLLM made."""
     store = _KeyStore()
     _switch(api_app, byok=True, lifecycle=store)
 
@@ -1132,6 +1158,7 @@ async def test_a_lost_mint_with_no_stop_keeps_its_working_key(
     assert row is not None and row.released_at is None
     assert store.named("revoke_se_key") == []
     assert store.live == {prefix}
+    assert store.named("unblock_se_key") == []
     assert await _asks(session) == []
     assert await _minted_at(session, prefix) is None
     assert made["reaches_models"] is False

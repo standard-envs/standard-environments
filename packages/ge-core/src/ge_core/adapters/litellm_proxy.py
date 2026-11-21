@@ -395,8 +395,10 @@ class LiteLlmProxyClient:
         metadata: Mapping[str, str],
         aliases: Mapping[str, str] | None = None,
         key: str | None = None,
+        blocked: bool = False,
     ) -> VirtualKeyGrant:
-        """Create a key limited to `models`; `key` picks its text, else LiteLLM."""
+        """Create a key limited to `models`, its text `key` or else LiteLLM's choice.
+        A `blocked` key refuses every call until `unblock_virtual_key`."""
         payload: dict[str, Any] = {
             "key_alias": alias,
             "models": list(dict.fromkeys(models)),
@@ -405,6 +407,8 @@ class LiteLlmProxyClient:
         }
         if key is not None:
             payload["key"] = key
+        if blocked:
+            payload["blocked"] = True
         if duration is not None:
             payload["duration"] = duration
         if aliases:
@@ -791,6 +795,11 @@ class LiteLlmProxyClient:
         await self._request(
             "POST", "/key/delete", json={"keys": [key]}, accept_missing_key=True
         )
+
+    async def unblock_virtual_key(self, key: str) -> None:
+        """Let a key minted blocked serve calls; LiteLLM hashes an `sk-` key to find
+        its token, and a missing key raises."""
+        await self._request("POST", "/key/unblock", json={"key": key})
 
     async def revoke_virtual_key_alias(self, alias: str) -> None:
         """Delete every key under `alias` when /key/list finds one. LiteLLM logs a

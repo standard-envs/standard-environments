@@ -354,7 +354,12 @@ class GatewayRouteLifecycle(Protocol):
     async def mint_se_key(
         self, *, prefix: str, bearer: str, user_id: str, days: int | None
     ) -> None:
-        """Mint the LiteLLM key an SE key calls with, under its prefix's alias."""
+        """Mint the LiteLLM key an SE key calls with, under its prefix's alias,
+        blocked until `unblock_se_key`."""
+        ...
+
+    async def unblock_se_key(self, *, bearer: str) -> None:
+        """Let the SE key minted with `bearer` serve calls; a missing key raises."""
         ...
 
     async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:

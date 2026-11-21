@@ -169,8 +169,8 @@ class LiteLlmRouteLifecycle:
     async def mint_se_key(
         self, *, prefix: str, bearer: str, user_id: str, days: int | None
     ) -> None:
-        """Mint the SE key's LiteLLM key; it may name any model because LiteLLM's
-        hook serves every call it makes from a saved key or refuses it."""
+        """Mint the SE key's LiteLLM key blocked; it may name any model because
+        LiteLLM's hook serves every call it makes from a saved key or refuses it."""
         await self._proxy.mint_scoped_key(
             alias=se_key_alias(prefix),
             models=[],
@@ -180,7 +180,15 @@ class LiteLlmRouteLifecycle:
             duration=f"{days}d" if days is not None else None,
             metadata={"ge_user_id": user_id, "ge_se_key": prefix},
             key=bearer,
+            # A key LiteLLM makes after a lost answer and the last stop's lookup serves
+            # no call (review 2026-11-21); a grant unblocks only a key it confirmed.
+            blocked=True,
         )
+
+    async def unblock_se_key(self, *, bearer: str) -> None:
+        """Let the SE key minted with `bearer` serve calls, once its grant confirmed
+        it; an `sk-` bearer is LiteLLM's own key text."""
+        await self._proxy.unblock_virtual_key(bearer)
 
     async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
         """Revoke an SE key's LiteLLM key by alias, as a job route with no token is
