@@ -29,7 +29,11 @@ def test_only_hosted_build_admission_checks_freshness_and_can_cancel() -> None:
     assert workflow["permissions"]["actions"] == "read"
     assert pending["permissions"]["actions"] == "write"
     assert pending["runs-on"] == "ubuntu-latest"
-    assert "github.event.workflow_run.event == 'push'" in pending["if"]
+    assert pending["if"] == (
+        "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
+        "&& github.event.workflow_run.event == 'push' "
+        "&& github.event.workflow_run.conclusion == 'success'"
+    )
     assert build["runs-on"] == ["self-hosted", "beast"]
     assert "permissions" not in build
     assert "environment" not in pending and "environment" not in build
@@ -40,6 +44,9 @@ def test_only_hosted_build_admission_checks_freshness_and_can_cancel() -> None:
         s for s in build["steps"] if "Build and push" in s.get("name", "")
     )
     assert "--cancel-older" in admit["run"]
+    tested_sha = "${{ github.event.workflow_run.head_sha }}"
+    assert admit["env"]["HEAD_SHA"] == tested_sha
+    assert decision["env"]["HEAD_SHA"] == tested_sha
     assert decision["if"] == "steps.admission.outputs.current == 'true'"
     assert all("build-admission" not in step.get("run", "") for step in build["steps"])
     assert build["if"] == "needs.pending.outputs.build == 'true'"
