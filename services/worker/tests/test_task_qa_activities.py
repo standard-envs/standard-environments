@@ -31,9 +31,10 @@ from test_plugin_run_activities import (
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
-from ge_api.analysis_targets import PluginLaunch
+from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
+    AnalysisEvent,
     AnalysisRolePick,
     PluginRunGatewayRoute,
     PluginSettings,
@@ -56,6 +57,7 @@ from ge_api.services.plugin_runs import PluginPick, save_settings
 from ge_api.services.user_roles import set_role
 from ge_core.credentials.live_probe import ProbeResult, ProbeVerdict
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.user import Role
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_core.run_plugins import DEFAULT_ROLE, plugins_root
@@ -297,6 +299,86 @@ async def test_a_tombstone_whose_marks_fail_is_not_written(
 PAYER = "plugin-payer"
 #: A shipped plugin with roles after the first, whose launch writes a pick and a route.
 MULTI_ROLE_PLUGIN, LATER_ROLE = "alert-triage", "executor"
+#: The payer's key per case: `seed_conversation` seeds a codex chat, so OpenAI's.
+PAYER_KEYS = {
+    "run-role": (CredentialProvider.ANTHROPIC, "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3),
+    "chat": (CredentialProvider.OPENAI, "sk-proj-" + "Mn9Wv3K" * 7),
+}
+#: The model each provider's key serves a role, as the name and as the CLI is given it.
+ROLE_MODELS = {
+    CredentialProvider.OPENAI: ("openai/gpt-6-luna", "gpt-6-luna"),
+    CredentialProvider.ANTHROPIC: ("anthropic/claude-sonnet-5-5", "claude-sonnet-5-5"),
+}
+
+
+def _role_rows(run_id, role, agent, key):  # noqa: ANN001, ANN202
+    """A role's pick and gateway route on *key*, as admission writes them: the harness's
+    Anthropic protocol over the key's own provider."""
+    model, cli_model = ROLE_MODELS[key.provider]
+    pick = AnalysisRolePick(
+        analysis_id=run_id,
+        role=role,
+        agent=agent,
+        model=model,
+        picked_model=cli_model,
+        credential_id=key.credential_id,
+    )
+    route = _route_row(run_id, key, FakeGateway(), role)
+    route.provider, route.protocol = key.provider, "anthropic_compatible"
+    route.model = route.upstream_model = model
+    route.cli_model = cli_model
+    route.deployment_alias = login_deployment_alias(key.credential_id, model)
+    return pick, route
+
+
+async def _as_alert_triage_run(db, analysis_id, executor_key) -> None:  # noqa: ANN001
+    """Turn the seeded run into the alert-triage event run admission writes: a route per
+    role, a pick per later role, and the executor on *executor_key*."""
+    # Review finding shown invalid: the marks read only a pick's credential, but Tests
+    # rule 3 has a fixture match admission's rows, and an unlaunchable run was raised.
+    root = plugins_root()
+    assert root is not None
+    found = run_plugin(MULTI_ROLE_PLUGIN, root)
+    roles = found.manifest.roles
+    analysis = await db.get(Analysis, analysis_id)
+    analysis.producer = f"{MULTI_ROLE_PLUGIN}@{found.version}"
+    analysis.target_kind, analysis.public_inputs = AnalysisTarget.EVENT, False
+    analysis.agent = roles[0].harnesses[0]
+    db.add(
+        AnalysisEvent(
+            analysis_id=analysis_id,
+            plugin=MULTI_ROLE_PLUGIN,
+            event_key="m1",
+            verdict={
+                "gmail_message_id": "m1",
+                "mailbox": "alerts@example.com",
+                "sender": "hello@aikido.dev",
+                "auth_result": "pass",
+                "source": "aikido",
+                "source_ref": "AIK-1",
+                "subject": "New vulnerability",
+                "received_at": "2026-11-21T12:00:00+00:00",
+                "text": "A vulnerability was found.",
+                "links": [],
+                "sites": [],
+            },
+        )
+    )
+    first_key = await db.get(UserCredential, analysis.credential_id)
+    await db.execute(
+        sa.delete(PluginRunGatewayRoute).where(
+            PluginRunGatewayRoute.run_id == analysis_id
+        )
+    )
+    for index, spec in enumerate(roles):
+        # Review finding shown invalid: a save writes one account's keys, but the run's
+        # poll reads each later role's payer separately (`extra_role_payers`), and only
+        # this mix makes the later-role branch of `run_parties` decide.
+        key = executor_key if spec.name == LATER_ROLE else first_key
+        pick, route = _role_rows(analysis_id, spec.name, spec.harnesses[0], key)
+        db.add(route)
+        if index:
+            db.add(pick)
 
 
 @pytest.mark.parametrize("paid", ["run-role", "chat"])
@@ -306,6 +388,7 @@ async def test_a_tombstone_marks_what_the_deleted_account_only_pays_for(
     """An account that neither submitted nor owns a row still stops it by paying for it:
     through a later role's pick on a run, or through the credential of a chat."""
     analysis_id, session_id, _service = await _running_pair(sessions, store)
+    provider, secret = PAYER_KEYS[paid]
     async with sessions() as db, db.begin():
         db.add(User(user_id=PAYER, role=Role.DEV, is_active=True))
         await db.flush()
@@ -313,27 +396,13 @@ async def test_a_tombstone_marks_what_the_deleted_account_only_pays_for(
             db,
             store,
             user_id=PAYER,
-            provider=CredentialProvider.OPENAI,
+            provider=provider,
             kind=CredentialKind.API_KEY,
-            secret="sk-proj-" + "Mn9Wv3K" * 7,
+            secret=secret,
             salt=SALT,
         )
         if paid == "run-role":
-            root = plugins_root()
-            assert root is not None
-            version = run_plugin(MULTI_ROLE_PLUGIN, root).version
-            analysis = await db.get(Analysis, analysis_id)
-            analysis.producer = f"{MULTI_ROLE_PLUGIN}@{version}"
-            db.add(
-                AnalysisRolePick(
-                    analysis_id=analysis_id,
-                    role=LATER_ROLE,
-                    agent="codex",
-                    model="openai/gpt-6-luna",
-                    credential_id=credential.credential_id,
-                )
-            )
-            db.add(_route_row(analysis_id, credential, FakeGateway(), LATER_ROLE))
+            await _as_alert_triage_run(db, analysis_id, credential)
         else:
             row = await db.get(TaskQaSession, session_id)
             row.credential_id = credential.credential_id
