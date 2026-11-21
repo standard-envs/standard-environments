@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import importlib.util
+import json
+import os
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 
@@ -176,7 +181,11 @@ def test_deploy_prunes_inside_the_release_turn_and_never_on_a_skipped_merge() ->
     assert jobs["apply"]["concurrency"]["group"] == "production-deploy"
     names = [step.get("name") for step in jobs["apply"]["steps"]]
     at = names.index("Delete superseded builds of the hosted images")
-    assert names.index("Move beast's dataset worker to the release") < at
+    assert (
+        names.index("Move beast's dataset worker to the release")
+        < at
+        < names.index("Record the outcome")
+    )
     step = jobs["apply"]["steps"][at]
     assert step["if"] == "env.SUPERSEDED != 'true'"
     assert 'prune_hosted_images.py --delete --release "sha-${COMMIT}"' in step["run"]
@@ -214,6 +223,113 @@ def test_a_rolled_back_release_keeps_its_older_build() -> None:
 
     assert not [digest for digest in gone if "a-" in digest]
     assert "sha256:b-index" in gone
+
+
+@pytest.mark.parametrize(
+    ("name", "field"),
+    [
+        ("control-plane", "control_plane"),
+        ("web", "web"),
+        ("plugin-run", "plugin_run"),
+        ("zero", "zero"),
+    ],
+)
+def test_previous_release_payload_holds_a_reused_digest_and_its_children(
+    name: str, field: str, tmp_path, monkeypatch
+) -> None:
+    """After A → B → A → C, rollback to the second A still has its images."""
+    module = _load()
+    repo = f"r/ge/{name}"
+    recorded = "sha256:" + "a" * 64
+    versions = [*_build("x", 1), *_build("a", 5), *_build("b", 10), *_build("c", 20)]
+    for version in versions:
+        version["package"] = repo
+    a = next(v for v in versions if v["version"] == "sha256:a-index")
+    a.update(version=recorded, tags=["sha-a", "sha-reuse"])
+    payload = tmp_path / "previous.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "control_plane": "r/ge/control-plane@sha256:" + "b" * 64,
+                "web": "r/ge/web@sha256:" + "b" * 64,
+                **{field: f"{repo}@{recorded}"},
+            }
+        )
+    )
+    removed = []
+    monkeypatch.setattr(module, "list_versions", lambda _: versions)
+    monkeypatch.setattr(module, "_gcloud", lambda *_: "token")
+    monkeypatch.setattr(
+        module,
+        "index_children",
+        lambda *_: (
+            lambda digest: _children("sha256:a-index" if digest == recorded else digest)
+        ),
+    )
+    monkeypatch.setattr(
+        module, "delete", lambda package, digest: removed.append((package, digest))
+    )
+
+    assert (
+        module.main(
+            [name, "--registry", "r/ge", "--delete", "--keep-payload", str(payload)]
+        )
+        == 0
+    )
+    assert set(removed) == {
+        (repo, "sha256:x-index"),
+        (repo, "sha256:x-image"),
+        (repo, "sha256:x-attestation"),
+    }
+
+
+def test_deploy_prunes_only_with_the_previous_successful_payload(tmp_path) -> None:
+    """Cleanup forwards the previous payload or leaves the registry alone."""
+    import yaml
+
+    workflow = SCRIPTS.parent / ".github" / "workflows" / "deploy.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["apply"]["steps"]
+    step = next(
+        s
+        for s in steps
+        if s.get("name") == "Delete superseded builds of the hosted images"
+    )
+    scripts = tmp_path / "infra/main-vm"
+    scripts.mkdir(parents=True)
+    previous = scripts / "last-release.sh"
+    previous.write_text(
+        '#!/bin/sh\n[ "$1" = payload ] && [ "$HAVE_PREVIOUS" = yes ] && '
+        'printf \'{"web":"older"}\\n\'\n'
+    )
+    previous.chmod(0o755)
+    uv = tmp_path / "uv"
+    uv.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$RUNNER_TEMP/prune-args"\n')
+    uv.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{tmp_path}:{os.environ['PATH']}",
+        "RUNNER_TEMP": str(tmp_path),
+        "COMMIT": "c" * 40,
+    }
+    for available in ("no", "yes"):
+        outcome = subprocess.run(
+            ["bash", "-c", step["run"]],
+            cwd=tmp_path,
+            env={**env, "HAVE_PREVIOUS": available},
+            capture_output=True,
+            text=True,
+        )
+        assert outcome.returncode == 0, outcome.stderr
+        if available == "no":
+            assert not (tmp_path / "prune-args").exists()
+        else:
+            args = (tmp_path / "prune-args").read_text().splitlines()
+            assert args.count("--keep-payload") == 2
+            assert str(tmp_path / "payload.json") in args
+            assert str(tmp_path / "previous-payload.json") in args
+            assert json.loads((tmp_path / "previous-payload.json").read_text()) == {
+                "web": "older"
+            }
 
 
 #: The 2026-11-14 merges, oldest first; each descends from the one before it on `main`.

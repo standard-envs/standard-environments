@@ -24,6 +24,8 @@ DEPLOYABLE = (
     ".python-version",
     ".nvmrc",
     "scripts/build_hosted_image.py",
+    "scripts/hosted_image_apt.sh",
+    "scripts/hosted_build_record.py",
     "scripts/temporal-dev.sh",
     "scripts/build_batch_runner_image.py",
     # Beast's units, release.sh and the release healer run from its release worktree.

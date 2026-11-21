@@ -67,17 +67,40 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
+          # Control-plane reuse checks that the baked runner source is an ancestor.
+          fetch-depth: 0
           persist-credentials: false
+      - name: Read the preceding successful Build's image record
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/hosted_build_record.py "$RUNNER_TEMP/previous-hosted-image-build.json"
       - name: Build and push the release images for this commit
         env:
           GE_RELEASES_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          rows="$(mktemp -d "$RUNNER_TEMP/hosted-image-build.XXXXXX")"
+          trap 'rm -rf -- "$rows"' EXIT
+          verified="$RUNNER_TEMP/previous-hosted-image-build.json"
           # plugin-run builds on control-plane's image of this commit, so it comes after.
           for image in control-plane web plugin-run; do
-            uv run python scripts/build_hosted_image.py "$image" \
-              --image-version "sha-${COMMIT}" --reuse
+            args=(--image-version "sha-${COMMIT}" --reuse --build-record "$verified" --json)
+            if [ "$image" = plugin-run ]; then
+              args+=(--base-ref "$(jq -er '.ref' "$rows/control-plane.json")")
+            fi
+            uv run python scripts/build_hosted_image.py "$image" "${args[@]}" \
+              | tee /dev/stderr | tail -n 1 > "$rows/$image.json"
           done
           # Zero is a display replica (users read over REST meanwhile): its failure only warns.
-          uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse \
-            || echo "::warning title=Zero image not built::the next merge retries"
+          if ! uv run python scripts/build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse \
+            --build-record "$verified" --json | tee /dev/stderr | tail -n 1 > "$rows/zero.json"; then
+            rm -f "$rows/zero.json"
+            echo "::warning title=Zero image not built::the next merge retries"
+          fi
+          jq -s . "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"
+      - name: Retain the hosted image build record
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hosted-image-build-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/hosted-image-build.json

@@ -3,8 +3,8 @@
 One pass per row of `build_hosted_image.IMAGES`, by exact package name: the registry's
 own cleanup policy matches by prefix, so `web` would take every `webbench-*` task image.
 
-Everything older than the kept builds goes, whatever its tag: two builds per image
-(2026-11-10), plus the `--release` build and its later commits' builds (2026-11-14).
+Keep the two newest builds, the release and later builds, and digests recorded in
+the supplied release payloads.
 
     uv run python scripts/prune_hosted_images.py            # prints what would go
     uv run python scripts/prune_hosted_images.py --delete --release sha-<commit>
@@ -18,7 +18,7 @@ import re
 import subprocess
 import sys
 import urllib.request
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ KEEP_BUILDS = 2
 BUILD_TAG_PREFIX = "sha-"
 #: The full commit a release tag names; anything else never reaches git's argv.
 _COMMIT = re.compile(r"[0-9a-f]{40}")
+_DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 #: Asked for together: a kept build may be an index or one plain image.
 _MANIFEST_TYPES = (
     "application/vnd.oci.image.index.v1+json",
@@ -94,9 +95,9 @@ def superseded(
     keep: int = KEEP_BUILDS,
     release: str | None = None,
     later: Callable[[str], bool] = lambda _tag: False,
+    keep_digests: Collection[str] = (),
 ) -> list[str]:
-    """The digests to delete, parents first: every version older than the *keep* newest
-    builds, less the *release* build, *later* commits' builds and their children."""
+    """List older digests and hold release builds, recorded digests and children."""
     newest = builds(versions)[:keep]
     if len(newest) < keep:
         return []
@@ -109,9 +110,9 @@ def superseded(
         *(v for v in versions if release in v.get("tags", ())),
         *(v for v in versions if any(later(t) for t in v.get("tags", ()))),
     ]
-    held = {v["version"] for v in kept}
-    for build in kept:
-        held.update(children(build["version"]))
+    held = {*keep_digests, *(v["version"] for v in kept)}
+    for digest in tuple(held):
+        held.update(children(digest))
     oldest = min(v["createTime"] for v in newest)
     gone = [
         v for v in versions if v["createTime"] < oldest and v["version"] not in held
@@ -188,13 +189,23 @@ def delete(package: str, digest: str) -> str | None:
 
 
 def prune(
-    package: str, token: str, keep: int, workers: int, release: str | None = None
+    package: str,
+    token: str,
+    keep: int,
+    workers: int,
+    release: str | None = None,
+    keep_digests: Collection[str] = (),
 ) -> tuple[int, list[str]]:
     """Delete *package*'s superseded versions; returns how many were tried and the
     registry's refusals."""
     versions = list_versions(package)
     gone = superseded(
-        versions, index_children(package, token), keep, release, later_than(release)
+        versions,
+        index_children(package, token),
+        keep,
+        release,
+        later_than(release),
+        keep_digests,
     )
     tagged = {v["version"] for v in versions if v.get("tags")}
     said: dict[str, str | None] = {}
@@ -212,6 +223,29 @@ def prune(
     return len(gone), [said[d] or "still listed" for d in gone if d in left]
 
 
+def payload_holds(paths: Sequence[Path], registry: str) -> dict[str, set[str]]:
+    """Read the exact image digests recorded for each release."""
+    holds: dict[str, set[str]] = {}
+    for path in paths:
+        payload = json.loads(path.read_text())
+        if not isinstance(payload, dict):
+            raise ValueError(f"{path.name}: expected a release payload object")
+        for image in IMAGES.values():
+            name = image.repository
+            field = name.replace("-", "_")
+            ref = payload.get(field)
+            if ref in (None, "") and name in ("plugin-run", "zero"):
+                continue
+            prefix = f"{registry}/{name}@"
+            if not isinstance(ref, str) or not ref.startswith(prefix):
+                raise ValueError(f"{path.name}: invalid {field} image reference")
+            digest = ref.removeprefix(prefix)
+            if not _DIGEST.fullmatch(digest):
+                raise ValueError(f"{path.name}: invalid {field} digest")
+            holds.setdefault(name, set()).add(digest)
+    return holds
+
+
 def main(argv: list[str] | None = None) -> int:
     """Prune each named image, all rows by default; 1 when a delete was refused."""
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
@@ -220,6 +254,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--keep", type=int, default=KEEP_BUILDS)
     parser.add_argument("--delete", action="store_true")
     parser.add_argument("--release", help="the released build's tag, always kept")
+    parser.add_argument(
+        "--keep-payload",
+        action="append",
+        type=Path,
+        default=[],
+        help="hold the image digests recorded in this release payload",
+    )
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument(
         "--skip", action="append", default=[], help="an image to leave unpruned"
@@ -228,10 +269,16 @@ def main(argv: list[str] | None = None) -> int:
     unknown = sorted({*args.images, *args.skip} - set(IMAGES))
     if unknown:
         parser.error(f"not a hosted image: {', '.join(unknown)}")
+    try:
+        holds = payload_holds(args.keep_payload, args.registry)
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
     token = _gcloud("auth", "print-access-token").strip() if args.delete else ""
     refused = 0
     for name in sorted(set(args.images or IMAGES) - set(args.skip)):
-        package = f"{args.registry}/{IMAGES[name].repository}"
+        repository = IMAGES[name].repository
+        package = f"{args.registry}/{repository}"
+        kept = holds.get(repository, set())
         try:
             if not args.delete:
                 # A dry pass skips reading the kept indexes, so it may count children.
@@ -242,11 +289,12 @@ def main(argv: list[str] | None = None) -> int:
                     args.keep,
                     args.release,
                     later_than(args.release),
+                    kept,
                 )
                 print(f"{name}: {len(versions)} versions, up to {len(gone)} to delete")
                 continue
             tried, failures = prune(
-                package, token, args.keep, args.workers, args.release
+                package, token, args.keep, args.workers, args.release, kept
             )
         except (OSError, subprocess.CalledProcessError) as exc:
             # An unreadable listing or index deletes nothing here; the rest go on.

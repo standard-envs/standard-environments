@@ -2,11 +2,12 @@
 # in-process. Built by scripts/build_hosted_image.py; the base is mirrored into Artifact Registry.
 FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:cc9dffa47c8294ba9bb795a8dfaeb7b76f2b30acade2c52a461a2999d127eb00
 
-ARG GE_SOURCE_COMMIT
+ARG GE_CONTENT_VERSION
+ARG GE_APT_PACKAGES
+ARG GE_APT_PLAN_SHA256
 
-RUN apt-get update \
-    && apt-get install --no-install-recommends -y ca-certificates curl \
-    && rm -rf /var/lib/apt/lists/*
+RUN --mount=type=bind,source=scripts/hosted_image_apt.sh,target=/opt/ge-apt.sh \
+    /bin/sh /opt/ge-apt.sh install "$GE_APT_PLAN_SHA256" $GE_APT_PACKAGES
 
 # The runtime uid needs a passwd entry and a home: Harbor expands `~` on import.
 RUN groupadd --gid 65532 ge \
@@ -24,7 +25,7 @@ RUN --mount=type=cache,target=/var/cache/ge-clis,sharing=locked \
 
 COPY stage /stage
 RUN set -eux; \
-    pip install --no-cache-dir --requirement /stage/requirements.txt; \
+    pip install --no-cache-dir --require-hashes --requirement /stage/requirements.txt; \
     pip install --no-cache-dir --no-deps /stage/*.whl; \
     install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json; \
     rm -rf /stage; \
@@ -42,6 +43,6 @@ RUN set -eux; \
     chown -R 65532:65532 /app/.ge-data
 
 LABEL org.opencontainers.image.title="ge-control-plane" \
-      ge.source_commit="${GE_SOURCE_COMMIT}"
+      ge.content_version="${GE_CONTENT_VERSION}"
 
 USER 65532:65532

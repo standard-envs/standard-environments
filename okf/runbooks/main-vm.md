@@ -100,8 +100,8 @@ the Zero image (Deploy's `zero.json`); until both land, the browser reads over R
 Zero's image is tagged `content-<sha256>` (2026-11-16), a hash of what its build reads (the
 files its stage ships at the commit, its Dockerfile and ignore file as checked out) and of the
 `ca-certificates-bundle` file Alpine's index serves when the build runs, read with the base image's
-own `apk fetch --stdout`. A merge that leaves those alone finds that tag with `--reuse` and only
-adds its own `sha-<commit>` to the digest, so the Zero VM, already running it, keeps its container.
+own `apk fetch --stdout`. Build reuses that tag when its digest matches the preceding Build record, then adds
+its own `sha-<commit>` tag. If the Zero VM already runs that digest, it keeps its container.
 Deploy then finds that `sha-` tag and reuses it as it does a commit-named image, reading no Alpine
 index. On 2026-11-15 all 46 releases recreated it, each about 30 seconds from `Recreate` to
 `Healthy` (`journalctl -t ge-zero-release` on the VM). A new Alpine bundle changes the hash, even
@@ -409,9 +409,27 @@ The web image has no Docker Hub base. Its `node` stage starts from this registry
 `images/web/node-releases.json`. A Node bump edits `.nvmrc` and `web/.npmrc` and adds
 that release's `x64` and `arm64` checksums; `test_build_hosted_image_script` fails until
 all three agree. The runtime stage copies only the `node` binary and creates the `node`
-user as uid 1000, which compose's `user:` and `ge-web-egress` key on. It also installs
-`ca-certificates` from bookworm-security after `GE_SOURCE_COMMIT`, so every release takes the current
-bundle rather than a cached one; the base's own bundle still trusts the emSign G3 root.
+user as uid 1000, which compose's `user:` and `ge-web-egress` key on. The base's
+own bundle still trusts the emSign G3 root. The web image installs `ca-certificates`
+from bookworm-security. The content tag hashes the resolved bundle and its dependencies.
+
+Build reads the preceding successful main Build's immutable GitHub Actions record
+once. The record follows the repository's Actions artifact retention setting.
+Build adds the release tag to a digest only when the content key and registry
+digest both match that record. A missing, expired or mismatched record causes a
+build. The next record comes from the fresh push or the verified reused digest.
+
+Web hashes its archived files and build URL. Control-plane hashes its staged files
+including the baked CLIs, runner contract and Python requirements. Pip verifies the
+artifact hashes exported from `uv.lock`. Build fetches Git history on Beast so it
+can check the recorded runner source is an ancestor and the contract matches.
+Plugin-run uses the control-plane digest from the same Build job.
+
+The Debian images resolve packages on their pinned amd64 bases and check the
+same plan before installing. An unresolved fingerprint builds under the release
+tag. A build with a resolved fingerprint pushes its content tag and release tag.
+The Debian `--print` preview shows the commit tag. Deploy reads the release tag
+to name the image by digest, and cleanup uses the release tags and recorded holds.
 
 The web build type-checks test files. Its committed archive and Docker build stage
 both include `packages/plugins/run-analysis/tests/fixtures/`, shared with the web
@@ -533,9 +551,9 @@ An eligible merge can start three workflows in turn.
 
 | Workflow | When | What it does |
 |---|---|---|
-| Build images | CI's successful `merged` marker for the current commit on `main` | admits the commit on a hosted runner, supersedes older waiting Build runs, then on `beast`, builds the control-plane, web and plugin-run images tagged `sha-<commit>` when the images' paths changed since the last production release, then the Zero image under its content tag and the commit's `sha-` tag, reusing an unchanged one (a warning, not a failure, if it fails) |
+| Build images | CI's successful `merged` marker for the current commit on `main` | admits the commit on a hosted runner, supersedes older waiting Build runs, then on `beast`, builds or reuses each image by its own inputs and labels the digest with `sha-<commit>` when the release has deployable changes. A Zero build failure emits a warning |
 | Migrate database | after Build images succeeds, or `gh workflow run migrate-database.yml` | a merge's run is skipped while `DEPLOY_PAUSED` is `true`; applies `main`'s migrations if any landed since the last applied run, or if the newest run failed |
-| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment; as the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, it runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A Zero build that later releases reused carries each one's `sha-` tag, and both holds read every tag on it (2026-11-16). The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back |
+| Deploy | after Migrate database, or dispatched with `-f release=<sha>` | on `beast`, names the images by digest (reusing the merge's build), releases Zero first and waits for the Zero VM's report (a rollback releases Zero after the main VM), writes the release to the bucket, points the `ge-plugin-run` job at its image, moves beast's orchestrator and checks it stays up for 30 s, records a GitHub Deployment; as the last step of a release that landed (a skipped older merge prunes nothing, and Zero's image is skipped when a rollback could not point the Zero VM), inside the release's turn, it runs `scripts/prune_hosted_images.py --delete`, which keeps each hosted image's two newest `sha-` builds and deletes every older version, by exact package name (2026-11-10). It also keeps the release's own build and every build whose commit descends from the release's (`git merge-base --is-ancestor`), because a queued release reuses its merge's push, and a release that rebuilt an older commit's image gives that build a newer creation time: on 2026-11-14 the 05:46 prune deleted `sha-71061008`, and its release failed at the Zero step with `not found`. A reused image carries each release's `sha-` tag. The cleanup also holds the current and previous successful release payloads' exact digests and their child manifests. If the previous successful payload is unreadable, the release skips cleanup. The prune reads those tags from the paged `gcloud artifacts docker tags list`, since `images list --include-tags` names at most 100 tags a version and one such build would have collected 154 in the 30 days to 2026-11-16. The descent hold forks one `git merge-base` per tag, which took 6.5 ms on 2026-11-16, so those 154 tags add 1-2 s to a pass. A tag whose commit the checkout cannot place is judged by age alone; a checkout that cannot place the release itself, or a shallow one, prunes nothing, and the step warns; a dry pass (no `--delete`) reports such an image as not pruned and goes on to the next. A delete counts as refused only when its version is still listed afterwards, since beast's login may start a delete it cannot read back |
 
 The surviving release moves production's code and schema together. Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. CI → Build images →

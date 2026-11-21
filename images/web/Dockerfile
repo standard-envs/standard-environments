@@ -29,12 +29,13 @@ FROM ${BASE}
 # uid 1000: the VM's web-egress rule and compose's user key on it.
 RUN groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node
 COPY --from=node /opt/node/bin/node /usr/local/bin/node
-ARG GE_SOURCE_COMMIT
-# After GE_SOURCE_COMMIT, so each release takes bookworm-security's current CA bundle
-# instead of a cached layer; the base's own bundle still trusts the emSign G3 root.
-RUN apt-get update \
-    && apt-get install --no-install-recommends -y ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+# The release version refreshes apt when the package plan is unavailable.
+ARG GE_CONTENT_VERSION
+ARG GE_APT_PACKAGES
+ARG GE_APT_PLAN_SHA256
+# Bind the CA refresh to the package plan used to name the image.
+RUN --mount=type=bind,source=scripts/hosted_image_apt.sh,target=/opt/ge-apt.sh \
+    /bin/sh /opt/ge-apt.sh install "$GE_APT_PLAN_SHA256" $GE_APT_PACKAGES
 WORKDIR /app
 COPY --from=build --chown=node:node /repo/web/.next/standalone ./
 COPY --from=build --chown=node:node /repo/web/.next/static ./web/.next/static
@@ -43,7 +44,7 @@ COPY --from=build --chown=node:node /repo/web/public ./web/public
 COPY images/web/reuse-port.cjs ./reuse-port.cjs
 
 LABEL org.opencontainers.image.title="ge-web" \
-      ge.source_commit="${GE_SOURCE_COMMIT}"
+      ge.content_version="${GE_CONTENT_VERSION}"
 
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=127.0.0.1 PORT=3000
 USER node
