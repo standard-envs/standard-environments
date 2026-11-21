@@ -3810,7 +3810,10 @@ async def _named_judge_credential(
     role selection uses, so no path admits one a judge cannot run on."""
     try:
         return await assert_usable_for_run(
-            session, credential_id=credential_id, user_id=user_id
+            session,
+            credential_id=credential_id,
+            user_id=user_id,
+            role=CredentialRole.JUDGE,
         )
     except CredentialUnusable as exc:
         raise JobSubmissionRefused(str(exc)) from exc

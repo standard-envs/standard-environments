@@ -108,6 +108,7 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
     litellm_byok_provider,
     own_key_gateway_providers,
+    serves_judge,
 )
 from ge_core.models.saved_key_routes import saved_key_name
 from ge_core.models.task_secrets import provider_for_env
@@ -484,7 +485,11 @@ async def _assert_live(
 
 
 async def assert_usable_for_run(
-    session: AsyncSession, *, credential_id: UUID, user_id: str
+    session: AsyncSession,
+    *,
+    credential_id: UUID,
+    user_id: str,
+    role: CredentialRole = CredentialRole.AGENT,
 ) -> UserCredential:
     """Ownership and health, checked while the caller is still holding the wire.
 
@@ -506,6 +511,12 @@ async def assert_usable_for_run(
         raise CredentialUnusable(
             f"credential {credential.label!r} is a compute credential: it starts "
             "a run's machines and cannot run an agent or judge"
+        )
+    if role is CredentialRole.JUDGE and not serves_judge(
+        credential.provider, credential.kind
+    ):
+        raise CredentialUnusable(
+            f"{credential.provider.value} credentials run agents only and cannot judge"
         )
     return credential
 
@@ -1155,7 +1166,10 @@ async def select_credentials_for_job(
 
     if judge_credential_id is not None:
         selected[CredentialRole.JUDGE] = await assert_usable_for_run(
-            session, credential_id=judge_credential_id, user_id=user_id
+            session,
+            credential_id=judge_credential_id,
+            user_id=user_id,
+            role=CredentialRole.JUDGE,
         )
     if agent_credential_id is not None:
         explicit = await assert_usable_for_run(

@@ -1160,8 +1160,9 @@ since in production they were mostly quotas that reset hours later.
   names `REWARDKIT_JUDGE` is the whole judge selection and replaces the
   source's judge rows (so a picked default model clears a refused pinned one),
   a CLI judge is refused a credential from another provider by its registry
-  row, a credential-required judge with no credential is refused before
-  enqueue. A judge the request leaves unchanged keeps only what it grades with
+  row, a judge credential of a run-only provider (Cursor, Google, Meta, xAI) is
+  refused whatever the selector (`assert_usable_for_run`, judge role), a
+  credential-required judge with no credential is refused before enqueue. A judge the request leaves unchanged keeps only what it grades with
   (`_regrade_source_judge_route`, 2026-10-10): a source judge on the gateway
   (`judge_model` set) gets a judge-only copy of its frozen judge fields, and only
   that alias is re-admitted, on the gateway the deployment runs now; a judge

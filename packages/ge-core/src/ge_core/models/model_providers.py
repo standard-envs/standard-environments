@@ -67,6 +67,7 @@ __all__ = [
     "own_key_model",
     "provider_for_harness",
     "providers_for_surface",
+    "serves_judge",
 ]
 
 
@@ -606,6 +607,9 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,
                 judge_selector=JudgeSelector.CLI_NAME,
+                # Review finding shown invalid: by the owner's decision Muse Code
+                # launches stay unpinned until Meta publishes versioned installers,
+                # and the product never calls them pinned.
                 harbor_model_prefix="meta",
                 harness="muse-code",
                 admits=is_muse_model_id,
@@ -827,3 +831,18 @@ def own_key_gateway_providers(
     """Credential providers whose own API key may fund a gateway route."""
     rows = providers if providers is not None else MODEL_PROVIDERS.values()
     return frozenset(row.credential_provider for row in rows if _is_own_key_row(row))
+
+
+def serves_judge(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    providers: Iterable[ModelProvider] | None = None,
+) -> bool:
+    """Whether a row serving the judge surface takes this credential kind."""
+    rows = providers if providers is not None else MODEL_PROVIDERS.values()
+    return any(
+        row.credential_provider is provider
+        and kind in row.credential_kinds
+        and row.serves(ModelSurface.JUDGE)
+        for row in rows
+    )

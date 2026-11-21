@@ -41,6 +41,7 @@ from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialUnusable,
     CredentialValidationUnavailable,
+    assert_usable_for_run,
     live_secrets,
     lock_credential_admission_scope,
     register_credential,
@@ -58,6 +59,7 @@ from ge_core.models.credential import (
     subscription_max_concurrency_default,
 )
 from ge_core.models.market import CredentialSource, is_delivery_eligible
+from ge_core.models.model_providers import MODEL_PROVIDERS, ModelSurface
 from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.models.user import Role
@@ -7362,3 +7364,138 @@ async def test_the_sweep_keeps_a_live_plugin_runs_gateway_key(
 
     assert await collect_orphaned_secrets(session, secret_store) == []
     assert await secret_store.get(run_key) == "sk-run-key-for-the-plugin"
+
+
+async def test_a_meta_key_cannot_stand_in_as_another_judges_credential(
+    client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
+) -> None:
+    """A Meta key runs agents only, so naming it as a judge credential is refused
+    at submit, whatever REWARDKIT_JUDGE names (CWE-200)."""
+    task = await _stored_task(session, users)
+    headers = as_user(users["contributor"])
+    agent_key = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "api_key",
+            "label": "muse_agent_key",
+            "secret": "meta-key-" + "B7yLd4Rx9Fy3nRx9" * 2,
+        },
+        headers=headers,
+    )
+    assert agent_key.status_code == 201, agent_key.text
+    judge_key = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "api_key",
+            "label": "muse_judge_key",
+            "secret": "meta-key-" + "C8zMe5Sy0Gz4oSy0" * 2,
+        },
+        headers=headers,
+    )
+    assert judge_key.status_code == 201, judge_key.text
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["muse-code"],
+            "models": ["meta/muse-3"],
+            "agent_options": {"reasoning_effort": "high"},
+            "credential_id": agent_key.json()["credential_id"],
+            "env": {"REWARDKIT_JUDGE": "claude-code"},
+            "judge_credential_id": judge_key.json()["credential_id"],
+        },
+        headers=headers,
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert (
+        "meta credentials run agents only and cannot judge" in refused.json()["detail"]
+    )
+
+
+#: Pairs a registry row stores a credential for with no row serving the judge surface.
+_RUN_ONLY_PAIRS = sorted(
+    {
+        (row.credential_provider, kind)
+        for row in MODEL_PROVIDERS.values()
+        for kind in row.credential_kinds
+    }
+    - {
+        (row.credential_provider, kind)
+        for row in MODEL_PROVIDERS.values()
+        if row.serves(ModelSurface.JUDGE)
+        for kind in row.credential_kinds
+    },
+    key=lambda pair: (pair[0].value, pair[1].value),
+)
+
+
+#: The login files `agent login` and `grok login` write; every API key is a bare string.
+_RUN_ONLY_SIGN_INS = {
+    (CredentialProvider.CURSOR, CredentialKind.OAUTH_SUBSCRIPTION): (
+        '{"accessToken":"header.payload.signature","refreshToken":"refresh.payload.sig"}'
+    ),
+    (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION): _grok_session(),
+}
+
+
+@pytest.mark.parametrize(
+    ("provider", "kind"), _RUN_ONLY_PAIRS, ids=lambda value: value.value
+)
+async def test_no_run_only_credential_can_be_named_as_a_judge_credential(
+    session: AsyncSession,
+    users: dict[str, str],
+    secret_store,
+    provider: CredentialProvider,
+    kind: CredentialKind,
+) -> None:
+    """Every provider and kind the registry serves only as an agent route is
+    refused in the judge role and still usable as the agent credential."""
+    assert (CredentialProvider.META, CredentialKind.API_KEY) in _RUN_ONLY_PAIRS
+    stored = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=provider,
+        kind=kind,
+        label="run_only",
+        secret=_RUN_ONLY_SIGN_INS.get((provider, kind), "key-" + "Zq7Wm2p" * 6),
+        salt=SALT,
+    )
+    with pytest.raises(CredentialUnusable, match="run agents only and cannot judge"):
+        await assert_usable_for_run(
+            session,
+            credential_id=stored.credential_id,
+            user_id=users["contributor"],
+            role=CredentialRole.JUDGE,
+        )
+    agent = await assert_usable_for_run(
+        session, credential_id=stored.credential_id, user_id=users["contributor"]
+    )
+    assert agent.credential_id == stored.credential_id
+
+
+async def test_a_judge_capable_key_is_still_usable_as_the_judge_credential(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """The judge-role check refuses only providers with no judge route."""
+    stored = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="judge_capable",
+        secret=FAKE_ANTHROPIC_KEY,
+        salt=SALT,
+    )
+    judge = await assert_usable_for_run(
+        session,
+        credential_id=stored.credential_id,
+        user_id=users["contributor"],
+        role=CredentialRole.JUDGE,
+    )
+    assert judge.credential_id == stored.credential_id

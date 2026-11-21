@@ -485,7 +485,10 @@ async def enqueue_gate_run_idempotent(
             )
         if judge_credential_id is not None:
             judge = await assert_usable_for_run(
-                session, credential_id=judge_credential_id, user_id=submitted_by
+                session,
+                credential_id=judge_credential_id,
+                user_id=submitted_by,
+                role=CredentialRole.JUDGE,
             )
             bindings[CredentialRole.JUDGE] = judge.credential_id
 

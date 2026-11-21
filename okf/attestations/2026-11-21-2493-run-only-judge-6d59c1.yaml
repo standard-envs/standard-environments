@@ -1,0 +1,70 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:35Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) against assert_usable_for_run, serves_judge, _named_judge_credential and select_credentials_for_job, and ran the judge-credential tests; did not re-read the rest of each note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): each note gained the one judge-role refusal that assert_usable_for_run now makes through serves_judge, covering submit, regrade, run groups, campaigns, the gate and Harbor checks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:35Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) against assert_usable_for_run, serves_judge, _named_judge_credential and select_credentials_for_job, and ran the judge-credential tests; did not re-read the rest of each note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): each note gained the one judge-role refusal that assert_usable_for_run now makes through serves_judge, covering submit, regrade, run groups, campaigns, the gate and Harbor checks."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:35Z"
+  kind: reread
+  status: pass
+  method: "Read the judge-refusal paragraph (platform-gateway.md), the regrade request sentence (run-submission.md) and the compute-credential refusal passage (oidc-byok-vaulting.md) against assert_usable_for_run, serves_judge, _named_judge_credential and select_credentials_for_job, and ran the judge-credential tests; did not re-read the rest of each note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): each note gained the one judge-role refusal that assert_usable_for_run now makes through serves_judge, covering submit, regrade, run groups, campaigns, the gate and Harbor checks."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2493-run-only-judge"
+  at: "2026-11-21T04:23:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for judge credential, judge_credential_id, run-only, muse and assert_usable_for_run and found no passage the new judge-role refusal contradicts (campaigns.md only locks the judge and its level; adr-0009 says a regrade validates the original judge credential, which now also fails for a run-only provider); did not read the rest of any note."
+  details: "Run-only judge credentials (2026-11-21, issue 2493): named only because run-submission.md, run-setup.json or test_credentials.py changed; no change to these notes."

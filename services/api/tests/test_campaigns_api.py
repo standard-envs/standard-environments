@@ -360,6 +360,40 @@ async def test_an_unknown_credential_is_refused_before_anything_is_written(
     assert not launched
 
 
+async def test_a_run_only_judge_credential_is_refused_when_the_campaign_launches(
+    client, session, users, fake_catalogs
+) -> None:
+    """A campaign launches through the ordinary group launch, so it refuses a Meta
+    key named as its judge credential there, not only a launch typed by hand."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    meta = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "meta",
+            "kind": "api_key",
+            "label": "muse_judge_key",
+            "secret": "meta_" + "Ab3" * 12,
+        },
+        headers=as_user(USER),
+    )
+    assert meta.status_code == 201, meta.text
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(
+            {**run, "judge_credential_id": meta.json()["credential_id"]},
+            0,
+            1,
+            "start",
+            dataset_id=dataset_id,
+        ),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "run agents only and cannot judge" in refused.json()["detail"]
+
+
 async def test_a_start_names_its_effort_before_it_launches(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
