@@ -600,7 +600,7 @@ async def follow_queued_jobs(
     session: AsyncSession, job_ids: Collection[UUID], extra: Collection[UUID] = ()
 ) -> None:
     """The step `drain` runs after its loop, each half in a savepoint of its own, so a
-    campaign failure leaves the scores written; *extra* campaigns are locked with it."""
+    campaign failure leaves the scores written; *extra* campaigns lock FOR UPDATE."""
     if not job_ids and not extra:
         return
     try:
@@ -610,7 +610,11 @@ async def follow_queued_jobs(
                 campaigns = await follow_jobs(session, job_ids)
         if campaigns or extra:
             async with session.begin_nested():
-                await lock_campaigns(session, campaigns | set(extra))
+                # An *extra* campaign upgraded from a weaker lock later would deadlock
+                # with a sweep's key share, so it is taken FOR UPDATE at once.
+                await lock_campaigns(
+                    session, campaigns | set(extra), ending=bool(extra)
+                )
                 if campaigns:
                     await recount_campaigns(session, campaigns)
     except LockOrderError:

@@ -178,6 +178,24 @@ async def _settled(observer, world) -> None:
     assert outcome is not None and outcome.score_reward == 0.5
 
 
+async def test_extra_campaigns_are_locked_for_update_at_once(isolated_engine):
+    """A weaker lock upgraded later deadlocks with a sweep's key share, so a caller's
+    pinned campaigns are taken FOR UPDATE: a key share cannot start beside them."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _graded_world(factory)
+    campaign_id = world.campaign.campaign_id
+    async with factory() as holder, isolated_engine.connect() as other:
+        await campaign_cells.follow_queued_jobs(holder, [], [campaign_id])
+        with pytest.raises(sa.exc.DBAPIError, match="could not obtain lock"):
+            await other.execute(
+                sa.select(Campaign.campaign_id)
+                .where(Campaign.campaign_id == campaign_id)
+                .with_for_update(read=True, key_share=True, nowait=True)
+            )
+
+
 async def test_a_grades_drain_and_a_campaign_end_finish_without_deadlock(
     isolated_engine, monkeypatch
 ):
