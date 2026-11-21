@@ -10,14 +10,20 @@ branch_labels = None
 depends_on = None
 
 ERROR = "Skill2Env was removed on 2026-11-21; this conversion did not finish"
+CHECK = "ck_job_submissions_skill2env_retired"
 
 
 def upgrade() -> None:
-    """End each live conversion and its generation as failed, and print how many."""
-    # No later pass, sweeper or worker fence: `skill2env.enabled` is off everywhere
-    # (switch row; no env template sets GE_SKILL2ENV__*), so the old API admits none
-    # before deploy, and on 2026-11-21 GCP held no running `ge-s2e-*` Batch job for a
-    # worker to finish (one, failed 2026-10-05) and no `ge-skill2env-*` login secret.
+    """Refuse live conversions from now on, fail those already live, print the count."""
+    # A process still on old code can admit or claim one after this runs; the check
+    # refuses that write. Added first, so its lock keeps new rows out until commit.
+    name = op.f(CHECK)
+    op.create_check_constraint(
+        name,
+        "job_submissions",
+        "kind <> 'skill2env_generate' OR status NOT IN ('pending', 'running')",
+        postgresql_not_valid=True,
+    )
     bind = op.get_bind()
     jobs = bind.scalars(
         sa.text(
@@ -38,7 +44,11 @@ def upgrade() -> None:
             {"error": ERROR, "jobs": list(jobs)},
         )
     print(f"failed {len(jobs)} pending or running Skill2Env conversions", flush=True)
+    # Release the DDL lock before scanning existing job rows.
+    with op.get_context().autocommit_block():
+        op.execute(f"ALTER TABLE job_submissions VALIDATE CONSTRAINT {name}")
 
 
 def downgrade() -> None:
-    """No-op: a failed conversion stays failed, since no worker would run it again."""
+    """Drop only the check: a failed conversion stays failed, as nothing reruns it."""
+    op.drop_constraint(op.f(CHECK), "job_submissions", type_="check")

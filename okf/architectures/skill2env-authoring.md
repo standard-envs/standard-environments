@@ -1002,8 +1002,16 @@ switch; a deployment env file that still sets `GE_SKILL2ENV__*` is ignored.
 Migration `0fe4b2a49b67` moves every `skill2env_generate` job that is `pending` or
 `running` to `failed` with `failure_reason` `kind_retired`, not retryable, and its
 `skill2env_generations` row to stage `failed` with the same error. It prints how many rows
-it changed, and its downgrade changes nothing. It cannot stop a conversion already running
-on GCP Batch. That Batch job runs until it finishes, and nothing reads what it writes.
+it changed. Before that it adds the check `ck_job_submissions_skill2env_retired`, which
+refuses any `skill2env_generate` row that is `pending` or `running`. An API or worker still
+on old code therefore cannot admit or claim a conversion after the migration: the write
+fails in its own transaction and leaves nothing live. One such process is a local checkout
+that has not pulled this change, sets `GE_SKILL2ENV__ENABLED` and points at the shared
+database. The check is added
+`NOT VALID` and validated in an autocommit block, as `c81a9e20f601` does. Its lock keeps
+new rows out until the failing update commits. The downgrade drops only the check, and a
+failed conversion stays failed. The migration cannot stop a conversion already running on
+GCP Batch. That Batch job runs until it finishes, and nothing reads what it writes.
 
 Run admission still refuses an edited generated version until it is revalidated, on every
 lane (`_require_generated_validation` in `services/sandbox.py`, reading

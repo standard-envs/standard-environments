@@ -339,6 +339,11 @@ class JobSubmission(Base):
             f"grading_purpose = '{REPLACE_GRADING}' OR retry_of_trial_id IS NOT NULL",
             name="additional_grading_regrades_a_trial",
         ),
+        # Skill2Env was removed on 2026-11-21: no worker claims the kind any more.
+        sa.CheckConstraint(
+            "kind <> 'skill2env_generate' OR status NOT IN ('pending', 'running')",
+            name="skill2env_retired",
+        ),
         # The admission query orders by this; without it every pass scans the table.
         sa.Index(
             "ix_job_submissions_claimable",

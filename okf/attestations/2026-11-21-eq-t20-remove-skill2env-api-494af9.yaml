@@ -97,3 +97,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because docs_seed/workbench.json changed (one example in the Harbor checks paragraph now says a generated version without a valid Skill2Env receipt instead of one awaiting revalidation). Searched the note for workbench.json, revalidat and generated: no match, so no text in it describes the changed sentence. The note was not read in full."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T23:20:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Settings > Activity paragraph against services/activity.py: jobs counted by kind while pending or running, skill2env_generations counted as launches with in_flight None. This change edits only the comment above that source."
+  details: "No change: services/activity.py changed a comment only; the paragraph still holds."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T23:20:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retirement-migration paragraph against 20261121_skill2env_retire_live_jobs.py, jobs.py JobSubmission.__table_args__ and c81a9e20f601's NOT VALID then VALIDATE handling."
+  details: "Migration 0fe4b2a49b67 now adds ck_job_submissions_skill2env_retired before failing live conversions; the downgrade drops only that check."

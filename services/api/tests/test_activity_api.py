@@ -58,12 +58,14 @@ async def test_activity_counts_work_in_flight_and_launches_in_the_window(
             _job("harbor_run", RunStatus.PENDING, by=STRANGER),
             _job("harbor_run", RunStatus.RUNNING),
             _job("harbor_run", RunStatus.SUCCEEDED),
+            _job("image_build", RunStatus.RUNNING),
         ]
     )
-    generating = _job("skill2env_generate", RunStatus.RUNNING)
-    session.add(generating)
+    # Since the 2026-11-21 removal no conversion is live: it counts only as a launch.
+    converted = _job("skill2env_generate", RunStatus.SUCCEEDED)
+    session.add(converted)
     await session.flush()
-    await _generation(session, OWNER, generating)
+    await _generation(session, OWNER, converted)
     group = await _custom_run_group(session, OWNER)
     await _analysis(session, group.group_id, status="queued")
     await _analysis(session, group.group_id, by=STRANGER, status="failed")
@@ -102,12 +104,7 @@ async def test_activity_counts_work_in_flight_and_launches_in_the_window(
     assert body["in_flight"] == [
         {"source": "jobs", "name": "harbor_run", "status": "pending", "count": 2},
         {"source": "jobs", "name": "harbor_run", "status": "running", "count": 1},
-        {
-            "source": "jobs",
-            "name": "skill2env_generate",
-            "status": "running",
-            "count": 1,
-        },
+        {"source": "jobs", "name": "image_build", "status": "running", "count": 1},
         {"source": "plugins", "name": "run-analysis", "status": "queued", "count": 1},
         {"source": "plugins", "name": "task-qa", "status": "running", "count": 1},
     ]

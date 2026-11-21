@@ -12,6 +12,13 @@ from test_migrations import _alembic_config
 
 PATH = Path("services/api/migrations/versions/20261121_skill2env_retire_live_jobs.py")
 ERROR = "Skill2Env was removed on 2026-11-21; this conversion did not finish"
+CHECK = "ck_job_submissions_skill2env_retired"
+JOB = sa.text(
+    "INSERT INTO job_submissions (job_id, kind, submitted_by, status, "
+    "environment, harbor_job_config, max_attempts, started_at, finished_at) "
+    "VALUES (:job, :kind, :user, :status, 'docker', CAST(:config AS jsonb), 1, "
+    ":started, :finished)"
+)
 
 
 def _migration():
@@ -46,12 +53,6 @@ def test_retirement_fails_only_live_conversions(
     }
     options = {"model": "claude-sonnet-5-5", "reasoning_effort": "high"}
     # As `_enqueue_generation` writes a conversion: its job, then a queued generation.
-    job = sa.text(
-        "INSERT INTO job_submissions (job_id, kind, submitted_by, status, "
-        "environment, harbor_job_config, max_attempts, started_at, finished_at) "
-        "VALUES (:job, :kind, :user, :status, 'docker', CAST(:config AS jsonb), 1, "
-        ":started, :finished)"
-    )
     generation = sa.text(
         "INSERT INTO skill2env_generations (job_id, source_id, owner_id, "
         "idempotency_key, options, stage, completed_at) VALUES (:job, :source, "
@@ -92,7 +93,7 @@ def test_retirement_fails_only_live_conversions(
                     }
                 }
                 connection.execute(
-                    job,
+                    JOB,
                     {
                         "job": job_id,
                         "kind": "skill2env_generate",
@@ -116,7 +117,7 @@ def test_retirement_fails_only_live_conversions(
                     },
                 )
             connection.execute(
-                job,
+                JOB,
                 {
                     "job": ordinary,
                     "kind": "harbor_run",
@@ -144,7 +145,7 @@ def test_retirement_fails_only_live_conversions(
             assert connection.execute(rows, {"job": ordinary}).one() == (
                 "pending", None, None, None, False, None, None, False,
             )  # fmt: skip
-        # The downgrade is a stated no-op: a failed conversion stays failed.
+        # The downgrade drops only the check: a failed conversion stays failed.
         command.downgrade(config, migration.down_revision)
         with engine.connect() as connection:
             assert connection.execute(rows, {"job": live["pending"]}).one()[0] == (
@@ -163,4 +164,73 @@ def test_retirement_fails_only_live_conversions(
                 connection.execute(
                     sa.text(statement), {"jobs": jobs, "source": source, "user": user}
                 )
+        engine.dispose()
+
+
+def test_retirement_refuses_a_live_conversion_written_after_it(
+    migrated_database: str,
+) -> None:
+    """After the retirement no write leaves a conversion pending or running, so an old
+    process cannot admit one that never finishes; other kinds and the downgrade do."""
+    migration = _migration()
+    config = _alembic_config(migrated_database)
+    engine = sa.create_engine(migrated_database.replace("+asyncpg", "+psycopg"))
+    user = f"retire-late-{uuid4()}"
+    late, retired, ordinary = uuid4(), uuid4(), uuid4()
+    at = "2026-11-21T10:00:00+00:00"
+
+    def insert(connection: sa.Connection, job_id: object, kind: str, status: str):
+        """Write one job row the way the API's admission does."""
+        started = None if status == "pending" else at
+        finished = at if status == "failed" else None
+        connection.execute(
+            JOB,
+            {
+                "job": job_id,
+                "kind": kind,
+                "user": user,
+                "status": status,
+                "config": "{}",
+                "started": started,
+                "finished": finished,
+            },
+        )
+
+    try:
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("INSERT INTO users (user_id, role) VALUES (:u, 'contributor')"),
+                {"u": user},
+            )
+            insert(connection, retired, "skill2env_generate", "failed")
+            insert(connection, ordinary, "harbor_run", "pending")
+        for status in ("pending", "running"):
+            with (
+                pytest.raises(sa.exc.IntegrityError, match=CHECK),
+                engine.begin() as connection,
+            ):
+                insert(connection, late, "skill2env_generate", status)
+        with (
+            pytest.raises(sa.exc.IntegrityError, match=CHECK),
+            engine.begin() as connection,
+        ):
+            connection.execute(
+                sa.text(
+                    "UPDATE job_submissions SET status = 'running' WHERE job_id = :job"
+                ),
+                {"job": retired},
+            )
+        command.downgrade(config, migration.down_revision)
+        with engine.begin() as connection:
+            insert(connection, late, "skill2env_generate", "pending")
+    finally:
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text("DELETE FROM job_submissions WHERE job_id = ANY(:jobs)"),
+                {"jobs": [late, retired, ordinary]},
+            )
+            connection.execute(
+                sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user}
+            )
         engine.dispose()
