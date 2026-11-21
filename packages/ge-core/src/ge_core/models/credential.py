@@ -176,9 +176,9 @@ class CredentialProvider(StrEnum):
     #: `agent login` writes, seeded at `~/.config/cursor/auth.json` on Linux.
     CURSOR = "cursor"
     #: Meta's Muse Code CLI takes an API key as `META_API_KEY` and reads no login
-    #: file, so it has no OAuth path (muse_code.py). Review finding shown invalid
-    #: (no probe): no Meta probe endpoint is recorded yet, so the key is shape-checked
-    #: at save and live-checked at run, like the other native API-key providers.
+    #: file, so it has no OAuth path (muse_code.py). Review finding shown invalid (no
+    #: save-time probe): no Meta probe endpoint is recorded yet, so, like the other
+    #: native API-key providers, it is shape-checked at save and live-checked at run.
     META = "meta"
     #: A user-run model server reached through the gateway (ticket 144). Never a
     #: vault row: the endpoint owns its secrets, so `env_for` refuses every kind.

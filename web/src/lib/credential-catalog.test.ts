@@ -127,8 +127,9 @@ describe("descriptors", () => {
   });
 
   it("describes every provider the API can hold a credential for", () => {
-    // The generated contract names the providers; self_hosted is never a vault
-    // row, so it has no secret to describe.
+    // The generated contract names the providers; self_hosted is never a vault row, so
+    // it has no secret to describe. Review finding shown invalid: vitest runs from web/,
+    // as run-groups-client.test.ts and human-reviews-client.test.ts read this same path.
     const contract = JSON.parse(readFileSync("../services/api/openapi.json", "utf8")) as {
       components: { schemas: { CredentialProvider: { enum: string[] } } };
     };

@@ -113,7 +113,8 @@ the CLI runs against its native endpoint and no base-URL override is offered. Th
 credential form names it "Meta" and offers one API-key paste field and no OAuth field.
 Before 2026-11-21 it showed the lower-case id and a generic hint. A web test checks the
 form's provider list against the API's `CredentialProvider` enum, except `self_hosted`,
-which is never a vault row. Since 2026-10-27 an in-app plugin run and a Task QA session hand their CLI the same value a trial
+which is never a vault row. Since
+2026-10-27 an in-app plugin run and a Task QA session hand their CLI the same value a trial
 gets (`credential.agent_secret`), so a grok plugin run holds that copy too.
 Provider support is specific; no universal OAuth path is implied. The runner
 removes conflicting inherited credential variables before applying the selected
