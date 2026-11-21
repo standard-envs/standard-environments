@@ -120,8 +120,14 @@ def test_managed_probe_and_private_wheels_execute_verified_backend(
     monkeypatch.setenv("UV_NO_INDEX", "1")
     monkeypatch.setenv("UV_FIND_LINKS", str(trusted))
     subprocess.run(["uv", "lock"], cwd=workspace, check=True, capture_output=True)
-    probe_environment = dict(os.environ)
+    caller_environment = tmp_path / "caller-venv"
+    with monkeypatch.context() as probe:
+        probe.setenv("UV_PROJECT_ENVIRONMENT", str(caller_environment))
+        probe_environment = dict(os.environ)
     probe_environment.pop("PYTHONPATH", None)
+    # The gate passes a host checkout venv; the managed probe binds a container venv.
+    # Without this pop, uv creates caller-venv and fails the assertion below.
+    probe_environment.pop("UV_PROJECT_ENVIRONMENT", None)
     result = subprocess.run(
         [
             "uv",
@@ -142,6 +148,8 @@ def test_managed_probe_and_private_wheels_execute_verified_backend(
     )
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "verified-1.0"
+    assert not caller_environment.exists()
+    assert (workspace / ".venv" / "pyvenv.cfg").is_file()
     from ge_core import runner_code
 
     monkeypatch.setattr(runner_code, "uv_export", lambda *args, **kwargs: "")
