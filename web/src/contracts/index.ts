@@ -60,7 +60,8 @@ export type KnownCredentialProvider =
   | "cheaperinference"
   | "deepseek"
   | "huggingface"
-  | "cursor";
+  | "cursor"
+  | "meta";
 
 export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "anthropic",
@@ -73,6 +74,7 @@ export const KNOWN_CREDENTIAL_PROVIDERS: readonly KnownCredentialProvider[] = [
   "deepseek",
   "huggingface",
   "cursor",
+  "meta",
 ];
 
 /**

@@ -153,6 +153,12 @@ export const PROVIDER_DESCRIPTORS: Record<
       api_key: { hint: "Cursor dashboard API key", entry: "paste" },
     },
   },
+  meta: {
+    label: "Meta",
+    glyph: "ME",
+    // Muse Code reads only META_API_KEY, not a login file, so it has no OAuth descriptor.
+    secrets: { api_key: { hint: "Meta dashboard API key", entry: "paste" } },
+  },
 };
 
 export const KIND_LABEL: Record<CredentialKind, string> = {

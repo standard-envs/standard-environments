@@ -1,0 +1,7 @@
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/T128-meta-web-descriptor"
+  at: "2026-11-21T09:39:09Z"
+  kind: reread
+  status: pass
+  method: "Read the Meta passage of Selection and delivery against the META case of env_for and the META label in credential.py, and against the new meta row of PROVIDER_DESCRIPTORS in credential-catalog.ts; ran credential-catalog.test.ts (2 failed before the change, 22 passed after). The other sections of the note were not re-read."
+  details: "Meta credential form (2026-11-21): the Selection and delivery paragraph now says the form names Meta with one API-key paste field and no OAuth field, and that a web test holds the form's provider list to the API's CredentialProvider enum, less self_hosted."
