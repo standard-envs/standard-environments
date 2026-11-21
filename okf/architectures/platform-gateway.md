@@ -463,7 +463,9 @@ its age when it is too old. The request then fetches the list live once, with no
 transaction open on its session, and stores it (`refresh_stored_catalog`). If that fetch fails, the row stands and, as before,
 the native-key check refuses (`openrouter catalog <reason>`) and the launch-option check
 refuses (`Gateway capabilities are unavailable`), while the effort-tier check and the
-reasoning default refuse nothing, so a gateway launch with no launch options still queues. The frozen reasoning default still
+reasoning default refuse nothing, so a gateway launch with no launch options still queues,
+unless it runs on an own key whose model only OpenRouter prices: `own_key_catalog` borrows
+no price from a list that is not fresh, and `admit_own_key_price` refuses the unpriced model. The frozen reasoning default still
 reads the row at any age, as before. Every one of those routes reads the
 row whether or not it uses OpenRouter, so while a row is expired every submit of any
 kind fetches once, until one stores a usable list. Concurrent misses each fetch and
