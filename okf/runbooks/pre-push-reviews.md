@@ -97,17 +97,23 @@ it directly; a SIGINT sent to mise's process alone depends on mise's own Ctrl-C 
 An SSH push needs a keepalive (#2496). git connects to the remote and reads its refs
 before it runs the hook, then leaves that connection idle while the gate runs. GitHub
 closes an idle SSH connection after about six minutes (361 s, measured 2026-11-21, where
-`ServerAliveInterval=60` held one open for 900 s), so after a longer gate the hook passed, git was killed by SIGPIPE writing the pack
-(exit 141, with no `failed to push some refs` line), and nothing was pushed. The hook's
-first stage refuses a push to an SSH URL (`ssh://`, `git+ssh://` or `user@host:path`,
-IPv6 hosts included), before mise or any lane starts, unless the ssh command git runs
-(`GIT_SSH_COMMAND`, else `core.sshCommand`) or its answer to `ssh -G -- <host>`, which
-reads its own `-F` and `-o`, sets a nonzero `ServerAliveInterval`. A command that is not
-`ssh` is checked by its text and by plain `ssh -G`. A `GIT_SSH` program, which git runs
-only when neither command is set, is not checked. The refusal names the setting to
-change: `GIT_SSH_COMMAND` or `core.sshCommand` when one is set, else `make install-hooks`.
-That target sets `core.sshCommand` to `ssh -o ServerAliveInterval=60` only when the clone
-has none and no `GIT_SSH` is set, since `core.sshCommand` outranks `GIT_SSH`. An HTTPS
+`ServerAliveInterval=60` held one open for 900 s), so after a longer gate the hook
+passed, git was killed by SIGPIPE writing the pack (exit 141, with no `failed to push
+some refs` line), and nothing was pushed. The hook's first stage refuses a push to an SSH
+URL (`ssh://`, `git+ssh://` or `user@host:path`, IPv6 hosts included), before mise or any
+lane starts, when `scripts/ssh_keepalive.sh` finds no keepalive. For the ssh command git
+runs (`GIT_SSH_COMMAND`, else `core.sshCommand`, else `ssh`), only its answer to
+`ssh -G [-p <port>] -- <host>` counts. That answer reads the command's own `-F` and
+`-o` and the URL's port, and OpenSSH keeps the first `ServerAliveInterval` it is given, so
+`-o ServerAliveInterval=0 -o ServerAliveInterval=60` sends none and is refused. A command
+that is not `ssh` is checked by its text and by plain `ssh -G`. A `GIT_SSH` program,
+which git runs only when neither command is set, is not checked. The refusal names the
+setting to change: `GIT_SSH_COMMAND` or `core.sshCommand` when one is set, with
+`-o ServerAliveInterval=60` ahead of any interval it has, else `make install-hooks`. That
+target asks the same script about origin's push URL, and sets `core.sshCommand` to
+`ssh -o ServerAliveInterval=60` only when the script finds no keepalive, the clone has no
+`core.sshCommand` and no `GIT_SSH` is set. A keepalive ssh_config already gives stays,
+since a command-line one would override it, and a failed write fails the target. An HTTPS
 push is not checked, because it sends the pack on a new request.
 
 The gate runs every project `uv` command on the selected tree's own environment. For each

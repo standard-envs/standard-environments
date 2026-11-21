@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the SSH keepalive paragraph against the GitHub idle-connection proof log (two receive-pack sessions, 04:27-04:42Z) and the hook's first stage; other sections not re-read"
   details: "Added the measured GitHub idle cutoff: 361 s without a keepalive, 900 s held with ServerAliveInterval=60"
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2496-push-ssh-keepalive"
+  at: "2026-11-21T05:32:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh, the hook's first stage and the Makefile install-hooks target after the review round; other sections not re-read"
+  details: "Paragraph now says the check is scripts/ssh_keepalive.sh, that only ssh -G on the URL's port counts for an ssh command (OpenSSH keeps the first ServerAliveInterval, so =0 then =60 is refused), that the refusal says to put the keepalive ahead of any interval, and that install-hooks keeps an ssh_config keepalive and fails on a failed write"
