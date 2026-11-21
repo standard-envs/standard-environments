@@ -3010,6 +3010,15 @@ async def validate_models_for_selected_credential(
     return served_cache
 
 
+def _public_stored_ids(catalogs: ModelCatalogService) -> tuple[str, ...]:
+    """The stored lists a launch reads as rows: public ones, never a platform key's."""
+    return tuple(
+        pid
+        for pid in catalogs.stored_provider_ids()
+        if catalogs.providers[pid].catalog_public
+    )
+
+
 class ModelAdmission:
     """One request's model checks: a launch's jobs share their models, credentials,
     agents and versions, so the stored lists are read once, not once per job."""
@@ -3039,7 +3048,7 @@ class ModelAdmission:
         # uses, stands. Its fetch must come before the first write. An outage costs each
         # submit one fetch within the gateway's 5 s deadline; a backoff would need a
         # failure time stored on the row, as one held in memory breaks Code rule 13.
-        for provider_id in catalogs.stored_provider_ids():
+        for provider_id in _public_stored_ids(catalogs):
             snapshot = await admission_snapshot(session, provider_id)
             if snapshot is None:
                 snapshot, _ = await refresh_stored_catalog(
@@ -3061,7 +3070,7 @@ class ModelAdmission:
         stored (a display read after a failed fetch takes the row at any age)."""
         from ge_api.services.platform_catalogs import admission_snapshot
 
-        if provider_id not in catalogs.stored_provider_ids():
+        if provider_id not in _public_stored_ids(catalogs):
             return await catalogs.catalog(
                 provider_id, credential=credential, freshness=freshness
             )

@@ -450,8 +450,9 @@ is its own). A display
 read (`DISPLAY_ALLOW_STALE`) of that provider takes the row through
 `StoredPlatformCatalog` and serves it as fresh at any age, stamped with the row's
 `observed_at`; before the first write it answers `provider_unavailable`. A launch
-reads the same row only while it is less than `PRICE_MAX_AGE` (24 hours) old
-(`admission_snapshot`). The native-key model check
+reads a `catalog_public` provider's row only while it is less than `PRICE_MAX_AGE`
+(24 hours) old (`admission_snapshot`), and checks a direct provider live, as before,
+whatever its row holds (`_public_stored_ids` in `jobs.py`). The native-key model check
 (`validate_models_for_selected_credential`), the gateway route's launch-option check
 (`gateway_option_models`), its effort-tier check and its frozen reasoning default all
 take the row through the request's `ModelAdmission`, so a run group of any size reads

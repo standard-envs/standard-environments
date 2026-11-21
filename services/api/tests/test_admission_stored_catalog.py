@@ -28,6 +28,7 @@ from test_platform_catalogs import (  # noqa: F401  (wakes is a fixture)
     _ENDPOINT,
     _catalog,
     _Gateway,
+    _openai_service,
     _service,
     wakes,
 )
@@ -228,6 +229,35 @@ async def test_a_failed_fetch_keeps_the_expired_rows_reasoning_default(
     assert frozen.model_supports_reasoning is True
     assert frozen.model_default_reasoning_effort == "medium"
     assert len(gateway.asked) == 1
+
+
+async def test_a_platform_keyed_providers_stored_list_is_no_launch_snapshot(
+    session,
+) -> None:
+    """Priming skips a direct provider's stored platform-key list, and a launch checks
+    that provider live, as before, even with a fresh row stored."""
+    sessions = worker_sessions(session)
+    now = await database_now(session)
+    await store_platform_catalog(session, "openrouter", _catalog(now, "acme/alpha"))
+    await store_platform_catalog(
+        session,
+        "openai",
+        replace(
+            _catalog(now, "gpt-5.4"),
+            provider=CredentialProvider.OPENAI,
+            endpoint="https://api.openai.com/v1/models",
+        ),
+    )
+    asked: list[str] = []
+    service = _openai_service(sessions, asked, listed="gpt-5.5")
+
+    admission = await ModelAdmission().prime(session, service)
+    served = await admission.catalog(session, service, "openai")
+
+    assert ([m.provider_model_id for m in served.models], len(asked)) == (
+        ["gpt-5.5"],
+        1,
+    )
 
 
 async def test_no_transaction_is_open_on_the_submit_session_during_the_fetch(
