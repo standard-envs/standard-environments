@@ -505,7 +505,7 @@ class LocalHarborRunner:
         nonce: str | None = None,
     ) -> RuntimeState:
         """Check runtime liveness with optional proof that the supervisor was reaped;
-        a *nonce* limits that proof to the launch intent carrying it."""
+        with a *nonce*, that proof retires only the launch intent carrying it."""
         job_dir = self.job_dir(job_id)
         # The trusted supervisor publishes this only after its Harbor group is
         # fully reaped. It also covers failures before the runtime wrapper was

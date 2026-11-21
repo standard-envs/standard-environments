@@ -269,8 +269,8 @@ class LocalSupervisorWaiters:
                 )
                 if is_supervisor:
                     # Review note: a failed wait on a live adopted supervisor arms no
-                    # new waiter; after it exits, the `exited` sweep wakes the row, and
-                    # only the host worker adopts, so the batch phase's forced
+                    # new waiter; the `exited` sweep wakes the row after it exits.
+                    # Only the host worker adopts, so the batch phase's forced
                     # `supervisor_exited` never follows this failure.
                     if registration is not None:
                         if self._supervisor_tokens.get(job_id) == registration:

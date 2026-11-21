@@ -883,11 +883,12 @@ authorization and durable evidence rules.
    publication is in flight (adopting a committed record, and removing only the `.tmp`
    stage whose launch nonce the caller observed: the matching launch intent is first renamed
    over that stage, so a crash between the two steps leaves the revoked nonce on disk for
-   the next look to finish; a later launch's stage and ambiguous metadata stay blocked, and
-   the waiter's supervisor-exit proof then retires only the launch intent carrying that
-   nonce, since a relaunch writes its own intent before its launch epoch exists),
+   the next look to finish; a later launch's stage and ambiguous metadata stay blocked),
    sets a one-shot `due_at` for an unclaimed dead-owner
    launch intent, or arms a kernel exit waiter on a live non-zombie group member.
+   After that wait, the waiter's supervisor-exit proof retires only the launch intent
+   carrying the nonce it observed, because a relaunch writes its own intent before its
+   launch epoch exists.
    In-group members with an unreadable start identity remain armed as wake-hint-only
    subscriptions (no `waitpid`, supervisor-exit proof or retirement authority), proven
    mismatches or lost membership close without permanently consuming the bare PID, and
