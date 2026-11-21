@@ -82,3 +82,10 @@
   status: pass
   method: "Read hosted and Zero image reuse passages against Build, Deploy, and both hosted-image scripts. The rest of the runbook was outside this re-read."
   details: "Document the 14-day trusted Build record, package and ancestry verification, the same-job plugin base, and rebuilds when Build lacks evidence."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/agent4"
+  at: "2026-11-21T19:11:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Zero architecture for image content tags and release build claims after updating the operator README. The architecture describes the rollout, replica and client, and its full text was not reread."
+  details: "The README now points to the Build artifact rule for reuse. Zero replica and client behavior have no new requirement."
