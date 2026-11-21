@@ -104,6 +104,7 @@ async def decide(
         ):
             # What the server offers may have changed while it was away.
             endpoint.last_probe_at = None
+            endpoint.probed_at = now
         endpoint.status = EndpointStatus.CONNECTED
         endpoint.relay_run_id = request.run_id or None
         endpoint.last_seen_at = now

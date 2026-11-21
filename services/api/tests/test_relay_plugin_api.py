@@ -397,6 +397,75 @@ async def test_a_fast_reconnect_with_a_new_session_drops_the_old_catalog(
         api_app.state.endpoint_transport = None
 
 
+async def test_a_probe_older_than_a_reconnect_does_not_redate_the_catalog(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session
+) -> None:
+    """A probe taken before a new frp session binds read the old connector, so a refresh
+    carrying it yields instead of dating that catalog fresh again."""
+    from uuid import UUID
+
+    from ge_api.services.endpoints import (
+        ProbeSuperseded,
+        probe_now,
+        read_endpoint,
+        refresh_endpoint,
+    )
+    from ge_core.adapters.self_hosted_probe import HttpResponse
+
+    class Server:
+        async def request(
+            self, method, url, *, headers, resolved_ip, server_hostname, json_body=None
+        ):
+            path = "/" + url.split("://", 1)[1].partition("/")[2]
+            if (method, path) == ("GET", "/api/v1/models"):
+                body = {"models": [{"type": "llm", "key": "m", "loaded_instances": []}]}
+                return HttpResponse(200, json.dumps(body).encode())
+            return HttpResponse(404, b"{}")
+
+    api_app.state.endpoint_transport = Server()
+    try:
+        user, token, port = await _registered(client, users["contributor"])
+        headers = as_user(users["contributor"])
+        plugin = f"/relay/plugin/{PLUGIN}"
+
+        def bind(run_id: str) -> dict[str, Any]:
+            """A NewProxy for this endpoint's relay port from connector *run_id*."""
+            return _proxy_op(
+                "NewProxy",
+                user,
+                token,
+                run_id=run_id,
+                proxy_name=f"{user}.models",
+                proxy_type="tcp",
+                remote_port=port,
+            )
+
+        assert (await client.post(plugin, json=bind("first"))).json()["reject"] is False
+        (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+        services = api_app.state.services
+        endpoint = await read_endpoint(
+            session, endpoint_id=UUID(row["endpoint_id"]), user_id=users["contributor"]
+        )
+        probed = await probe_now(
+            endpoint, services.settings, services.secrets, None, Server()
+        )
+        assert (await client.post(plugin, json=bind("second"))).json()[
+            "reject"
+        ] is False
+        with pytest.raises(ProbeSuperseded):
+            await refresh_endpoint(
+                session,
+                services.secrets,
+                services.settings,
+                services.litellm_proxy,
+                endpoint,
+                transport=Server(),
+                prior_probe=probed,
+            )
+    finally:
+        api_app.state.endpoint_transport = None
+
+
 async def test_a_revoked_endpoints_connector_is_refused_at_login_and_bind(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:

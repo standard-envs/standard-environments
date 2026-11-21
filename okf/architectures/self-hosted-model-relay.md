@@ -334,9 +334,9 @@ rows are never rewritten.
    catalog rolled back; a load probes before it takes the endpoint lock, so a load probe (like a background re-probe's) older than
    another refresh committed meanwhile, successful or failed, is dropped (`ProbeSuperseded`) and the
    newer outcome stands; `probed_at` dates every committed probe, failed ones included, because a
-   failure clears `last_probe_at` (an unload holds the lock from before its probe, so no other refresh commits a catalog in
-   between; a relay reconnect may still clear `last_probe_at`, which asks for a fresh probe
-   and is no newer catalog). The progress route's reads are each bounded by the probe's
+   failure clears `last_probe_at`, and a relay reconnect dates it too, so a probe read through the
+   old connector yields (an unload holds the lock from before its probe, so no other refresh
+   commits a catalog in between, and a route edit is refused by the load's routing check). The progress route's reads are each bounded by the probe's
    `PROBE_TIMEOUT_SECONDS` (10 s) since the page asks every 2 s: an untracked read answers
    502 when it passes, and a tracked load's read answers still loading with no numbers.
    Unload's wait for the endpoint lock has no deadline: only the owner's own refresh, create or

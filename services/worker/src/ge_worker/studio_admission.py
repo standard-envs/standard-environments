@@ -325,8 +325,9 @@ async def _refresh_one(
                         "the served model changed; certify again"
                     )
     finally:
-        # Stamped when the check ended, cut or not, so a second pass in the same tick
-        # does not retry it; an endpoint the pass never reached keeps its older stamp.
+        # Review (retry a cut read next tick): a cut is a failed read, stamped like any
+        # failure and retried when due, and the stamp keeps a later pass in this tick
+        # off it; an endpoint the pass never reached keeps its older stamp.
         refresh_cache[endpoint.endpoint_id] = datetime.now(UTC).timestamp()
 
 

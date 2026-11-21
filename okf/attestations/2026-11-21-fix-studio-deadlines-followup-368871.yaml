@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Reread the load/unload refresh paragraph against endpoints.refresh_endpoint (prior_probe guard now on probed_at, set on every committed probe; _lock re-reads probed_at) and studio_control's load (probe before lock, refresh outside the deadline); stated that a newer failed refresh also supersedes an older prior probe."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T22:02:46Z"
+  kind: reread
+  status: pass
+  method: "Reread the refresh paragraph against relay_plugin.decide (NEW_PROXY now dates probed_at with last_probe_at cleared), refresh_endpoint's prior_probe guard, and the load's expected_routing check that refuses a route edit."
