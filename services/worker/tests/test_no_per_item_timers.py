@@ -21,6 +21,10 @@ ALLOWED = {
     "workflows/reconcile.py:ReconcileWorkflow.run": (
         "the one reconcile timer per deployment, shared by every registry row"
     ),
+    "workflows/task_qa.py:TaskQaWorkflow.run": (
+        "one deadline at the credential expiry a poll reports, never re-armed for the "
+        "same expiry (Code rule 11); otherwise it waits for the wake signal"
+    ),
     "workflows/preparation_awaiter.py:PreparationAwaiterWorkflow.run": (
         "one shared build's restart backoff after a failed attempt, not a job's"
     ),
