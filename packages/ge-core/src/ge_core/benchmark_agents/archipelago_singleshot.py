@@ -437,6 +437,7 @@ class ArchipelagoSingleshotAgent(BaseAgent):
             usage.record(
                 SimpleNamespace(
                     usage=reported_usage,
+                    provider=getattr(response, "provider", None),
                     _hidden_params=getattr(response, "_hidden_params", None),
                 )
             )
@@ -470,6 +471,7 @@ class ArchipelagoSingleshotAgent(BaseAgent):
             usage.record(
                 SimpleNamespace(
                     usage=error.reported_usage,
+                    provider=getattr(error.response, "provider", None),
                     _hidden_params=getattr(error.response, "_hidden_params", None),
                 )
             )
@@ -550,6 +552,7 @@ class ArchipelagoSingleshotAgent(BaseAgent):
         usage.record(
             SimpleNamespace(
                 usage=reported_usage,
+                provider=getattr(response, "provider", None),
                 _hidden_params=getattr(response, "_hidden_params", None),
             )
         )

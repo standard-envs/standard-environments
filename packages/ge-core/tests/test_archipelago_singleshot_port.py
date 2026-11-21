@@ -379,22 +379,28 @@ async def test_partial_stream_is_retained_in_failure_artifacts(tmp_path, monkeyp
 async def test_partial_stream_timeout_is_retained_as_infrastructure_error(
     tmp_path, monkeypatch
 ):
-    stream = AsyncStream([_chunk(content="partial answer")], block_after=True)
+    """Retain the provider from a timed-out stream with no reported token totals."""
+    chunk = _chunk(content="partial answer")
+    chunk._hidden_params["upstream_provider"] = "Wafer"
+    stream = AsyncStream([chunk], block_after=True)
 
     async def completion(**kwargs):
         return stream
 
     monkeypatch.setattr(litellm, "acompletion", completion)
+    context = AgentContext()
     with pytest.raises(TimeoutError):
         await _agent(
             tmp_path,
             agent_config_values={"llm_response_timeout": 0.01},
-        ).run("work", SimpleNamespace(), AgentContext())
+        ).run("work", SimpleNamespace(), context)
 
     transcript = _transcript(tmp_path)
     assert transcript["status"] == "error"
     assert transcript["messages"][-1]["content"] == "partial answer"
     assert stream.closed is True
+    assert context.n_input_tokens is None and context.n_output_tokens is None
+    assert context.metadata["served_by_calls"] == {"Wafer": 1}
 
 
 async def test_stream_close_timeout_is_an_infrastructure_error(tmp_path, monkeypatch):

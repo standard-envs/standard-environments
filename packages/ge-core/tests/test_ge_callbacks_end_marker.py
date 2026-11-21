@@ -94,9 +94,9 @@ def _sent_markers(kwargs: dict) -> int:
     from a copy of *kwargs* (the transform edits the list it is given), no network."""
     model, messages = kwargs["model"], copy.deepcopy(kwargs["messages"])
     params = {
-        "cache_control_injection_points": copy.deepcopy(
-            kwargs["cache_control_injection_points"]
-        )
+        key: copy.deepcopy(value)
+        for key, value in kwargs.items()
+        if key not in {"model", "messages"}
     }
     AnthropicCacheControlHook.maybe_seed_default_injection_points(
         params, messages, model, "anthropic", kwargs.get("tools")
@@ -132,22 +132,27 @@ def _convo(*, system_marked: bool, string_end: bool) -> list[dict]:
     return [_msg("system", marked=system_marked), _msg("user"), _msg("assistant"), end]
 
 
-def _on_the_wire(config, route: dict, messages: list) -> list[str]:
-    """Marker paths in the body LiteLLM's chat pass and *config*'s transform build from
-    a copy of *messages* on *route* (model and host), no network."""
-    model = route["model"]
-    params = {
-        **{key: value for key, value in route.items() if key != "model"},
-        "cache_control_injection_points": copy.deepcopy(SYSTEM_AND_END),
+def _on_the_wire(config, kwargs: dict) -> list[str]:
+    """Marker paths LiteLLM's chat pass and *config* build from *kwargs*."""
+    params = copy.deepcopy(kwargs)
+    model = params.pop("model")
+    messages = params.pop("messages")
+    deployment = {
+        key: params[key] for key in ("custom_llm_provider", "api_base") if key in params
     }
-    messages = copy.deepcopy(messages)
     AnthropicCacheControlHook.maybe_seed_default_injection_points(
-        params, messages, model, None, None, None, route.get("api_base")
+        params,
+        messages,
+        model,
+        deployment.get("custom_llm_provider"),
+        api_base=deployment.get("api_base"),
     )
-    _, messages, _ = AnthropicCacheControlHook().get_chat_completion_prompt(
+    _, messages, params = AnthropicCacheControlHook().get_chat_completion_prompt(
         model, messages, params, None, None, {}
     )
-    body = config().transform_request(model, messages, {"max_tokens": 16}, {}, {})
+    body = config().transform_request(
+        model, messages, {"max_tokens": 16, **params}, deployment, {}
+    )
     return _marker_paths(body)
 
 
@@ -174,19 +179,31 @@ def _on_the_wire(config, route: dict, messages: list) -> list[str]:
             id="Bedrock Converse",
         ),
         pytest.param(
-            {"model": "anthropic/claude-haiku-5-5", "api_base": OPENROUTER_BASE},
+            {
+                "model": "anthropic/claude-haiku-5-5",
+                "api_base": OPENROUTER_BASE,
+                "custom_llm_provider": "openrouter",
+            },
             OpenrouterConfig,
             True,
             id="OpenRouter Claude",
         ),
         pytest.param(
-            {"model": "openai/gpt-6.2-sol", "api_base": OPENROUTER_BASE},
+            {
+                "model": "openai/gpt-6.2-sol",
+                "api_base": OPENROUTER_BASE,
+                "custom_llm_provider": "openrouter",
+            },
             OpenrouterConfig,
             False,
             id="OpenRouter OpenAI model with a write price",
         ),
         pytest.param(
-            {"model": "deepseek/deepseek-chat", "api_base": OPENROUTER_BASE},
+            {
+                "model": "deepseek/deepseek-chat",
+                "api_base": OPENROUTER_BASE,
+                "custom_llm_provider": "openrouter",
+            },
             OpenrouterConfig,
             False,
             id="OpenRouter DeepSeek",
@@ -200,22 +217,28 @@ async def test_the_fill_puts_what_litellm_itself_puts_on_each_providers_wire(
     transform; OpenRouter drops an OpenAI model's markers, so both are empty there."""
     kwargs = _chat(*_convo(system_marked=True, string_end=string_end), **route)
     wanted = _on_the_wire(
-        config, route, _convo(system_marked=False, string_end=string_end)
+        config, _chat(*_convo(system_marked=False, string_end=string_end), **route)
     )
 
     sent = await _filled(kwargs)
 
     assert bool(wanted) is keeps
-    assert (_on_the_wire(config, route, kwargs["messages"]) != wanted) is keeps
-    assert _on_the_wire(config, route, sent["messages"]) == wanted
+    assert _on_the_wire(config, sent) == wanted
+
+
+async def test_a_client_marked_first_turn_keeps_only_its_system_marker() -> None:
+    """A first turn with a client marker keeps the deployment's points inactive."""
+    kwargs = _chat(_msg("system", marked=True), _msg("user"))
+
+    sent = await _filled(kwargs)
+
+    assert _sent_markers(sent) == 1
 
 
 async def test_a_call_marked_short_of_its_end_gets_the_end_marker() -> None:
     """LiteLLM stands its end marker down for a client-marked system prompt, so the hook
     adds it: Anthropic then gets the system marker and the end marker."""
     kwargs = _short_of_its_end()
-    assert _sent_markers(kwargs) == 1
-
     sent = await _filled(kwargs)
 
     assert sent["messages"][-1]["content"][-1]["cache_control"] == MARK
@@ -475,7 +498,15 @@ async def test_a_call_the_rule_does_not_reach_goes_as_the_client_sent_it(
 
     sent = await _filled(kwargs)
 
-    assert sent == before
+    assert sent.get("cache_control_injection_points") in (
+        None,
+        before.pop("cache_control_injection_points"),
+    )
+    assert {
+        key: value
+        for key, value in sent.items()
+        if key != "cache_control_injection_points"
+    } == before
 
 
 @pytest.mark.parametrize(
@@ -523,7 +554,11 @@ async def test_a_marker_inside_a_tool_result_counts_toward_the_four() -> None:
 
     sent = await _filled(kwargs, "anthropic_messages")
 
-    assert sent == before
+    assert sent == {
+        key: value
+        for key, value in before.items()
+        if key != "cache_control_injection_points"
+    }
 
 
 async def test_a_call_with_no_client_marker_is_left_to_litellms_own_markers() -> None:
@@ -607,6 +642,7 @@ async def test_a_blank_string_end_is_left_as_the_client_sent_it(
     )
     before = copy.deepcopy(kwargs)
 
+    before.pop("cache_control_injection_points")
     assert await _filled(kwargs) == before
 
 

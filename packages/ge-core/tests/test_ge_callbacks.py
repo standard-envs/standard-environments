@@ -164,10 +164,14 @@ def _logging_payload():
             get_logging_payload,
         )
     try:
-        from litellm.proxy.proxy_server import general_settings  # noqa: F401, PLC0415
+        from litellm.proxy.proxy_server import (  # noqa: PLC0415
+            general_settings,  # noqa: F401
+            general_settings_view,  # noqa: F401
+        )
     except ImportError:
         proxy_server = types.ModuleType("litellm.proxy.proxy_server")
         proxy_server.general_settings = {}  # type: ignore[attr-defined]
+        proxy_server.general_settings_view = dict  # type: ignore[attr-defined]
         sys.modules["litellm.proxy.proxy_server"] = proxy_server
     return get_logging_payload
 

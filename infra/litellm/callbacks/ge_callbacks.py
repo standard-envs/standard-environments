@@ -14,8 +14,7 @@ import litellm
 from fastapi import HTTPException
 from litellm.exceptions import AuthenticationError
 
-# LiteLLM internals like the credential accessor below; the image, infra/litellm and the
-# test venv all pin 1.100.4, and test_ge_callbacks_end_marker.py imports these names.
+# The gateway and its tests share the pinned LiteLLM cache-control helpers.
 from litellm.integrations.anthropic_cache_control_hook import (
     CACHE_BREAKPOINT_KEYS,
     MAX_CACHE_CONTROL_BLOCKS,
@@ -230,16 +229,21 @@ def _marked_end(message: object) -> object:
 
 
 def fill_end_marker(kwargs: dict, call_type: object) -> dict:
-    """Put an end marker on a `cache_control` chat or /v1/messages call with an
-    assistant turn, 1 to 3 client markers and none at its end; others go as sent."""
+    """Keep client cache points and fill an eligible chat or Messages call's end."""
     messages = kwargs.get("messages")
+    points = kwargs.get(INJECTION_POINTS)
     if (
         call_type not in FILLED_CALL_TYPES
+        or not points
         or not isinstance(messages, list)
-        or not messages
     ):
         return kwargs
-    points = kwargs.get(INJECTION_POINTS) or []
+    held = _markers_in([messages, kwargs.get("system"), kwargs.get("tools")])
+    if not held:
+        return kwargs
+    # LiteLLM 1.109 applies configured points even on client-marked requests.
+    # Keep the client's selection and let only the gateway's end fill add a point.
+    kwargs = {key: value for key, value in kwargs.items() if key != INJECTION_POINTS}
     if not any(
         isinstance(point, dict)
         and point.get("location") == "message"
@@ -252,15 +256,14 @@ def fill_end_marker(kwargs: dict, call_type: object) -> dict:
     ):
         return kwargs
     # LiteLLM's own judgment of the marker key; OpenAI's dialect is not `cache_control`.
-    if AnthropicCacheControlHook._targets_openai_prompt_cache_breakpoint(
+    if AnthropicCacheControlHook.targets_openai_prompt_cache_breakpoint(
         kwargs.get("model"),
         kwargs.get("custom_llm_provider"),
         kwargs.get("api_base") or kwargs.get("base_url"),
         kwargs.get("prompt_cache_options"),
     ):
         return kwargs
-    held = _markers_in([messages, kwargs.get("system"), kwargs.get("tools")])
-    if not 0 < held < MAX_CACHE_CONTROL_BLOCKS:
+    if held >= MAX_CACHE_CONTROL_BLOCKS:
         return kwargs
     end = _marked_end(messages[-1])
     if end is messages[-1]:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -103,14 +104,18 @@ class Usage:
             self.cached_tokens += cached
 
         hidden = _field(response, "_hidden_params")
-        raw_cost = hidden.get("response_cost") if isinstance(hidden, dict) else None
+        raw_cost = hidden.get("response_cost") if isinstance(hidden, Mapping) else None
         cost = _finite_nonnegative_cost(raw_cost)
         if cost is not None:
             self.cost_calls += 1
             self.cost_usd += cost
 
-        # OpenRouter names the serving provider; a reply naming none is not counted.
+        # LiteLLM carries OpenRouter's streamed provider in the response metadata.
         provider = _field(response, "provider")
+        if (not isinstance(provider, str) or not provider) and isinstance(
+            hidden, Mapping
+        ):
+            provider = hidden.get("upstream_provider")
         if isinstance(provider, str) and provider:
             self.served_by[provider] = self.served_by.get(provider, 0) + 1
 
