@@ -519,7 +519,8 @@ the gate's temp folder, which `scripts/gate_temp.py` owns: each `ge-prepush-*` a
 out however the gate ends, SIGTERM, SIGINT and SIGHUP included, with `TMPDIR` and
 pytest's numbered basetemps inside it; one bounded pass at gate start removes a
 gate folder whose owner is gone and its own worktree registration, never another
-checkout's. `run_touched_tests._pushed_tree` also sets `TMPDIR` there for tier 1. The gate subprocess inherits the caller's environment, including
+checkout's; on a signal an earlier Python handler stops the children that write into
+the folder and the context manager's own exit removes it afterwards. `run_touched_tests._pushed_tree` also sets `TMPDIR` there for tier 1. The gate subprocess inherits the caller's environment, including
 `PATH`, at launch, then sets `TMPDIR` and Python's temp directory to the gate
 scratch before importing or executing the merged gate. The one value it does not inherit is
 `UV_PROJECT_ENVIRONMENT`: the check binds it to the merge tree's own `.venv` for tier 1 and

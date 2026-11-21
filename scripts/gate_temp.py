@@ -97,10 +97,19 @@ class _Owned:
         for number, handler in self.previous.items():
             signal.signal(number, handler)
 
-    def _on_signal(self, number: int, frame: object) -> None:
-        """Clean up, then let the signal do what it would have done unwatched."""
-        self.clean()
+    def _on_signal(self, number: int, frame: FrameType | None) -> None:
+        """Hand the signal to an earlier handler first, so it stops the children that
+        write into the folder; clean here only when nobody else will, then re-raise."""
+        earlier = self.previous.get(number)
         self.restore()
+        if callable(earlier):
+            # Its own stop path unwinds this context manager, whose `finally` cleans:
+            # removing the folder from here would race the children it is stopping.
+            earlier(number, frame)
+            return
+        self.clean()
+        if earlier is signal.SIG_IGN:
+            return
         os.kill(os.getpid(), number)
 
 
@@ -120,6 +129,8 @@ def gate_temp_dir(
     """
     root = Path(make_gate_temp_dir(worktree)) if root is None else root
     path = Path(tempfile.mkdtemp(prefix=prefix, dir=root))
+    # The marker goes in first: the prune reads a missing marker as a dead owner, so a
+    # folder must never be visible without one.
     (path / OWNER_FILE).write_text(f"{os.getpid()}\n", encoding="utf-8")
     saved = {name: os.environ.get(name) for name in _ENV}
     os.environ["TMPDIR"] = str(path)

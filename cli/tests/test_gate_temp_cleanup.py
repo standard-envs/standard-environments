@@ -3,6 +3,7 @@ when a lane kills the gate's process group with SIGTERM."""
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import subprocess
@@ -72,6 +73,68 @@ def test_a_gate_tree_is_removed_when_the_gate_is_killed(tmp_path, monkeypatch) -
             os.killpg(os.getpgid(started.pid), signal.SIGKILL)
 
     assert not folder.exists(), "the killed gate left its tree folder behind"
+    listed = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert str(folder / "tree") not in listed
+
+
+def test_a_gate_tree_is_removed_while_a_child_still_writes(tmp_path) -> None:
+    """A writer the earlier handler must stop first: the folder is still whole when
+    that handler runs, and both it and the registration go afterwards."""
+    root = _gate_root(tmp_path)
+    marker = tmp_path / "stop.json"
+    script = (
+        "import json, os, signal, subprocess, sys, threading, time\n"
+        "from pathlib import Path\n"
+        f"sys.path.insert(0, {str(REPO)!r})\n"
+        "from scripts.gate_temp import gate_temp_dir\n"
+        "folder = None\n"
+        "def stop(number, frame):\n"
+        "    Path(os.environ['STOP_MARKER']).write_text(json.dumps({\n"
+        "        'folder_present': folder is not None and folder.is_dir()}))\n"
+        "    raise SystemExit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        f"with gate_temp_dir('ge-prepush-tree-', root=Path({str(root)!r})) as held:\n"
+        "    folder = held\n"
+        "    tree = folder / 'tree'\n"
+        "    subprocess.run(['git', 'worktree', 'add', '--detach', '--quiet',\n"
+        "                    str(tree), 'HEAD'], check=True)\n"
+        "    print(folder, flush=True)\n"
+        "    def write():\n"
+        "        target = folder / 'writer.log'\n"
+        "        while True:\n"
+        "            target.write_text('x' * 4096)\n"
+        "            time.sleep(0.01)\n"
+        "    threading.Thread(target=write, daemon=True).start()\n"
+        "    time.sleep(120)\n"
+    )
+    started = subprocess.Popen(
+        [sys.executable, "-c", script],
+        cwd=REPO,
+        stdout=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+        env={**os.environ, "STOP_MARKER": str(marker)},
+    )
+    try:
+        assert started.stdout is not None
+        folder = Path(started.stdout.readline().strip())
+        assert (folder / "tree" / ".git").exists()
+        os.killpg(os.getpgid(started.pid), signal.SIGTERM)
+        started.wait(timeout=60)
+    finally:
+        if started.poll() is None:
+            os.killpg(os.getpgid(started.pid), signal.SIGKILL)
+
+    assert json.loads(marker.read_text())["folder_present"] is True, (
+        "the folder was removed before the earlier handler stopped its writer"
+    )
+    assert not folder.exists(), "the killed gate left a folder a child was writing to"
     listed = subprocess.run(
         ["git", "worktree", "list", "--porcelain"],
         cwd=REPO,
