@@ -458,7 +458,9 @@ whatever its row holds (`_public_stored_ids` in `jobs.py`). The native-key model
 take the row through the request's `ModelAdmission`, so a run group of any size reads
 it once. The jobs, run-group, comparison, campaign start and join, and rerun routes
 read it before the request's first write (`ModelAdmission.prime`), and so does
-an agent retry (`POST /jobs/{job_id}/retry-agent`). A row that is
+an agent retry (`POST /jobs/{job_id}/retry-agent`), whose native-key check reads it; a
+retry of a priced own-key route (`model_route`) checks its key's own list through
+`prepare_run`, as before. A row that is
 missing, empty, a day old or more, or no longer validates is logged as an error, with
 its age when it is too old. The request then fetches the list live once, with no
 transaction open on its session, and stores it (`refresh_stored_catalog`). If that fetch fails, the row stands and, as before,

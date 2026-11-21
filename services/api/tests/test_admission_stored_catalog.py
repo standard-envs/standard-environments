@@ -48,6 +48,7 @@ from ge_api.db.tables import (
     RunGroup,
     UserCredential,
 )
+from ge_api.services.credentials import register_credential
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
@@ -640,17 +641,39 @@ async def test_a_campaign_start_stores_a_missing_row_before_its_reservation(
     assert await session.get(PlatformCatalog, "openrouter", populate_existing=True)
 
 
-async def test_an_agent_retry_stores_a_missing_row_before_its_first_write(
+@pytest.mark.parametrize("down", [False, True], ids=["answers", "down"])
+async def test_an_agent_retry_checks_its_model_against_the_list_it_primed(
     client,
     api_app,
     session,
     users,
     task,  # noqa: F811
+    down: bool,
 ) -> None:
-    """A retry primes as a launch does: a missing list is fetched once and stored."""
+    """A retry fetches a missing list before it locks its source, then checks the model
+    against that answer; with OpenRouter down it refuses, having asked once."""
+    key = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=USER,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="openrouter",
+        secret="sk-or-v1-retry-prime-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="eq-37-retry-prime",
+    )
+    listed = _catalog(await database_now(session), "acme/alpha")
+    gateway = _Gateway(listed)
+    _stored_service(api_app, session, gateway)
     created = await client.post(
         "/jobs",
-        json={"task_id": str(task.task_id), "agents": ["nop"], "estimated_usd": 0.0},
+        json={
+            "task_id": str(task.task_id),
+            "agents": ["archipelago-loop"],
+            "models": ["openrouter/acme/alpha"],
+            "credential_id": str(key.credential_id),
+            "estimated_usd": 0.0,
+        },
         headers=as_user(USER),
     )
     assert created.status_code == 202, created.text
@@ -660,17 +683,46 @@ async def test_an_agent_retry_stores_a_missing_row_before_its_first_write(
     source.failure_reason = "runner_transport"
     source.failure_retryable = True
     source.finished_at = datetime.now(UTC)
-    gateway = _Gateway(_catalog(await database_now(session), "acme/alpha"))
-    _stored_service(api_app, session, gateway)
+    await session.execute(sa.delete(PlatformCatalog))
+    gateway.catalog = _DOWN if down else listed
+    gateway.asked.clear()
     await session.commit()
+    events: list[tuple[str, int]] = []
 
-    retried = await client.post(
-        f"/jobs/{source.job_id}/retry-agent", headers=as_user(USER)
-    )
+    def commit(_sync_session) -> None:
+        """Record a commit and the fetches made before it."""
+        events.append(("commit", len(gateway.asked)))
 
-    assert retried.status_code == 202, retried.text
+    def lock(_connection, _cursor, statement, *_rest) -> None:
+        """Record the read that locks the source job and the fetches made before it."""
+        if "FROM job_submissions" in statement and "FOR NO KEY UPDATE" in statement:
+            events.append(("lock", len(gateway.asked)))
+
+    connection = (await session.connection()).sync_connection
+    sa.event.listen(session.sync_session, "before_commit", commit)
+    sa.event.listen(connection, "before_cursor_execute", lock)
+    try:
+        retried = await client.post(
+            f"/jobs/{source.job_id}/retry-agent", headers=as_user(USER)
+        )
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", lock)
+        sa.event.remove(session.sync_session, "before_commit", commit)
+
+    if down:
+        assert retried.status_code == 409, retried.text
+        assert "openrouter catalog provider_unavailable" in retried.text
+    else:
+        assert retried.status_code == 202, retried.text
+    # The model check reads the answer the prime fetched instead of asking again.
     assert len(gateway.asked) == 1
-    assert await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert (stored is None) is down
+    locked = next(at for at, (what, _) in enumerate(events) if what == "lock")
+    before_fetch = [
+        at for at, (what, asked) in enumerate(events) if what == "commit" and asked == 0
+    ]
+    assert before_fetch and max(before_fetch) < locked, events
 
 
 async def test_a_gateway_harbor_check_admits_its_option_from_a_fresh_row(
