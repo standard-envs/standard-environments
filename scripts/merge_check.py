@@ -213,6 +213,8 @@ def check(pr: int, remote: str) -> int:
     # Review finding shown invalid: these helpers are private, but the scripts ship
     # together; test_merge_check exercises the merged gate's _diff_changes and the
     # launcher worktree helpers for real when run_touched_tests.py changes.
+    # Recorded before entering the pushed tree: deriving it later names that tree.
+    gate_tmpdir = gate.make_gate_temp_dir()
     with (
         gate._pushed_tree(commit) as worktree,
         gate._working_directory(worktree),
@@ -220,8 +222,6 @@ def check(pr: int, remote: str) -> int:
     ):
         if code := _tier_one():
             return code
-        # The recorded root, not one derived again after entering the pushed tree.
-        gate_tmpdir = os.environ.get(gate.GATE_ROOT_ENV) or gate.make_gate_temp_dir()
         done = subprocess.run(
             [*PYTHON, "-c", GATE_RUNNER],
             input=json.dumps(

@@ -7,6 +7,7 @@ marker, never a mutex.
 from __future__ import annotations
 
 import atexit
+import fcntl
 import os
 import shutil
 import signal
@@ -43,6 +44,7 @@ GATE_ROOT_ENV = "GATE_TEMP_ROOT"
 #: The marker naming the process that owns a folder; a dead pid means a dead run.
 OWNER_FILE = "owner.pid"
 #: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
+_LANE_LOCKS: dict[tuple[str, int], int] = {}
 LANES_DIR = "lanes"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 #: Scopes open in this process, innermost last: one signal reaps them all.
@@ -118,11 +120,12 @@ def _remove(path: Path) -> None:
 
 
 class _Owned:
-    """One gate folder and the handlers that remove it on a signal."""
+    """One gate folder: the marker lock it holds and the handlers that remove it."""
 
     def __init__(self, path: Path) -> None:
-        """Own *path*, with no handlers installed and nothing cleaned yet."""
+        """Own *path*: hold its marker's lock until the scope ends."""
         self.path = path
+        self.held = _hold(path / OWNER_FILE)
         self.previous: dict[int, _Handler] = {}
         self.done = False
         self.installed = False
@@ -135,6 +138,7 @@ class _Owned:
         if _lanes_alive(self.path):
             # Its lanes outlived this scope: the next gate's prune finds it by marker.
             return
+        _release(self.held)
         _remove(self.path)
 
     def install(self) -> None:
@@ -216,12 +220,8 @@ def gate_temp_dir(
 
 
 def _owner_alive(path: Path) -> bool:
-    """Whether the pid in *path*'s owner marker still runs; no marker means no owner."""
-    try:
-        pid = int((path / OWNER_FILE).read_text(encoding="utf-8").strip())
-    except (OSError, ValueError):
-        return False
-    return _pid_alive(pid)
+    """Whether *path*'s owner still holds its marker; no marker means no owner."""
+    return _probe(path / OWNER_FILE)
 
 
 def _in_use(path: Path) -> bool:
@@ -240,14 +240,18 @@ def enclosing_gate_folder(path: Path | str) -> Path | None:
 
 
 def record_lane(folder: Path, pid: int) -> None:
-    """Record lane *pid* under *folder* while it runs, so a prune leaves it alone."""
+    """Record lane *pid* under *folder*, holding its marker's lock while it runs."""
     lanes = folder / LANES_DIR
     lanes.mkdir(mode=0o700, exist_ok=True)
-    (lanes / str(pid)).write_text("", encoding="utf-8")
+    marker = lanes / str(pid)
+    _LANE_LOCKS[(str(folder), pid)] = _hold(marker)
 
 
 def forget_lane(folder: Path, pid: int) -> None:
     """Drop lane *pid*'s record once that lane ended."""
+    fd = _LANE_LOCKS.pop((str(folder), pid), None)
+    if fd is not None:
+        _release(fd)
     (folder / LANES_DIR / str(pid)).unlink(missing_ok=True)
 
 
@@ -287,22 +291,44 @@ def _staging_owner(path: Path) -> int | None:
 
 
 def _abandoned_staging(path: Path) -> bool:
-    """A staging folder whose builder is gone: its marker, else the pid in its name."""
+    """A staging folder whose builder is gone: its marker's lock, else the pid in its
+    name, which no process has claimed by holding a lock."""
     if (path / OWNER_FILE).exists():
         return not _owner_alive(path)
-    pid = _staging_owner(path)
-    return pid is not None and not _pid_alive(pid)
+    return _staging_owner(path) is not None
 
 
-def _pid_alive(pid: int) -> bool:
-    """Whether *pid* still runs, from a marker or a lane file."""
+def _probe(marker: Path) -> bool:
+    """Whether some process still holds *marker*'s lock: the kernel drops it when that
+    process ends, so a zombie or a reused pid cannot look alive."""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
+        fd = os.open(marker, os.O_RDONLY)
+    except OSError:
         return False
-    except PermissionError:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
         return True
-    return True
+    except OSError:
+        return False
+    finally:
+        os.close(fd)
+    return False
+
+
+def _hold(marker: Path) -> int:
+    """Open *marker* and keep its lock for as long as this process runs."""
+    fd = os.open(marker, os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    return fd
+
+
+def _release(fd: int) -> None:
+    """Drop a marker's lock and its descriptor."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def _lanes_alive(folder: Path) -> bool:
@@ -310,13 +336,7 @@ def _lanes_alive(folder: Path) -> bool:
     lanes = folder / LANES_DIR
     if not lanes.is_dir():
         return False
-    for marker in lanes.iterdir():
-        try:
-            if _pid_alive(int(marker.name)):
-                return True
-        except ValueError:
-            continue
-    return False
+    return any(_probe(marker) for marker in lanes.iterdir())
 
 
 def prune_gate_temp_dirs(

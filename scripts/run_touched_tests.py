@@ -1469,6 +1469,8 @@ def _tree_is_represented(sha: str) -> bool:
 
 @contextmanager
 def _pushed_tree(sha: str) -> Iterator[Path]:
+    """The tree a gate tests: this checkout when it is *sha* and clean, else a detached
+    worktree of *sha* the gate temp folder owns and removes."""
     if _tree_is_represented(sha):
         yield Path.cwd()
         return
@@ -1771,6 +1773,8 @@ def execute_groups(
 
 
 def main() -> int:
+    """What the hook asked for: a classification, a collection, or the gate's run of
+    the selected surfaces, each on the tree the push names."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--classify", action="store_true")
     parser.add_argument("--collect", nargs=2, metavar=("REMOTE", "UPDATES_FILE"))

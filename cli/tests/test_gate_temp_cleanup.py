@@ -35,12 +35,18 @@ def _gate_root(tmp_path: Path) -> Path:
     return root
 
 
+def _claim(folder: Path) -> int:
+    """Hold *folder*'s owner marker as a running gate does, and return its lock."""
+    (folder / OWNER_FILE).write_text("0\n")
+    return gate_temp._hold(folder / OWNER_FILE)
+
+
 def test_a_gate_folder_is_removed_on_a_clean_exit(tmp_path, monkeypatch) -> None:
     """The ordinary path takes the folder and its owner marker with it."""
     root = _gate_root(tmp_path)
     with gate_temp_dir("ge-bounded-suite-", root=root) as folder:
         assert folder.is_dir()
-        assert (folder / OWNER_FILE).read_text().strip() == str(os.getpid())
+        assert (folder / OWNER_FILE).read_text().split()[0] == str(os.getpid())
         made = folder
     assert not made.exists()
     assert list(root.glob("ge-bounded-suite-*")) == []
@@ -330,60 +336,103 @@ def test_a_cleaned_scope_is_left_alone_while_its_lanes_run(tmp_path) -> None:
     assert folder.is_dir()
 
 
+def test_a_running_lane_is_recorded_until_its_group_ends(tmp_path, monkeypatch) -> None:
+    """Through the scheduler, not a hand-written marker: a lane's pid is recorded in
+    the suite folder and in the checkout it runs in while it works, and gone after."""
+    from scripts.lanes import bounded_suite
+
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-scheduler"
+    tree = folder / "tree"
+    tree.mkdir(parents=True)
+    seen: list[tuple[Path, int]] = []
+    dropped: list[tuple[Path, int]] = []
+    monkeypatch.setattr(
+        bounded_suite, "record_lane", lambda where, pid: seen.append((where, pid))
+    )
+    monkeypatch.setattr(
+        bounded_suite, "forget_lane", lambda where, pid: dropped.append((where, pid))
+    )
+    (tree / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    probe = tree / "test_a.py"
+    probe.write_text("import time\n\n\ndef test_slow() -> None:\n    time.sleep(0.4)\n")
+    code = bounded_suite.run(
+        [[str(probe)]], bounded_suite.Budget("t", 1, 512, 1), [], cwd=str(tree)
+    )
+
+    assert code == 0
+    # The checkout it runs in is vouched for, as is the suite's own scratch.
+    assert folder in {where for where, _ in seen}, seen
+    assert {pid for _, pid in seen} == {pid for _, pid in dropped}
+
+
+def test_a_lane_whose_process_ended_holds_no_lock(tmp_path) -> None:
+    """Liveness is the lock, not the pid: a lane that ended — zombie, or a pid reused
+    later — holds nothing, so its folder is leftover."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-zombie"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    lanes = folder / "lanes"
+    lanes.mkdir()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - the child ends at once
+        os._exit(0)
+    try:
+        (lanes / str(pid)).write_text(str(pid))
+        removed = prune_gate_temp_dirs(root=root)
+        assert folder in removed, "an ended lane kept its folder alive"
+    finally:
+        os.waitpid(pid, 0)
+
+
+def test_a_reused_pid_does_not_keep_a_folder_alive(tmp_path) -> None:
+    """A marker from a killed gate can be matched by an unrelated process later; the
+    stored start time is what tells them apart."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-reused"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text(f"{os.getpid()} Thu Jan  1 00:00:00 1970\n")
+
+    removed = prune_gate_temp_dirs(root=root)
+
+    assert folder in removed, "a reused pid kept an abandoned folder"
+
+
 def test_an_orphaned_registration_goes_even_without_a_folder(tmp_path, monkeypatch):
     """Git lists a worktree whose folder a kill removed: nothing is testing there, so
     the registration is dropped rather than carried by every later gate."""
     root = _gate_root(tmp_path)
+    repo = _own_repo(tmp_path)
     folder = root / "ge-prepush-tree-gone"
     folder.mkdir()
     tree = folder / "tree"
-    tree.mkdir()
+    subprocess.run(
+        ["git", "worktree", "add", "--detach", "--quiet", str(tree), "HEAD"],
+        cwd=repo,
+        check=True,
+    )
+    real_run = gate_temp.subprocess.run
+
+    def in_repo(command, *args, **kwargs):
+        """Run the module's git in the test's own repository."""
+        return real_run(command, *args, **{**kwargs, "cwd": repo})
+
     monkeypatch.setattr(gate_temp, "_registrations", lambda: [tree])
+    monkeypatch.setattr(gate_temp.subprocess, "run", in_repo)
     shutil.rmtree(folder)
 
     removed = prune_gate_temp_dirs(root=root)
 
     assert removed == [tree]
-
-
-def test_a_scope_keeps_its_folder_while_a_lane_uses_it(tmp_path) -> None:
-    """An interrupted gate leaves a folder its lanes still write into for the next
-    prune instead of removing it under them."""
-    root = _gate_root(tmp_path)
-    with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
-        record_lane(folder, os.getpid())
-    assert folder.is_dir(), "the exit path removed a folder a live lane uses"
-
-    # The gate that owned it has exited, so the next prune may take it.
-    forget_lane(folder, os.getpid())
-    (folder / OWNER_FILE).write_text("999999999\n")
-    assert folder in prune_gate_temp_dirs(root=root)
-    assert not folder.exists()
-
-
-def test_a_running_suite_records_its_lane_against_the_tree(
-    tmp_path, monkeypatch
-) -> None:
-    """The wiring itself: the suite runner records each lane against the checkout it
-    runs in, not only against its own scratch folder."""
-    from scripts.lanes import bounded_suite
-
-    root = _gate_root(tmp_path)
-    folder = root / "ge-prepush-tree-wired"
-    tree = folder / "tree"
-    tree.mkdir(parents=True)
-    recorded: list[tuple[Path, int]] = []
-    monkeypatch.setattr(
-        bounded_suite, "record_lane", lambda where, pid: recorded.append((where, pid))
-    )
-    monkeypatch.setattr(bounded_suite, "forget_lane", lambda *_: None)
-    budget = bounded_suite.Budget("t", 1, 512, 1)
-
-    bounded_suite.run(
-        [[str(tmp_path / "test_none.py")]], budget, [], cwd=str(tree), environment={}
-    )
-
-    assert any(where == folder for where, _ in recorded), recorded
+    listed = subprocess.run(
+        ["git", "worktree", "list", "--porcelain"],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert str(tree) not in listed, "git still lists the removed registration"
 
 
 def test_a_scope_creates_a_root_that_is_not_there_yet(tmp_path) -> None:
@@ -445,6 +494,7 @@ def test_the_next_prune_removes_it_once_its_lane_is_gone(tmp_path) -> None:
     gate_temp._ACTIVE.remove(owned)
 
     forget_lane(folder, os.getpid())
+    gate_temp._release(owned.held)
     removed = prune_gate_temp_dirs(root=root)
 
     assert folder in removed
@@ -537,8 +587,12 @@ def test_a_staging_folder_killed_before_its_marker_is_pruned(tmp_path) -> None:
     dead.mkdir()
     live = root / f".ge-prepush-tree-{os.getpid()}-xyz789"
     live.mkdir()
+    lock = _claim(live)
 
-    removed = prune_gate_temp_dirs(root=root)
+    try:
+        removed = prune_gate_temp_dirs(root=root)
+    finally:
+        gate_temp._release(lock)
 
     assert not dead.exists()
     assert live.is_dir()
@@ -600,7 +654,7 @@ def test_a_folder_is_never_visible_without_its_owner(tmp_path, monkeypatch) -> N
     monkeypatch.setattr(tempfile, "mkdtemp", watch)
     with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
         assert folder.name.startswith("ge-prepush-tree-")
-        assert (folder / OWNER_FILE).read_text().strip() == str(os.getpid())
+        assert (folder / OWNER_FILE).read_text().split()[0] == str(os.getpid())
     assert all(
         not name.startswith("ge-prepush-tree-") for names in seen for name in names
     ), seen
@@ -664,10 +718,13 @@ def test_the_prune_removes_only_the_gates_own_dead_folders(
     for folder in (dead, alive, other):
         folder.mkdir()
     (dead / OWNER_FILE).write_text("999999999\n")
-    (alive / OWNER_FILE).write_text(f"{os.getpid()}\n")
+    held = _claim(alive)
     (other / OWNER_FILE).write_text("999999999\n")
 
-    removed = prune_gate_temp_dirs(root=root)
+    try:
+        removed = prune_gate_temp_dirs(root=root)
+    finally:
+        gate_temp._release(held)
 
     assert not dead.exists()
     assert alive.is_dir() and other.is_dir()
@@ -679,8 +736,11 @@ def test_the_prune_leaves_a_live_gates_folder_alone(tmp_path, monkeypatch) -> No
     root = _gate_root(tmp_path)
     held = root / "ge-prepush-contracts-live"
     held.mkdir()
-    (held / OWNER_FILE).write_text(f"{os.getpid()}\n")
+    lock = _claim(held)
     (held / "temp-guard-passed").write_text("")
 
-    assert prune_gate_temp_dirs(root=root) == []
+    try:
+        assert prune_gate_temp_dirs(root=root) == []
+    finally:
+        gate_temp._release(lock)
     assert (held / "temp-guard-passed").is_file()
