@@ -159,7 +159,7 @@ class _Jobs(ExecutionListing, Protocol):
         user_id: str | None = None,
     ) -> str:
         """Record the launch, then start one execution on *lane* (a Batch one on the VM
-        *resources* need, labelled with *user_id*); its name."""
+        *resources* need, labelled *user_id* if valid); its name."""
         ...
 
     async def get(self, name: str) -> ExecutionView | None:

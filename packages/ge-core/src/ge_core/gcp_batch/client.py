@@ -169,7 +169,8 @@ class BatchJobRequest:
     labels: dict[str, str]
     #: The Batch location (`projects/{p}/locations/{region}`) this job is created in.
     region: str
-    #: The `User.user_id` the job runs for, written as `USER_LABEL` on the job and VMs.
+    #: The `User.user_id` the job runs for, written as `USER_LABEL` on the job and VMs
+    #: only when it matches `_LABEL_VALUE`; otherwise the job carries no user.
     # Review finding shown invalid: every caller passes keywords, so placing this field
     # before `network` moves no argument any caller sends.
     user_id: str | None = None
