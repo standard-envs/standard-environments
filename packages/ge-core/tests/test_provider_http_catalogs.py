@@ -997,13 +997,20 @@ async def test_openai_adapter_still_refuses_an_oauth_credential() -> None:
 
 
 async def test_cheaperinference_catalog_lists_with_each_credentials_own_key() -> None:
+    """Each credential's read lists live with its own key, so two keys of one provider
+    each see their own models and neither read answers from the other's."""
+
     class PerCredentialSecrets(_SecretStore):
+        """A vault holding one key per secret ref."""
+
         async def get(self, ref: str) -> str:
+            """The key stored under *ref*."""
             return {"vault/a": "ci-key-a", "vault/b": "ci-key-b"}[ref]
 
     requests: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """List one model named for the key that asked, noting the key."""
         key = request.headers["authorization"].removeprefix("Bearer ")
         requests.append(key)
         suffix = "a" if key == "ci-key-a" else "b"

@@ -812,9 +812,9 @@ export function AgentSelector({
   useEffect(() => {
     const subject = liveSubject.listings(viewerId);
     if (!live || !subject || targetCredentialIds === "") return undefined;
-    let handled = live.heardAt(subject);
+    let handled = live.heardRevision(subject);
     return live.add([subject], () => {
-      const heard = live.heardAt(subject);
+      const heard = live.heardRevision(subject);
       if (heard <= handled) return;
       handled = heard;
       for (const controller of inFlightRef.current.values()) controller.abort();
@@ -834,6 +834,11 @@ export function AgentSelector({
       return true;
     });
     if (dropped.length === 0) return;
+    // A read already asking again began before this roster read: it is replaced, not awaited.
+    for (const [id] of dropped) {
+      inFlightRef.current.get(id)?.abort();
+      inFlightRef.current.delete(id);
+    }
     setListingRecords((current) => {
       const next = new Map(current);
       for (const [id, record] of dropped) if (next.get(id) === record) next.delete(id);

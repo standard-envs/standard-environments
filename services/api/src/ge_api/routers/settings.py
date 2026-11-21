@@ -941,6 +941,8 @@ async def refresh_credential_catalog(
     # missing gateway, and with one it names each gateway it stored.
     # Review (409 for a named direct provider with no platform key, once a 200) does not
     # hold: it has no stored list or cache to refresh, the case the 409 states.
+    # Review (the `provider` text omits cache-only providers) does not hold: only a
+    # stored or gateway row has a cache; a row with neither is refused with the 409.
     if provider is not None and not cleared and provider not in gateway_providers():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

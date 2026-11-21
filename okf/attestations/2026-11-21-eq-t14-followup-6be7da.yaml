@@ -1,0 +1,105 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:00:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on subscriptions and readUntil against LiveEvents in web/src/lib/live-events.tsx (heardRevision, the ready, resync and onmessage handlers, close); the rest of the note was not re-read."
+  details: "Follow-up to PR 2552: heardAt became heardRevision, a count, so events in one millisecond differ."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:01:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the own-key route paragraph against model_catalogs.listed_catalog (a refused key reads credential_unusable, or listing while its group is queued) and the picker paragraph against agent-selector.tsx and live-events.tsx; other sections were not re-read."
+  details: "Follow-up to PR 2552: refused key's pending state named; heardRevision replaces heardAt."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:01:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for live-events, LiveEvents, heardAt, heardRevision, listings and resync mentions and read its Live subjects section; it covers documentation live subjects and says nothing about callback subscriptions or ready replay. The rest of the note was not read."
+  details: "Named only because live-events.md changed again in the follow-up to PR 2552 (heardRevision)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:03:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the re-wrapped picker paragraph against agent-selector.tsx and live-events.tsx (heardRevision); the own-key paragraph was attested earlier in this file; other sections were not re-read."
+  details: "Follow-up to PR 2552: line wrap only after review nit."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:03:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read the heardRevision sentence against LiveEvents after the frames registry fold (one map holds the time and the revision); the rest of the note was not re-read."
+  details: "Follow-up to PR 2552: registry fold after review nit; text unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:09:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the heardRevision paragraph against LiveEvents.heardRevision after the Devin finding: it is a place in one sequence of frames and recoveries, not a count of the subject's changes; the rest of the note was not re-read."
+  details: "Wording fix on PR 2562 round 1."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:09:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph's heardRevision phrase against live-events.tsx; other sections were not re-read."
+  details: "Wording fix on PR 2562 round 1."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:31:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the own-key paragraph against StoredAccountCatalogs.read (a refused key now reads its refusal before the owner check) and the picker paragraph against agent-selector.tsx (the roster drop aborts the read in flight); other sections were not re-read."
+  details: "PR 2562 round 2: refused key reads its refusal whoever owns the list; a roster read replaces a read already asking again."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:31:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the heardRevision sentences against LiveEvents (frames map cleared in close and pruned in open); the rest of the note was not re-read."
+  details: "PR 2562 round 2: the 'only rises' guarantee is qualified to a subject on the stream."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:39:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph on the stored-row page read (the no-process-holds-a-list passage) against StoredAccountCatalogs.read in model_catalogs.py (a refused key reads its refusal before the owner check); the rest of the note was not re-read."
+  details: "PR 2562: the passage now says a refused key reads its own refusal whoever owns the group's list."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:39:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the owner's-keys copy rule (the paragraph before the roles-table check) against _PLATFORM_FUNDING in test_owner_keys_copy.py and the reworded Refresh catalog sentence in settings-credentials.json; searched the note for model-lists, Refresh models and Refresh catalog, which it does not describe; the rest was not re-read."
+  details: "PR 2562: the settings-credentials guide no longer says the lists have a platform key, which test_owner_keys_copy.py forbids, and its model-lists paragraph names a refused key's refusal."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:39:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the ADR for StoredAccountCatalogs, listed_with, unusable, refused and model_catalogs and read Decision 1, which defines the group entry and its unusable list; the picker read order is not described there. The rest of the ADR was not read."
+  details: "Named only because model_catalogs.py changed (a refused key reads its refusal before the owner check)."
+- note: "okf/runbooks/temporal-host-outage-2026-10-07.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T17:39:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the runbook for model_catalogs, StoredAccountCatalogs, listing and refus; the only hits are its resource list and an unrelated connection-refused line. The rest was not read."
+  details: "Named only because model_catalogs.py changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T18:39:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored-list and catalog refresh paragraph against refresh_credential_catalog in routers/settings.py, ModelCatalogService.stored_provider_ids and refresh_platform_catalogs; the rest of the note was not re-read."
+  details: "Follow-up to PR 2552: the 409 a named provider with no stored list, gateway listing or cache gets is now stated."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T18:39:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for catalogs/refresh, refresh now, clear_cache and 409; its only 409 is the run-group retry endpoint's credential refusal, so it says nothing about the catalog refresh route; the rest was not read."
+  details: "Named only because test_credentials.py gained a refresh-route test."

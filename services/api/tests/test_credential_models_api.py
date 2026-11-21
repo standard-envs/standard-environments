@@ -948,6 +948,7 @@ async def _two_cheaperinference_keys(
     one's list being the group's; returns their ids, the asking log and the service."""
 
     async def accept(*args, **kwargs):
+        """Admit every registration, as the real check is not under test."""
         return None
 
     monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", accept)
@@ -1127,6 +1128,53 @@ async def test_a_group_with_only_a_failed_listing_lists_each_key_live(
         for name, response in listed.items()
     } == {"first": ["claude-opus-5"], "second": ["glm-5.3"]}
     assert sorted(asked) == ["first", "second"]
+
+
+async def test_a_refused_key_reads_its_refusal_though_another_key_owns_the_list(
+    client: httpx.AsyncClient,
+    api_app,
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+) -> None:
+    """PR 2552 review: the group's list belongs to the second key, but the first key's
+    saved refusal still answers for it; its provider is not asked again."""
+    from ge_api.db.tables import UserCredential
+    from ge_api.services.user_cli_models import ListingGroup, record_listing
+    from ge_core.cli_listing import listing_provider_id
+    from ge_core.models.credential import CredentialKind
+
+    ids, asked, service = await _two_cheaperinference_keys(
+        client, api_app, session, monkeypatch, users
+    )
+    user_id = (await session.get(UserCredential, ids["first"])).user_id
+    await record_listing(
+        session,
+        group=ListingGroup(
+            user_id=user_id,
+            harness=listing_provider_id(MODEL_PROVIDERS["cheaperinference"]),
+            kind=CredentialKind.API_KEY,
+        ),
+        version="*",
+        models=[],
+        reason="credential_unusable",
+        reported_version=None,
+        refused=[ids["first"]],
+    )
+    await session.flush()
+    api_app.dependency_overrides[get_model_catalogs] = lambda: service
+    try:
+        refused = await client.get(
+            f"/settings/credentials/{ids['first']}/models",
+            headers=as_user(users["contributor"]),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_model_catalogs)
+
+    assert refused.status_code == 200, refused.text
+    assert refused.json()["items"] == []
+    assert refused.json()["reason"] == "credential_unusable"
+    assert asked == []
 
 
 @pytest.mark.parametrize(

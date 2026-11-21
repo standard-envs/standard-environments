@@ -105,12 +105,15 @@ no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) reads the roste
 at the earliest price deadline still ahead when it loaded, and for none already past,
 since a stored list read at any age returns the same row. It also drops a held
 credential listing and asks again once, per roster read, when a route of that credential
-was observed after the listing (`rosterObservedAt`), and `rosterWithListings` leaves such
-a route to the roster until then. A `listings:{viewer}` frame (a sweep or Refresh models
+was observed after the listing (`rosterObservedAt`), replacing a read already asking again
+that began before it, and `rosterWithListings` leaves such a route to the roster until
+then. A `listings:{viewer}` frame (a sweep or Refresh models
 storing a group list, or a refresh queued or claimed) drops every held listing and aborts
 the reads in flight, as does a reconnect or resync, which may have missed one; the first
-ready replay of the subject is neither (`LiveEvents.heardAt`) and asks nothing. A read loads these rows only for a full (not `defer_models`) read by a caller who
-may spend owner keys and not on a `plugin_picks` read, in a deployment with the gateway
+ready replay of the subject is neither (`LiveEvents.heardRevision`, a place in one sequence of
+events, so two in one millisecond still differ) and asks nothing. A read loads these rows only for a full (not
+`defer_models`) read by a caller who may spend owner keys and not on a `plugin_picks` read, in
+a deployment with the gateway
 route lifecycle and LiteLLM proxy configured; whether a harness then lists the platform
 route still depends on its retained gateway proof. A sync whose stored
 rows differ sends the `platform_models` live subject, so an open roster
@@ -158,7 +161,8 @@ listed key reads the group list in `user_cli_models` with no call to its provide
 the key that list was `listed_with` (the group row is read once, so the owner and the
 list come from one snapshot); another key of the group, or any key not refused of a
 group with only failed listings, asks its provider on each read, until each key has its
-own stored list (T14b); a refused key reads its own refusal. A key whose group has no stored list
+own stored list (T14b); a refused key, whoever owns the list, reads its own refusal
+(`credential_unusable`), or `listing` while its group is queued. A key whose group has no stored list
 yet reads `listing` and is dropped, as a key its provider refuses is.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no

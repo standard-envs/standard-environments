@@ -5737,10 +5737,11 @@ async def test_the_preflight_gate_probes_the_credential_selection_picked(
     assert probed == ["anthropic"]
 
 
-async def test_refresh_now_clears_a_named_live_catalog(
+async def test_refresh_now_refuses_a_named_provider_with_nothing_to_refresh(
     client: httpx.AsyncClient, api_app, users: dict[str, str]
 ) -> None:
-    """191: the credentials page's "refresh now" action."""
+    """191: "refresh now" asks the service to clear the named provider, and refuses a
+    `USER_LISTED` row, which has no source, cache, stored list or gateway listing."""
     from ge_api.deps import get_model_catalogs
 
     calls: list[str | None] = []
@@ -5749,8 +5750,9 @@ async def test_refresh_now_clears_a_named_live_catalog(
         providers = {"claude-code": object()}
 
         def clear_cache(self, provider_id: str | None = None) -> tuple[str, ...]:
+            """Record the ask; a row with no source has no cache, as in production."""
             calls.append(provider_id)
-            return ("claude-code",)
+            return ()
 
         def stored_provider_ids(self) -> tuple[str, ...]:
             """No provider keeps a stored list, so the refresh stores none."""
@@ -5766,8 +5768,10 @@ async def test_refresh_now_clears_a_named_live_catalog(
     finally:
         api_app.dependency_overrides.pop(get_model_catalogs)
 
-    assert response.status_code == 200, response.text
-    assert response.json() == {"cleared": ["claude-code"]}
+    assert response.status_code == 409, response.text
+    assert (
+        response.json()["detail"] == "provider 'claude-code' has no refreshable catalog"
+    )
     assert calls == ["claude-code"]
 
 

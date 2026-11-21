@@ -950,6 +950,7 @@ describe("credentialListingRefusal (ticket 424, Codex r2)", () => {
   it("lets a roster route read after its listing speak, and names when the roster last read a credential (PR 2552)", () => {
     const route = roster[0].modelRoutes?.[0];
     if (!route) throw new Error("fixture route");
+    /** The roster with the route's models read afresh at `observedAt`. */
     const rosterReadAt = (observedAt: string): AgentRosterEntry[] => [
       {
         ...roster[0],

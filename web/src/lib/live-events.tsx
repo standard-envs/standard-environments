@@ -20,14 +20,15 @@ export class LiveEvents {
   private streamSet = "";
   // Subjects the server confirmed it hears, when each last changed, and when each query's read began.
   private readySet = new Set<string>();
-  private readonly changedAt = new Map<string, number>();
+  private readonly frames = new Map<string, { at: number; revision: number }>();
   private readonly fetchedAt = new Map<string, number>();
   // One gate per query key with a re-read running or waiting, so a change during it reads once after.
   private readonly gates = new Map<string, () => void>();
   private stopCache: (() => void) | undefined;
   private dropped = false;
-  // When the stream last recovered from a gap (a reconnect or a resync), which may have missed frames.
-  private recoveredAt = 0;
+  // One sequence number for all frames and recoveries (a reconnect or resync); a subject keeps its last frame's.
+  private revision = 0;
+  private recoveryRevision = 0;
   private hidden = false;
   private held = new Set<string>();
   private heldReads = new Set<Subscription>();
@@ -61,10 +62,10 @@ export class LiveEvents {
     };
   }
 
-  /** When a frame last named *subject* or the stream last recovered from a gap, whichever is
-   *  later (ms since epoch), or 0: a newly heard subject's first ready replay is neither. */
-  heardAt(subject: string): number {
-    return Math.max(this.changedAt.get(subject) ?? 0, this.recoveredAt);
+  /** A place in one sequence of frames and recoveries: it rises with each frame naming *subject* and
+   *  each recovery from a gap, so two in one millisecond differ; a first ready replay raises none. */
+  heardRevision(subject: string): number {
+    return Math.max(this.frames.get(subject)?.revision ?? 0, this.recoveryRevision);
   }
 
   /** Close every stream and forget what it heard; a later add starts afresh, as when a
@@ -79,11 +80,11 @@ export class LiveEvents {
     this.streamSet = "";
     this.subscriptions.clear();
     this.readySet = new Set();
-    this.changedAt.clear();
+    this.frames.clear();
     this.fetchedAt.clear();
     this.gates.clear();
     this.dropped = false;
-    this.recoveredAt = 0;
+    this.recoveryRevision = 0;
     this.hidden = false;
     this.held.clear();
     this.heldReads.clear();
@@ -139,7 +140,7 @@ export class LiveEvents {
     if (this.stream) this.retiring.push(this.stream);
     this.streamSet = set;
     clearTimeout(this.retry);
-    for (const subject of this.changedAt.keys()) if (!subjects.includes(subject)) this.changedAt.delete(subject);
+    for (const subject of this.frames.keys()) if (!subjects.includes(subject)) this.frames.delete(subject);
     if (subjects.length === 0) {
       this.retire();
       this.stream = undefined;
@@ -166,13 +167,13 @@ export class LiveEvents {
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
       if (this.dropped) {
-        this.recoveredAt = Date.now();
+        this.recoveryRevision = ++this.revision;
         this.onChange();
       } else if (fresh.size > 0) this.onChange(fresh);
       this.dropped = false;
     });
     stream.addEventListener("resync", () => {
-      this.recoveredAt = Date.now();
+      this.recoveryRevision = ++this.revision;
       this.onChange();
     });
     // The server's one heartbeat timer retries a failed read, so a change whose re-read
@@ -183,7 +184,8 @@ export class LiveEvents {
     stream.onmessage = (event: MessageEvent<string>) => {
       const changed = new Set<string>(JSON.parse(event.data) as string[]);
       const now = Date.now();
-      for (const subject of changed) this.changedAt.set(subject, now);
+      const revision = ++this.revision;
+      for (const subject of changed) this.frames.set(subject, { at: now, revision });
       this.onChange(changed);
     };
     stream.onerror = () => {
@@ -206,7 +208,7 @@ export class LiveEvents {
   /** Whether a frame for one of the subscription's subjects arrived after its read began.
    *  A read begun in the frame's own millisecond is the frame's re-read and already current. */
   private missed(subscription: Subscription): boolean {
-    const changed = Math.max(0, ...[...subscription.subjects].map((subject) => this.changedAt.get(subject) ?? 0));
+    const changed = Math.max(0, ...[...subscription.subjects].map((subject) => this.frames.get(subject)?.at ?? 0));
     if (changed === 0) return false;
     if (typeof subscription.key === "function") return (subscription.since ?? 0) < changed;
     return this.client.getQueryCache().findAll({ queryKey: subscription.key })
