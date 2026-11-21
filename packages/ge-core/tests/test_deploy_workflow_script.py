@@ -1217,6 +1217,7 @@ def _build_without_zero(
             "PATH": f"{bin_dir}:{os.environ['PATH']}",
             "RUNNER_TEMP": str(tmp_path),
             "COMMIT": "c" * 40,
+            "GITHUB_RUN_ATTEMPT": "2",
         },
         capture_output=True,
         text=True,
@@ -1237,11 +1238,10 @@ def test_a_failed_zero_image_on_merge_leaves_it_to_deploy(tmp_path: Path) -> Non
     assert len(calls) == 3
     assert all("--reuse --build-record" in call for call in calls)
     assert "plugin-run" in calls[-1] and "--base-ref r" in calls[-1]
-    assert json.loads((tmp_path / "hosted-image-build.json").read_text()) == [
-        {"ref": "r"},
-        {"ref": "r"},
-        {"ref": "r"},
-    ]
+    assert json.loads((tmp_path / "hosted-image-build.json").read_text()) == {
+        "run_attempt": 2,
+        "images": [{"ref": "r"}, {"ref": "r"}, {"ref": "r"}],
+    }
 
 
 def test_a_release_whose_zero_image_cannot_be_built_leaves_the_hold_to_the_zero_step(

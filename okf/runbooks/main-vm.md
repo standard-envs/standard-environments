@@ -163,9 +163,11 @@ change needs ("After a merge that changes the VM's config" under step 3). Releas
 write the release bucket and read the VM's guest attributes, nothing else, so it cannot
 change `startup-script`. The VM's own account only reads the bucket.
 
-Every release recreates the containers built from the control-plane image, because its digest
-carries the commit. Since 2026-11-02, `api` and `web` are replaced without a gap. Both listen
-with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded,
+The control-plane digest can repeat across releases when Build reuses unchanged image
+content. `ge-release.sh` still attempts the explicit `api` and `web` swaps on each
+apply. Workers use ordinary Compose reconciliation: a repeated digest and unchanged
+resolved config need no worker recreation. Since 2026-11-02, `api` and `web` are
+replaced without a gap. Both listen with `SO_REUSEPORT`: the API through `ge_api.serve`, which binds only after the app has loaded,
 and the web through the image's `reuse-port.cjs` preload. `ge-release.sh` starts the new
 container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=2`), waits until
 `ss` shows a second listener on the port, then stops and removes the old one. Each release raises
@@ -177,8 +179,8 @@ sharing. Compose does not travel with the image, so the `api` command checks for
 rollback); that api does not share its port, so its next release takes the fallback once.
 Two running containers of one service (an earlier swap cut short) also skip the swap. Before this change, compose stopped the old `api` and `web` and started nothing until
 the worker drain ended, and the API then spent ~53 s importing: in the 2026-11-03 01:47 UTC
-release, web was down 34 s and the API 84 s. The worker containers are not swapped. They still
-stop and then start, and Temporal holds their work meanwhile.
+release, web was down 34 s and the API 84 s. The worker containers are not swapped.
+When Compose recreates them, they stop and then start, and Temporal holds their work meanwhile.
 The compose file gives the three Temporal worker containers
 (`worker`, `score-worker`, `finish-worker`) `stop_grace_period: 150s`, the worker's 120 s activity
 drain plus its shutdown, so a step in flight can finish instead of being killed at Docker's 10 s
@@ -373,9 +375,10 @@ mv /etc/ge/control-plane.env.new /etc/ge/control-plane.env
 systemctl restart --no-block ge-release"'
 ```
 
-A restarted `ge-release` re-reads the current release and runs `docker compose up -d`. Compose
-recreates only the containers whose resolved config changed, and an env file is part of the
-config of every service that loads it. Check that only the expected containers are new with
+A restarted `ge-release` re-reads the current release, attempts the API and web swaps
+described above, and runs `docker compose up -d`. Compose recreates workers only when
+their resolved config changed, and an env file is part of the config of every service
+that loads it. Check the new containers with
 `sudo docker ps --format '{{.Names}} {{.CreatedAt}}'`, and that the tunnel kept running with
 `systemctl show cloudflared -p ActiveEnterTimestamp`. On 2026-11-03 #1415's compose change
 recreated only `api`, which served again 30 seconds after the restart, and the tunnel kept
@@ -413,8 +416,12 @@ user as uid 1000, which compose's `user:` and `ge-web-egress` key on. The base's
 own bundle still trusts the emSign G3 root. The web image installs `ca-certificates`
 from bookworm-security. The content tag hashes the resolved bundle and its dependencies.
 
-Build reads the preceding successful main Build's immutable GitHub Actions record
-once. The record follows the repository's Actions artifact retention setting.
+Build selects the newest immutable `hosted-image-build` Actions artifact from a
+successful main Build. One paginated listing filters that exact name; a later
+no-op Build has no artifact and does not hide the preceding record. The reader
+checks each candidate's producer once and verifies the uploaded attempt and archive
+digest. The record follows the repository's Actions artifact retention setting.
+Older attempt-suffixed artifacts cause a rebuild until Build uploads the new format.
 Build adds the release tag to a digest only when the content key and registry
 digest both match that record. A missing, expired or mismatched record causes a
 build. The next record comes from the fresh push or the verified reused digest.

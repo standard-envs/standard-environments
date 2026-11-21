@@ -738,3 +738,44 @@ def test_a_failed_tags_list_deletes_nothing(monkeypatch, capsys) -> None:
     assert module.main(["zero", "--delete", "--release", "sha-" + "e" * 40]) == 1
     assert deleted == []
     assert "zero: not pruned: CalledProcessError" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("reference", "error"),
+    [
+        ("foreign.example/p/ge/web@sha256:" + "a" * 64, "invalid web image reference"),
+        ("r/ge/web@sha256:not-a-digest", "invalid web digest"),
+    ],
+)
+def test_an_invalid_payload_refuses_delete_before_any_registry_call(
+    reference: str, error: str, tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """A foreign registry or malformed digest cannot authorize a cleanup pass."""
+    module = _load()
+    payload = tmp_path / "previous.json"
+    payload.write_text(
+        json.dumps(
+            {
+                "control_plane": "r/ge/control-plane@sha256:" + "b" * 64,
+                "web": reference,
+            }
+        )
+    )
+    calls = []
+
+    def registry(*args):
+        """Record credential, listing or delete access if validation regresses."""
+        calls.append(args)
+        return ""
+
+    monkeypatch.setattr(module, "_gcloud", registry)
+    monkeypatch.setattr(module, "list_versions", registry)
+    monkeypatch.setattr(module, "index_children", registry)
+    monkeypatch.setattr(module, "delete", registry)
+    with pytest.raises(SystemExit) as exited:
+        module.main(
+            ["web", "--registry", "r/ge", "--delete", "--keep-payload", str(payload)]
+        )
+    assert exited.value.code == 2
+    assert calls == []
+    assert error in capsys.readouterr().err
