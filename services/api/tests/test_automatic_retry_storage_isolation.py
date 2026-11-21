@@ -32,7 +32,7 @@ async def _retained_batch_phase(
 ) -> tuple[str, UUID]:
     """Store a single agent-only Batch phase as the production runner ships it."""
     recovery = Path("services/worker/tests/data/harbor_criterion_judged_v1/recovery")
-    phase = root / "phase"
+    phase = root / str(source.job_id) / "phase"
     job_dir = phase / "jobs" / str(source.job_id)
     shutil.copytree(recovery, job_dir)
     trial_dir = next(path.parent for path in job_dir.glob("*/result.json"))
@@ -95,8 +95,15 @@ async def _retained_batch_phase(
 
 
 @pytest.mark.parametrize("unavailable_first", [True, False])
+@pytest.mark.parametrize("healthy_is_batch", [False, True], ids=["mixed", "batch"])
 async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
-    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch, unavailable_first
+    api_app,
+    isolated_engine,
+    bundle_storage,
+    tmp_path,
+    monkeypatch,
+    unavailable_first,
+    healthy_is_batch,
 ) -> None:
     """A healthy decision commits while the unavailable source waits for recovery."""
     from ge_api.services import regrade
@@ -128,6 +135,13 @@ async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
         seed.add(
             RunnerHandle(job_id=unavailable_id, provider="gcpbatch", handle=handle)
         )
+        if healthy_is_batch:
+            handle, _ = await _retained_batch_phase(
+                healthy, task, bundle_storage, tmp_path
+            )
+            seed.add(
+                RunnerHandle(job_id=healthy_id, provider="gcpbatch", handle=handle)
+            )
         unavailable.finished_at = now - timedelta(seconds=2 if unavailable_first else 1)
         healthy.finished_at = now - timedelta(seconds=1 if unavailable_first else 2)
 
