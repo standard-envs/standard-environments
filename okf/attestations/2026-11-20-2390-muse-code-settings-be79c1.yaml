@@ -47,3 +47,10 @@
   status: pass
   method: "Read the Selection and delivery paragraph's Meta sentence against credential.py (META, env_for); other sections were not re-read."
   details: "The Meta key drives muse-code through META_API_KEY with no base-URL override; the refusal paragraph is gone with the launch blocker."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude-sonnet-5-5/2390-muse-code-settings"
+  at: "2026-11-21T02:10:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for select_credentials_for_job, launch refusals and CredentialUnusable; the launch_blocker refusal this branch had added there is reverted, so credentials.py keeps the refresh, re-resolve and preflight behavior the note records. Not re-read otherwise."
+  details: "Dependency-only: credentials.py returns to its pre-blocker content; nothing the note states about refresh, retries or preflight changes."
