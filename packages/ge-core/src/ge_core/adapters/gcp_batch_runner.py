@@ -4201,7 +4201,12 @@ class GcpBatchRunner:
                 done.status,
                 done.error or f"harbor {typed.phase.value} phase {done.status.value}",
             )
-        if typed.phase is BatchPhase.AGENT and not typed.graded_in_place:
+        if typed.phase is BatchPhase.AGENT and not typed.agent_only:
+            if _no_agent_output(record.usage):
+                # A regrade would refuse every trial, so no grader VM is placed and the
+                # agent's own records, with Harbor's exception, are the job's result.
+                typed = typed.model_copy(update={"settled_at_agent": True})
+                return await self._terminal(typed, RunStatus.SUCCEEDED, None)
             typed = await self._release(typed, BatchPhase.AGENT)
             typed = await self._advance_to_grader(typed)
             await self._write_handle(typed)
@@ -4678,6 +4683,17 @@ def _lowered_limits_may_have_failed(
     if usage is None or not usage.oom_watched:
         return True
     return usage.oom_kills > 0 or usage.verifier_timeouts > 0
+
+
+def _no_agent_output(usage: PhaseUsage | None) -> bool:
+    """Whether every trial the agent phase ran recorded no agent output; no usage.json,
+    a VM without the count, or no trials keeps today's grader hand-off."""
+    # Review finding shown invalid: no trial drops out for lack of a result.json,
+    # since this runs only after Harbor's phase SUCCEEDED and Harbor's Trial.run
+    # writes result.json in a finally; ingest finds trials by result.json either way.
+    if usage is None or not usage.trials:
+        return False
+    return usage.trials_without_agent_output == usage.trials
 
 
 def _limits_env(typed: GcpBatchHandle) -> dict[str, str]:

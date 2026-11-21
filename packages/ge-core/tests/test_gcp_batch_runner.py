@@ -64,6 +64,7 @@ from ge_core.gcp_batch.manifest import (
     PhaseManifest,
     SecretPayload,
     manifest_object,
+    usage_object,
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectMissing
 from ge_core.gcp_batch.placement import (
@@ -87,6 +88,7 @@ from ge_core.gcp_batch.testing import (
     contract_for,
     image_labels,
 )
+from ge_core.gcp_batch.usage import PhaseUsage
 from ge_core.models.market import CredentialSource
 from ge_core.ports.runner import (
     LaunchRecord,
@@ -1099,6 +1101,98 @@ async def test_a_task_harbor_cannot_regrade_runs_and_grades_in_one_phase(
     assert handle.output_dir == h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(
         spec.job_id
     )
+
+
+async def test_an_agent_phase_with_no_agent_output_settles_without_a_grader(
+    tmp_path: Path,
+) -> None:
+    """A split job whose trials recorded no agent output (a task image that never
+    built) places no grader VM, which would read nothing; the agent tree is output."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+    assert not _typed(handle).graded_in_place
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    usage = PhaseUsage(trials=1, trials_without_agent_output=1)
+    await h.named.write(
+        usage_object(spec.job_id, BatchPhase.AGENT), usage.model_dump_json().encode()
+    )
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+
+    assert handle.status is RunStatus.SUCCEEDED
+    typed = _typed(handle)
+    assert typed.settled_at_agent
+    assert typed.grader is None
+    assert len(h.batch.requests) == 1
+    assert h.secrets.deleted == [f"ge-job-{spec.job_id}"]
+    assert (await h.runner.collect(handle))["phase"] == "agent"
+    assert handle.output_dir == h.runner.job_dir(spec.job_id) / "agent" / "jobs" / str(
+        spec.job_id
+    )
+    assert (await h.runner.status(handle)).status is RunStatus.SUCCEEDED
+    assert len(h.batch.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        None,
+        PhaseUsage(),
+        PhaseUsage(trials=0),
+        PhaseUsage(trials=2, trials_without_agent_output=1),
+    ],
+    ids=["no-usage-json", "vm-without-the-count", "no-trials", "one-trial-of-two"],
+)
+async def test_an_agent_phase_without_that_count_hands_off_to_a_grader(
+    tmp_path: Path, usage: PhaseUsage | None
+) -> None:
+    """No usage.json, a VM predating the count, no trials, or a trial that recorded
+    agent output each keep today's hand-off: a grader VM is placed."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    if usage is not None:
+        await h.named.write(
+            usage_object(spec.job_id, BatchPhase.AGENT),
+            usage.model_dump_json().encode(),
+        )
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    handle = await h.runner.status(handle)
+
+    assert handle.status is RunStatus.RUNNING
+    typed = _typed(handle)
+    assert not typed.settled_at_agent
+    assert typed.phase is BatchPhase.GRADER and typed.grader is not None
+    assert len(h.batch.requests) == 2
+
+
+async def test_a_handle_already_settled_at_agent_never_advances_to_grader(
+    tmp_path: Path,
+) -> None:
+    """Once `settled_at_agent` is persisted, repeating `status()` without `usage.json`
+    keeps the job settled at its agent phase and places no grader VM."""
+    h = Harness(tmp_path)
+    spec = h.spec()
+    handle = await h.launch(spec)
+
+    h.batch.set_state(h.job_name(spec.job_id, BatchPhase.AGENT), SUCCEEDED)
+    await h.ship_done(spec.job_id, BatchPhase.AGENT)
+    settled_typed = _typed(handle).model_copy(update={"settled_at_agent": True})
+    await h.runner._write_handle(settled_typed)
+    settled = handle.model_copy(
+        update={"external_ref": settled_typed.model_dump_json()}
+    )
+
+    rerun = await h.runner.status(settled)
+
+    assert rerun.status is RunStatus.SUCCEEDED
+    assert _typed(rerun).phase is BatchPhase.AGENT
+    assert _typed(rerun).grader is None
+    assert len(h.batch.requests) == 1
 
 
 async def test_a_restarted_worker_resumes_from_the_persisted_handle(

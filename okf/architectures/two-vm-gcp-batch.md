@@ -261,7 +261,8 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    events from before Harbor starts (`docker events --since` the sampler's start, so a kill before
    the stream opens is replayed; `gcp_batch/usage.py`; `oom_watched` turns false when that
    stream fails or ends before the phase does), then writes the peaks, the verifier timeouts its
-   trials' result.json files record, the disk's highest reading and any lowered limits to
+   trials' result.json files record, how many trials it ran and how many recorded no agent output
+   (which can end the job at its agent phase, below), the disk's highest reading and any lowered limits to
    `jobs/<id>/<phase>/usage.json` before `done.json`. The adapter reads it with
    `done.json` onto `PhaseRecord.usage`, and the usage books keep it
    (`compute-usage-metering.md`); a missing file records nothing and fails nothing.
@@ -389,6 +390,34 @@ approves its images, and `SourceDockerEnvironment` builds it from the task root
 (`task_build_role`). Admission still refuses an in-place task whose step verifier
 needs GPUs, since the one VM is shaped for the agent's GPUs alone
 (`sandbox._step_verifier_reasons`, both admission paths).
+
+## An agent phase with no agent output ends the job (2026-11-19)
+
+A split job's agent phase may run trials that record no agent output: no
+`agent_result` on the trial, or on a step that ran an agent
+(`regrade_policy.agent_outputs_recorded`, the rule Regrade applies). A task image
+that never built is the usual case. Each phase's `usage.json` counts its trials
+(`trials`) and those with no agent output (`trials_without_agent_output`,
+`usage.agent_output_counts`). These counts steer the terminal outcome. When the agent
+phase's two are equal and not zero, the adapter places no grader VM
+(`gcp_batch_runner._no_agent_output`). It records `GcpBatchHandle.settled_at_agent`,
+settles the job and reads the agent tree as its output, as for a job graded in place
+(`GcpBatchHandle.agent_only`, `grading_phase()`, `batch_evidence._job_reason` and
+`_agent_only_reason`). The VM writes `usage.json` before `done.json`, and the
+adapter reads it only once it has read `done.json`. No `usage.json`, or one from a VM
+without the counts, keeps the grader hand-off. The counts are not in `done.json`
+because the deployed worker's `PhaseDone` refuses unknown keys.
+
+Before this, the grader's regrade refused every such trial with Harbor's
+`RegradeError`, and ingest stored that error in place of the real failure. On the
+gcpbatch lane the trial now keeps Harbor's own exception, `TaskImageBuildError` for
+a failed build. The job fails at stage `agent` with the attempt's classification
+(`task_image_build_failed`, not retryable), so no automatic second attempt runs. The
+local lanes have no grader hand-off and are unchanged. A job where only some trials
+lack agent output still goes to the grader, and its other trials are graded there.
+On gcpbatch, a job ended at its agent phase attests only failure records; any record
+there that carries rewards or agent output is marked `batch_grader_incomplete` and is
+not scored.
 
 ## Grader-Only Regrade of a Foreign Job's Output (ticket 182)
 

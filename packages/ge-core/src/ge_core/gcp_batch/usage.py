@@ -9,10 +9,12 @@ import json
 import logging
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
+
+from ge_core.harbor.regrade_policy import agent_outputs_recorded
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +43,10 @@ class PhaseUsage(BaseModel):
     oom_watched: bool = True
     #: Trials whose result.json records Harbor's `VerifierTimeoutError`.
     verifier_timeouts: int = 0
+    #: Trials with a result.json, None from a VM that predates the count, and those
+    #: recording no agent output, by the rule Regrade applies.
+    trials: int | None = None
+    trials_without_agent_output: int = 0
     disk_used_gib: int | None = None
     disk_total_gib: int | None = None
     #: The container limits trials ran under; None is the task's declaration.
@@ -93,6 +99,20 @@ def verifier_timeouts(job_output: Path) -> int:
             info = json.loads(result.read_text()).get("exception_info") or {}
             found += info.get("exception_type") == "VerifierTimeoutError"
     return found
+
+
+def agent_output_counts(job_output: Path) -> tuple[int, int]:
+    """Trials under Harbor's *job_output* with a result.json, and those recording no
+    agent output (`agent_outputs_recorded`); an unreadable one is only a trial."""
+    trials = without = 0
+    for result in job_output.glob("*/result.json"):
+        trials += 1
+        with contextlib.suppress(OSError, ValueError):
+            recorded = json.loads(result.read_text())
+            without += isinstance(recorded, Mapping) and not agent_outputs_recorded(
+                recorded
+            )
+    return trials, without
 
 
 async def _output(args: list[str]) -> str:

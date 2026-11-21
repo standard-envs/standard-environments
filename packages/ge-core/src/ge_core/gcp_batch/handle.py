@@ -180,6 +180,16 @@ class GcpBatchHandle(BaseModel):
     #: The task cannot be regraded, so the agent phase grades in place and is the
     #: job's only phase; older handles read False.
     graded_in_place: bool = False
+    #: Whether an outputless agent phase settled the job without a grader phase.
+    # Review finding shown invalid: a worker predating `settled_at_agent` drops it
+    # and runs today's transition; bumping schema makes it refuse new handles and
+    # strand running jobs across a rollout.
+    settled_at_agent: bool = False
+
+    @property
+    def agent_only(self) -> bool:
+        """The agent phase is the job's only one: graded in place, or settled there."""
+        return self.graded_in_place or self.settled_at_agent
 
     @model_validator(mode="after")
     def upgrade_older_versions(self) -> GcpBatchHandle:
@@ -211,8 +221,8 @@ class GcpBatchHandle(BaseModel):
 
     def grading_phase(self) -> BatchPhase:
         """The phase whose tree is the job's result: the grader's, or the agent's
-        when the job grades in place."""
-        return BatchPhase.AGENT if self.graded_in_place else BatchPhase.GRADER
+        when that phase is the job's only one."""
+        return BatchPhase.AGENT if self.agent_only else BatchPhase.GRADER
 
     def live(self) -> PhaseRecord:
         return (

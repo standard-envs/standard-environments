@@ -187,6 +187,47 @@ def test_verifier_timeouts_are_counted_from_harbors_trial_results(tmp_path: Path
     assert verifier_timeouts(tmp_path / "missing") == 0
 
 
+def test_agent_output_counts_handles_single_and_multistep_trials(tmp_path: Path):
+    """Multi-step trials with step `agent_result` count as having agent output even
+    when the top-level `agent_result` is null; unreadable files count only as trials."""
+    import json
+
+    from ge_core.gcp_batch.usage import agent_output_counts
+
+    def write_trial(name: str, payload: dict | str) -> None:
+        """Write one Harbor trial `result.json` payload or raw text under *tmp_path*."""
+        trial_dir = tmp_path / name
+        trial_dir.mkdir()
+        text = payload if isinstance(payload, str) else json.dumps(payload)
+        (trial_dir / "result.json").write_text(text)
+
+    write_trial("single-with-output", {"id": "1", "agent_result": {"tokens": 5}})
+    write_trial("single-without-output", {"id": "2", "agent_result": None})
+    write_trial(
+        "multi-with-step-output",
+        {
+            "id": "3",
+            "agent_result": None,
+            "step_results": [
+                {"step_name": "solve", "agent_result": {"tokens": 4}},
+                {"step_name": "grade", "agent_result": None, "agent_skipped": True},
+            ],
+        },
+    )
+    write_trial(
+        "multi-without-step-output",
+        {
+            "id": "4",
+            "agent_result": None,
+            "step_results": [{"step_name": "solve", "agent_result": None}],
+        },
+    )
+    write_trial("unreadable", "{not json")
+
+    assert agent_output_counts(tmp_path) == (5, 2)
+    assert agent_output_counts(tmp_path / "missing") == (0, 0)
+
+
 async def test_a_cancelled_docker_read_kills_its_process(tmp_path: Path):
     """Stopping mid-read leaves no docker child behind: it is killed and reaped."""
     import os

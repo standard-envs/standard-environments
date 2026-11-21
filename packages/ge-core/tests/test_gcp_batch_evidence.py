@@ -580,9 +580,18 @@ def tree_handle(tree: Tree) -> GcpBatchHandle:
 
 
 class InPlaceTree:
-    """A job graded in place: one agent phase whose own trial carries the verifier."""
+    """A job graded in place: one agent phase whose own trial carries the verifier;
+    *settled*, a split job whose agent phase recorded no agent output and ended it."""
 
-    def __init__(self, tmp_path: Path, *, result: dict | None = None) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        *,
+        result: dict | None = None,
+        settled: bool = False,
+        extra_files: dict[str, bytes] | None = None,
+    ) -> None:
+        """Write an attested agent-phase trial tree and its handle on disk."""
         self.job_id = uuid4()
         self.trial_id = uuid4()
         self.job_dir = tmp_path / str(self.job_id)
@@ -592,6 +601,10 @@ class InPlaceTree:
             (trial / "result.json").write_text(
                 json.dumps({"id": str(self.trial_id), **result})
             )
+        for relative, content in (extra_files or {}).items():
+            target = trial / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(content)
         (self.agent_out / "result.json").write_text(
             json.dumps({"id": str(self.job_id)})
         )
@@ -614,7 +627,8 @@ class InPlaceTree:
             ),
             materialised=True,
             secret_deleted=True,
-            graded_in_place=True,
+            graded_in_place=not settled,
+            settled_at_agent=settled,
         )
         (self.job_dir / "handle.json").write_text(handle.model_dump_json())
 
@@ -653,6 +667,279 @@ def test_an_in_place_trial_is_attested_and_its_outcome_left_to_scoring(
     """Its one record carries the agent's errors too, as a local trial does, so the
     tree is attested and attempt_outcome decides what an agent timeout scores."""
     tree = InPlaceTree(tmp_path, result=result)
+    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+
+
+def test_a_job_settled_at_its_agent_phase_is_attested_from_that_tree(
+    tmp_path: Path,
+) -> None:
+    """No grader ran, so the agent record, which carries Harbor's build exception, is
+    the job's evidence, as for a job graded in place."""
+    built = {"exception_info": {"exception_type": "TaskImageBuildError"}}
+    tree = InPlaceTree(tmp_path, result={**built, "agent_result": None}, settled=True)
+    evidence = tree.inspect()
+    assert evidence == FilesystemEvidence("batch_attested", None, True)
+    assert evidence.receipt_digest == tree_digest(tree.job_dir / "agent")
+
+
+@pytest.mark.parametrize(
+    ("result", "extra_files"),
+    [
+        (
+            {"agent_result": None, "verifier_result": {"rewards": {"reward": 1.0}}},
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "step_results": [
+                    {"step_name": "judge", "verifier_result": {"rewards": {"score": 1}}}
+                ],
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/reward.json": b'{"reward": 1.0}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/reward.txt": b"1\n"},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/reward-details.json": b'{"criteria": []}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/grade_details.json": b'{"verifier_results": []}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"steps/s1/verifier/reward.json": b'{"reward": 1.0}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            {"verifier/reward-errors.json": b'{"reward": {"kind": "aggregate"}}'},
+        ),
+        (
+            {
+                "agent_result": {"n_input_tokens": 10},
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "step_results": [
+                    {"step_name": "s1", "agent_result": {"n_input_tokens": 5}}
+                ],
+                "exception_info": {"exception_type": "TaskImageBuildError"},
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "verifier": {"started_at": "2026-11-18T22:41:00Z"},
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "step_results": [
+                    {
+                        "step_name": "judge",
+                        "verifier": {"started_at": "2026-11-18T22:41:00Z"},
+                    }
+                ],
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "verifier_result": {"rewards": {"reward": 1.0}},
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": None,
+                        "exception_info": {"exception_type": "TaskImageBuildError"},
+                    }
+                ],
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": None,
+                        "verifier_result": {"rewards": {"score": 1.0}},
+                        "exception_info": {"exception_type": "TaskImageBuildError"},
+                    }
+                ],
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": None,
+                        "exception_info": {"exception_type": "TaskImageBuildError"},
+                    }
+                ],
+            },
+            {"verifier/reward.json": b'{"reward": 1.0}'},
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": {"n_input_tokens": 5},
+                        "exception_info": {"exception_type": "TaskImageBuildError"},
+                    }
+                ],
+            },
+            None,
+        ),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [
+                    {
+                        "step_name": "solve",
+                        "agent_result": None,
+                        "verifier": {"started_at": "2026-11-18T22:41:00Z"},
+                        "exception_info": {"exception_type": "AgentTimeoutError"},
+                    }
+                ],
+            },
+            None,
+        ),
+        ({"agent_result": None}, None),
+        ({"agent_result": None, "exception_info": {}}, None),
+        (
+            {
+                "agent_result": None,
+                "exception_info": {"exception_message": "docker build failed"},
+            },
+            None,
+        ),
+        ({"agent_result": None, "exception_info": {"exception_type": None}}, None),
+        (
+            {
+                "agent_result": None,
+                "exception_info": None,
+                "step_results": [{"step_name": "solve", "exception_info": {}}],
+            },
+            None,
+        ),
+    ],
+    ids=[
+        "forged-top-reward",
+        "forged-step-reward",
+        "forged-reward-json",
+        "forged-reward-txt",
+        "forged-reward-details",
+        "forged-grade-details",
+        "forged-step-reward-file",
+        "forged-reward-errors",
+        "recorded-agent-output",
+        "recorded-step-agent-output",
+        "forged-timeout-verifier-started",
+        "forged-step-timeout-verifier-started",
+        "step-exception-top-reward",
+        "step-exception-step-reward",
+        "step-exception-reward-file",
+        "step-exception-recorded-output",
+        "step-exception-started-verifier",
+        "missing-exception",
+        "empty-exception-mapping",
+        "exception-mapping-without-type",
+        "null-exception-type",
+        "step-empty-exception-mapping",
+    ],
+)
+def test_settled_at_agent_rejects_rewards_files_or_recorded_output(
+    tmp_path: Path, result: dict, extra_files: dict[str, bytes] | None
+) -> None:
+    """Settled-at-agent jobs never attest rewards, output, or started verifiers."""
+    tree = InPlaceTree(tmp_path, result=result, settled=True, extra_files=extra_files)
+    assert tree.inspect() == FilesystemEvidence(
+        "invalid", "batch_grader_incomplete", False
+    )
+
+
+def test_settled_at_agent_accepts_multistep_failure_without_output(
+    tmp_path: Path,
+) -> None:
+    """A settled multi-step trial whose exception sits only on a step is attested."""
+    tree = InPlaceTree(
+        tmp_path,
+        result={
+            "agent_result": None,
+            "exception_info": None,
+            "step_results": [
+                {
+                    "step_name": "solve",
+                    "agent_result": None,
+                    "exception_info": {"exception_type": "TaskImageBuildError"},
+                }
+            ],
+        },
+        settled=True,
+    )
+    assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
+
+
+def test_settled_at_agent_keeps_genuine_timeout_without_verifier_start(
+    tmp_path: Path,
+) -> None:
+    """A genuine no-output agent timeout without a started verifier stays attested."""
+    tree = InPlaceTree(
+        tmp_path,
+        result={
+            "agent_result": None,
+            "agent_execution": {"finished_at": "2026-11-18T22:41:00Z"},
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+        },
+        settled=True,
+    )
     assert tree.inspect() == FilesystemEvidence("batch_attested", None, True)
 
 
