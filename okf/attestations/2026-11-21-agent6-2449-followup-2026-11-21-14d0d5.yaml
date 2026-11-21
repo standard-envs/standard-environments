@@ -145,3 +145,31 @@
   status: pass
   method: "Re-read the trajectory-redaction passage and the guide's Traces summary against dependentRequired classification, extension-key handling, and the download regressions."
   details: "Documented recognized dependentRequired maps and the fail-closed boundary for unrecognized schema extensions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent6"
+  at: "2026-11-21T19:29:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory-redaction passage and Traces summary against the dependentRequired value-map and examples value-array paths plus focused regressions."
+  details: "Confirmed both notes still accurately describe preserved recognized schemas, nested credential masking, and extension-key fail-closed behavior."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-11-21T19:29:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory-redaction passage and Traces summary against the dependentRequired value-map and examples value-array paths plus focused regressions."
+  details: "Confirmed both notes still accurately describe preserved recognized schemas, nested credential masking, and extension-key fail-closed behavior."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent6"
+  at: "2026-11-21T19:32:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory-redaction passage and Traces summary against dependentRequired maps, examples value arrays, extension-key handling, and the focused regressions."
+  details: "Confirmed recognized schema containers remain preserved and the guide/note describe the credential boundary accurately."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent6"
+  at: "2026-11-21T19:32:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trajectory-redaction passage and Traces summary against dependentRequired maps, examples value arrays, extension-key handling, and the focused regressions."
+  details: "Confirmed recognized schema containers remain preserved and the guide/note describe the credential boundary accurately."

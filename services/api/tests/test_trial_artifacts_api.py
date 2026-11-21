@@ -4404,7 +4404,7 @@ async def test_a_long_clean_trajectory_download_keeps_its_envelope(
 async def test_download_keeps_over_span_schema_value_arrays_and_masks_enum_objects(
     client, api_app, session, users, tmp_path
 ) -> None:
-    """A schema keeps long value arrays and masks credentials inside enum data."""
+    """A schema keeps over-span value arrays and masks credentials in array data."""
     from jsonschema import Draft202012Validator
 
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
@@ -4412,6 +4412,7 @@ async def test_download_keeps_over_span_schema_value_arrays_and_masks_enum_objec
     saved_login = {"refresh_token": "x", "account": "acct-1", "email": "s@x"}
     span = len(json.dumps(saved_login, separators=(",", ":")))
     credential = json.dumps(saved_login)
+    examples = [saved_login, *[f"example_{index:03d}" for index in range(16)]]
     task = await _task(
         session, name="long-schema-value-arrays", visibility=TaskVisibility.PRIVATE
     )
@@ -4440,6 +4441,7 @@ async def test_download_keeps_over_span_schema_value_arrays_and_masks_enum_objec
             },
             "x" * (span + 50),
         ],
+        "examples": examples,
     }
     document["agent"]["tool_definitions"] = [
         {"type": "function", "name": "direct", "parameters": schema},
@@ -4459,6 +4461,7 @@ async def test_download_keeps_over_span_schema_value_arrays_and_masks_enum_objec
             "[redacted:credential]",
             "x" * (span + 50),
         ]
+        parameters["examples"] = ["[redacted:credential]", *examples[1:]]
 
     response = await client.get(
         f"/trials/{trial.trial_id}/artifacts/agent/trajectory.json/download",

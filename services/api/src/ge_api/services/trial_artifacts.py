@@ -3141,10 +3141,8 @@ _ATIF_SCHEMA_ROOT_PATHS = frozenset(
         ("agent", "tool_definitions", "[]", "function", "parameters"),
     }
 )
-# Review PR 2561: warm 7.7 MiB GET median was 0.637s total / 0.573s scrub here;
-# reviewed head 998795d03c was 0.564s / 0.515s; parent was 0.364s / 0.255s.
-# Parent redacted the schema to 201 B; reported 9s was not reproduced.
-# 8 MiB task-tool catalogs admit this size; preserve the stored ATIF metadata.
+# Review PR 2561: Code rule 12 needs a dated incident for a cap; none is recorded.
+# The 8 MiB MCP catalog admits this schema size, so preserve stored ATIF metadata.
 _ATIF_SCHEMA_CHILD_KINDS = {
     "$anchor": "value",
     "$comment": "value",
@@ -3176,7 +3174,7 @@ _ATIF_SCHEMA_CHILD_KINDS = {
     "else": "schema",
     "enum": "value_array",
     "example": "value",
-    "examples": "value",
+    "examples": "value_array",
     "exclusiveMaximum": "value",
     "exclusiveMinimum": "value",
     "format": "value",
