@@ -4129,7 +4129,8 @@ async def test_a_meta_key_materializes_for_a_run(
 async def test_a_muse_code_launch_admits_a_shape_admitted_model(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
-    """muse-code's free-text model is admitted by shape, not a catalog (2390)."""
+    """muse-code's free-text model is admitted by shape, not a catalog (2390), and
+    its reasoning effort reaches the Harbor agent kwargs."""
     task = await _stored_task(session, users)
     headers = as_user(users["contributor"])
     registered = await client.post(
@@ -4154,6 +4155,11 @@ async def test_a_muse_code_launch_admits_a_shape_admitted_model(
         headers=headers,
     )
     assert launch.status_code == 202, launch.text
+    from ge_api.services.run_groups import execution_snapshot
+
+    job = await session.get(JobSubmission, UUID(launch.json()["job_id"]))
+    assert job is not None
+    assert dict(execution_snapshot(job).agent_kwargs)["reasoning_effort"] == "high"
 
     for refused in ("muse-3", "openrouter/muse-3"):
         bad = await client.post(

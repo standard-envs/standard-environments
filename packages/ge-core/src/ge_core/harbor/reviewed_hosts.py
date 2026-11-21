@@ -121,7 +121,10 @@ REVIEWED_HOSTS: Mapping[str, HarnessHosts] = MappingProxyType(
             inference=("cli-chat-proxy.grok.com", "auth.x.ai"),
         ),
         "muse-code": HarnessHosts(
-            # The installer fetches install.sh here (muse_code.py _INSTALL_SCRIPT_URL).
+            # Unpinned by the owner's decision (2026-11-21): Meta's install.sh has no
+            # digest. The row stays admitted until the launcher can be pinned; nothing
+            # here calls the install pinned. install.sh is fetched from
+            # _INSTALL_SCRIPT_URL in muse_code.py.
             setup=("dev.meta.ai",),
             # Native runs speak the Responses API at the pinned default endpoint
             # (muse_code.py resolve_model_connection_config).

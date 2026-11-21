@@ -913,7 +913,9 @@ Muse Code's installer is not pinned: Harbor pipes `https://dev.meta.ai/install.s
 into `bash`, Meta's installer takes no version, and Harbor refuses a version pin for the
 harness, so no `HarnessRelease` row pins or verifies it and no page calls the install
 pinned. A launch still runs the installer's latest, and `REVIEWED_HOSTS` records the
-setup host `dev.meta.ai` and the native model host `api.meta.ai` for it.
+setup host `dev.meta.ai` and the native model host `api.meta.ai` for it. The owner
+accepted the unpinned installer on 2026-11-21, and the Muse Code row's comments in
+`model_providers.py` and `reviewed_hosts.py` record that ruling.
 
 ## The effort control reads the own-key route's listing (2026-11-11)
 
