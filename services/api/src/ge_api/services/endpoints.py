@@ -963,10 +963,10 @@ async def _reprobe(
             claimed_at = now
         # The pool is shared with every request: a slow server must not hold a
         # connection (PR 1906). The gate covers every gateway write of the merge.
-        probed_at = datetime.now(UTC)
         if (left := _claim_left(now)) <= 0:
             # Claiming used the probe's whole budget, so the server was never asked.
             raise ProbeSuperseded("the claim had no time left to probe")
+        probed_at = datetime.now(UTC)
         try:
             # 2026-11-21, PR 1906 review (reproduced): a server dripping bytes under the
             # 10 s per-read bound held this probe past its claim, so it ends first.
@@ -975,6 +975,8 @@ async def _reprobe(
             async with asyncio.timeout(left):
                 found = await _probe_at(*route, store, resolver, transport)
         except TimeoutError:
+            # Review (pre-push, slow server disconnected) shown invalid: one that does
+            # not answer in time stays off run setup until Refresh models (the guide).
             reason = CatalogUnavailableReason.PROVIDER_TIMEOUT
             found = (reason, ProbeResult(None, (), False, reason))
         probed = (probed_at, *found)
@@ -1013,10 +1015,6 @@ async def _reprobe(
         raise
 
 
-# Review (ticket 39, a >2 min probe expires its claim) does not hold: `_reprobe` ends
-# its probe within half of REPROBE_BACKOFF, and `result.ok` dates `last_probe_at` fresh
-# (`CATALOG_FRESH`, 30 min) so reads skip the row and any second probe stands down
-# under `skip_if_fresh`.
 def _claim_left(claimed_at: datetime) -> float:
     """Seconds a re-probe claimed at *claimed_at* may still probe: half the claim, less
     the time already spent since it was dated (its commit and scheduling)."""
@@ -1024,6 +1022,10 @@ def _claim_left(claimed_at: datetime) -> float:
     return max(left.total_seconds(), 0.0)
 
 
+# Review (ticket 39, a >2 min probe expires its claim) does not hold: `_reprobe` ends
+# its probe within half of REPROBE_BACKOFF, and `result.ok` dates `last_probe_at` fresh
+# (`CATALOG_FRESH`, 30 min) so reads skip the row and any second probe stands down
+# under `skip_if_fresh`.
 def _unclaimed(now: datetime) -> sa.ColumnElement[bool]:
     """The one backoff rule the read and the claim share: no re-probe claim on the row,
     or one at least REPROBE_BACKOFF old."""

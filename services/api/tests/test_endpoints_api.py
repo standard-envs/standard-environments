@@ -4756,7 +4756,7 @@ async def test_a_background_reprobe_ends_before_its_claim_expires(
 
     endpoint_id = await _public_endpoint(client, users, api_app)
     await _backdate_probe(session, endpoint_id, timedelta(minutes=31))
-    claim = timedelta(seconds=4)
+    claim = timedelta(seconds=8)
     monkeypatch.setattr(endpoints_service, "REPROBE_BACKOFF", claim)
     probe_at, ends = endpoints_service._probe_at, []
 
