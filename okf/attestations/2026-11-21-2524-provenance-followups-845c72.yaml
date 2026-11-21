@@ -108,3 +108,9 @@
   status: pass
   method: "Read the new 'Where run files live' sentence against batch_evidence.agent_phase_trial_dir (job_dir/agent/jobs/<regrade_source_job_id or own id>), read_batch_handle and gcp_batch_runner's agent-phase layout comment at the regrade_source_job_id fallback; the rest of the section was not re-read."
   details: "Where run files live: ingest reads a regrade-only gcpbatch job's agent trial from the mounted source digest under jobs/<regrade_source_job_id>/, not its own id."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T14:35:47Z"
+  kind: reread
+  status: pass
+  method: "Read the regrade-only paragraph (~line 1061) against _regrade_source_failure's batch_tree gate, _TrialEvidence.batch_tree, agent_phase_trial_dir and agent_phase_result in batch_evidence.py, and test_unknown_source_only_regrade_checks_the_retained_task's unreadable case"

@@ -671,14 +671,23 @@ async def test_unknown_source_follows_legacy_ingestion(
         ("sourceless", "errored"),
         ("missing", "errored"),
         ("malformed", "errored"),
+        ("unreadable", "errored"),
     ],
 )
 async def test_unknown_source_only_regrade_checks_the_retained_task(
-    session, users, ingested_task, tmp_path, lock_task, expected, source_trial
+    session,
+    users,
+    ingested_task,
+    tmp_path,
+    monkeypatch,
+    lock_task,
+    expected,
+    source_trial,
 ) -> None:
-    """A retained Batch answer whose lock is missing, malformed or names another task
-    than its source's is never scored, whether or not the source recorded a trial."""
+    """A retained Batch answer that cannot be read, or whose lock is missing, malformed
+    or names another task than its source's, is never scored, source trial or not."""
     import json
+    from pathlib import Path
 
     from test_ingest import RECOVERY, _shipped_batch_job
 
@@ -722,14 +731,26 @@ async def test_unknown_source_only_regrade_checks_the_retained_task(
     )
     session.add(job)
     await session.flush()
-    digest = ingested_task.digest if lock_task != "other" else "sha256:" + "f" * 64
+    other = "sha256:" + "f" * 64
+    # The grader may run a later task version; only the agent's lock must match.
     graded, _ = _shipped_batch_job(
         tmp_path / "vm",
         job.job_id,
-        task_digest=digest,
+        task_digest=other if lock_task == "source" else ingested_task.digest,
+        agent_task_digest=other if lock_task == "other" else ingested_task.digest,
         regrade_source=source.job_id,
         agent_lock={"missing": "", "malformed": "[]"}.get(lock_task),
     )
+    if lock_task == "unreadable":
+        real = Path.read_text
+
+        def dropped(self, *args, **kwargs):
+            """Fail the source agent result's read as a dropped storage link does."""
+            if self.name == "result.json" and str(source.job_id) in self.parts:
+                raise ConnectionError("tree store connection dropped")
+            return real(self, *args, **kwargs)
+
+        monkeypatch.setattr(Path, "read_text", dropped)
     document = json.loads((RECOVERY / "result.json").read_text())
     await ingest_job_result(session, job.job_id, document, output_dir=graded)
 

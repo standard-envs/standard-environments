@@ -1384,9 +1384,10 @@ def _shipped_batch_job(
     regrade_source: UUID | None = None,
     agent_result: dict | None = None,
     agent_lock: str | None = None,
+    agent_task_digest: str | None = None,
 ) -> tuple[Path, str]:
-    """The recovery trial as a Batch job lays it out, as (grader output, handle); a
-    *regrade_source* keeps the agent tree under its id, and *agent_lock* "" drops it."""
+    """The recovery trial in a Batch job's layout, as (grader output, handle); agent_*
+    shape the agent trial under *regrade_source*, and agent_lock="" deletes its lock."""
     import shutil
 
     from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
@@ -1407,8 +1408,9 @@ def _shipped_batch_job(
             payload.update(agent_result or {})
         (trial / "result.json").write_text(json.dumps(payload))
         lock = json.loads((trial / "lock.json").read_text())
-        if task_digest is not None:
-            lock["task"] = {**lock["task"], "digest": task_digest}
+        digest = agent_task_digest if phase == "agent" and agent_task_digest else None
+        if (digest or task_digest) is not None:
+            lock["task"] = {**lock["task"], "digest": digest or task_digest}
         if phase == "grader":
             lock["source_trial"] = {
                 "action": "regrade",

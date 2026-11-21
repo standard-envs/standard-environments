@@ -1058,10 +1058,12 @@ since in production they were mostly quotas that reset hours later.
   above; ingest stores an errored grade with its reason when the source check refuses.
   An unknown provenance record and a legacy row with no record both use the existing
   source-evidence path. Unattested source trials on that path are tracked in #2472.
-  On that path a GCP Batch source-only grade that scores a retained agent trial is
-  stored errored unless that trial's `lock.json` names the source job's own task
-  digest (#2524), so a source job with no task is errored too; the grader may still run
-  another version of the task. Ingest finds that trial under the source job's id, the
+  On that path a GCP Batch source-only grade that scores is stored errored unless its
+  retained agent trial's `result.json` was read and its `lock.json` names the source
+  job's own task digest (#2524), so a source job with no task is errored too; the grader
+  may still run another version of the task. Ingest applies this check to every such
+  grade it reads from a Batch phase tree (`_TrialEvidence.batch_tree`), so an agent
+  `result.json` whose read fails, or that is not JSON, also stores the errored grade. Ingest finds that trial under the source job's id, the
   layout of the agent digest a regrade-only job mounts (`regrade_source_job_id`). A
   missing `lock.json`, or one that is not JSON or holds no `task` object, also stores
   the errored grade; any other read failure fails the ingest, which retries.

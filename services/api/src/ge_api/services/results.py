@@ -439,6 +439,8 @@ class _TrialEvidence:
     agent_record: Mapping[str, Any] | None = None
     #: The task digest that agent trial's `lock.json` names, when it names one.
     agent_lock_digest: str | None = None
+    #: Whether the trial was read from a Batch phase tree, which keeps its agent trial.
+    batch_tree: bool = False
     receipt_digest: str | None = None
     replay_payload_hmac: Callable[[object], str | None] | None = None
     #: Batch regrade trial's own window; the row carries the agent trial's.
@@ -717,6 +719,7 @@ def _read_trial_results(
                         if agent_trial is not None
                         else None
                     ),
+                    batch_tree=batch_tree,
                     receipt_digest=evidence.receipt_digest,
                     grader_window=grader_windows.get(result_path),
                     agent_trial_name=agent_trial.name if agent_trial else None,
@@ -1638,6 +1641,7 @@ async def _regrade_source_failure(
     source_payload: Mapping[str, Any] | None,
     agent_record: Mapping[str, Any] | None,
     agent_lock_digest: str | None,
+    batch_tree: bool,
     trial_result: Mapping[str, Any],
     reward_errors: Mapping[str, Any] | None,
     scored_error: bool,
@@ -1704,15 +1708,19 @@ async def _regrade_source_failure(
         failure = source_agent_trial_failure(
             rows.get(source_agent_job_id, []), agent_record=agent_record
         )
-        if failure is None and agent_record is not None:
-            # As admission does, the retained answer's lock must name the source's own
-            # task, and a source with no task fails; only the grader's task may differ.
+        if failure is None and batch_tree:
+            # As admission does, a Batch answer must be read and its lock must name the
+            # source's task (a source with no task fails); the grader's task may differ.
             source_digest = await session.scalar(
                 sa.select(Task.digest)
                 .join(JobSubmission, JobSubmission.task_id == Task.task_id)
                 .where(JobSubmission.job_id == source_agent_job_id)
             )
-            if agent_lock_digest is None or agent_lock_digest != source_digest:
+            if (
+                agent_record is None
+                or agent_lock_digest is None
+                or agent_lock_digest != source_digest
+            ):
                 failure = unknown_source_agent_failure()
     if failure is not None or agent_record is None:
         return failure
@@ -1915,6 +1923,7 @@ async def ingest_trial_result(
             source_payload=lineage.source_payload,
             agent_record=evidence.agent_record,
             agent_lock_digest=evidence.agent_lock_digest,
+            batch_tree=evidence.batch_tree,
             trial_result=scrubbed_trial,
             reward_errors=reward_errors,
             scored_error=scored_error,
