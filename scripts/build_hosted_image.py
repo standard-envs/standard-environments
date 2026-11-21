@@ -241,8 +241,7 @@ def _stage_zero(context: Path) -> None:
 
 
 def _stage_plugin_run(context: Path) -> None:
-    """Stage the pinned Node installer, so a Batch-lane role gets `.nvmrc`'s release for
-    the pre-push gate as the web image does, and the gate's Postgres starter."""
+    """Stage the shared Node and pnpm pins and the gate's Postgres starter."""
     _archive(context, *_PLUGIN_INPUTS)
 
 
@@ -250,6 +249,7 @@ _PLUGIN_INPUTS = (
     ".nvmrc",
     "images/web/fetch_node.py",
     "images/web/node-releases.json",
+    "web/package.json",
     "images/plugin-run/start-test-postgres.sh",
 )
 

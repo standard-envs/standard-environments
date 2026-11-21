@@ -260,6 +260,26 @@ def test_every_node_pin_follows_nvmrc() -> None:
     assert npmrc and not stale, stale
 
 
+def test_plugin_run_build_uses_the_web_pnpm_integrity_pin() -> None:
+    """Require the shared Corepack locator in the plugin image before pnpm runs."""
+    manifest = ROOT / "web/package.json"
+    locator = json.loads(manifest.read_text())["packageManager"]
+    assert re.fullmatch(r"pnpm@\d+\.\d+\.\d+\+sha512\.[0-9a-f]{128}", locator)
+    dockerfile = (ROOT / "images/plugin-run/Dockerfile").read_text()
+    stage = (
+        (ROOT / "scripts/build_hosted_image.py")
+        .read_text()
+        .split("_PLUGIN_INPUTS = (", 1)[1]
+        .split(")", 1)[0]
+    )
+    assert '"web/package.json"' in stage
+    assert "source=web/package.json,target=/opt/pnpm-package.json" in dockerfile
+    assert 'require("/opt/pnpm-package.json").packageManager' in dockerfile
+    assert dockerfile.index(
+        'corepack install --global "$pnpm_release"'
+    ) < dockerfile.index("pnpm --version")
+
+
 def test_the_zero_client_and_zero_cache_are_one_version() -> None:
     """Web's and landing's Zero clients, zero-cache and its base image move together:
     zero-cache refuses a client whose sync protocol is newer than its own (2026-10-26,
