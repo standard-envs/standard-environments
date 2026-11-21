@@ -89,3 +89,17 @@
   status: unknown
   method: "Dependency-only: searched the runbook for model_catalogs, StoredAccountCatalogs, listing and refus; the only hits are its resource list and an unrelated connection-refused line. The rest was not read."
   details: "Named only because model_catalogs.py changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T18:39:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Stored-list and catalog refresh paragraph against refresh_credential_catalog in routers/settings.py, ModelCatalogService.stored_provider_ids and refresh_platform_catalogs; the rest of the note was not re-read."
+  details: "Follow-up to PR 2552: the 409 a named provider with no stored list, gateway listing or cache gets is now stated."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/eq-t14-followup"
+  at: "2026-11-21T18:39:21Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for catalogs/refresh, refresh now, clear_cache and 409; its only 409 is the run-group retry endpoint's credential refusal, so it says nothing about the catalog refresh route; the rest was not read."
+  details: "Named only because test_credentials.py gained a refresh-route test."
