@@ -352,18 +352,20 @@ async def _finished_run_and_a_running_one(isolated_engine):  # noqa: ANN001
 
 
 def _closed_sets(monkeypatch):  # noqa: ANN001
-    """Each closed set `runs_ended` returned, in call order."""
+    """Each closed set `runs_ended` returned, and that call's going flag."""
     recorded: list[set] = []
+    goings: list[bool] = []
     real_ended = run_ends.runs_ended
 
     async def record(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
-        """The closed set `runs_ended` returned, after that call returns."""
-        closed, _ = await real_ended(*args, **kwargs)
+        """The closed set and going flag `runs_ended` returned."""
+        closed, going = await real_ended(*args, **kwargs)
         recorded.append(closed)
-        return closed, _
+        goings.append(going)
+        return closed, going
 
     monkeypatch.setattr(run_ends, "runs_ended", record)
-    return recorded
+    return recorded, goings
 
 
 async def test_a_run_finishing_after_the_plan_stays_going(
@@ -378,7 +380,7 @@ async def test_a_run_finishing_after_the_plan_stays_going(
         planned_run,
         late_run,
     ) = await _finished_run_and_a_running_one(isolated_engine)
-    recorded = _closed_sets(monkeypatch)
+    recorded, _ = _closed_sets(monkeypatch)
     calls = 0
     real_finished = run_ends._finished
 
@@ -417,7 +419,7 @@ async def test_a_status_update_closes_the_run_the_plan_left_going(
         planned_run,
         late_run,
     ) = await _finished_run_and_a_running_one(isolated_engine)
-    recorded = _closed_sets(monkeypatch)
+    recorded, _ = _closed_sets(monkeypatch)
     real_owners = run_ends.lock_family_owners
     started = False
 
@@ -447,8 +449,8 @@ async def test_a_status_update_closes_the_run_the_plan_left_going(
 async def test_a_drain_leaves_a_run_that_finishes_after_its_plan_going(
     isolated_engine, monkeypatch
 ) -> None:
-    """The drain closes the run it planned; the run that finishes after that plan
-    stays out of this drain's closed set."""
+    """The drain closes the run it planned; the late family's call stays going and
+    its run stays out of this drain's closed set."""
     (
         sessions,
         planned,
@@ -456,7 +458,7 @@ async def test_a_drain_leaves_a_run_that_finishes_after_its_plan_going(
         planned_run,
         late_run,
     ) = await _finished_run_and_a_running_one(isolated_engine)
-    recorded = _closed_sets(monkeypatch)
+    recorded, goings = _closed_sets(monkeypatch)
     real_lock = score_projection.lock_runs
     started = False
 
@@ -504,7 +506,24 @@ async def test_a_drain_leaves_a_run_that_finishes_after_its_plan_going(
                 )
             )
         ).all()
+        # Review (Devin, the failure count) does not hold: these asserts read the
+        # sets `runs_ended` returned. Dropping `planned` put the late run in that
+        # set and failed here. A later project error does not rewrite the decision,
+        # and no recorded set fails the planned-run assert.
         await drain(session, queued)
     closed = set().union(*recorded)
     assert planned_run.group_id in closed
     assert late_run.group_id not in closed
+    planned_going = [
+        going
+        for seen, going in zip(recorded, goings, strict=True)
+        if planned_run.group_id in seen
+    ]
+    late_going = [
+        going
+        for seen, going in zip(recorded, goings, strict=True)
+        if planned_run.group_id not in seen and late_run.group_id not in seen
+    ]
+    # The late family's own call is going: `_decide` holds its score mark on that flag.
+    assert planned_going == [False]
+    assert late_going == [True]
