@@ -61,3 +61,17 @@
   status: pass
   method: "Read the platform-catalog-sync sentence against _sync_platform_catalogs_at_start and JobService.sync_platform_catalogs(providers) and the same red-then-green start-pass test. The rest of the runbook was not re-read."
   details: "The start run asks again for only the providers that failed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-36-gateway-listing-stored (agent2)"
+  at: "2026-11-21T03:05:41Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-gateway-read sentences against routers/agents.py (the owner_keys_routes and plugin_picks guard before stored_gateway_models) and services/agents.py list_agent_roster (plugin_picks forces owner_keys_routes False; _platform_gateway_catalog is used only inside gateway_routes and owner_keys_routes), and the red-then-green test_the_roster_reads_stored_gateway_rows_only_for_the_owners_platform_route. The rest of each note was not re-read."
+  details: "GET /agents loads the stored gateway rows only for a caller who may spend owner keys and not on a plugin_picks read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/eq-36-gateway-listing-stored (agent2)"
+  at: "2026-11-21T03:05:41Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-gateway-read sentences against routers/agents.py (the owner_keys_routes and plugin_picks guard before stored_gateway_models) and services/agents.py list_agent_roster (plugin_picks forces owner_keys_routes False; _platform_gateway_catalog is used only inside gateway_routes and owner_keys_routes), and the red-then-green test_the_roster_reads_stored_gateway_rows_only_for_the_owners_platform_route. The rest of each note was not re-read."
+  details: "GET /agents loads the stored gateway rows only for a caller who may spend owner keys and not on a plugin_picks read."

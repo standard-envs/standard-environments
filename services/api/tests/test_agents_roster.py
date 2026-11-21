@@ -28,7 +28,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     select_credentials_for_job,
 )
-from ge_api.services.platform_catalogs import store_platform_catalog
+from ge_api.services.platform_catalogs import gateway_providers, store_platform_catalog
 from ge_api.testing import InertOpenRouterGateway as _NoOpenRouterGateway
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import build_model_catalog_service
@@ -557,6 +557,62 @@ async def test_stored_gateway_rows_serve_the_roster_without_a_model_info_request
         choices = goose["model_catalog"]["choices"]
         assert "openai/cheaperinference/gpt-4.1-nano" in choices
         assert "openai/deepseek/deepseek-chat" in choices
+
+
+@pytest.mark.parametrize(
+    ("owner", "plugin_picks", "reads_rows"),
+    [(False, False, False), (True, True, False), (True, False, True)],
+)
+async def test_the_roster_reads_stored_gateway_rows_only_for_the_owners_platform_route(
+    client: httpx.AsyncClient,
+    api_app,
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+    users: dict[str, str],
+    owner: bool,
+    plugin_picks: bool,
+    reads_rows: bool,
+) -> None:
+    """A non-owner and a plugin pick read no stored gateway row, which only the owner's
+    platform route lists; the owner's plain read takes one per gateway provider."""
+    from ge_api.deps import get_harness_registry
+    from ge_api.routers import agents as agents_router
+    from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+
+    observed = datetime.now(UTC)
+    monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
+    read: list[str] = []
+    original = agents_router.stored_gateway_models
+
+    async def recording(session_, provider_id):
+        """Record the provider asked for, then read its stored row."""
+        read.append(provider_id)
+        return await original(session_, provider_id)
+
+    monkeypatch.setattr(agents_router, "stored_gateway_models", recording)
+    monkeypatch.setattr(agents_router, "may_spend_owner_keys", lambda *_: owner)
+    await _store_gateway_rows(session, "cheaperinference/gpt-4.1-nano")
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={"data": []}))
+    ) as http:
+        api_app.dependency_overrides[get_harness_registry] = _goose_gateway_registry(
+            observed
+        )
+        api_app.state.services = dataclasses.replace(
+            api_app.state.services,
+            gateway_route_lifecycle=object(),
+            litellm_proxy=LiteLlmProxyClient(
+                base_url="http://127.0.0.1:4000", master_key="sk-master", http=http
+            ),
+        )
+        response = await client.get(
+            "/agents",
+            params={"plugin_picks": "true"} if plugin_picks else {},
+            headers=as_user(users["contributor"]),
+        )
+
+    assert response.status_code == 200, response.text
+    assert read == (list(gateway_providers()) if reads_rows else [])
 
 
 async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(

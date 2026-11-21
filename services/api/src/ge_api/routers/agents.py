@@ -98,9 +98,13 @@ async def list_agents(
         transport=getattr(request.app.state, "endpoint_transport", None),
         resolver=getattr(request.app.state, "endpoint_resolver", None),
     )
+    owner_keys_routes = may_spend_owner_keys(principal, services.settings)
     platform_gateway_models: list[CatalogModel] = []
+    # Only the owner's platform route lists these rows; a plugin pick never does.
     if (
         not defer_models
+        and owner_keys_routes
+        and not plugin_picks
         and services.gateway_route_lifecycle is not None
         and services.litellm_proxy is not None
     ):
@@ -127,7 +131,7 @@ async def list_agents(
                 if services.settings.harness_versions_enabled
                 else None
             ),
-            owner_keys_routes=may_spend_owner_keys(principal, services.settings),
+            owner_keys_routes=owner_keys_routes,
             only=agent,
             include_models=not defer_models,
             harness_version=version,

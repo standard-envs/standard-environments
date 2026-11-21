@@ -694,6 +694,39 @@ async def test_a_stored_gateway_price_older_than_a_day_is_still_listed(session) 
     assert stored is not None and [m.availability_reason for m in stored] == [None]
 
 
+async def test_a_refresh_stores_a_gateway_listing_whose_model_is_unavailable(
+    session, wakes
+) -> None:
+    """A listing with an expired or unparsed price is stored with each model's reason,
+    so the roster marks it unavailable and the sync neither refuses nor retries it."""
+    sessions = worker_sessions(session)
+    service = _service(sessions, _Gateway(_catalog(_T0, "acme/alpha")))
+    listed = tuple(
+        replace(model, price=None, availability_reason=reason)
+        for model, reason in zip(
+            _gateway_models("cheaperinference", "stale", "garbled"),
+            (
+                CatalogUnavailableReason.CACHE_EXPIRED,
+                CatalogUnavailableReason.INVALID_RESPONSE,
+            ),
+            strict=True,
+        )
+    )
+    proxy = _GatewayProxy({"cheaperinference": listed})
+
+    changed = await refresh_platform_catalogs(
+        sessions, service, ["cheaperinference"], proxy=_client(proxy)
+    )
+
+    assert changed == ("cheaperinference",)
+    stored = await platform_catalogs.stored_gateway_models(session, "cheaperinference")
+    assert stored is not None
+    assert {m.provider_model_id: m.availability_reason for m in stored} == {
+        "cheaperinference/stale": CatalogUnavailableReason.CACHE_EXPIRED,
+        "cheaperinference/garbled": CatalogUnavailableReason.INVALID_RESPONSE,
+    }
+
+
 class _SlowFirstProxy:
     """A gateway whose first read waits to be released, as a slow fetch does."""
 
