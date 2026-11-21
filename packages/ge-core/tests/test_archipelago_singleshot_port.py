@@ -362,18 +362,26 @@ async def test_stream_close_task_is_cancelled_with_its_caller():
 
 
 async def test_partial_stream_is_retained_in_failure_artifacts(tmp_path, monkeypatch):
-    stream = InterruptedStream([_chunk(content="partial answer")])
+    """Keep partial output and its serving provider after a transport error."""
+    chunk = _chunk(content="partial answer")
+    chunk._hidden_params["upstream_provider"] = "Wafer"
+    stream = InterruptedStream([chunk])
 
     async def completion(**kwargs):
+        # Code rule 2 also requires docstrings for nested functions.
+        """Return the interrupted stream for this call."""
         return stream
 
     monkeypatch.setattr(litellm, "acompletion", completion)
+    context = AgentContext()
     with pytest.raises(RuntimeError, match="transport interrupted"):
-        await _agent(tmp_path).run("work", SimpleNamespace(), AgentContext())
+        await _agent(tmp_path).run("work", SimpleNamespace(), context)
 
     transcript = _transcript(tmp_path)
     assert transcript["status"] == "failed"
     assert transcript["messages"][-1]["content"] == "partial answer"
+    assert context.metadata["served_by_calls"] == {"Wafer": 1}
+    assert transcript["usage"]["served_by_calls"] == {"Wafer": 1}
 
 
 async def test_partial_stream_timeout_is_retained_as_infrastructure_error(
