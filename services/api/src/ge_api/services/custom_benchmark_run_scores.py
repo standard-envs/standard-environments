@@ -14,7 +14,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic import ValidationError
-from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
@@ -67,11 +67,13 @@ class CustomBenchmarkRounds:
 
 @dataclass(frozen=True, slots=True)
 class StoredRoundSource:
-    """One round the store writes: the page payload plus the columns it orders by."""
+    """One round the store writes: the page payload plus the columns it orders by.
+    `trial_ids` are the graded trials that same statement aggregated."""
 
     config_digest: str
     round_pool: str
     read: CustomBenchmarkRoundRead
+    trial_ids: tuple[UUID, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +184,15 @@ async def _ranked_rounds(
                 "ratio_input"
             ),
             sa.func.count().filter(eligible.c.timeout_zero).label("timeout_trials"),
+            *(
+                [
+                    sa.cast(
+                        sa.func.array_agg(eligible.c.trial_id), ARRAY(sa.Uuid)
+                    ).label("trial_ids")
+                ]
+                if for_store
+                else []
+            ),
         )
         .group_by(
             eligible.c.config_digest,
@@ -292,6 +303,10 @@ async def _ranked_rounds(
                     config_digest=str(row["config_digest"]),
                     round_pool=str(row["round_pool"]),
                     read=read,
+                    trial_ids=tuple(
+                        item if isinstance(item, UUID) else UUID(str(item))
+                        for item in (row["trial_ids"] or ())
+                    ),
                 )
             )
     return CustomBenchmarkRounds(rows, total, failures, updating, stale), sources
@@ -300,35 +315,44 @@ async def _ranked_rounds(
 async def rounds_for_store(
     session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
 ) -> StoredRoundsWrite:
-    """Every round and the coverage one rebuild stores, in the owner's principal."""
+    """Every round and the coverage one rebuild stores, in the owner's principal.
+    Graded trial ids come from the same statement as the stored scores."""
     rounds, sources = await _ranked_rounds(
         session, benchmark, principal, limit=None, offset=0, for_store=True
     )
     scope = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
+    graded_ids = _sorted_ids(
+        trial_id for source in sources for trial_id in source.trial_ids
+    )
     trial_ids, run_group_ids, task_ids, page_trial_ids = await _stored_coverage(
-        session, scope, principal, benchmark.benchmark_id
+        session, scope, principal, benchmark.benchmark_id, graded_ids
     )
     return StoredRoundsWrite(
         sources=sources,
         unattributed=[item.model_dump(mode="json") for item in rounds.unattributed],
         trial_ids=trial_ids,
         run_group_ids=run_group_ids,
-        named_run_group_ids=list(run_group_ids),
+        named_run_group_ids=_sorted_ids(source.read.group_id for source in sources),
         task_ids=task_ids,
         page_trial_ids=page_trial_ids,
     )
 
 
 async def _stored_coverage(
-    session: AsyncSession, scope: RoundScope, principal: Principal, benchmark_id: UUID
+    session: AsyncSession,
+    scope: RoundScope,
+    principal: Principal,
+    benchmark_id: UUID,
+    graded_ids: list[UUID] | None = None,
 ) -> tuple[list[UUID], list[UUID], list[UUID], list[UUID]]:
     """Graded trial ids, run groups, task ids and every eligible trial id.
-
-    Graded and ungraded trials are separate statements; their CTE names collide.
-    """
-    graded = list(
-        await session.scalars(sa.select(eligible_round_trials(scope).c.trial_id))
-    )
+    A given graded list is kept; ungraded is separate, its CTE name collides."""
+    if graded_ids is None:
+        graded = list(
+            await session.scalars(sa.select(eligible_round_trials(scope).c.trial_id))
+        )
+    else:
+        graded = graded_ids
     ungraded = list(
         await session.scalars(
             sa.select(eligible_round_trials(scope, ungraded=True).c.trial_id)
@@ -499,12 +523,19 @@ async def stored_rounds_page(
     )
 
 
-def _comparison_covers(group: LeaderboardComparisonGroup, run_id: UUID) -> bool:
-    """Whether this saved comparison's definition covers one run."""
-    runs = group.run_group_ids
-    if group.legacy or runs is None:
+def _comparison_covers(
+    group: LeaderboardComparisonGroup, run_id: UUID, run_task_ids: Iterable[UUID]
+) -> bool:
+    """Whether this saved comparison's definition covers one run.
+    A task filter with no run list covers a run only when its tasks overlap."""
+    if group.legacy:
         return True
-    return run_id in runs
+    runs = group.run_group_ids
+    if runs is not None:
+        return run_id in runs
+    if group.task_ids:
+        return bool(set(run_task_ids) & set(group.task_ids))
+    return True
 
 
 async def _stored_flag_scope(
@@ -559,7 +590,7 @@ async def _stored_flag_scope(
     covering = [
         group.group_id
         for group in saved_groups(await benchmark_owner(benchmark).definitions(session))
-        if _comparison_covers(group, group_id)
+        if _comparison_covers(group, group_id, tasks)
     ]
     if not covering:
         return tasks, []

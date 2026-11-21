@@ -972,12 +972,14 @@ evaluation-config digest and one attempt number. After a pass, a covered reader
 (`viewer_may_read_stored_page`) is served the rows stored at the end of
 `rebuild_benchmark`; with no header, when that coverage excludes the reader, or when
 the header's `computed_at` moved after it was authorized, the read is still the live
-build. A stored read keeps `scores_updating` on while a mark is
-held on the boards this read passes (every group board and the judge board, or, for a
-named run, the comparison groups whose definition covers that run), the score queue
-holds one of the tasks this read covers, or a finished eligible trial this read covers
-is missing from the stored page; `scores_stale` stays a failed projection, and
-a definition mark still serves the stored rows. A named run the viewer cannot see does
+build. The graded trial ids stored with those rows are the ones the score statement
+aggregated, and the page names only the runs those rows show. A stored read keeps
+`scores_updating` on while a mark is held on the boards this read passes (every group
+board and the judge board, or, for a named run, the comparison groups whose definition
+covers that run (a task filter that names no runs covers one only when its tasks
+overlap)), the score queue holds one of the tasks this read covers, or a finished
+eligible trial this read covers is missing from the stored page; `scores_stale` stays
+a failed projection, and a definition mark still serves the stored rows. A named run the viewer cannot see does
 not light `scores_updating` or `scores_stale`. The read writes no `completed_rounds`
 or `round_analyses` rows. A dataset's rounds are not this route. It reuses the public
 leaderboard's
