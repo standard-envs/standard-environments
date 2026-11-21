@@ -77,30 +77,41 @@ async def _finished(
 
 
 async def _closed_runs(
-    session: AsyncSession, jobs: Collection[UUID], *, take_turns: bool
+    session: AsyncSession,
+    jobs: Collection[UUID],
+    *,
+    take_turns: bool,
+    planned: Collection[UUID] | None = None,
 ) -> set[UUID | None]:
     """The runs of these *jobs* that stopped running with nothing left going, and None
-    for a finished job in no run; *take_turns* makes two last jobs read each other."""
+    for a finished job in no run; *planned* leaves a run found after it going."""
     finished = await _finished(session, jobs)
-    runs = sorted({run for _, run in finished if run is not None})
+    found = {run for _, run in finished if run is not None}
+    runs = sorted(found if planned is None else found & set(planned))
     # Two last jobs committing together must not each read the other as still running.
     if take_turns:
         await lock_runs(session, runs)
     # A paused run stays open only while a job it launched is unsettled (`_unsettled`).
     open_runs = {run for run in runs if await unsettled(session, [run], paused=False)}
-    return {run for _, run in finished} - open_runs
+    closed = {run for _, run in finished} - open_runs
+    if planned is not None:
+        allowed = set(planned)
+        closed = {run for run in closed if run is None or run in allowed}
+    return closed
 
 
 async def runs_ended(
-    session: AsyncSession, jobs: Collection[UUID]
+    session: AsyncSession,
+    jobs: Collection[UUID],
+    planned: Collection[UUID] | None = None,
 ) -> tuple[set[UUID], bool]:
     """The runs of these *jobs* with nothing going, and whether every job is in a run
-    still going; taken in turns, so two last jobs committing together see it end."""
+    still going; *planned* is already locked, and a run outside it stays going."""
     # Review (this lock queues a run's job ends) does not hold: a job's own commit
     # projects it (`project_pending`), so two last jobs read each other as running and
     # both would mark `score`, leaving the run uncompared. The lock lasts the commit's
     # tail, where the same commits already queue on the board's mark row.
-    closed = await _closed_runs(session, jobs, take_turns=True)
+    closed = await _closed_runs(session, jobs, take_turns=True, planned=planned)
     return {run for run in closed if run is not None}, bool(jobs) and not closed
 
 
@@ -143,12 +154,13 @@ async def settled_runs(session: AsyncSession, jobs: Collection[UUID]) -> set[UUI
 
 async def plan_settled(
     session: AsyncSession, jobs: Collection[UUID], paused: Collection[UUID] = ()
-) -> None:
+) -> set[UUID]:
     """Take the turns and owner locks that asking for these *jobs* and releasing these
-    *paused* runs will need, in stage order, so their marks lock nothing new."""
+    *paused* runs will need, in stage order, returning the runs those turns locked."""
     runs = await settled_runs(session, jobs)
     await lock_runs(session, runs)
     await lock_family_owners(session, await run_families(session, runs | set(paused)))
+    return runs
 
 
 async def ask_after_retry_decisions(
@@ -156,9 +168,9 @@ async def ask_after_retry_decisions(
 ) -> None:
     """Ask as a job's end does once these *jobs* have their retry decisions: one that
     leaves no replacement changes no status, so no later event would ask."""
-    await plan_settled(session, jobs)
+    planned = await plan_settled(session, jobs)
     # A run that ends on a retry decision has no last job to mark its boards.
-    closed, _ = await runs_ended(session, jobs)
+    closed, _ = await runs_ended(session, jobs, planned)
     if ended := await run_families(session, closed):
         marked = await mark_family_boards(
             session, ended, jobs=await run_jobs(session, closed)

@@ -1,0 +1,6 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent10/eq/32a-closed-runs"
+  at: "2026-11-21T16:06:59Z"
+  kind: reread
+  status: pass
+  method: "Read the close-rule passages against watched_groups._closed_runs, runs_ended, plan_settled and score_projection._drain. Both late-finish tests passed. The rest of the note was not re-read. verified: was not stamped."

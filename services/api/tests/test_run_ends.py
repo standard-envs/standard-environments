@@ -162,10 +162,10 @@ async def test_a_drain_reads_its_runs_end_once(client, session, users, monkeypat
     reads: list[bool] = []
     original = run_ends._closed_runs
 
-    async def counted(active, jobs, *, take_turns):
+    async def counted(active, jobs, *, take_turns, planned=None):
         """Count each read of the runs' end, then read it."""
         reads.append(take_turns)
-        return await original(active, jobs, take_turns=take_turns)
+        return await original(active, jobs, take_turns=take_turns, planned=planned)
 
     monkeypatch.setattr(run_ends, "_closed_runs", counted)
     await drain_score_queue(session, rebuild=False)
@@ -327,3 +327,117 @@ async def test_two_last_jobs_committing_together_end_the_run_once(
         await first.commit()
         assert await waiting == {run.group_id}
         await second.commit()
+
+
+async def _finished_run_and_a_running_one(isolated_engine):  # noqa: ANN001
+    """A finished run and a running one on one benchmark."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with sessions() as session, session.begin():
+        session.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, is_active=True))
+    async with sessions() as session, session.begin():
+        benchmark, tasks = await _benchmark(session, 2)
+        planned_run = await _run_group(session, benchmark, [tasks[0]])
+        late_run = await _run_group(session, benchmark, [tasks[1]])
+        planned, _ = await _trial(session, planned_run, tasks[0])
+        await _slot(session, planned_run, tasks[0], planned)
+        late, _ = await _trial(session, late_run, tasks[1])
+        late.status = RunStatus.RUNNING
+        await _slot(session, late_run, tasks[1], late)
+        await session.flush()
+        await session.execute(
+            sa.delete(ScoreRefreshQueue).where(ScoreRefreshQueue.job_id == late.job_id)
+        )
+    return sessions, planned, late, planned_run, late_run
+
+
+def _closed_sets(monkeypatch):  # noqa: ANN001
+    """Each closed set `runs_ended` returned, in call order."""
+    recorded: list[set] = []
+    real_ended = run_ends.runs_ended
+
+    async def record(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        """The closed set `runs_ended` returned, after that call returns."""
+        closed, _ = await real_ended(*args, **kwargs)
+        recorded.append(closed)
+        return closed, _
+
+    monkeypatch.setattr(run_ends, "runs_ended", record)
+    return recorded
+
+
+async def test_a_run_finishing_after_the_plan_stays_going(
+    isolated_engine, monkeypatch
+) -> None:
+    """The pass completes; the run already in the plan closes and the one that
+    finished after it stays going."""
+    (
+        sessions,
+        planned,
+        late,
+        planned_run,
+        late_run,
+    ) = await _finished_run_and_a_running_one(isolated_engine)
+    recorded = _closed_sets(monkeypatch)
+    calls = 0
+    real_finished = run_ends._finished
+
+    async def finish(session, jobs):  # noqa: ANN001, ANN202
+        """On the re-read, commit the late job's status outside this transaction."""
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            async with isolated_engine.begin() as conn:
+                await conn.execute(
+                    sa.text(
+                        "UPDATE job_submissions SET status = "
+                        "'succeeded'::run_status "
+                        "WHERE job_id = CAST(:job AS uuid)"
+                    ),
+                    {"job": late.job_id},
+                )
+        return await real_finished(session, jobs)
+
+    monkeypatch.setattr(run_ends, "_finished", finish)
+    async with sessions() as session, session.begin():
+        await run_ends.ask_after_retry_decisions(session, {planned.job_id, late.job_id})
+    assert planned_run.group_id in recorded[0]
+    assert late_run.group_id not in recorded[0]
+
+
+async def test_a_status_update_closes_the_run_the_plan_left_going(
+    isolated_engine, monkeypatch
+) -> None:
+    """The other transaction commits the late job before the re-read, and its drain
+    closes that run; this pass still closes only the run it planned."""
+    (
+        sessions,
+        planned,
+        late,
+        planned_run,
+        late_run,
+    ) = await _finished_run_and_a_running_one(isolated_engine)
+    recorded = _closed_sets(monkeypatch)
+    real_owners = run_ends.lock_family_owners
+    started = False
+
+    async def owners(session, families):  # noqa: ANN001, ANN202
+        """Commit the late job's end before this pass takes its owner locks."""
+        nonlocal started
+        if not started:
+            started = True
+            # The writer's commit drains before this pass locks owners: both take the
+            # same benchmark owner, and waiting while this pass holds it deadlocks.
+            async with sessions() as other, other.begin():
+                await other.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == late.job_id)
+                    .values(status=RunStatus.SUCCEEDED)
+                )
+        await real_owners(session, families)
+
+    monkeypatch.setattr(run_ends, "lock_family_owners", owners)
+    async with sessions() as session, session.begin():
+        await run_ends.ask_after_retry_decisions(session, {planned.job_id, late.job_id})
+    assert late_run.group_id in recorded[0]
+    assert planned_run.group_id in recorded[1]
+    assert late_run.group_id not in recorded[1]
