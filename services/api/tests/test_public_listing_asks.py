@@ -15,7 +15,7 @@ from temporalio.testing import ActivityEnvironment
 from test_analyze_board_marks import _starter_down_for
 from test_custom_benchmark_rounds_api import STRANGER, _trial
 from test_public_benchmarks import _listed, _parts, _second_run
-from test_watched_groups import _slot
+from test_run_ends import _slot
 
 from ge_api.db import background
 from ge_api.db.background import drain_beside

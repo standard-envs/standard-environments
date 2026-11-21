@@ -617,31 +617,21 @@ async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     assert passes.heartbeat_timeouts == [timedelta(seconds=120)]
 
 
-@pytest.mark.parametrize(("again", "checked"), [(False, 1), (True, 0)])
-async def test_a_quiet_pass_ends_on_the_watched_group_check(
-    monkeypatch, again: bool, checked: int
-) -> None:
-    """A pass that found no new mark checks the owner's watched groups; one that did
-    leaves that to the pass after it."""
+@pytest.mark.parametrize("again", [False, True])
+async def test_a_pass_answers_whether_a_mark_arrived(monkeypatch, again: bool) -> None:
+    """The pass returns whether a mark arrived while it ran, so the workflow runs
+    another."""
 
     async def rebuilt(*_args) -> RebuildPass:
         """Answer whether a mark arrived."""
         return RebuildPass(again=again)
 
-    calls: list[tuple] = []
-
-    async def launch(*args) -> None:
-        """Record the check."""
-        calls.append(args)
-
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
-    owner = uuid4()
     found = await ActivityEnvironment().run(
-        analyze_rebuild.AnalyzeRebuildActivities(None, launch).rebuild,
-        AnalyzeRebuildInput("benchmark", str(owner)),
+        analyze_rebuild.AnalyzeRebuildActivities(None).rebuild,
+        AnalyzeRebuildInput("benchmark", str(uuid4())),
     )
     assert found is again
-    assert calls == [("benchmark", owner)] * checked
 
 
 async def test_a_pass_heartbeats_while_it_rebuilds(monkeypatch) -> None:
@@ -764,23 +754,16 @@ async def test_a_board_pass_refreshes_no_listing(monkeypatch, kind) -> None:
     assert refreshed == []
 
 
-async def test_a_listing_pass_refreshes_it_and_checks_no_watched_group(
-    monkeypatch,
-) -> None:
-    """A listing's pass is its refresh, with the pass's sessions; it holds no watched
-    group, so the check a board pass ends on does not run."""
-    owner, sessions, checked = uuid4(), object(), []
+async def test_a_listing_pass_is_its_refresh(monkeypatch) -> None:
+    """A listing's pass is its refresh, with the pass's sessions."""
+    owner, sessions = uuid4(), object()
     refreshed = _recorded_refreshes(monkeypatch)
 
-    async def watched(*args) -> None:
-        """Record the check."""
-        checked.append(args)
-
-    activities = analyze_rebuild.AnalyzeRebuildActivities(sessions, watched)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(sessions)
     again = await ActivityEnvironment().run(
         activities.rebuild, AnalyzeRebuildInput(kind=LISTING, owner_id=str(owner))
     )
-    assert (again, refreshed, checked) == (False, [(sessions, owner)], [])
+    assert (again, refreshed) == (False, [(sessions, owner)])
 
 
 async def test_a_failed_listing_refresh_fails_its_pass_for_the_retry(
@@ -807,34 +790,25 @@ def _the_pass(caplog) -> dict[str, int]:
     return {k: int(v) for k, v in pairs if k not in ("kind", "owner")}
 
 
-async def test_a_board_pass_adds_its_watched_phase_to_the_line(
-    monkeypatch, caplog
-) -> None:
-    """The watched check shows its own time in a board pass's line, which holds no
-    listing time: the listing's refresh logs a line of its own."""
+async def test_a_board_pass_line_holds_no_listing_time(monkeypatch, caplog) -> None:
+    """A board pass's line holds no listing time: the listing's refresh logs a line of
+    its own."""
     now = [0.0]
     monkeypatch.setattr(pass_timing, "time", SimpleNamespace(monotonic=lambda: now[0]))
 
     async def rebuild(*_args) -> RebuildPass:
-        """Finish with no mark left."""
+        """Spend one second on the boards and finish with no mark left."""
+        now[0] += 1
         return RebuildPass()
 
-    async def watched(*_args) -> None:
-        """Spend one second on the check."""
-        now[0] += 1
-
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
-    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object())
     await ActivityEnvironment().run(
         activities.rebuild, AnalyzeRebuildInput("benchmark", str(uuid4()))
     )
 
     fields = _the_pass(caplog)
-    assert [fields[k] for k in ("watched_ms", "listing_ms", "total_ms")] == [
-        1000,
-        0,
-        1000,
-    ]
+    assert [fields[k] for k in ("listing_ms", "total_ms")] == [0, 1000]
 
 
 @pytest.mark.parametrize("refresh_fails", [False, True])
@@ -864,59 +838,41 @@ async def test_a_listing_pass_logs_its_refresh_time(
         await run
 
     fields = _the_pass(caplog)
-    assert [fields[k] for k in ("watched_ms", "listing_ms", "total_ms")] == [
-        0,
-        2000,
-        2000,
-    ]
+    assert [fields[k] for k in ("listing_ms", "total_ms")] == [2000, 2000]
     assert f"kind={LISTING} " in caplog.text
 
 
-async def test_a_pass_that_finds_a_new_mark_logs_again_and_skips_the_watched_check(
-    monkeypatch, caplog
-) -> None:
-    """The line says a mark arrived (again=1), and the check it leaves to the next
-    pass shows no time."""
+async def test_a_pass_that_finds_a_new_mark_logs_again(monkeypatch, caplog) -> None:
+    """The line says a mark arrived (again=1)."""
 
     async def rebuild(*_args) -> RebuildPass:
         """Report a mark that arrived meanwhile."""
         return RebuildPass(again=True)
 
-    async def watched(*_args) -> None:
-        """Fail the test if the check runs."""
-        raise AssertionError("the watched check ran")
-
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
-    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object())
     await ActivityEnvironment().run(
         activities.rebuild, AnalyzeRebuildInput("dataset", str(uuid4()))
     )
 
-    fields = _the_pass(caplog)
-    assert (fields["again"], fields["watched_ms"]) == (1, 0)
+    assert _the_pass(caplog)["again"] == 1
 
 
 async def test_a_pass_whose_step_failed_fails_once_the_rest_is_done(
     monkeypatch,
 ) -> None:
-    """A failed step keeps its marks and fails the pass with no retry of its own, after
-    the watched check, so the workflow's wait runs it again."""
-    owner, done = uuid4(), []
+    """A failed step keeps its marks and fails the pass with no retry of its own, so the
+    workflow's wait runs it again."""
 
     async def rebuild(*_args) -> RebuildPass:
         """Rebuild the rest while one board's step fails."""
         return RebuildPass(failed=True)
 
-    async def watched(kind, watched_owner) -> None:
-        """Record the check."""
-        done.append((kind, watched_owner))
-
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
-    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object())
     with pytest.raises(ApplicationError) as failed:
         await ActivityEnvironment().run(
             activities.rebuild,
-            AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
+            AnalyzeRebuildInput(kind="benchmark", owner_id=str(uuid4())),
         )
     assert failed.value.non_retryable
-    assert done == [("benchmark", owner)]

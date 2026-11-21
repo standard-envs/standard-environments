@@ -17,7 +17,7 @@ from test_custom_benchmark_rounds_api import (
 )
 from test_model_setup_boards import _error_on_a_version_only_the_other_group_sampled
 from test_public_benchmarks import _listed, _parts, _refresh, _second_run
-from test_watched_groups import _fail_retryably, _slot
+from test_run_ends import _fail_retryably, _slot
 
 from ge_api.db import background
 from ge_api.db.tables import (

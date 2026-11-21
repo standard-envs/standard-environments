@@ -224,6 +224,7 @@ Drawings of the system, kept beside the notes they are drawn from:
   It maps each step of LangChain's hill climb to the GE part that does it and draws one lap as a cycle around `improvement_issues`.
   Each step of that lap is marked as run on production by 2026-11-02 or built but never run, beside the first production refinement's verdict and the row counts behind each mark.
   Two panels below the lap list where GE's loop differs from the deepagents loop (the verdict is not passed into the next refinement) and the four actions that would run a second lap on the parts already built.
+  Its trigger, a watched group's finished trials, was removed on 2026-11-21: Analyze now runs only when someone starts it, and the drawing is redrawn with the issues list it is built around.
 - [Alert triage](diagrams/alert-triage.png), rendered from [`alert-triage.excalidraw`](diagrams/alert-triage.excalidraw), drawn from [the alert-triage plugin](architectures/alert-triage.md).
   It follows one alert from email to pull request across the trust boundary: the trusted steps hold every write credential, the agents work in a sandbox with one-hour read tokens, and only files cross back, which trusted code checks before acting on them.
 - [Open Code Review evals](diagrams/open-code-review-eval.png), rendered from [`open-code-review-eval.excalidraw`](diagrams/open-code-review-eval.excalidraw), drawn from [the Open Code Review evals](architectures/open-code-review-eval.md).

@@ -30,7 +30,7 @@ covers:
   - "services/api/tests/test_rebuild_timing.py"
   - "scripts/time_board_rebuild.py"
   - "cli/tests/test_time_board_rebuild.py"
-  - "services/api/src/ge_api/services/watched_groups.py"
+  - "services/api/src/ge_api/services/run_ends.py"
   - "services/api/src/ge_api/services/analyze_cells.py"
   - "services/api/src/ge_api/services/analyze_judging.py"
   - "services/api/src/ge_api/services/analyze_sectors.py"
@@ -44,8 +44,8 @@ covers:
   - "services/api/tests/test_board_cells.py"
   - "services/api/tests/test_board_inputs.py"
   - "services/api/migrations/versions/20261102_watched_groups.py"
-  - "services/api/tests/test_watched_groups.py"
-  - "web/src/components/leaderboard-group-watch.tsx"
+  - "services/api/tests/test_run_ends.py"
+  - "services/api/tests/test_analyze_click_only.py"
   - "services/api/migrations/versions/20261030_stored_flag_follows_mark.py"
   - "services/worker/src/ge_worker/workflows/analyze_rebuild.py"
   - "services/worker/src/ge_worker/analyze_rebuild.py"
@@ -130,7 +130,10 @@ A custom benchmark's rounds are stored once, in the owner's principal, at the en
 stored signal: no header means the read is still live, and a covered reader
 (`viewer_may_read_stored_page`) is served the stored rows while anyone else gets the live
 build. A completed run outside every saved comparison still asks for that rebuild, so
-the next pass refreshes the stored rounds. Dataset rounds are not this route. The rounds
+the next pass refreshes the stored rounds. A pause asks it only while the stored page
+lacks a finished trial the owner reads (`stored_rounds_behind`), as it builds only held
+boards, so a second pause with nothing new asks no rebuild (2026-11-21; #2405 asked one
+on every pause). Dataset rounds are not this route. The rounds
 phase is that store; a dataset pass does not lap it and logs `rounds_ms=0`.
 
 Zero serves the page through `leaderboards.modelPage` (benchmark) or
@@ -182,7 +185,7 @@ the commit (see "Marks and the rebuild"). The writers:
   the dataset judge pairing and a public dataset setup from the community pool, and a custom
   dataset group and a personal setup as their creator (`_dataset_builder`,
   `leaderboard_model_refresh._setup_builder`). A run's end marks its families' boards by
-  the same rule over every job the run executed (`watched_groups.run_jobs`), in `drain` and
+  the same rule over every job the run executed (`run_ends.run_jobs`), in `drain` and
   in `ask_after_retry_decisions`, which a cancel that ends the run also calls at its commit
   (`run_groups.request_group_cancel`); a pause that leaves nothing launched still going
   marks only the boards a score mark holds ("A pause ends a run for its boards" below). The mark and its reason reach every reader through Zero
@@ -198,9 +201,7 @@ the commit (see "Marks and the rebuild"). The writers:
   A score mark's `changes` digests may name a job the board cannot count, which is harmless:
   `changes` is outside Zero's publication, and the narrowed rebuild recalculates those
   cells from what the builder reads. `skip_unscored` marks unfiltered because it only takes
-  job-less task changes on families that hold no trial or job. The watched-group ask
-  (`finished_watched_owners`) also stays unfiltered. It sets no mark and launches only
-  from trials the group's boards store, so a run those boards cannot count starts nothing.
+  job-less task changes on families that hold no trial or job.
   No stored row is compared: a corrected judge score, which no stored outcome holds, marks
   like any other, and a job with a trial but no real change costs one mark. A family-wide
   row a task's change or delete queued, or a gone or purged job, is a removal (`_removes`):
@@ -861,22 +862,28 @@ report files. It does not use `AnalyzeControl`, whose list read names every job 
 itself has no cap. The count is read again when the window regains focus, since a filed report
 changes no board and nothing polls.
 
-## Watched groups
+Rules this sets for users, custom benchmarks and public datasets alike: a trial counts as new
+until a report this reader may read has read it, so two readers of one board can see
+different counts. A reader who is not an admin and submitted none of the new trials sees the
+count and no button.
 
-A saved group can be watched, and is off until someone who may change it turns it on in the group
-bar (`GroupWatchToggle`, `GET`/`PUT .../leaderboard/groups/{group_id}/watch`, same on both lanes):
-anyone who may edit a custom benchmark, an admin for a public dataset group, the creator for a
-custom one. `watched_groups` holds the group, who watches it and the digest of the last trial set
-launched. It is a table, not a flag in `definition`, because a toggle must mark no board. Deleting
-a group deletes its row. A custom benchmark's default group has no `leaderboard_groups` row until
-someone saves one, so it cannot be watched.
+## Run ends
 
-`drain` asks for no rebuild on a plain scored change. It asks when an owner holding the changed
-task has a watched group and a job in this change finished with nothing else in its run still going
-(`finished_watched_owners`), so a 258-job run asks once at the end. When one commit holds jobs of
-several runs, one run with nothing left is enough, and a run still going holds only itself. Every job asks, marked or not,
-because a run's last job may hold no trial (79 of 356 production runs on 2026-11-01). Two last jobs can commit
-together, and each would read the other as running, so the check takes a transaction advisory lock
+Analyze runs only when someone starts it, from the Analyze button: a run's end rebuilds its
+boards and launches no analysis, on both lanes. Watched groups, which launched an analysis of a
+group's unread trials when a pass found no new mark, were removed on 2026-11-21 with their
+routes and group-bar toggle (`test_analyze_click_only.py`). Their `watched_groups` table stays,
+unread, for one release: Migrate runs before Deploy, and the image still serving in between
+reads it on every score drain, so a later migration drops it once this release is live.
+
+`run_ends.py` decides when a run has nothing left going. A score in a run still going holds its
+board's score mark and asks for nothing; the run's last job marks every board the run touched
+that may count it (`run_jobs`, `run_families`) and asks those owners with `run_finished`, which
+ends the rebuild's gap, so a 258-job run asks once at the end. When one commit holds jobs of
+several runs, one run with nothing left is enough, and a run still going holds only itself. A
+run's last job may hold no trial (79 of 356 production runs on 2026-11-01); its end still marks
+the boards that count the run's other jobs. Two last jobs can commit
+together, and each would read the other as running, so `runs_ended` takes a transaction advisory lock
 per run first: the second waits for the first commit and then reads that job finished. "Still
 going" is `unsettled` (`run_group_settlement.py`), the check a rerun makes. It reads each slot's current
 execution, so a retry's replacement counts and the job it replaced does not, and reads the public
@@ -887,48 +894,12 @@ production decisions on 2026-11-01). A decision that schedules a replacement lea
 and the replacement's end asks. One that leaves none (92 of those 220) changes no status, so
 `schedule_automatic_run_group_retries` asks itself through `ask_after_retry_decisions`, after
 projecting the scores its replacements queued (`project_before_locks`). A job in no
-run group has no run to wait for.
+run group has no run to wait for, and asks within the gap like any scored change.
 
-A rebuild pass with no new mark ends on `launch_watched_groups`, in the worker because it holds the
-services and catalogs a launch needs. For each of the owner's watched groups, in its own commit, it
-takes the trials and runs of the group's stored boards (the judge pairing is the owner's, not a
-group's) and waits if a run is going. A dataset's board stores no run ids, so its trials name the
-runs to wait for. Otherwise it reads `new_trials` as the watcher and starts a
-`jobs` analysis of the trials they may send, unless their digest matches the last one launched.
-The launch runs as the watcher under `launch_plugin_run`'s rules: the watcher's own pick when the
-plugin is open to everyone and the card's saved pick when it is limited to admins, the launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
-starts nothing, and neither does a watcher who could no longer turn watching on (a revoked share,
-or a custom benchmark's watcher moved off the contributor role), nor a group on an
-archived benchmark: the watch stays, so a new grant resumes it. Unless the switch lets everyone
-launch, the analysis sends only the watcher's own runs, because TM-30 accepts another person's run
-files reaching a credential only under that setting, where it is the watcher's own. The setting is read
-when the analysis is queued and again when it starts: one queued under everyone is refused if an admin
-narrows it during the wait (a median of 7.6 minutes over 81 production analyses on 2026-11-01), unless
-its launcher and credential already meet the narrower rule. A refusal at launch is logged and stores no
-digest, so the next event tries again; a run refused when it starts keeps its digest, so the next event
-skips an unchanged trial set. A launch that breaks any other way is logged too, and so is a
-group whose board still holds a mark, because that board's trials miss what the pass could not
-rebuild (production logged one failed board rebuild in the 30 days to 2026-11-01). The owner's other
-groups are still checked, and then the pass raises so Temporal retries it, because a run asks only
-as it ends and nothing re-asks a board no one has open. A group that launched holds its digest, so a
-retry skips it. After three tries the workflow fails, a mark stays, and the next event tries again.
 The ask itself is not durable: a workflow start that fails after `drain` commits is logged, and only
 the next event asks again (production logged none in the 30 days to 2026-11-01). An ask while a pass runs is a signal to the running workflow, so a run finishing at any point of a
 pass gets one more, even a pass that ran out of tries, which answers the ask before it fails. Nothing polls, so a pass only runs when a run finishes, a removal asks for one,
 or a reader opens a marked board.
-
-Rules on both lanes: watching is off by default, and turning it on starts nothing by itself. The
-next pass for the owner analyzes every trial of the group no report has read, older ones included,
-whichever event started that pass: a reader opening a marked board, or a finished run, including
-one of another owner on a shared task. Only the last set launched is remembered, so a set does not
-launch twice in a row, a failed analysis does not start again by itself, and a new trial changes the
-set. Turning watching off deletes the row and its digest. An analysis still running has not read its
-trials, so a run finishing during it launches a set that overlaps it.
-
-Rules this sets for users, custom benchmarks and public datasets alike: a trial counts as new
-until a report this reader may read has read it, so two readers of one board can see
-different counts. A reader who is not an admin and submitted none of the new trials sees the
-count and no button.
 
 ## Stored inputs, and a trial scored in a run still going
 
@@ -1057,15 +1028,14 @@ build clears the mark while the refetch it starts still holds the old `run_in_pr
 which would otherwise keep the notice up through the build, or after it if that refetch
 fails. The field says only that a run on
 some board task is unsettled; it names no run, owner or task. The status read
-asks for no rebuild; a watched group's launch waits on a score mark where
-any other mark fails it.
+asks for no rebuild.
 
 **A pause ends a run for its boards (2026-11-17, PR 2149 review).** A paused group's queued
 jobs and retries stay unclaimed with no deadline (`store.held_from_admission`), so a board
 held for the run would stay held until someone resumed or cancelled it, and the run's own
 scores would stay off the board's stored page as long. `_unsettled` therefore skips a
 paused group's queued jobs in the two checks the boards use: `runs_ended` (through
-`watched_groups._closed_runs`) and `run_going_on`, which decides whether the statistics and
+`run_ends._closed_runs`) and `run_going_on`, which decides whether the statistics and
 the public listing's `analysis` and `measures` parts wait. A paused run stays going while a
 claimed job runs or a failed job awaits its automatic retry decision. An owned Batch job
 stays open until the worker records it as parked after confirming the reservation release.
@@ -1086,20 +1056,20 @@ decision, which asks anyway, so the two asks start one pass; an operator's retry
 a run asks one more pass. Pause commits the group's timestamp, generating a durable
 `run_group_summary_asks` row. The summary pass rechecks the committed state in its own
 transaction. If the group has work held by Pause and no claimed job is still going,
-`watched_groups.release_paused` releases the held results. A job that commits while
+`run_ends.release_paused` releases the held results. A job that commits while
 the summary pass still sees it as running leaves another summary ask. This covers the
 case where the worker read the group just before Pause committed.
 
 `mark_family_boards(held_only=True)` marks `data` only for boards and model setups
-that carry a score mark and asks their rebuilds. A public listing holds its parts in
+that carry a score mark and asks their rebuilds, plus a benchmark whose stored rounds
+lack a finished trial. A public listing holds its parts in
 its refresh and keeps no score mark. The summary pass also asks the listed benchmark
 to refresh. A listing can merge multiple asks into one refresh through its existing
 workflow. A resume asks nothing and makes the run going again: its
 next score is held, and its end, or the next pause once nothing it launched is still
 going, builds it. A cancel of a paused run
 takes its locks in the same order and asks as any cancel does. The
-rerun refusal, `_lock_for_run_end`'s check for an open job, a watched group's launch
-(`_launch_group`) and `measure_comparison` still count a paused run as unsettled
+rerun refusal, `_lock_for_run_end`'s check for an open job and `measure_comparison` still count a paused run as unsettled
 (`unsettled`'s default), since each asks whether work is left that a resume would run. On
 every lane alike (the pause belongs to the run group, whichever lane runs its jobs), a
 paused run's scores so far now enter the board's statistics and the public listing's
@@ -1113,7 +1083,7 @@ rows from stored cells and left the comparing sections for the run's end. On the
 of it the page and the selection, which a held pass still computes. It is removed.
 
 A run's last job marks `data` on every board holding a family of that run
-(`watched_groups.runs_ended`, `run_families`), so the comparing sections are built once
+(`run_ends.runs_ended`, `run_families`), so the comparing sections are built once
 per finished run; a run that ends on a retry decision marks in `ask_after_retry_decisions`,
 and so does a cancel that ends a run whose last open job awaited that decision.
 A job in no run has no such end and marks `data`, as a removal and a task's own change do.
@@ -1229,11 +1199,11 @@ share one run. The first ask runs at once. After each pass the run stays open fo
 mark or an ask that arrived by then runs it. Each ask is one history event and adds no pass, so the run continues as new
 when Temporal suggests it (checked before each pass), and the next run opens with the pass an ask pending then owes. A job whose commit leaves its run with nothing going says so (`runs_ended`),
 and that ask ends the gap at once; a job in no run never skips it. The read takes the
-per-run advisory lock (`watched-run:<run>`) the watched-groups check takes, held to the
+per-run advisory lock (`watched-run:<run>`, a key kept from the removed watched groups so
+processes on both sides of a deploy share it), held to the
 end of the job's commit: a job's own commit projects it, so without the lock two last
 jobs committing together each read the other as running, both would mark `score`, and
-the run's comparing sections would never be built. The drain reads a run's end once and
-hands it to the watched-groups ask. Passes for one owner never overlap: 207 production passes on RandomBench took a median
+the run's comparing sections would never be built. The drain reads a run's end once. Passes for one owner never overlap: 207 production passes on RandomBench took a median
 36 s and at most 272 s (2026-11-06), so a run ending just after a pass starts reaches its page
 in about 100 s there, and a median owner's in under 60 s.
 
@@ -1245,7 +1215,7 @@ lock and starts no workflow.
 
 A pass that fails waits and runs again (2026-11-16). A pass in which a board or a model
 setup failed keeps those marks and reports it with a non-retryable
-`AnalyzeRebuildStepFailed`, raised after the watched-group check, and a pass that runs out of
+`AnalyzeRebuildStepFailed`, raised once the rest of the pass is done, and a pass that runs out of
 its three attempts fails the same way. The run then waits 30 s (`FIRST_FAILURE_WAIT`) before the
 next pass, twice as long after each failed pass in a row with no ceiling (past the longest
 timer Temporal holds, a protobuf Duration, which 35 failures in a row pass, it waits for
@@ -1258,8 +1228,7 @@ logs the step's own warning and Temporal's `Completing activity as failed` at WA
 which no alert policy matches. A run open across that deploy read the patch as absent at
 its start, so it adopts the wait at its first live failed pass instead (a patch id per
 pass, `analyze-rebuild-failed-pass-wait/<n>`); an older history whose pass failed still
-replays the failure it took. A watched group's finished run asks for the same workflow
-from `drain`, and a pass with no new mark then runs `launch_watched_groups` ("Watched groups").
+replays the failure it took.
 A public listing's refresh is its own owner, of kind `listing` and keyed by the listed
 benchmark, so it runs in its own workflow (`analyze-rebuild-listing-{benchmark}`) and no
 board's pass delays it (2026-11-17, issue #2008: the refresh ran in a pass's `finally`, which a
@@ -1309,7 +1278,7 @@ where it answered 404. A replica-served leaderboard shows updating while its boa
 rebuild lands.
 
 One lock order holds for every transaction that marks a board (`lock_order.py`): the
-request's own rows, score families, watched-run turns, board owners, board marks,
+request's own rows, score families, run-end turns, board owners, board marks,
 campaigns, then issues. `reach` records each stage a session's transaction begins and
 raises `LockOrderError` for an earlier stage asked after a later one, since no retry
 makes the locks already held safe; the savepoints that swallow errors re-raise it. A
@@ -1354,17 +1323,17 @@ does or writes.
 
 The line opens `analyze rebuild kind=` and `owner=` (the kind and the owner's id), then the
 counts `again`, `groups`, `partitions`, `held` and `setups`, then `groups_ms`, `judge_ms`,
-`setups_ms`, `watched_ms`, `listing_ms`, `rounds_ms`, `other_ms` and `total_ms`, then `lock_ms`,
+`setups_ms`, `listing_ms`, `rounds_ms`, `other_ms` and `total_ms`, then `lock_ms`,
 `leaderboard_ms`, `selection_ms`, `descriptive_ms`, `statistics_ms`, `sectors_ms`,
 `clean_ms`, `page_ms`, `parts_ms`, `inputs_ms` and `setup_wait_ms`, each as `name=value`.
 
 The `_ms` fields are two families. The **phases** (`REBUILD_PHASES`) say where in the pass
 the time went and do not overlap: the group steps of `_rebuild_marked`, the judge step,
-`rebuild_model_group_settings`, the watched-group check (only in the worker activity),
+`rebuild_model_group_settings`,
 the public listing refresh, which only a `kind=listing` pass has, and the rounds store,
 which only `rebuild_benchmark` runs, at its end, and `other_ms`, the pass's time less
-the six phases. The listing refresh is one phase and is not split further. Each field is
-rounded to a millisecond on its own, so `total_ms` is logged as the sum of the six logged
+the five phases. The listing refresh is one phase and is not split further. Each field is
+rounded to a millisecond on its own, so `total_ms` is logged as the sum of the five logged
 phases and `other_ms`, and the line always adds up; it can differ from the pass's clock time
 by a few ms. The **steps** (`REBUILD_STEPS`) say what kind of work it was. A standard group
 and a model setup run the same code, so a step is summed across both. Before rounding, the

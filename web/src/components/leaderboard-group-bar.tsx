@@ -8,7 +8,6 @@ import { useBuildingWake } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
 import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
-import { GroupWatchToggle } from "@/components/leaderboard-group-watch";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
@@ -229,8 +228,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
       <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
       {owner.remove && <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}</div>
-      {canEdit && !groupSettings.archived && selectedGroup && !selectedGroup.legacy && selectedGroup.editable !== false && <GroupWatchToggle key={selectedGroup.group_id} ownerKind={ownerKind} ownerId={benchmarkId} groupId={selectedGroup.group_id} devUserId={devUserId} />}
       {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
+      {/* The removed watch toggle was never in an in-app guide (analyze.json's only "watch" is "swatch"), so its removal changes no guide. */}
       {editorLoading && <p role="status">Loading editor choices…</p>}
       {editorError && <p role="alert">{editorError}</p>}
       {editing && editorSettings && <LeaderboardGroupEditor key={`${editing.group_id}:${editorRevision}`} benchmarkId={benchmarkId} ownerKind={ownerKind} isAdmin={isAdmin} settings={editorSettings} initial={editing} onReload={/** Reload settings for the current editor session. */ () => void prepareEditor("reload", editing)} onClose={/** Close the editor and invalidate pending reloads. */ () => openEditor()} onSaved={/** Select the saved group and refresh its settings and scores. */ async (id) => {

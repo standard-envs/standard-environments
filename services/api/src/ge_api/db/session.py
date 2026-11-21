@@ -65,7 +65,7 @@ def wake_dispatcher() -> None:
 
 
 #: The jobs of runs a cancel may end in this transaction; its commit asks.
-SETTLED_KEY = "ge_watched_settled_jobs"
+SETTLED_KEY = "ge_settled_jobs"
 
 
 def ask_at_commit(session: AsyncSession, jobs: Iterable[UUID]) -> None:
@@ -173,7 +173,7 @@ def _project_scores(session: Session) -> None:
 def _ask_for_settled_runs(session: Session) -> None:
     """Ask for the runs this transaction's cancels ended, once it holds every
     row lock it takes: a loop of cancels never waits on a job row holding a mark."""
-    from ge_api.services.watched_groups import ask_settled_on_commit
+    from ge_api.services.run_ends import ask_settled_on_commit
 
     ask_settled_on_commit(session)
 

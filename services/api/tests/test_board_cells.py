@@ -8,7 +8,7 @@ import pytest
 import sqlalchemy as sa
 from test_analyze_board import REWARDS, SAMPLED, _boards, _rebuilt, _scored
 from test_custom_benchmark_rounds_api import FINISHED, _trial
-from test_watched_groups import _slot
+from test_run_ends import _slot
 
 from ge_api.db.tables import (
     AnalyzeBoardCell,

@@ -14,10 +14,11 @@ from sqlalchemy.exc import DBAPIError
 from test_campaign_cells import _campaign, _trial
 
 from ge_api.services import (
+    analyze_stats,
     campaign_cells,
     comparison_verdicts,
+    run_ends,
     score_projection,
-    watched_groups,
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.process_logging import configure_process_logging
@@ -137,8 +138,8 @@ async def test_each_step_counts_its_own_time_and_the_steps_sum_to_the_total(
 
     slow(score_projection, "skip_unscored", 1)
     slow(score_projection, "project_changes", 2, fail_first=True)
-    slow(watched_groups, "runs_ended", 4)
-    slow(watched_groups, "finished_watched_owners", 8)
+    slow(run_ends, "runs_ended", 4)
+    slow(analyze_stats, "mark_family_boards", 8)
     slow(campaign_cells, "follow_queued_jobs", 16)
     slow(comparison_verdicts, "follow_comparisons", 32)
 

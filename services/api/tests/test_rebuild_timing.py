@@ -22,7 +22,7 @@ from test_custom_benchmark_rounds_api import _benchmark, _trial
 from test_drain_timing import PROCESS_ROOT_LEVELS
 from test_leaderboard_model_lifetime import _setup
 from test_leaderboard_model_refresh import _settings
-from test_watched_groups import _slot
+from test_run_ends import _slot
 
 from ge_api import cli
 from ge_api.db.tables import AnalyzeGroupStats, ScoreRefreshQueue, TrialOutcome
@@ -40,7 +40,7 @@ from ge_api.testing import drain_score_queue, worker_sessions
 REBUILD_LINE = re.compile(
     r"analyze rebuild kind=(\w+) owner=([0-9a-f-]{36}) again=(\d+) groups=(\d+)"
     r" partitions=(\d+) held=(\d+) setups=(\d+) groups_ms=\d+ judge_ms=\d+"
-    r" setups_ms=\d+ watched_ms=\d+ listing_ms=\d+ rounds_ms=\d+ other_ms=\d+"
+    r" setups_ms=\d+ listing_ms=\d+ rounds_ms=\d+ other_ms=\d+"
     r" total_ms=\d+"
     r" lock_ms=\d+ leaderboard_ms=\d+ selection_ms=\d+ descriptive_ms=\d+"
     r" statistics_ms=\d+ sectors_ms=\d+ clean_ms=\d+ page_ms=\d+ parts_ms=\d+"
