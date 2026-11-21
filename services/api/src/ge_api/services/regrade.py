@@ -206,27 +206,42 @@ async def source_agent_provenance(
     task = (
         await session.get(Task, source.task_id) if source.task_id is not None else None
     )
-    if handle_row is None or handle_row.provider != "gcpbatch" or task is None:
+    return await retained_agent_provenance(
+        source.job_id,
+        source.retained_output_ref,
+        (handle_row.provider, handle_row.handle) if handle_row is not None else None,
+        task.digest if task is not None else None,
+        storage,
+    )
+
+
+async def retained_agent_provenance(
+    job_id: UUID,
+    ref: str | None,
+    handle_row: tuple[str, str] | None,
+    task_digest: str | None,
+    storage: ObjectStorage,
+) -> dict[str, Any]:
+    """Classify a no-Trial Batch source's agent phase from storage alone, so a caller
+    can read its rows, end the transaction, then wait on the tree."""
+    if handle_row is None or handle_row[0] != "gcpbatch" or task_digest is None:
         return {"outcome": "unknown", "trial_id": None}
     try:
-        handle = GcpBatchHandle.model_validate_json(handle_row.handle)
-        ref = source.retained_output_ref or ""
+        handle = GcpBatchHandle.model_validate_json(handle_row[1])
+        ref = ref or ""
         digest, _, owner = ref.removeprefix("cas:").rpartition(":")
         if (
             not ref.startswith("cas:")
-            or owner != str(source.job_id)
+            or owner != str(job_id)
             or handle.agent.output_digest != digest
         ):
             return {"outcome": "unknown", "trial_id": None}
         with task_storage_reachable(storage):
             tree = await load_phase_tree(
-                source.job_id, [(BatchPhase.AGENT, storage, digest)], handle_row.handle
+                job_id, [(BatchPhase.AGENT, storage, digest)], handle_row[1]
             )
             result = await asyncio.to_thread(
-                attested_agent_trial,
-                tree.root / str(source.job_id),
-                source.job_id,
-                task.digest,
+                attested_agent_trial, tree.root / str(job_id), job_id, task_digest
             )
         if result is None:
             return {"outcome": "unknown", "trial_id": None}

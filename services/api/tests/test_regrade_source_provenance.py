@@ -26,7 +26,7 @@ from test_run_groups_api_regrade import (
 
 from ge_api.db.tables import JobSubmission, RunnerHandle
 from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import SuiteSession, as_user, write_bundle
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.ports.identity import Principal, Role
@@ -180,15 +180,15 @@ async def test_regrade_prefetch_reads_only_the_selected_reason(
     from ge_api.services import run_group_retries
 
     group_id, source, *_ = batch_source_case
-    original = run_group_retries.source_agent_provenance
+    original = run_group_retries.retained_agent_provenance
     reads = []
 
-    async def record_read(session, job, storage):
+    async def record_read(job_id, *args):
         """Observe real provenance reads without changing their behavior."""
-        reads.append(job.job_id)
-        return await original(session, job, storage)
+        reads.append(job_id)
+        return await original(job_id, *args)
 
-    monkeypatch.setattr(run_group_retries, "source_agent_provenance", record_read)
+    monkeypatch.setattr(run_group_retries, "retained_agent_provenance", record_read)
     response = await client.post(
         f"/run-groups/{group_id}/retry",
         json={
@@ -204,11 +204,56 @@ async def test_regrade_prefetch_reads_only_the_selected_reason(
     assert reads == [source.job_id] * expected_reads
 
 
+async def test_automatic_batch_retry_records_the_verified_source_outcome(
+    session, bundle_storage, batch_source_case, monkeypatch
+) -> None:
+    """The worker's automatic retry of a no-Trial Batch source stores its verified
+    agent outcome from a single tree read."""
+    from ge_api.services import regrade
+    from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
+    from ge_api.testing import worker_sessions
+
+    _, source, _, trial_id, _, _ = batch_source_case
+    # A retryable grader capacity failure, the kind the automatic retry picks up.
+    source.failure_retryable = True
+    await session.flush()
+    real = regrade.load_phase_tree
+    reads = []
+
+    async def counted(job_id, *args, **kwargs):
+        """Count the real tree reads."""
+        reads.append(job_id)
+        return await real(job_id, *args, **kwargs)
+
+    monkeypatch.setattr(regrade, "load_phase_tree", counted)
+    async with worker_sessions(session)() as worker:
+        result = await schedule_automatic_run_group_retries(
+            worker,
+            now=datetime.now(UTC),
+            limit=1,
+            source_job_ids=[source.job_id],
+            storage=bundle_storage,
+        )
+        await worker.commit()
+    assert result.created == 1
+    replacement = await session.scalar(
+        sa.select(JobSubmission).where(
+            JobSubmission.source_agent_job_id == source.job_id
+        )
+    )
+    assert replacement is not None
+    assert replacement.source_agent_provenance == {
+        "outcome": "succeeded",
+        "trial_id": str(trial_id),
+    }
+    assert reads == [source.job_id]
+
+
 @pytest.mark.parametrize("path", ["operator", "automatic"])
 async def test_batch_provenance_reads_storage_before_retry_locks(
     api_app, isolated_engine, bundle_storage, monkeypatch, path
 ) -> None:
-    """A slow Batch tree read holds none of the retry's database locks."""
+    """A slow Batch tree read holds no transaction and none of the retry's locks."""
     import test_run_groups_api_retry as retry_tests
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
@@ -275,7 +320,16 @@ async def test_batch_provenance_reads_storage_before_retry_locks(
     async with factory() as retry:
 
         async def probe(*args, **kwargs):
-            """Check this retry transaction's locks at the real tree-read entrypoint."""
+            """Check the retry holds no transaction and no locks at the tree read."""
+            async with isolated_engine.connect() as observer:
+                open_transactions = await observer.scalar(
+                    sa.text(
+                        "SELECT count(*) FROM pg_stat_activity WHERE datname = "
+                        "current_database() AND pid <> pg_backend_pid() AND "
+                        "state LIKE 'idle in transaction%'"
+                    )
+                )
+            assert open_transactions == 0
             rows = await retry.scalars(
                 sa.text(
                     "SELECT coalesce(c.relname, 'advisory') FROM pg_locks l "
@@ -335,8 +389,9 @@ async def test_prefetched_batch_provenance_refuses_a_changed_source(
     from ge_api.services.run_groups import RunGroupRefused
 
     _, source, _, _, _, _ = batch_source_case
+    # A route's session: its close() ends the request's work but keeps this test's rows.
     snapshots = await _prefetch_source_provenance(
-        session, [source.job_id], bundle_storage
+        SuiteSession(session), [source.job_id], bundle_storage
     )
     assert snapshots[source.job_id].outcome["outcome"] == "succeeded"
     if changed == "ref":
@@ -582,6 +637,40 @@ async def test_transient_source_phase_outage_returns_retryable_error(
     assert response.status_code == 503, response.text
 
 
+async def test_transient_attestation_read_outage_returns_retryable_error(
+    client, session, monkeypatch, batch_source_case, bundle_storage
+) -> None:
+    """A fetch outage on the retained trial's lock reports the retryable 503 and
+    stores no replacement, instead of recording an unknown outcome."""
+    from ge_core.task_tree import ManifestPath
+
+    group_id, source, *_ = batch_source_case
+    real = ManifestPath.read_bytes
+
+    def lock_outage(self):
+        """Fail the trial lock's lazy fetch as a dropped storage connection does."""
+        if self.name == "lock.json" and self.parent.parent.name == str(source.job_id):
+            raise ConnectionError("source store connection dropped")
+        return real(self)
+
+    def is_transient(_self, exc):
+        """Classify the dropped connection as transient, as the GCS adapter does."""
+        return isinstance(exc, ConnectionError)
+
+    monkeypatch.setattr(ManifestPath, "read_bytes", lock_outage)
+    monkeypatch.setattr(type(bundle_storage), "is_transient", is_transient)
+    response = await _regrade(client, group_id, "lock-read-outage")
+    assert response.status_code == 503, response.text
+    assert (
+        await session.scalar(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.source_agent_job_id == source.job_id
+            )
+        )
+        is None
+    )
+
+
 @pytest.mark.parametrize("provenance", ["absent", "unknown"])
 @pytest.mark.parametrize(
     ("source_case", "count", "status"),
@@ -718,6 +807,78 @@ async def test_cas_regrade_rechecks_source_trial_failed_after_provenance(
             sa.select(TrialReward).where(TrialReward.trial_id == retained.trial_id)
         )
         assert reward is not None and reward.status == "errored"
+
+
+async def test_backfilled_source_failure_errors_a_replacement_graded_earlier(
+    client, session, tmp_path, bundle_storage, batch_source_case
+) -> None:
+    """When the backfill stores a source failure after a replacement was graded, the
+    same write errors that replacement's score."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+    from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, AttemptFailure
+
+    group_id, source, task, source_trial_id, _, _ = batch_source_case
+    created = await _regrade(client, group_id, "graded-before-backfill")
+    assert created.status_code == 202, created.text
+    assert created.json()["created_count"] == 1, created.text
+    replacement = await session.get(
+        JobSubmission, UUID(created.json()["replacement_job_ids"][0])
+    )
+    _fail(replacement, stage="grader", reason="grader_transport")
+    graded = await _keep_trial(session, replacement, task, tmp_path, bundle_storage)
+    await session.flush()
+    await ingest_trial_result(
+        session,
+        {
+            "id": str(graded.trial_id),
+            "trial_name": graded.trial_name,
+            "task_name": graded.task_name,
+            "started_at": "2026-11-20T06:00:00Z",
+            "finished_at": "2026-11-20T06:01:00Z",
+            "agent_result": {"n_input_tokens": 10},
+            "verifier_result": {"rewards": {"reward": 1.0}},
+        },
+        job_id=replacement.job_id,
+        submitted_by=USER,
+        _evidence=_TrialEvidence(
+            authority="invalid", reason="batch_regrade_agent_elsewhere"
+        ),
+    )
+
+    async def statuses() -> set[str]:
+        """The replacement trial's reward statuses."""
+        return set(
+            await session.scalars(
+                sa.select(TrialReward.status).where(
+                    TrialReward.trial_id == graded.trial_id
+                )
+            )
+        )
+
+    assert await statuses() == {"scored"}
+    # The source's Batch grader trial, linked to the agent trial the provenance names.
+    original = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    original.harbor_payload = {
+        **original.harbor_payload,
+        "config": {
+            "source_trial": {
+                "action": "regrade",
+                "type": "local",
+                "trial_id": str(source_trial_id),
+                "path": "agent-source/trial",
+            }
+        },
+    }
+    await session.flush()
+    await fail_stored_attempt(
+        session,
+        original,
+        AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "failed", False),
+    )
+    await session.flush()
+    assert await statuses() == {"errored"}
 
 
 async def test_regrade_rechecks_an_original_trial_failed_by_backfill(

@@ -439,6 +439,8 @@ async def test_source_only_regrade_counts_a_verified_agent(
         submitted_by="dev-contributor",
         _evidence=_TrialEvidence(
             agent_record=agent_record,
+            # A Batch tree's agent record comes with that trial's lock.json.
+            agent_lock_digest=ingested_task.digest if agent_record else None,
             agent_model_calls=1 if source_kind == "multi-step-trusted" else None,
             agent_model_calls_trusted=source_kind == "multi-step-trusted",
         ),
@@ -512,7 +514,9 @@ async def test_grading_replacement_step_failure_is_ingested_and_demoted_as_grade
                         },
                     }
                 ]
-            }
+            },
+            # A Batch tree's agent record comes with that trial's lock.json.
+            agent_lock_digest=ingested_task.digest,
         ),
     )
     await session.refresh(trial)
@@ -656,3 +660,70 @@ async def test_unknown_source_follows_legacy_ingestion(
         await session.flush()
     assert observed[0] == observed[1] == observed[2]
     assert observed[0][0] == expected
+
+
+@pytest.mark.parametrize("source_trial", [False, True], ids=["no-trial", "trial"])
+@pytest.mark.parametrize(
+    ("lock_task", "expected"), [("source", "scored"), ("other", "errored")]
+)
+async def test_unknown_source_only_regrade_checks_the_retained_task(
+    session, users, ingested_task, tmp_path, lock_task, expected, source_trial
+) -> None:
+    """A retained Batch answer whose lock names another task than its source's is
+    never scored, whether or not the source recorded a trial."""
+    import json
+
+    from test_ingest import RECOVERY, _shipped_batch_job
+
+    from ge_api.db.tables import Job, JobSubmission, TrialReward
+    from ge_core.models.market import CredentialSource
+    from ge_worker.ingest import ingest_job_result
+
+    source = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.FAILED,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+    )
+    session.add(source)
+    await session.flush()
+    if source_trial:
+        # A source trial that recorded its agent's answer, as ingested Batch runs do.
+        session.add(Job(job_id=source.job_id, harbor_payload={}, n_total_trials=1))
+        session.add(
+            Trial(
+                trial_id=uuid4(),
+                job_id=source.job_id,
+                trial_name="source-trial",
+                task_name=ingested_task.name,
+                agent_name="nop",
+                credential_source=CredentialSource.UNKNOWN,
+                harbor_payload={"agent_result": {"n_input_tokens": 10}},
+            )
+        )
+        await session.flush()
+    job = JobSubmission(
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        environment="gcpbatch",
+        task_id=ingested_task.task_id,
+        harbor_job_config={"jobs": []},
+        source_agent_job_id=source.job_id,
+        source_agent_provenance={"outcome": "unknown", "trial_id": None},
+    )
+    session.add(job)
+    await session.flush()
+    digest = ingested_task.digest if lock_task == "source" else "sha256:" + "f" * 64
+    graded, _ = _shipped_batch_job(tmp_path / "vm", job.job_id, task_digest=digest)
+    document = json.loads((RECOVERY / "result.json").read_text())
+    await ingest_job_result(session, job.job_id, document, output_dir=graded)
+
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == job.job_id))
+    assert trial is not None
+    statuses = set(
+        await session.scalars(
+            sa.select(TrialReward.status).where(TrialReward.trial_id == trial.trial_id)
+        )
+    )
+    assert statuses == {expected}

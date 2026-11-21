@@ -1,0 +1,64 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:09:01Z"
+  kind: reread
+  status: pass
+  method: "Read the source-evidence paragraph against regrade.retained_agent_provenance (task_storage_reachable around load_phase_tree and attested_agent_trial), batch_evidence._read_present_json and TaskStorageUnreachable's 503 detail; test_transient_attestation_read_outage_returns_retryable_error fails on main (202) and passes here. The rest of the note was not re-read."
+  details: "The no-Trial Batch provenance paragraph now says a storage outage during the manifest or attestation reads records nothing and returns the retryable 503."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:09:03Z"
+  kind: reread
+  status: pass
+  method: "Read those three sentences against run_group_retries._prefetch_source_provenance and _operator_source_snapshots, results._regrade_source_failure and _TrialEvidence.agent_lock_digest, and attempt_outcome_backfill.fail_stored_attempt/_fail_graded_replacements; each item's new test fails on main and passes here. The rest of the note was not re-read."
+  details: "Three sentences: the retry prefetch closes its session before storage reads; a Batch source-only grade scoring a retained agent trial is errored unless its lock names the source job's task digest; the attempt-outcome backfill errors replacements already graded from a failed source."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:09:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Backfill section's first paragraph and the grader-refusal paragraph's fail_stored_attempt sentence against attempt_outcome_backfill.fail_stored_attempt and _fail_graded_replacements (recorded_agent_failure gate, so verifier and grader failures do not propagate); test_backfilled_source_failure_errors_a_replacement_graded_earlier fails on main and passes here. The rest of the note was not re-read."
+  details: "The Backfill paragraph says fail_stored_attempt also rewrites scored replacements graded from the failed trial, and theirs, in the same write."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:09:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or run-outcome-classification.md changed. Searched each body for fail_stored_attempt, attempt outcome backfill, source-only, source_agent, provenance, lock.json, retained agent, run_group_retries, prefetch, TaskStorageUnreachable and attested_agent_trial; the hits (human-review provenance files, task-qa server provenance, worker-loop failure tables and retained output refs) describe none of this change. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:09:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or run-outcome-classification.md changed. Searched each body for fail_stored_attempt, attempt outcome backfill, source-only, source_agent, provenance, lock.json, retained agent, run_group_retries, prefetch, TaskStorageUnreachable and attested_agent_trial; the hits (human-review provenance files, task-qa server provenance, worker-loop failure tables and retained output refs) describe none of this change. Not re-read otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:09:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or run-outcome-classification.md changed. Searched each body for fail_stored_attempt, attempt outcome backfill, source-only, source_agent, provenance, lock.json, retained agent, run_group_retries, prefetch, TaskStorageUnreachable and attested_agent_trial; the hits (human-review provenance files, task-qa server provenance, worker-loop failure tables and retained output refs) describe none of this change. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:09:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or run-outcome-classification.md changed. Searched each body for fail_stored_attempt, attempt outcome backfill, source-only, source_agent, provenance, lock.json, retained agent, run_group_retries, prefetch, TaskStorageUnreachable and attested_agent_trial; the hits (human-review provenance files, task-qa server provenance, worker-loop failure tables and retained output refs) describe none of this change. Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:09:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or run-outcome-classification.md changed. Searched each body for fail_stored_attempt, attempt outcome backfill, source-only, source_agent, provenance, lock.json, retained agent, run_group_retries, prefetch, TaskStorageUnreachable and attested_agent_trial; the hits (human-review provenance files, task-qa server provenance, worker-loop failure tables and retained output refs) describe none of this change. Not re-read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:09:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or run-outcome-classification.md changed. Searched each body for fail_stored_attempt, attempt outcome backfill, source-only, source_agent, provenance, lock.json, retained agent, run_group_retries, prefetch, TaskStorageUnreachable and attested_agent_trial; the hits (human-review provenance files, task-qa server provenance, worker-loop failure tables and retained output refs) describe none of this change. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2524-provenance-followups"
+  at: "2026-11-21T12:25:31Z"
+  kind: reread
+  status: pass
+  method: "Read the new sentence against attempt_outcome_backfill._fail_graded_replacements, which selects only replacements with a SCORED TrialReward at the time of its query, and results ingest, which reads the source before writing its reward; no lock or recheck exists between them. The rest of the note was not re-read."
+  details: "The Backfill paragraph names the window left open: a replacement whose ingest read its source before the backfill committed and stored its score after stays scored; the lock-free recheck is #2534."

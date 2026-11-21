@@ -91,6 +91,7 @@ from ge_api.services.regrade import (
     recorded_version_refusal,
     regrade_refusals,
     resolve_regrade_roots,
+    retained_agent_provenance,
     source_agent_provenance,
     source_agent_trial_payloads,
     source_agent_trial_refusal,
@@ -1618,13 +1619,14 @@ async def _prefetch_source_provenance(
     *,
     reason_codes: tuple[SystemErrorKind, ...] | None = None,
 ) -> dict[UUID, _SourceProvenanceSnapshot]:
-    """Verify candidate no-Trial Batch sources before retry locks are acquired."""
+    """Verify candidate no-Trial Batch sources before retry locks are acquired; the
+    session is closed before any tree read, so the caller must not have written yet."""
     if storage is None or not job_ids:
         return {}
     sources = await session.scalars(
         sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
     )
-    snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
+    states: dict[UUID, tuple[Any, ...]] = {}
     for source in sources:
         if (
             (
@@ -1640,12 +1642,20 @@ async def _prefetch_source_provenance(
             )
         ):
             continue
-        state = await _source_provenance_state(session, source)
+        states[source.job_id] = await _source_provenance_state(session, source)
+    if states:
+        # Ends the read-only transaction and frees its connection for the tree reads.
+        await session.close()
+    snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
+    for job_id, state in states.items():
+        ref, _, _, _, _, digest, handle = state
         try:
-            outcome = await source_agent_provenance(session, source, storage)
-            snapshots[source.job_id] = _SourceProvenanceSnapshot(state, outcome)
+            outcome = await retained_agent_provenance(
+                job_id, ref, handle, digest, storage
+            )
+            snapshots[job_id] = _SourceProvenanceSnapshot(state, outcome)
         except TaskStorageUnreachable as exc:
-            snapshots[source.job_id] = _SourceProvenanceSnapshot(state, None, exc)
+            snapshots[job_id] = _SourceProvenanceSnapshot(state, None, exc)
     return snapshots
 
 
@@ -2708,6 +2718,17 @@ async def retry_run_group_failures(
 ) -> OperatorRetryResult:
     """`_retry_run_group_failures` under the account ceiling: a rerun is new spend, put
     to it as a first submit is (Codex, PR 441), and a refusal leaves no replacement."""
+    source_snapshots = await _operator_source_snapshots(
+        session,
+        group_id,
+        principal,
+        idempotency_key=idempotency_key,
+        reason_codes=reason_codes,
+        max_replacements=max_replacements,
+        may_spend_owner_keys=may_spend_owner_keys,
+        regrade=regrade,
+        job_ids=job_ids,
+    )
     async with session.begin_nested():
         result = await _retry_run_group_failures(
             session,
@@ -2722,6 +2743,7 @@ async def retry_run_group_failures(
             lane_refusal=lane_refusal,
             regrade=regrade,
             job_ids=job_ids,
+            source_snapshots=source_snapshots,
         )
         if not result.replayed and result.replacement_job_ids:
             for submitted_by, estimated_usd in await replacement_estimates(
@@ -2733,7 +2755,7 @@ async def retry_run_group_failures(
     return result
 
 
-async def _retry_run_group_failures(
+async def _operator_source_snapshots(
     session: AsyncSession,
     group_id: UUID,
     principal: Principal,
@@ -2741,15 +2763,12 @@ async def _retry_run_group_failures(
     idempotency_key: str,
     reason_codes: tuple[SystemErrorKind, ...] | None,
     max_replacements: int,
-    now: datetime,
-    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
     may_spend_owner_keys: bool,
-    lane_refusal: Callable[[str], str | None] = lambda lane: None,
-    regrade: GradingRegrade | None = None,
-    job_ids: frozenset[UUID] | None = None,
-) -> OperatorRetryResult:
-    """Replace failed current slots and void trials of succeeded jobs (only those of
-    *job_ids* when given), or regrade with *regrade*; a repeated key replays."""
+    regrade: GradingRegrade | None,
+    job_ids: frozenset[UUID] | None,
+) -> dict[UUID, _SourceProvenanceSnapshot]:
+    """Refuse malformed arguments, then read the regrade candidates' Batch evidence
+    before the retry's savepoint, so its tree reads hold no transaction."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if reason_codes is not None and (
@@ -2825,6 +2844,27 @@ async def _retry_run_group_failures(
             source_snapshots = await _prefetch_source_provenance(
                 session, source_ids, regrade.storage, reason_codes=reason_codes
             )
+    return source_snapshots
+
+
+async def _retry_run_group_failures(
+    session: AsyncSession,
+    group_id: UUID,
+    principal: Principal,
+    *,
+    idempotency_key: str,
+    reason_codes: tuple[SystemErrorKind, ...] | None,
+    max_replacements: int,
+    now: datetime,
+    gateway_route_lifecycle: GatewayRouteLifecycle | None = None,
+    may_spend_owner_keys: bool,
+    lane_refusal: Callable[[str], str | None] = lambda lane: None,
+    regrade: GradingRegrade | None = None,
+    job_ids: frozenset[UUID] | None = None,
+    source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot],
+) -> OperatorRetryResult:
+    """Replace failed current slots and void trials of succeeded jobs (only those of
+    *job_ids* when given), or regrade with *regrade*; a repeated key replays."""
     scope = json.dumps(
         ["run-group-operator-retry", principal.user_id, idempotency_key],
         separators=(",", ":"),

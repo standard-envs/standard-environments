@@ -1195,7 +1195,11 @@ Trials ingested before the classification existed keep their stored document.
 `ge-ingest attempt-outcome-backfill [--dry-run] [--job-id] [--limit] [--after
 <trial-id>]` applies `classify_agent_phase` to those documents (agent phase
 only: verifier stdout was not retained), rewrites their scored rewards to
-`errored`, and is idempotent. Pages are keyed on `trial_id`: a bounded run
+`errored`, and is idempotent. In the same write it rewrites each scored replacement
+graded from such a trial, and the replacements graded from those, as ingest does once
+the source failure is stored (`fail_stored_attempt`, #2524). A replacement whose ingest
+read its source before that write committed, and stored its score after, stays scored;
+a recheck after ingest's write, with no lock, is #2534. Pages are keyed on `trial_id`: a bounded run
 prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.
 It was run once for the d29caaad group that motivated the ticket.

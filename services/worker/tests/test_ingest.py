@@ -1376,7 +1376,11 @@ RECOVERY = Path(__file__).parent / "data/harbor_criterion_judged_v1/recovery"
 
 
 def _shipped_batch_job(
-    root: Path, job_id: UUID, *, grader_commit: str | None = None
+    root: Path,
+    job_id: UUID,
+    *,
+    grader_commit: str | None = None,
+    task_digest: str | None = None,
 ) -> tuple[Path, str]:
     """The real recovery trial as a GCP Batch job lays it out (agent phase, the
     grader's regrade, shim state); returns the grader output and the handle."""
@@ -1397,6 +1401,8 @@ def _shipped_batch_job(
         payload["id"] = str(trial_id)
         (trial / "result.json").write_text(json.dumps(payload))
         lock = json.loads((trial / "lock.json").read_text())
+        if task_digest is not None:
+            lock["task"] = {**lock["task"], "digest": task_digest}
         if phase == "grader":
             lock["source_trial"] = {
                 "action": "regrade",

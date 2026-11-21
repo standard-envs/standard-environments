@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -42,6 +42,7 @@ from ge_core.harbor.attempt_outcome import (
     classify_score_reason,
     classify_step_failures,
     graded_agent_error,
+    recorded_agent_failure,
     refusal_scored_zero,
     scored_agent_error,
     ungraded_agent_error,
@@ -239,7 +240,46 @@ async def fail_stored_attempt(
             TrialCriterionResult.trial_id == trial.trial_id
         )
     )
-    return int(getattr(result, "rowcount", 0) or 0)
+    rewritten = int(getattr(result, "rowcount", 0) or 0)
+    if source_failure := recorded_agent_failure(trial.harbor_payload):
+        rewritten += await _fail_graded_replacements(session, trial, source_failure)
+    return rewritten
+
+
+async def _fail_graded_replacements(
+    session: AsyncSession, trial: Trial, failure: AttemptFailure
+) -> int:
+    """Fail each scored replacement graded from *trial*'s agent, and the replacements
+    graded from those, as ingest does once the source failure is stored (#2524)."""
+    names = {str(trial.trial_id)}
+    config = (trial.harbor_payload or {}).get("config")
+    linked = config.get("source_trial") if isinstance(config, Mapping) else None
+    if isinstance(linked, Mapping) and isinstance(linked.get("trial_id"), str):
+        names.add(linked["trial_id"])
+    named = JobSubmission.source_agent_provenance["trial_id"].astext
+    replacements = await session.scalars(
+        sa.select(Trial)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(
+            sa.or_(
+                JobSubmission.retry_of_trial_id == trial.trial_id,
+                sa.and_(
+                    JobSubmission.source_agent_job_id == trial.job_id,
+                    sa.or_(named.is_(None), named.in_(names)),
+                ),
+            ),
+            sa.exists().where(
+                TrialReward.trial_id == Trial.trial_id,
+                TrialReward.status == RewardStatus.SCORED.value,
+            ),
+        )
+    )
+    return sum(
+        [
+            await fail_stored_attempt(session, replacement, failure)
+            for replacement in list(replacements)
+        ]
+    )
 
 
 async def _stamp_score_reason(

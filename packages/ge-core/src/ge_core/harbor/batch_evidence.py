@@ -246,6 +246,16 @@ def _read_json(path: TaskPath) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
+def _read_present_json(path: TaskPath) -> dict[str, Any] | None:
+    """As `_read_json`, but a read error other than a missing file propagates, so a
+    storage outage stays retryable."""
+    try:
+        value = json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
+
+
 def _trial_dirs[P: TaskPath](job_output: P) -> dict[UUID, P]:
     """Each trial dir under *job_output*, by the id its `result.json` records."""
     found: dict[UUID, P] = {}
@@ -357,8 +367,8 @@ def attested_agent_trial(
     path = next(paths, None)
     if path is None or next(paths, None) is not None:
         return None
-    payload = _read_json(path)
-    lock = _read_json(path.parent / "lock.json")
+    payload = _read_present_json(path)
+    lock = _read_present_json(path.parent / "lock.json")
     task = lock.get("task") if lock is not None else None
     if (
         payload is None
