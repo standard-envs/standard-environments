@@ -147,6 +147,11 @@ async def image_case(case, tmp_path, monkeypatch):
                 )
             )
         await session.commit()
+    # Production's submit writes the frozen request before any phase launches.
+    await channels.named.write(
+        object_name(case.job_id, "control", "request.json"),
+        frozen.model_dump_json().encode(),
+    )
     return SimpleNamespace(
         case=case, root=root, images=images, channels=channels, request=frozen
     )
