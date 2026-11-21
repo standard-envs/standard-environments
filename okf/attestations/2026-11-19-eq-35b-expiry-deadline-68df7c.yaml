@@ -89,3 +89,17 @@
   status: pass
   method: "Read the startup-wake clause against task_qa._wake_expiring_sessions_once (sets look_at then calls JobActivities.wake_task_qa), JobActivities._wake_rows and _signal (NOT_FOUND counts the row delivered, so its look is cleared; other RPCError keeps it) and wake_due (re-reads due looks each pass); reconcile_orphans scans job rows only."
   details: "Review round 4 (Devin): the note said a failed startup signal keeps look_at for the next wake_due pass to deliver; it now says NOT_FOUND clears the look and any other RPC failure keeps look_at for each later wake_due pass to retry."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/eq-35b-expiry-deadline"
+  at: "2026-11-21T02:59:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md changed (the Task QA credential expiry deadline line). Searched in-app-docs.md for task QA, expiry, timerless, wait_condition, lease, credential, wake and deadline, and read its Starter guides section: it covers guide import and target bindings, not any guide's text or Task QA timers. The rest of the note was not read."
+  details: "No change: the edited live-events.md text describes a worker timer, which in-app-docs.md does not cover."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent1/eq-35b-expiry-deadline"
+  at: "2026-11-21T02:59:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because temporal-orchestration.md changed (Task QA's one-shot credential expiry deadline). Searched capacity-model.md for task QA, expiry, timerless, wait_condition, lease, credential, wake and deadline: its hits are control_lease, display-chunk expiry and customers' model credentials, none about Task QA workflow timers. The rest of the note was not read."
+  details: "No change: one one-shot timer per expiring Task QA session adds no job, disk or cost line the capacity model counts."
