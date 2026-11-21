@@ -931,6 +931,8 @@ async def refresh_credential_catalog(
     # Review (a gateway provider answers 200 with `cleared=[]` when no proxy is wired)
     # does not hold: each gateway row keeps a clearable cache, so `cleared` names it;
     # with no proxy wired the refresh below answers 502 naming the missing gateway.
+    # Review (409 for a named direct provider with no platform key, once a 200) does not
+    # hold: it has no stored list or cache to refresh, the case the 409 states.
     if provider is not None and not cleared and provider not in gateway_providers():
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

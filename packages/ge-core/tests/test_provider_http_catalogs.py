@@ -1528,3 +1528,30 @@ async def test_grok_catalog_skips_an_effort_whose_value_is_not_a_string() -> Non
         FreshnessRequirement.DISPLAY_ALLOW_STALE,
     )
     assert result.models[0].efforts == ("xhigh", "high", "medium", "low")
+
+
+def test_a_platform_key_makes_a_stored_list_for_each_direct_provider() -> None:
+    """The sync and the Refresh acknowledgement name OpenRouter and each direct
+    provider a platform key lists, never a CLI row such as `claude-code`."""
+    from types import SimpleNamespace
+
+    from ge_core.adapters.model_catalogs import build_model_catalog_service
+
+    keys = {
+        CredentialProvider.OPENAI: "sk-oai-operator",
+        CredentialProvider.ANTHROPIC: "sk-ant-operator",
+        CredentialProvider.GOOGLE: "goog-operator",
+    }
+    service = build_model_catalog_service(
+        SimpleNamespace(),
+        secret_store=_SecretStore(),
+        catalog_keys=keys,
+        stored=lambda _provider: SimpleNamespace(),
+    )
+
+    assert set(service.stored_provider_ids()) == {
+        "openrouter",
+        "openai",
+        "anthropic",
+        "google",
+    }

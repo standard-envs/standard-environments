@@ -7,7 +7,6 @@ listed, credential-scoped and revocation-checked identically on both.
 from __future__ import annotations
 
 import asyncio
-import logging
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -52,8 +51,6 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
 )
 
-logger = logging.getLogger(__name__)
-
 __all__ = [
     "UNVERSIONED",
     "CredentialScope",
@@ -62,12 +59,10 @@ __all__ = [
     "listing_key",
     "user_listed_catalog",
     "enumeration_credential",
-    "cancel_platform_catalog_warm",
     "credential_models_catalog",
     "credential_ref",
     "credential_scope",
     "provider_for_credential",
-    "schedule_platform_catalog_warm",
     "single_provider_catalog",
     "borrowed_catalog",
     "rejected_elsewhere",
@@ -563,30 +558,3 @@ async def credential_models_catalog(
         stale_until=None,
         reason=CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
     )
-
-
-def schedule_platform_catalog_warm(
-    service: ModelCatalogService,
-) -> list[asyncio.Task[None]]:
-    """191: warm every platform-keyed catalog on API start, best-effort."""
-    return [
-        asyncio.create_task(_warm_one_platform_catalog(service, provider_id))
-        for provider_id in service.platform_keyed_provider_ids()
-    ]
-
-
-async def cancel_platform_catalog_warm(tasks: Sequence[asyncio.Task[None]]) -> None:
-    """Shutdown: cancel and await the warm-up tasks so no HTTP cleanup outlives
-    the loop (Codex, PR 262)."""
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
-
-
-async def _warm_one_platform_catalog(
-    service: ModelCatalogService, provider_id: str
-) -> None:
-    try:
-        await service.catalog(provider_id)
-    except Exception:  # noqa: BLE001 -- a broken key must not block boot
-        logger.warning("platform catalog warm-up failed for %s", provider_id)

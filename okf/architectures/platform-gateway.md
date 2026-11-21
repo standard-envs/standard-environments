@@ -444,7 +444,7 @@ The public OpenRouter list is one stored row, not a list each API process holds.
 `platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,
 `models` JSONB, `observed_at`; migration `20261119_platform_catalogs`) and, since
 2026-11-21, one per direct provider the operator gave a platform key (`openai`,
-`claude-code`, `google`; `stored_provider_ids`), which the same two writers fill and
+`anthropic`, `google`; `stored_provider_ids`), which the same two writers fill and
 which that provider's page reads take (a gateway provider's `platform-gateway` row
 is its own). A display
 read (`DISPLAY_ALLOW_STALE`) of that provider takes the row through

@@ -38,7 +38,6 @@ GCS_BUCKET = "ticket-119-cas"
 def _a_named_database(monkeypatch) -> None:
     """Use the isolated database and suppress unrelated background probes."""
     monkeypatch.setenv("GE_API_DATABASE_URL", test_database_url())
-    monkeypatch.setattr(main_module, "schedule_platform_catalog_warm", lambda *_: [])
     monkeypatch.setattr(main_module, "schedule_live_report", lambda *_: [])
     monkeypatch.setattr(main_module.SiteCountsPublisher, "start", lambda *_: None)
 
@@ -821,24 +820,24 @@ async def test_a_failed_shutdown_still_removes_the_step_timer(
 async def test_a_task_started_during_start_up_logs_its_slow_step(
     tmp_path: Path, monkeypatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A task the lifespan starts before it yields, as the catalog warm-up does, logs a
+    """A task the lifespan starts before it yields, as the live report does, logs a
     slow step: the timer is in place before any start-up work."""
     caplog.set_level(logging.INFO, logger="uvicorn.error.ge_api.performance")
     started: list[asyncio.Task[None]] = []
 
-    async def warming() -> None:
-        """Hold the loop past the threshold in one step, as a slow warm-up would."""
+    async def reporting() -> None:
+        """Hold the loop past the threshold in one step, as a slow report would."""
         until = time.thread_time() + SLOW_STEP_CPU_SECONDS + 0.05
         while time.thread_time() < until:
             pass
 
-    def start_warming(*_args: object) -> list[asyncio.Task[None]]:
-        """Start one warm-up task during start-up, as the real catalog warm-up does."""
-        started.append(asyncio.create_task(warming()))
+    def start_reporting(*_args: object) -> list[asyncio.Task[None]]:
+        """Start one task during start-up, as the real live report does."""
+        started.append(asyncio.create_task(reporting()))
         return list(started)
 
     monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setattr(main_module, "schedule_platform_catalog_warm", start_warming)
+    monkeypatch.setattr(main_module, "schedule_live_report", start_reporting)
     get_settings.cache_clear()
     try:
         async with lifespan(create_app(ApiSettings())):
@@ -850,7 +849,32 @@ async def test_a_task_started_during_start_up_logs_its_slow_step(
         for record in caplog.records
         if record.getMessage().startswith("loop_slow_step ")
     ]
-    assert any(coro.endswith(".warming") for coro in coros)
+    assert any(coro.endswith(".reporting") for coro in coros)
+
+
+async def test_start_up_asks_no_provider_for_a_catalog(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """No catalog list is held across requests, so booting reads none to fill one."""
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+
+    asked: list[str] = []
+
+    async def catalog(self, provider_id: str, *_args: object, **_kwargs: object):
+        """Record the provider a start-up read asked for."""
+        asked.append(provider_id)
+        raise RuntimeError("no catalog read at start-up")
+
+    monkeypatch.setenv("GE_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(ModelCatalogService, "catalog", catalog)
+    get_settings.cache_clear()
+    try:
+        async with lifespan(create_app(ApiSettings())):
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+    finally:
+        get_settings.cache_clear()
+    assert asked == []
 
 
 async def test_a_failed_start_up_still_removes_the_step_timer(

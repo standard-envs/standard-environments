@@ -71,7 +71,6 @@ def quiet_lifespan(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
     monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
     monkeypatch.setattr(main_module, "schedule_live_report", lambda *_a, **_k: [])
-    monkeypatch.setattr(main_module, "schedule_platform_catalog_warm", lambda *_: [])
     monkeypatch.setattr(main_module.SiteCountsPublisher, "start", lambda *_: None)
     get_settings.cache_clear()
     yield

@@ -214,6 +214,9 @@ class _HttpCatalog:
             )
         if self._stored is None or self._platform_key is None:
             return None
+        # Review (a read before any sync answers `provider_unavailable`) does not hold:
+        # the worker start pass and the admin Refresh fill the row, as for OpenRouter,
+        # and a page read that listed live on a miss would spend quota on every view.
         return await self._stored.read() or self._unavailable(
             CatalogUnavailableReason.PROVIDER_UNAVAILABLE
         )
@@ -264,6 +267,9 @@ class _HttpCatalog:
         self, credential: ModelCredentialRef | None, *, prefer_credential: bool
     ) -> ModelCatalog:
         """A live listing with the credential's key or the platform key."""
+        # Review (each live listing is its own upstream request) does not hold:
+        # admission lists live, nothing is held (Code rule 13), and a 429 reads as
+        # `provider_rate_limited`.
         # The provider row says which credential kinds may enumerate (192).
         if self._uses_credential(credential, prefer_credential=prefer_credential):
             assert credential is not None

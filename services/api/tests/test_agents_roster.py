@@ -3167,9 +3167,9 @@ async def test_two_users_roster_reads_trigger_exactly_one_fetch(
     assert claude(second) == ["anthropic/claude-b"]
 
 
-async def test_startup_schedules_one_warm_fetch_per_platform_keyed_provider() -> None:
-    """191 item 3: one warm fetch per platform-keyed provider (openrouter always, 193);
-    the CLI rows read stored lists, so an Anthropic catalog key warms nothing."""
+async def test_platform_keyed_providers_are_the_ones_holding_a_platform_key() -> None:
+    """191 item 3: openrouter is always platform-keyed (193); the CLI rows read stored
+    lists, so an Anthropic catalog key adds none."""
     from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -3195,22 +3195,12 @@ async def test_startup_schedules_one_warm_fetch_per_platform_keyed_provider() ->
             CredentialProvider.ANTHROPIC: "sk-ant-operator",
         },
     )
-    assert set(keyed.platform_keyed_provider_ids()) == {"openai", "openrouter"}
-    tasks = catalogs_service.schedule_platform_catalog_warm(keyed)
-    try:
-        assert len(tasks) == 2
-        await asyncio.gather(*tasks)
-    finally:
-        for task in tasks:
-            task.cancel()
-
     unkeyed = build_model_catalog_service(
         _NoOpenRouterGateway(), secret_store=_FakeSecretStore(), catalog_keys={}
     )
+
+    assert set(keyed.platform_keyed_provider_ids()) == {"openai", "openrouter"}
     assert unkeyed.platform_keyed_provider_ids() == ("openrouter",)
-    unkeyed_tasks = catalogs_service.schedule_platform_catalog_warm(unkeyed)
-    assert len(unkeyed_tasks) == 1
-    await asyncio.gather(*unkeyed_tasks)
 
 
 async def test_qwen_coder_reads_the_live_openai_catalog_not_a_literal(
@@ -4072,24 +4062,6 @@ def test_degraded_discovery_never_offers_an_openrouter_harness(monkeypatch) -> N
         routes_openrouter_model(item, "openrouter/stealth/ox-alpha")
         for item in fallback
     )
-
-
-async def test_shutdown_awaits_cancelled_warm_up_tasks() -> None:
-    """Codex, PR 262: cancel() alone left HTTP cleanup running past lifespan."""
-    import asyncio
-
-    from ge_api.services.model_catalogs import cancel_platform_catalog_warm
-
-    started = asyncio.Event()
-
-    async def hang() -> None:
-        started.set()
-        await asyncio.Event().wait()
-
-    task = asyncio.create_task(hang())
-    await started.wait()
-    await cancel_platform_catalog_warm([task])
-    assert task.done() and task.cancelled()
 
 
 async def test_choice_catalogs_enumerate_with_their_own_credential_on_scoped_rows() -> (
