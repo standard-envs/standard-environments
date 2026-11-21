@@ -36,8 +36,8 @@ from ge_core.plugin_exec import (
     SANDBOX_PATH,
     WORK_DIR,
     CredentialKind,
-    _clear_cut,
     _converter,
+    _unsplit_cut,
     credential_command,
     credential_material,
     mask_native,
@@ -391,13 +391,22 @@ async def checkpoint(
         await asyncio.to_thread(shutil.rmtree, kept)
 
 
+def _window(material: tuple[str, ...]) -> int:
+    """The trailing text a stream keeps back: a token's size, or the longest value."""
+    return max(1024, max(map(len, material), default=0))
+
+
 def masked_prefix(buffer: str, material: tuple[str, ...]) -> tuple[str, str]:
-    """Keep a trailing token-sized window and never split a known secret value."""
-    candidate = len(buffer) - max(1024, max(map(len, material), default=0)) - 1
+    """Keep a trailing token-sized window and never split a known secret value, shape
+    match or keyed value."""
+    candidate = len(buffer) - _window(material) - 1
     if candidate < 0:
         return "", buffer
-    cut = _clear_cut(buffer, candidate, material)
-    if cut > candidate:
+    cut = _unsplit_cut(buffer, candidate, material)
+    if cut < 0:
+        # Review (PR 2519, Gitar) shown invalid: text before an open match was already
+        # sent; the match waits for its end or the turn's, unbounded by the principal's
+        # call (2026-11-21), rescanned only as it doubles and sent if the turn fails.
         return "", buffer
     return _masked(buffer[: cut + 1], material), buffer[cut + 1 :]
 
@@ -516,6 +525,7 @@ async def _stream_turn(
     """Stream scrubbed turn events and return its terminal event for checkpointing."""
     turn_id = str(next_turn["turn_id"])
     buffer = ""
+    wait = 0  # a held buffer is looked at again once it doubled: linear work in all
     terminal: dict[str, Any] = {
         "kind": "failed",
         "payload": {"error": "Harness ended without completion"},
@@ -525,23 +535,36 @@ async def _stream_turn(
         message = (
             f"Active evidence revision: {json.dumps(next_turn['context'])}\n\n{message}"
         )
-    async for event in watched_turn(
-        harness,
-        message,
-        effort,
-        watcher,
-        timeout=timeout,
-    ):
-        material = refresh_material()
-        if event["kind"] == "text":
-            buffer += event["payload"]["text"]
-            prefix, buffer = masked_prefix(buffer, material)
-            if prefix:
-                await broker.event("text", {"text": prefix}, turn_id)
-        elif event["kind"] in ("completed", "failed", "interrupted"):
-            terminal = event
-        else:
-            await broker.event(event["kind"], event["payload"], turn_id)
+    try:
+        async for event in watched_turn(
+            harness,
+            message,
+            effort,
+            watcher,
+            timeout=timeout,
+        ):
+            material = refresh_material()
+            if event["kind"] == "text":
+                buffer += event["payload"]["text"]
+                if len(buffer) < wait:
+                    continue
+                prefix, buffer = masked_prefix(buffer, material)
+                held = not prefix and len(buffer) > _window(material)
+                # Rescan once the buffer doubles, as rescanning sooner made a long hold
+                # quadratic; text after a closed match may wait that long (task-qa.md).
+                wait = 2 * len(buffer) if held else 0
+                if prefix:
+                    await broker.event("text", {"text": prefix}, turn_id)
+            elif event["kind"] in ("completed", "failed", "interrupted"):
+                terminal = event
+            else:
+                await broker.event(event["kind"], event["payload"], turn_id)
+    except Exception:
+        # A turn that fails or times out mid-hold still sends its text, so chat history
+        # keeps the answer (2026-11-21, PR 2519).
+        if buffer:
+            await broker.event("text", {"text": _masked(buffer, material)}, turn_id)
+        raise
     if buffer:
         await broker.event("text", {"text": _masked(buffer, material)}, turn_id)
     return terminal

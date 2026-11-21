@@ -16,6 +16,7 @@ from ge_core.file_scrub import (
     scrubbed_run_file,
     scrubbed_text_chunks,
 )
+from ge_core.scrubber import scrub
 
 SECRET = "sk-proj-" + "A1b2C3d4E5f6G7h8" * 4
 PEM = (
@@ -171,6 +172,209 @@ def test_a_cut_forced_at_the_buffer_limit_never_splits_a_registered_secret() -> 
     served = "".join(windows)
     assert served == "x" * 50 + "[redacted:credential]" + "y" * 50
     assert len(windows) > 1
+
+
+JWT = (
+    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+    ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUTfrRmOdA"
+)
+
+
+def test_a_cut_forced_at_the_buffer_limit_never_splits_an_unregistered_jwt() -> None:
+    """Handoff D (PR 1899): a JWT no scrubber registered, crossing the forced cut of
+    a line with no safe newline, is masked whole once the windows are joined."""
+    text = "x " * 25 + JWT + " y" * 40
+    windows = list(
+        scrubbed_text_chunks([text], read_bytes=10, flush_chars=20, max_buffer_chars=60)
+    )
+    served = "".join(windows)
+    assert served == "x " * 25 + "[redacted:oauth-jwt]" + " y" * 40
+    assert len(windows) > 1
+
+
+#: Unregistered credentials each scrubber matcher masks: shapes, then keyed values.
+UNREGISTERED = (
+    "sk-proj-" + "Zq9Xv2Lm8Rt5Wp1Ks7Yb" * 2,
+    "Authorization: Bearer   " + "Zq9Xv2Lm8Rt5Wp1Ks7Yb.~+/" * 2,
+    '{"api_key": "correcthorse.battery staple 9f8e7d", "other": 1}',
+    '"payload": "{\\"password\\": \\"correcthorse staple 9f8e7d\\"}"',
+)
+
+
+@pytest.mark.parametrize("credential", UNREGISTERED)
+def test_a_forced_cut_at_any_offset_serves_what_one_scrub_serves(
+    credential: str,
+) -> None:
+    """Handoff D (PR 1899): wherever the forced cut lands on a provider key, a bearer
+    value or a keyed value, the joined windows equal one scrub of the whole text."""
+    for pad in range(70):
+        text = "x " * pad + credential + " y" * 40
+        windows = list(
+            scrubbed_text_chunks(
+                [text], read_bytes=1, flush_chars=20, max_buffer_chars=60
+            )
+        )
+        assert "".join(windows) == scrub(text) != text, pad
+
+
+#: Lines whose cut, placed inside an innocuous pair, a value left open or a key block,
+#: once paired the next window's quotes out of step and missed a later keyed value.
+OUT_OF_STEP = (
+    (
+        '} { "client_secret" :   "spaced out value 123" }  eyJx "k": "v", }'
+        'Bearerx ":": {"api_key": "correcthorse.battery staple 9f8e7d", "other": 1} '
+        '{x  "abc}word'
+    ),
+    (
+        '{"k": "v", Bearer"k": "v", }\\ "o": "{\\"p\\": \\"{\\\\\\"secret\\\\\\": '
+        '\\\\\\"horsebattery77 staple\\\\\\"}\\"}" :\\": {"api_key": "correcthorse.'
+        'battery staple 9f8e7d", "other": 1} abc,x  bearer Mn4Bv6Cx8Zl0Kj2Hg4Fd '
+        "Bearer,x"
+    ),
+    (
+        '"k-----BEGIN RSA PRIVATE KEY-----": "-----END RSA PRIVATE KEY----- '
+        '"api_key": "secret value 99" tail tail tail'
+    ),
+)
+
+
+@pytest.mark.parametrize(
+    "line", OUT_OF_STEP, ids=["innocuous-pair", "open-value", "masked-key-block"]
+)
+def test_a_forced_cut_keeps_the_next_window_pairing_in_step(line: str) -> None:
+    """Fuzzing handoff D: at every buffer size that cuts the line yet fits it in two
+    (past two, an open match is cut, PR 2519), windows serve what one scrub does."""
+    for limit in range(len(line) // 2 + 1, len(line)):
+        windows = scrubbed_text_chunks(
+            [line], read_bytes=1, flush_chars=limit // 3, max_buffer_chars=limit
+        )
+        assert "".join(windows) == scrub(line), limit
+
+
+#: Lines whose every trailing quote or `Bearer` looks like an opening, yet hold nothing.
+OPEN_LOOKING = (
+    json.dumps(["ab", "", "cd e"] * 400),
+    '"' * 4000,
+    '\\"' * 2000,
+    "Bearer " * 600,
+)
+
+
+@pytest.mark.parametrize(
+    "line", OPEN_LOOKING, ids=["json", "quotes", "escaped", "bearer"]
+)
+def test_a_forced_cut_is_not_walked_back_through_a_line_of_quotes(line: str) -> None:
+    """Verify (handoff D): a cut moved before one open-looking quote or `Bearer` is not
+    moved again for the one before it, so such a line is still served in windows."""
+    windows = list(
+        scrubbed_text_chunks(
+            [line], read_bytes=50, flush_chars=50, max_buffer_chars=600
+        )
+    )
+    assert "".join(windows) == scrub(line)
+    assert len(windows) >= len(line) // 1200 and max(map(len, windows)) <= 1200
+
+
+def test_a_held_buffer_is_read_again_only_after_another_full_buffer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A key block left open holds the buffer to the end of the line; that hold reads
+    the buffer once per further full buffer, never once per read."""
+    from ge_core import file_scrub
+
+    calls: list[int] = []
+    real = file_scrub.before_open_match
+
+    def counted(text: str, cut: int, longest: int | None = None) -> int:
+        """The real hold-back, noting each call."""
+        calls.append(cut)
+        return real(text, cut, longest)
+
+    monkeypatch.setattr(file_scrub, "before_open_match", counted)
+    text = "-----BEGIN RSA PRIVATE KEY-----\n" + "word " * 120
+    windows = list(
+        scrubbed_text_chunks([text], read_bytes=1, flush_chars=20, max_buffer_chars=60)
+    )
+    assert "".join(windows) == scrub(text) and len(calls) <= len(text) // 60 + 1
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '"' + "A" * 1000,
+        '{"api_key": "' + "A" * 1000,
+        "-----BEGIN RSA PRIVATE KEY----- " + "A" * 1000,
+        '{"image": "' + "A" * 1000 + '"}',
+    ],
+    ids=["quote", "open-key", "key-block", "long-string"],
+)
+def test_a_match_open_past_a_full_buffer_is_cut_like_any_line(line: str) -> None:
+    """2026-11-21 (PR 2519): a match still open a full buffer after its start is no
+    credential, so the line is served in windows of at most two buffers."""
+    windows = list(
+        scrubbed_text_chunks([line], read_bytes=1, flush_chars=20, max_buffer_chars=60)
+    )
+    assert "".join(windows) == scrub(line)
+    assert len(windows) > 1 and max(map(len, windows)) <= 120
+
+
+@pytest.mark.parametrize("offset", range(100, 121))
+def test_a_released_hold_still_keeps_a_short_credential_whole(offset: int) -> None:
+    """PR 2519 (Devin, Greptile): the release cuts only a match open a full buffer, so
+    a JWT at the boundary inside a long open quote is still masked whole."""
+    jwt = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+        ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUTfrRmOdA"
+    )
+    line = '"' + "a" * (offset - 2) + " " + jwt + " tail" * 40
+    windows = list(
+        scrubbed_text_chunks([line], read_bytes=1, flush_chars=20, max_buffer_chars=60)
+    )
+    assert "".join(windows) == scrub(line) and "eyJhbGci" not in "".join(windows)
+
+
+def test_finding_a_cut_keeps_memory_near_the_size_of_the_text() -> None:
+    """2026-11-21 (PR 2519, Codex): a line of alternating backslashes has a span every
+    two characters; finding the cut never holds them all, which took 66x the text."""
+    import tracemalloc
+
+    from ge_core import file_scrub
+
+    text = "\\a" * (512 * 1024)
+    tracemalloc.start()
+    try:
+        file_scrub.before_open_match(text, len(text) // 2)
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * len(text)
+
+
+def test_a_newline_after_a_held_match_is_served_without_waiting() -> None:
+    """2026-11-21 (PR 2519): once a hold is open, the next newline still ends a window
+    rather than waiting for the buffer to grow by another full buffer."""
+    line = '"' + "A" * 70 + "\n"
+    windows = list(
+        scrubbed_text_chunks(
+            [line + "short line\n" * 20],
+            read_bytes=1,
+            flush_chars=20,
+            max_buffer_chars=60,
+        )
+    )
+    assert windows[0] == line
+
+
+def test_the_close_of_a_quotation_is_held_as_the_key_it_may_open() -> None:
+    """PR 2519 (Devin, shown invalid): the scrub retries a closing quote as a key, so a
+    window cut after `"hello"` would leave the value that key pairs with unmasked."""
+    line = 'He said "hello" and the api_key": "correcthorse 9f8e" ' + "word " * 20
+    assert "correcthorse" not in scrub(line)
+    for limit in range(20, 52):  # cuts inside the 38-character pair, held whole
+        windows = scrubbed_text_chunks(
+            [line], read_bytes=1, flush_chars=limit // 3, max_buffer_chars=limit
+        )
+        assert "".join(windows) == scrub(line), limit
 
 
 def test_a_secret_longer_than_the_window_is_not_cut_at_a_newline_inside_it() -> None:

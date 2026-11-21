@@ -39,7 +39,7 @@ import re
 from array import array
 from collections.abc import Callable, Iterable
 from importlib.resources import files
-from typing import Any
+from typing import Any, NamedTuple
 
 __all__ = [
     "MIN_CREDENTIAL_LENGTH",
@@ -422,6 +422,39 @@ def _closing_quote(text: str, start: int, depth: int) -> int | None:
         cursor += 1
 
 
+class JsonPair(NamedTuple):
+    """The quoted string at a quote and the value a colon pairs it with; a missing
+    close is None, and an offset at the text's end is one the text has not reached."""
+
+    depth: int
+    key_close: int | None
+    separator: int
+    value_open: int
+    value_close: int | None
+
+
+def json_pair(text: str, key_open: int) -> JsonPair:
+    """The key opened at *key_open* and its string value, at that quote's encoding
+    depth; the keyed scrub and the window cuts both pair keys with it."""
+    end = len(text)
+    depth = _preceding_backslashes(text, key_open)
+    key_close = _closing_quote(text, key_open + 1, depth)
+    if key_close is None:
+        return JsonPair(depth, None, end, end, None)
+    separator = key_close + 1
+    while separator < end and text[separator].isspace():
+        separator += 1
+    value_open = separator + 1
+    while value_open < end and text[value_open].isspace():
+        value_open += 1
+    value_open += depth
+    value_close = None
+    pairs = separator < end and text[separator] == ":" and value_open < end
+    if pairs and text[value_open] == '"':
+        value_close = _closing_quote(text, value_open + 1, depth)
+    return JsonPair(depth, key_close, separator, value_open, value_close)
+
+
 def _scrub_keyed_json_strings(text: str) -> str:
     """Mask JSON string values in one bounded scan, including encoded JSON.
 
@@ -436,29 +469,16 @@ def _scrub_keyed_json_strings(text: str) -> str:
         key_open = text.find('"', cursor)
         if key_open < 0:
             break
-        depth = _preceding_backslashes(text, key_open)
-        key_close = _closing_quote(text, key_open + 1, depth)
-        if key_close is None:
-            # A quote after a noncanonical escape run is not a JSON opener at
-            # a supported encoding depth. Skip it without abandoning later,
-            # independently valid keyed JSON in the same log line.
-            cursor = key_open + 1
-            continue
-        separator = key_close + 1
-        while separator < len(text) and text[separator].isspace():
-            separator += 1
-        if separator >= len(text) or text[separator] != ":":
-            cursor = key_open + 1
-            continue
-        value_open = separator + 1
-        while value_open < len(text) and text[value_open].isspace():
-            value_open += 1
-        value_open += depth
-        if value_open >= len(text) or text[value_open] != '"':
-            cursor = key_open + 1
-            continue
-        value_close = _closing_quote(text, value_open + 1, depth)
-        if value_close is None:
+        pair = json_pair(text, key_open)
+        depth, key_close, value_open, value_close = (
+            pair.depth,
+            pair.key_close,
+            pair.value_open,
+            pair.value_close,
+        )
+        if key_close is None or value_close is None:
+            # Not a whole key and string value, or a quote after a noncanonical escape
+            # run; skip it without abandoning later valid keyed JSON in the same line.
             cursor = key_open + 1
             continue
         value_end = value_close - depth

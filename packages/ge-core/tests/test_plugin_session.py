@@ -45,6 +45,142 @@ def test_masked_stream_keeps_secret_crossing_the_old_cut_boundary():
     assert remaining == large + "x"
 
 
+@pytest.mark.parametrize(
+    "credential",
+    [
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+        ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUTfrRmOdA",
+        '{"api_key": "correcthorse.battery staple 9f8e7d"}',
+    ],
+    ids=["jwt", "keyed"],
+)
+def test_streamed_text_keeps_a_shape_or_keyed_value_crossing_the_cut_whole(credential):
+    """Handoff D (PR 1899): text streamed in small events is cut before any shape
+    match or keyed value, so the streamed copy equals one mask of the whole turn."""
+    for pad in range(0, 120, 7):
+        text = "see " + "w" * pad + " " + credential + " " + "y " * 600
+        streamed, buffer = "", ""
+        for offset in range(0, len(text), 37):
+            buffer += text[offset : offset + 37]
+            prefix, buffer = runtime.masked_prefix(buffer, ())
+            streamed += prefix
+        streamed += runtime._masked(buffer, ())
+        assert streamed == runtime._masked(text, ()) != text, pad
+
+
+async def test_a_held_stream_is_looked_at_again_only_after_another_window(
+    monkeypatch,
+):
+    """A lone quote holds the rest of a turn's text; that hold rescans the buffer once
+    per further window of text, never once per event, and still sends it all."""
+    text = 'He wrote " then ' + "kept typing words here " * 2000
+    sent, calls = [], []
+    real = runtime.masked_prefix
+
+    async def turn(_harness, _message, _effort, _watcher, *, timeout):
+        """The turn's text in token-sized events."""
+        for offset in range(0, len(text), 4):
+            yield {"kind": "text", "payload": {"text": text[offset : offset + 4]}}
+        yield {"kind": "completed", "payload": {}}
+
+    async def event(kind, payload, _turn_id):
+        """Keep the text the broker would have sent."""
+        sent.append(payload["text"])
+
+    def counted(buffer, material):
+        """The real cut, noting each call."""
+        calls.append(len(buffer))
+        return real(buffer, material)
+
+    monkeypatch.setattr(runtime, "watched_turn", turn)
+    monkeypatch.setattr(runtime, "masked_prefix", counted)
+    await runtime._stream_turn(
+        SimpleNamespace(),
+        SimpleNamespace(event=event),
+        {"turn_id": "turn", "context": {}, "message": "go"},
+        None,
+        (),
+        effort=None,
+        timeout=1,
+        refresh_material=lambda: (),
+        evidence=False,
+    )
+
+    assert "".join(sent) == runtime._masked(text, ())
+    assert len([size for size in calls if size > 2048]) <= len(text) // 1024
+
+
+async def _held_turn(monkeypatch, text, *, end):
+    """Stream *text* through `_stream_turn` in 4-character events, then *end*; return
+    the text sent, each buffer size `masked_prefix` was given and any error raised."""
+    sent, calls = [], []
+    real = runtime.masked_prefix
+
+    async def turn(_harness, _message, _effort, _watcher, *, timeout):
+        """The turn's text in token-sized events, then its end."""
+        for offset in range(0, len(text), 4):
+            yield {"kind": "text", "payload": {"text": text[offset : offset + 4]}}
+        if isinstance(end, Exception):
+            raise end
+        yield end
+
+    async def event(kind, payload, _turn_id):
+        """Keep the text the broker would have sent."""
+        sent.append(payload["text"])
+
+    def counted(buffer, material):
+        """The real cut, noting each call."""
+        calls.append(len(buffer))
+        return real(buffer, material)
+
+    monkeypatch.setattr(runtime, "watched_turn", turn)
+    monkeypatch.setattr(runtime, "masked_prefix", counted)
+    error = None
+    try:
+        await runtime._stream_turn(
+            SimpleNamespace(),
+            SimpleNamespace(event=event),
+            {"turn_id": "turn", "context": {}, "message": "go"},
+            None,
+            (),
+            effort=None,
+            timeout=1,
+            refresh_material=lambda: (),
+            evidence=False,
+        )
+    except Exception as raised:  # noqa: BLE001 - the caller asserts on it
+        error = raised
+    return "".join(sent), calls, error
+
+
+async def test_a_held_stream_rescans_a_number_of_times_logarithmic_in_its_size(
+    monkeypatch,
+):
+    """2026-11-21 (PR 2519, CI review): a held turn is rescanned each time it doubles,
+    so a long hold does linear work on the event loop, never quadratic."""
+    text = 'He wrote " then ' + "kept typing words here " * 4000
+    sent, calls, error = await _held_turn(
+        monkeypatch, text, end={"kind": "completed", "payload": {}}
+    )
+    assert error is None and sent == runtime._masked(text, ())
+    assert len([size for size in calls if size > 2048]) <= 16
+
+
+async def test_a_turn_that_times_out_during_a_hold_still_sends_its_text(monkeypatch):
+    """2026-11-21 (PR 2519, Devin): a timeout while text is held sends that text masked
+    before the error, so chat history keeps the answer."""
+    jwt = (
+        "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0"
+        ".dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUTfrRmOdA"
+    )
+    text = 'He wrote " then ' + "kept typing words here " * 200 + jwt + " the end"
+    sent, _calls, error = await _held_turn(
+        monkeypatch, text, end=TimeoutError("turn limit")
+    )
+    assert isinstance(error, TimeoutError)
+    assert sent == text.replace(jwt, "[redacted:oauth-jwt]")
+
+
 async def test_a_session_runs_the_plugin_its_order_names(tmp_path, monkeypatch):
     """The order picks the plugin: the version check reads it and names its title."""
     skill = tmp_path / "plugins" / "chat" / "SKILL.md"
@@ -536,9 +672,11 @@ async def test_real_stdout_disconnect_records_failed_turn_and_checkpoint(
                 work=tmp_path,
                 binary=Path("codex"),
             )
-    assert [event[0] for event in events] == ["checkpoint", "failed", "idle"]
-    assert events[1][2] == "turn"
-    saved = events[0][1]
+    # The answer streamed before the disconnect is sent, not dropped (PR 2519).
+    assert [event[0] for event in events] == ["text", "checkpoint", "failed", "idle"]
+    assert events[0][1] == {"text": "partial answer"}
+    assert events[2][2] == "turn"
+    saved = events[1][1]
     assert saved["thread_id"] == "disconnected-thread"
     assert saved["artifacts"][0]["path"] == ".codex/sessions/disconnect.jsonl"
     restored = tmp_path / "retained"
