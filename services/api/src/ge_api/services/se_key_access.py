@@ -202,6 +202,9 @@ async def grant_se_key(
         # reactivation would keep the key a lost mint made.
         # A failed mint asks a stop: its key may exist, and a release still committing
         # is unseen; with no stop, the ask leaves the key blocked (review 2026-11-21).
+        # Review note: that key stays blocked on purpose. It makes no call, so no
+        # recorded call confirms it; its owner, told it reaches no models, issues
+        # another, and the stop deletes it once the SE key stops working.
         if not minted or not still_works or stopped_meanwhile:
             session.add(
                 GatewaySyncAsk(
@@ -209,8 +212,12 @@ async def grant_se_key(
                 )
             )
         elif access is not None:
-            # The grant unblocks only a confirmed key, and a failed unblock takes the
-            # revoke below (review 2026-11-21), so an unconfirmed key serves no call.
+            # The read ends here, so the unblock's call holds no pooled connection,
+            # and the grant unblocks only a confirmed key (review 2026-11-21).
+            await session.commit()
+            # Review note: a failed unblock is not retried. Like a failed mint, it
+            # takes the revoke below and the key reports no models, so its owner
+            # issues another; an unconfirmed key serves no call either way.
             await lifecycle.unblock_se_key(bearer=bearer)
             access.minted_at = datetime.now(UTC)
         await session.flush()
@@ -220,6 +227,8 @@ async def grant_se_key(
         _log_pending(prefix, exc)
         await session.rollback()
         # Unchecked, a revoke during the mint may have gone unseen: fail closed.
+        # Review note: no ask is written if this revoke fails; its stop would keep an
+        # unreleased key that still works, and stops it once the key stops working.
         with suppress(Exception):
             await lifecycle.revoke_se_key(prefix, gateway_id=lifecycle.gateway_id)
         return False

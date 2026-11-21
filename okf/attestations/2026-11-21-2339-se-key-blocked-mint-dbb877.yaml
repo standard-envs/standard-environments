@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the SE key grant/stop paragraph of okf/architectures/platform-gateway.md against grant_se_key in services/api/src/ge_api/services/se_key_access.py, mint_se_key/unblock_se_key in packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py, mint_scoped_key/unblock_virtual_key in litellm_proxy.py, the changed tests in services/api/tests/test_se_key_access.py and packages/ge-core/tests/test_saved_key_routes.py, and a live LiteLLM 1.100.4 probe on a local throwaway database (2026-11-21). The rest of the note was not re-read."
   details: "SE keys are minted blocked and the grant unblocks one only once its re-check confirms it; a failed unblock revokes, so a key LiteLLM makes after a lost answer serves no call. Job route and judge-certification keys stay unblocked, as nobody holds a lost answer's key."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/2339-se-key-blocked-mint"
+  at: "2026-11-21T04:24:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the review-round sentences of the SE key grant/stop paragraph against grant_se_key's confirm branch and except path in services/api/src/ge_api/services/se_key_access.py, store_call_records in services/worker/src/ge_worker/batch_events.py, and the three new tests in services/api/tests/test_se_key_access.py. The rest of the note was not re-read."
+  details: "The grant commits its re-check's read before the unblock call; a stop or delete at the unblock leaves no live key; a lost mint's blocked key can no longer be confirmed by a recorded call, so its owner issues another."

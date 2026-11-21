@@ -1278,8 +1278,13 @@ the late key live. Since 2026-11-21 `mint_se_key` sends `blocked: true`, so Lite
 answers every call the key makes with 401 until the grant posts `/key/unblock` with the bearer
 (probe 2026-11-21). The grant posts it only once its re-check confirms the key, just before it
 stamps `minted_at`, and a failed unblock (404 for a missing key) takes the grant's fail-closed
-revoke (`test_a_failed_unblock_revokes_the_blocked_key`). A key LiteLLM makes after its answer was
-lost therefore serves no call. `/key/list` still returns a blocked key, so a later stop finds and
+revoke (`test_a_failed_unblock_revokes_the_blocked_key`). It commits the re-check's read first, so
+the call holds no pooled connection (`test_the_unblock_holds_no_database_transaction`); a stop
+that deletes the key before the unblock, or a key deleted during it, leaves no live key
+(`test_a_stop_landing_before_the_unblock_leaves_no_live_key`,
+`test_a_key_deleted_during_the_unblock_is_revoked`). A key LiteLLM makes after its answer was
+lost therefore serves no call, so no recorded call confirms it through `store_call_records` as
+one did before; its owner, told the key reaches no models, issues another. `/key/list` still returns a blocked key, so a later stop finds and
 deletes it. Before 2026-11-21 such a key was minted unblocked and served its owner's calls. Job
 route and judge-certification keys are not minted blocked: LiteLLM picks their text and returns
 it only in its answer, so a key made after a lost answer is held by no one. A failed revoke

@@ -143,6 +143,7 @@ class _KeyStore(_Gateway):
         """Start with no key minted and nothing waiting inside a revoke."""
         super().__init__()
         self.live: set[str] = set()
+        self.bearers: dict[str, str] = {}
         self.after_lookup: Callable[[], Awaitable[None]] | None = None
 
     async def mint_se_key(
@@ -152,7 +153,14 @@ class _KeyStore(_Gateway):
         await super().mint_se_key(
             prefix=prefix, bearer=bearer, user_id=user_id, days=days
         )
+        self.bearers[bearer] = prefix
         self.live.add(prefix)
+
+    async def unblock_se_key(self, *, bearer: str) -> None:
+        """Refuse to unblock a key it no longer holds, as LiteLLM answers 404."""
+        await super().unblock_se_key(bearer=bearer)
+        if self.bearers.get(bearer) not in self.live:
+            raise LiteLlmProxyError("Key not found.")
 
     async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
         """Look the alias up, run whatever lands between, then delete what was found."""
@@ -313,6 +321,82 @@ async def test_a_failed_unblock_revokes_the_blocked_key(
         ("revoke_se_key", prefix, gateway.gateway_id)
     ]
     assert await _minted_at(session, prefix) is None
+
+
+async def test_the_unblock_holds_no_database_transaction(
+    client, users, gateway, monkeypatch
+):
+    """The grant ends its re-check's read before the unblock's gateway call, so a
+    slow LiteLLM holds no pooled connection."""
+    real_check = se_key_access._still_works
+    grants: list = []
+    open_during_unblock: list[bool] = []
+
+    async def note_the_session(session, prefix: str) -> bool:
+        """Keep the grant's session so the unblock can inspect it."""
+        grants.append(session)
+        return await real_check(session, prefix)
+
+    async def look_at_the_grant() -> None:
+        """Note whether the grant's session is inside a transaction."""
+        open_during_unblock.append(grants[-1].in_transaction())
+
+    monkeypatch.setattr(se_key_access, "_still_works", note_the_session)
+    gateway.before["unblock_se_key"] = look_at_the_grant
+
+    made = await _se_key(client)
+
+    assert open_during_unblock == [False]
+    assert made["reaches_models"] is True
+
+
+async def test_a_stop_landing_before_the_unblock_leaves_no_live_key(
+    client, session, users, gateway, api_app
+):
+    """A stop that deletes the key after the re-check makes LiteLLM refuse the
+    unblock, so the grant revokes and confirms nothing."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+
+    async def stop_first() -> None:
+        """Deactivate the owner, run the stop, then reactivate the owner."""
+        for active in (False, True):
+            await session.execute(
+                sa.update(User).where(User.user_id == OWNER).values(is_active=active)
+            )
+            await session.commit()
+            if not active:
+                await _drain(session, store, api_app)
+
+    store.before["unblock_se_key"] = stop_first
+
+    made = await _se_key(client)
+
+    prefix = made["api_key"]["prefix"]
+    assert made["reaches_models"] is False
+    assert store.live == set()
+    assert await _minted_at(session, prefix) is None
+
+
+async def test_a_key_deleted_during_the_unblock_is_revoked(
+    client, session, users, gateway, api_app
+):
+    """The confirmation cannot be stamped on a row deleted while the unblock ran, so
+    the grant revokes the key it just unblocked."""
+    store = _KeyStore()
+    _switch(api_app, byok=True, lifecycle=store)
+
+    async def delete_the_key() -> None:
+        """Delete the SE key, and its access row with it, mid-unblock."""
+        await session.execute(sa.delete(ApiKey).where(ApiKey.user_id == OWNER))
+        await session.commit()
+
+    store.during["unblock_se_key"] = delete_the_key
+
+    made = await _se_key(client)
+
+    assert made["reaches_models"] is False
+    assert store.live == set()
 
 
 async def test_a_saved_key_is_copied_into_litellm_on_its_first_call(
