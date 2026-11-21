@@ -311,6 +311,24 @@ def request_covers(request: Mapping[str, Any], group: ListingGroup) -> bool:
     )
 
 
+def _after_key_removed(
+    request: dict[str, Any], group: ListingGroup
+) -> dict[str, Any] | None:
+    """Keep any other keys an older writer added to this key's request."""
+    if group.sign_in is None:
+        return None
+    remaining = [key for key in request["asked"] if key != str(group.sign_in)]
+    if not remaining:
+        return None
+    return {
+        **request,
+        "sign_in": remaining[0],
+        "asked": remaining,
+        "claimed_until": None,
+        "attempts": 0,
+    }
+
+
 def _after_listing(
     request: dict[str, Any], group: ListingGroup, version: str
 ) -> dict[str, Any] | None:
@@ -318,7 +336,7 @@ def _after_listing(
     if request["version"] != version:
         return request
     if asks_for(request, group):
-        return None
+        return _after_key_removed(request, group)
     own = None if group.sign_in is None else str(group.sign_in)
     if request.get("kind") != group.kind.value or request.get("sign_in") is not None:
         return request
@@ -459,7 +477,16 @@ def _without_group(
     }
     return (
         {listed: groups for listed, groups in versions.items() if groups},
-        [request for request in row.requested if not asks_for(request, group)],
+        [
+            kept
+            for request in row.requested
+            if (
+                kept := _after_key_removed(request, group)
+                if asks_for(request, group)
+                else request
+            )
+            is not None
+        ],
     )
 
 
@@ -699,7 +726,7 @@ async def record_listing(
         group.sign_in is not None
         and kept is not None
         and kept[1].get("replacement_pending", False)
-        and reason != CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+        and (reason is None or not CatalogUnavailableReason(reason).transient)
     )
     if reason is not None and kept is not None and not replacement_done:
         entry = _checked(kept[1], now, version, unusable, tried)

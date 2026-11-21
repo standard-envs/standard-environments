@@ -49,26 +49,44 @@ class CatalogFreshness(StrEnum):
 
 
 class CatalogUnavailableReason(StrEnum):
-    CREDENTIAL_UNUSABLE = "credential_unusable"
-    HARBOR_UNAVAILABLE = "harbor_unavailable"
-    PROVIDER_TIMEOUT = "provider_timeout"
-    PROVIDER_RATE_LIMITED = "provider_rate_limited"
-    PROVIDER_UNAVAILABLE = "provider_unavailable"
-    INVALID_RESPONSE = "invalid_response"
-    RESPONSE_TOO_LARGE = "response_too_large"
+    """Why a catalog is unavailable and whether the failure is transient."""
+
+    _transient: bool
+
+    def __new__(cls, value: str, transient: bool | None = None):
+        """Require each reason to declare its transient behavior."""
+        if transient is None:
+            raise TypeError("catalog reason must declare whether it is transient")
+        member = str.__new__(cls, value)
+        member._value_ = value
+        member._transient = transient
+        return member
+
+    CREDENTIAL_UNUSABLE = ("credential_unusable", False)
+    HARBOR_UNAVAILABLE = ("harbor_unavailable", True)
+    PROVIDER_TIMEOUT = ("provider_timeout", True)
+    PROVIDER_RATE_LIMITED = ("provider_rate_limited", True)
+    PROVIDER_UNAVAILABLE = ("provider_unavailable", True)
+    INVALID_RESPONSE = ("invalid_response", False)
+    RESPONSE_TOO_LARGE = ("response_too_large", True)
     #: The relay connector session changed while the probe was in flight.
-    CONNECTOR_REPLACED = "connector_replaced"
-    CACHE_EXPIRED = "cache_expired"
+    CONNECTOR_REPLACED = ("connector_replaced", True)
+    CACHE_EXPIRED = ("cache_expired", True)
     #: No operator platform key and no caller credential either (191).
-    PLATFORM_KEY_MISSING = "platform_key_missing"
+    PLATFORM_KEY_MISSING = ("platform_key_missing", True)
     #: The credential's provider row declares no catalog kind for it (488).
-    LISTING_UNSUPPORTED = "listing_unsupported"
+    LISTING_UNSUPPORTED = ("listing_unsupported", True)
     #: The operator's platform key was rejected; only the operator can fix it.
-    PLATFORM_KEY_UNUSABLE = "platform_key_unusable"
+    PLATFORM_KEY_UNUSABLE = ("platform_key_unusable", True)
     #: The main VM is listing this sign-in at this version; read again shortly.
-    LISTING = "listing"
+    LISTING = ("listing", True)
     #: Every main-VM attempt at that listing expired without a result.
-    LISTING_TIMED_OUT = "listing_timed_out"
+    LISTING_TIMED_OUT = ("listing_timed_out", True)
+
+    @property
+    def transient(self) -> bool:
+        """Whether the provider's failure gives no verdict on the model list."""
+        return self._transient
 
 
 @dataclass(frozen=True, repr=False)

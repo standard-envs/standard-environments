@@ -9,6 +9,7 @@ from alembic import op
 
 from ge_core.cli_listing import LISTING_ROWS
 from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.ports.model_gateway import CatalogUnavailableReason
 
 revision: str = "f2a4b6c8d031"
 down_revision: str | None = "b4e7a20c9d31"
@@ -80,6 +81,14 @@ def _refusal(entry: dict[str, Any], key: str) -> dict[str, Any]:
     }
 
 
+def _has_verdict(entry: dict[str, Any] | None) -> bool:
+    """Whether this key has its own model list or definite result."""
+    if entry is None:
+        return False
+    reason = entry.get("reason")
+    return reason is None or not CatalogUnavailableReason(reason).transient
+
+
 def upgrade() -> None:
     """Move attributable lists and each live key's refusal to its own entry."""
     for user_id, harness, versions, live_keys in _rows():
@@ -88,28 +97,22 @@ def upgrade() -> None:
             kept = {key: value for key, value in groups.items() if key != "api_key"}
             entry = groups.get("api_key")
             if entry:
+                own_verdicts = {
+                    key for key in live_keys if _has_verdict(kept.get(key))
+                }
+                if own_verdicts:
+                    kept["api_key"] = entry
                 lister = entry.get("listed_with")
-                if lister in live_keys:
-                    current = kept.get(lister)
-                    if current is None or current["listed_at"] < entry["listed_at"]:
-                        kept[lister] = {
-                            **entry,
-                            "unusable": (
-                                [lister] if lister in entry.get("unusable", ()) else []
-                            ),
-                        }
+                if lister in live_keys and lister not in own_verdicts:
+                    kept[lister] = {
+                        **entry,
+                        "unusable": (
+                            [lister] if lister in entry.get("unusable", ()) else []
+                        ),
+                    }
                 for key in set(entry.get("unusable", ())) & live_keys:
-                    current = kept.get(key)
-                    if current is None or _last(current) < _last(entry):
-                        if current is not None and current.get("models"):
-                            kept[key] = {
-                                **current,
-                                "unusable": [key],
-                                "checked_at": _last(entry),
-                                "checked_version": version,
-                            }
-                        else:
-                            kept[key] = _refusal(entry, key)
+                    if key not in own_verdicts and key != lister:
+                        kept[key] = _refusal(entry, key)
             if kept:
                 updated[version] = kept
         _write(user_id, harness, updated)
@@ -125,21 +128,19 @@ def downgrade() -> None:
                 for key, value in groups.items()
                 if key not in live_keys and key != "api_key"
             }
-            candidates = [
-                value
-                for key, value in groups.items()
-                if (key in live_keys or key == "api_key") and value.get("models")
-            ]
             legacy = groups.get("api_key")
+            candidates = [
+                value for key, value in groups.items()
+                if key in live_keys and value.get("models")
+            ]
+            if legacy is not None and legacy.get("models"):
+                lister = legacy.get("listed_with")
+                if not _has_verdict(groups.get(lister)):
+                    candidates.append(legacy)
             refused = []
             for key in live_keys:
                 current = groups.get(key)
-                if legacy is not None and (
-                    current is None or _last(legacy) > _last(current)
-                ):
-                    verdict = legacy
-                else:
-                    verdict = current
+                verdict = current if _has_verdict(current) else legacy
                 if verdict is not None and key in verdict.get("unusable", ()):
                     refused.append(key)
             if candidates:

@@ -89,3 +89,31 @@
   status: pass
   method: "Read the mixed-writer and start-pass paragraphs against _legacy_group_newer, request_unlisted_groups and the rollout regression; other sections were not re-read."
   details: "At worker start, a newer outgoing kind-wide entry causes older per-key listings to be queued again."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:38:37Z"
+  kind: reread
+  status: pass
+  method: "Read the migration, start-pass and replacement passages against upgrade, downgrade, request_unlisted_groups, record_listing, the status registry and real-Postgres cases; other ADR sections were not reread."
+  details: "Definite per-key verdicts win, retained shared evidence triggers a start re-ask, and transient provider failures retain a replaced key list."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:38:37Z"
+  kind: reread
+  status: pass
+  method: "Read the migration, start-pass and replacement passages against upgrade, downgrade, request_unlisted_groups, record_listing, the status registry and real-Postgres cases; other ADR sections were not reread."
+  details: "Definite per-key verdicts win, retained shared evidence triggers a start re-ask, and transient provider failures retain a replaced key list."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for catalog, unavailability, timeout, rate limit and reason against the new CatalogUnavailableReason flag; did not reread the rest of either note."
+  details: "The new per-reason transient flag is used for direct-key listing and migration verdicts; the provider-neutral gateway contracts are unchanged."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/eq-t14b-per-key-lists"
+  at: "2026-11-21T21:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for catalog, unavailability, timeout, rate limit and reason against the new CatalogUnavailableReason flag; did not reread the rest of either note."
+  details: "The new per-reason transient flag is used for direct-key listing and migration verdicts; the provider-neutral gateway contracts are unchanged."

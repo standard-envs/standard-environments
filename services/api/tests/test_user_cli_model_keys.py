@@ -555,3 +555,147 @@ async def test_a_queued_per_key_refresh_only_marks_its_own_refusal_pending(sessi
     )
     assert a.reason == "listing"
     assert b.reason == "credential_unusable"
+
+
+@pytest.mark.parametrize("action", ["revoke", "store"])
+@pytest.mark.parametrize("leased", [False, True])
+async def test_removing_a_key_preserves_other_keys_in_a_mixed_request(
+    session, action, leased
+):
+    """A legacy writer's extra ask survives its primary key's revoke or store."""
+    user_id = await _user(session)
+    for key in (A, B):
+        await _key(session, user_id, key)
+    await _ask(session, user_id, A)
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    row.requested = [
+        {
+            **row.requested[0],
+            "asked": [str(A), str(B)],
+            "claimed_until": (datetime.now(UTC) + timedelta(minutes=5)).isoformat()
+            if leased
+            else None,
+            "attempts": 1 if leased else 0,
+        }
+    ]
+    await session.flush()
+    if action == "revoke":
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == A)
+            .values(revoked_at=datetime.now(UTC))
+        )
+        await forget_sign_in(
+            session,
+            user_id=user_id,
+            credential_id=A,
+            provider=CredentialProvider.OPENAI,
+            kind=KEY,
+        )
+    else:
+        await _list(session, user_id, A)
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert len(row.requested) == 1
+    [pending] = row.requested
+    assert pending["sign_in"] == str(B)
+    assert pending["asked"] == [str(B)]
+    assert pending["claimed_until"] is None and pending["attempts"] == 0
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    assert claim.sign_in == B
+
+
+@pytest.mark.parametrize(
+    "provider_id", ["anthropic", "cheaperinference", "deepseek", "google", "openai"]
+)
+@pytest.mark.parametrize("outcome", ["rate_limit", "timeout"])
+async def test_a_transient_provider_result_keeps_a_replaced_keys_list(
+    session, tmp_path, provider_id, outcome
+):
+    """Each direct provider keeps the prior key's list after a timeout or 429."""
+    import httpx
+
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.cli_listing import list_models_api
+
+    user_id = await _user(session)
+    provider = MODEL_PROVIDERS[provider_id]
+    session.add(
+        UserCredential(
+            credential_id=A,
+            user_id=user_id,
+            provider=provider.credential_provider,
+            kind=KEY,
+            label="replacement",
+            secret_ref="file:replacement",
+            fingerprint="replacement",
+            hint="test",
+            is_default=False,
+            created_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+    group = ListingGroup(user_id=user_id, harness=provider_id, kind=KEY, sign_in=A)
+    old_model = {
+        "id": "sample-model",
+        "harbor_model_name": f"{provider_id}/sample-model",
+        "display_name": "sample-model",
+        "efforts": [],
+        "default_effort": None,
+    }
+    await record_listing(
+        session,
+        group=group,
+        version="*",
+        models=[old_model],
+        reason=None,
+        reported_version=None,
+        listed_with=A,
+    )
+    await forget_sign_in(
+        session,
+        user_id=user_id,
+        credential_id=A,
+        provider=provider.credential_provider,
+        kind=KEY,
+    )
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Return a 429 or a genuine HTTP timeout from this provider's adapter."""
+        if outcome == "timeout":
+            raise httpx.ReadTimeout("test timeout", request=request)
+        return httpx.Response(429)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        listed = await list_models_api(
+            provider,
+            secret="test-api-key",
+            kind=KEY,
+            credential_id=A,
+            secret_store=LocalFileSecretStore(tmp_path / "vault"),
+            http=client,
+        )
+    assert listed.reason == (
+        "provider_timeout" if outcome == "timeout" else "provider_rate_limited"
+    )
+    await record_listing(
+        session,
+        group=group,
+        version="*",
+        models=[],
+        reason=listed.reason.value,
+        reported_version=None,
+    )
+    row = await read_listing(session, user_id=user_id, harness=provider_id)
+    entry = row.versions["*"][str(A)]
+    assert entry["models"] == [old_model]
+    assert entry["replacement_pending"] is True
+
+
+def test_every_catalog_unavailability_reason_declares_transience():
+    """Adding a status requires choosing whether it is a transient failure."""
+    from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+    assert all(
+        type(vars(reason).get("_transient")) is bool
+        for reason in CatalogUnavailableReason
+    )

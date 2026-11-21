@@ -176,7 +176,8 @@ def test_direct_lists_move_only_to_their_live_lister_and_downgrade(database_url)
 
 
 @pytest.mark.parametrize(
-    "case", ["lister", "fields", "chronology", "chronology_refused"]
+    "case",
+    ["lister", "fields", "chronology", "chronology_refused", "downgrade_ambiguous"],
 )
 def test_direct_refusals_survive_upgrade_and_downgrade(database_url, case):
     """Mixed and failed-only legacy entries retain each live key's refusal."""
@@ -341,7 +342,8 @@ def test_direct_refusals_survive_upgrade_and_downgrade(database_url, case):
                 newer_lister = "51d63db1-0000-4000-8005-0000000000b2"
                 entry = rows["chronology_refused"]["*"][newer_lister]
                 assert entry["models"][0]["id"] == "newer-model"
-                assert entry["unusable"] == [newer_lister]
+                assert entry["unusable"] == []
+                assert "api_key" in rows["chronology_refused"]["*"]
             import asyncio
             from uuid import UUID
 
@@ -366,6 +368,29 @@ def test_direct_refusals_survive_upgrade_and_downgrade(database_url, case):
                     await async_engine.dispose()
 
             assert asyncio.run(read_lister()).reason == "credential_unusable"
+            if case == "downgrade_ambiguous":
+                # An old worker rechecked another key after this key's success.
+                legacy = {
+                    **good,
+                    "listed_with": "51d63db1-0000-4000-8002-0000000000b2",
+                    "unusable": [newer_key],
+                    "checked_at": "2026-11-22T00:00:00+00:00",
+                    "checked_version": "*",
+                }
+                with engine.begin() as conn:
+                    versions = conn.scalar(
+                        sa.text(
+                            "SELECT versions FROM user_cli_models WHERE user_id='newer'"
+                        )
+                    )
+                    versions["*"]["api_key"] = legacy
+                    conn.execute(
+                        sa.text(
+                            "UPDATE user_cli_models SET versions=CAST(:v AS jsonb) "
+                            "WHERE user_id='newer'"
+                        ),
+                        {"v": json.dumps(versions)},
+                    )
             command.downgrade(config, BEFORE)
             with engine.connect() as conn:
                 rows = dict(
@@ -381,5 +406,205 @@ def test_direct_refusals_survive_upgrade_and_downgrade(database_url, case):
             assert rows["mixed"]["*"]["api_key"]["unusable"] == [a]
             assert rows["failed"]["*"]["api_key"]["unusable"] == [failed_key]
             assert rows["newer"]["*"]["api_key"]["unusable"] == []
+        finally:
+            engine.dispose()
+
+
+def test_retained_legacy_evidence_requeues_once_and_downgrades(database_url):
+    """A newer shared recheck schedules the authoritative key verdict exactly once."""
+    import asyncio
+    from datetime import UTC, datetime, timedelta
+    from uuid import UUID
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from ge_api.services.user_cli_models import (
+        ListingGroup,
+        read_listing,
+        record_listing,
+        request_unlisted_groups,
+    )
+    from ge_core.models.credential import CredentialKind
+
+    now = datetime.now(UTC)
+    model = {
+        "id": "newer-model",
+        "harbor_model_name": "openai/newer-model",
+        "display_name": "newer-model",
+        "efforts": [],
+        "default_effort": None,
+    }
+    own = {
+        "models": [model],
+        "listed_at": (now - timedelta(days=2)).isoformat(),
+        "reason": None,
+        "reported_version": None,
+        "cause": None,
+        "listed_with": KEY,
+        "unusable": [],
+    }
+    legacy = {
+        **own,
+        "listed_at": (now - timedelta(days=3)).isoformat(),
+        "checked_at": (now - timedelta(days=1)).isoformat(),
+        "checked_version": "*",
+        "unusable": [KEY],
+    }
+    with temporary_migrated_database(database_url, purpose="per-key-reupgrade") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id, role) "
+                        "VALUES ('resume', 'contributor')"
+                    )
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO user_credentials "
+                        "(credential_id,user_id,provider,kind,label,secret_ref,"
+                        "fingerprint,hint) VALUES "
+                        "(CAST(:id AS uuid),'resume','openai','api_key',"
+                        "'key','file:key','fp','test')"
+                    ),
+                    {"id": KEY},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO user_cli_models (user_id,harness,versions) "
+                        "VALUES ('resume','openai',CAST(:v AS jsonb))"
+                    ),
+                    {"v": json.dumps({"*": {KEY: own, "api_key": legacy}})},
+                )
+            command.upgrade(config, REVISION)
+            with engine.connect() as conn:
+                versions = conn.scalar(
+                    sa.text(
+                        "SELECT versions FROM user_cli_models WHERE user_id='resume'"
+                    )
+                )
+            assert versions["*"][KEY] == own
+            assert versions["*"]["api_key"] == legacy
+
+            async def run_start_pass():
+                """Run the real start pass, complete the queued listing, then rerun."""
+                async_engine = create_async_engine(url)
+                try:
+                    async with async_sessionmaker(async_engine)() as session:
+                        assert (
+                            await request_unlisted_groups(
+                                session, baked={"openai": "*"}
+                            )
+                            == 1
+                        )
+                        row = await read_listing(
+                            session, user_id="resume", harness="openai"
+                        )
+                        assert [r["sign_in"] for r in row.requested] == [KEY]
+                        await record_listing(
+                            session,
+                            group=ListingGroup(
+                                user_id="resume",
+                                harness="openai",
+                                kind=CredentialKind.API_KEY,
+                                sign_in=UUID(KEY),
+                            ),
+                            version="*",
+                            models=[model],
+                            reason=None,
+                            reported_version=None,
+                            listed_with=UUID(KEY),
+                        )
+                        assert (
+                            await request_unlisted_groups(
+                                session, baked={"openai": "*"}
+                            )
+                            == 0
+                        )
+                        await session.commit()
+                finally:
+                    await async_engine.dispose()
+
+            asyncio.run(run_start_pass())
+            command.downgrade(config, BEFORE)
+            with engine.connect() as conn:
+                versions = conn.scalar(
+                    sa.text(
+                        "SELECT versions FROM user_cli_models WHERE user_id='resume'"
+                    )
+                )
+            assert versions["*"]["api_key"]["models"] == [model]
+            assert versions["*"]["api_key"]["unusable"] == []
+        finally:
+            engine.dispose()
+
+
+@pytest.mark.parametrize(
+    ("reason", "keeps_own"),
+    [
+        ("invalid_response", True),
+        ("provider_timeout", False),
+        ("response_too_large", False),
+    ],
+)
+def test_per_key_status_decides_if_legacy_can_fill_it(database_url, reason, keeps_own):
+    """A definite empty result wins; a transient failure lets legacy fill the key."""
+    legacy = {
+        "models": [{"id": "legacy"}],
+        "listed_at": "2026-11-18T00:00:00+00:00",
+        "reason": None,
+        "reported_version": None,
+        "cause": None,
+        "listed_with": KEY,
+        "unusable": [],
+    }
+    own = {
+        **legacy,
+        "models": [],
+        "reason": reason,
+        "listed_at": "2026-11-19T00:00:00+00:00",
+    }
+    with temporary_migrated_database(database_url, purpose="per-key-status") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO users (user_id,role) "
+                        "VALUES ('status-owner','contributor')"
+                    )
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO user_credentials "
+                        "(credential_id,user_id,provider,kind,label,secret_ref,"
+                        "fingerprint,hint) VALUES "
+                        "(CAST(:id AS uuid),'status-owner','openai','api_key',"
+                        "'key','file:key','fp','test')"
+                    ),
+                    {"id": KEY},
+                )
+                conn.execute(
+                    sa.text(
+                        "INSERT INTO user_cli_models (user_id,harness,versions) "
+                        "VALUES ('status-owner','openai',CAST(:v AS jsonb))"
+                    ),
+                    {"v": json.dumps({"*": {KEY: own, "api_key": legacy}})},
+                )
+            command.upgrade(config, REVISION)
+            with engine.connect() as conn:
+                versions = conn.scalar(
+                    sa.text(
+                        "SELECT versions FROM user_cli_models "
+                        "WHERE user_id='status-owner'"
+                    )
+                )
+            assert versions["*"][KEY] == (own if keeps_own else legacy)
+            assert ("api_key" in versions["*"]) is keeps_own
         finally:
             engine.dispose()
