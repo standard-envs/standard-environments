@@ -285,6 +285,35 @@ function rerunGroupWire() {
   };
 }
 
+it("shows a refused one-task rerun", async () => {
+  /** A first press that fails must explain itself, not just re-enable the button. */
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST")
+        return Response.json({ detail: "Local Docker is unavailable" }, { status: 409 });
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: {
+          group_id: RERUN_GROUP,
+          task_id: NEWER_TASK,
+          version: 5,
+        },
+      });
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Local Docker is unavailable",
+  );
+});
+
 it("does not carry a finished rerun to another trial", async () => {
   /** A cached control reused for trial B must not claim A's new run. */
   const OTHER = "26af7554-ad7d-4141-b9bb-d31b12933aa0";

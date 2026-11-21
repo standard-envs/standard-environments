@@ -132,6 +132,7 @@ export function TrialGradingRetryControl({
   const [latestTrial, setLatestTrial] = useState<string | null>(null);
   const latestVersion = useMutation({
     mutationFn: (offer: LatestVersionRerun) => {
+      setLatestTrial(trialId);
       latestIntent.current = latestVersionKey(latestIntent.current, [offer.taskId]);
       return rerunRunGroup(
         offer.groupId,
@@ -141,7 +142,6 @@ export function TrialGradingRetryControl({
       );
     },
     onSuccess: async () => {
-      setLatestTrial(trialId);
       latestIntent.current = undefined;
       await Promise.all([
         invalidateTrialDetail(queryClient, trialId, devUserId),
