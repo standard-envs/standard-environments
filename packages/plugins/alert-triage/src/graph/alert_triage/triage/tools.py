@@ -43,6 +43,10 @@ def _when(value: str) -> datetime:
     return datetime.fromisoformat(value)
 
 
+#: The state of the one row a later alert of an already-seen policy leaves in the evidence.
+AFTER_WINDOW = "FIRED_AGAIN_AFTER_WINDOW"
+
+
 # Alert text can ask for any time (review of PR #1660, 2026-11-09): reads stay a day either side of the email.
 INCIDENT_MARGIN = timedelta(days=1)
 
@@ -105,16 +109,24 @@ def read_tools(
         """List Google Cloud alerts, open and closed, opened from `opened_after` to the window's end, with policy names.
         `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
         opened = monitoring.alerts(opened_after=_inside(window, opened_after)[0])
-        # Monitoring filters only from the start: the proof's evidence keeps every alert, so one that fired again
-        # later still counts, while the model sees only those opened by the window's end.
+        # Monitoring filters only from the start, so the model sees only alerts opened by the window's end.
         alerts = [a for a in opened if a.open_time <= window[1]]
         with evidence_lock:
             evidence = run_dir / GCP_ALERTS_FILE
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}
-            for a in opened:
+            for a in alerts:
                 closed = a.close_time.isoformat() if a.close_time else None
                 times = {"opened": a.open_time.isoformat(), "closed": closed}
                 kept[a.name] = {"state": a.state, "policy": a.policy_name, **times}
+            # The agent can read this file, so a later alert leaves only what the proof needs: that a policy
+            # seen in the window fired again after it, dated at the window's end, and nothing of other policies.
+            seen = {row["policy"] for row in kept.values()}
+            for policy in {a.policy_name for a in opened if a.open_time > window[1]} & seen:
+                kept[f"after-window:{policy}"] = {
+                    "state": AFTER_WINDOW,
+                    "policy": policy,
+                    "opened": window[1].isoformat(),
+                }
             evidence.parent.mkdir(parents=True, exist_ok=True)
             evidence.write_text(json.dumps(kept, indent=1))
         return json.dumps(

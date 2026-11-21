@@ -8,6 +8,7 @@ import pytest
 from alert_triage import triage_run
 from alert_triage.monitoring import MonitoringClient
 from alert_triage.monitoring.logs import LoggingClient, LoggingError
+from alert_triage.triage import proof
 from alert_triage.triage.tools import _inside, incident_window
 from at_support import world_module
 from langchain_core.messages import AIMessage, HumanMessage
@@ -153,9 +154,12 @@ def test_gcp_alerts_leaves_out_alerts_opened_after_the_window(tmp_path, repo, mo
 
     def answer(request: httpx.Request) -> httpx.Response:
         """List one alert inside the window and one opened four days after it."""
+        mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
+        other = {"name": "projects/proj/alertPolicies/2", "displayName": "later-policy"}
         alerts = [
-            {"name": "alerts/inside", "openTime": "2026-11-08T09:30:00Z", "policy": {"displayName": "inside-policy"}},
-            {"name": "alerts/later", "openTime": "2026-11-12T10:00:00Z", "policy": {"displayName": "later-policy"}},
+            {"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine},
+            {"name": "alerts/again", "openTime": "2026-11-12T10:00:00Z", "policy": mine},
+            {"name": "alerts/later", "openTime": "2026-11-12T11:00:00Z", "policy": other},
         ]
         return httpx.Response(200, json={"alerts": alerts})
 
@@ -169,5 +173,9 @@ def test_gcp_alerts_leaves_out_alerts_opened_after_the_window(tmp_path, repo, mo
     run.invoke()
     assert "inside-policy" in seen["alerts"]
     assert "later-policy" not in seen["alerts"]
-    # The proof still sees the later alert, so one that fired again is not taken as handled.
-    assert "alerts/later" in json.loads((run.out / "evidence" / "gcp-alerts.json").read_text())
+    # The agent can read the evidence: it keeps nothing of the later alerts but that policy 1 fired again.
+    evidence = (run.out / "evidence" / "gcp-alerts.json").read_text()
+    assert "alerts/again" not in evidence and "alerts/later" not in evidence and "2026-11-12" not in evidence
+    assert "alertPolicies/2" not in evidence
+    # So the proof still treats the closed alert that fired again as live.
+    assert proof._alert_has_closed(run.out, "inside") is False

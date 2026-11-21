@@ -29,7 +29,8 @@ description: Triage a Google Cloud Monitoring alert email (metric threshold, log
    `iam_policy` with what `/repo/infra/` declares. If you find no cause, say so in `reason`.
    `gcp_alerts`, `metric_summary` and `log_records` read only within a day either side of when the
    email arrived; a time outside that, or a range that ends before it starts, comes back refused.
-   Do not retry wider: if the incident began earlier, say in `reason` that its start was out of reach.
+   Do not retry wider: read the part of the incident inside the window (up to its end when the close
+   is later), and say in `reason` which part was out of reach.
 6. Decide. Infrastructure changes (thresholds, tiers, VM or compose config) are under `infra/`;
    the floor in `/policy/complexity.toml` sends those to the executor.
 7. Steps 1 to 5 are your investigation, not the plan. The plan is the change in the repository,

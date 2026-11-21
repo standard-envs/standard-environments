@@ -12,3 +12,10 @@
   status: pass
   method: "Pre-push review fixes (2026-11-21): re-read the line-141 window sentence against triage/tools.py (incident_window via utc, _inside's inverted check, gcp_alerts keeping every alert in the evidence) and triage_run._received_at; the rest of the note was not re-read."
   details: "Says the evidence keeps every alert, an inverted read is refused, a missing or naive received_at stops the run, and the skill names the window."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/fix-sec-1660-logging-filter"
+  at: "2026-11-21T06:48:20Z"
+  kind: reread
+  status: pass
+  method: "PR 2512 round 1: re-read the line-141 window sentence against triage/tools.py gcp_alerts (in-window rows plus the AFTER_WINDOW marker for a seen policy), triage/proof.py _alert_has_closed and triage/graph.py (the file is readable, write-blocked); the rest of the note was not re-read."
+  details: "Says the readable evidence keeps only a recurrence marker past the window, and where the window is documented."
