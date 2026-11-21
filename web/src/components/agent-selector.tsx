@@ -807,11 +807,16 @@ export function AgentSelector({
       if (timer !== undefined) clearTimeout(timer);
     };
   }, [credentialFetcher, targetCredentialIds, listingRecords, clock]);
-  // A stored list changed (a sweep or Refresh models): held records are asked again.
+  // A frame naming the viewer's listings (a sweep or Refresh models): held records are asked
+  // again. The stream's ready replay calls this too and is no change, so it is skipped.
   useEffect(() => {
     const subject = liveSubject.listings(viewerId);
     if (!live || !subject || targetCredentialIds === "") return undefined;
+    let handled = live.heardAt(subject);
     return live.add([subject], () => {
+      const heard = live.heardAt(subject);
+      if (heard <= handled) return;
+      handled = heard;
       for (const controller of inFlightRef.current.values()) controller.abort();
       inFlightRef.current.clear();
       setListingRecords(new Map());

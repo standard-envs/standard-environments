@@ -36,7 +36,7 @@ import {
 } from "./agent-selector.test-support";
 import { modelsFrom, verdictOf } from "@/data/roster.test-support";
 import { LISTING_DEADLINE_MS, cardRowKey } from "@/lib/harness-versions";
-import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 const NO_ROWS: ReadonlyMap<string, AgentRosterEntry> = new Map();
 
@@ -1385,6 +1385,12 @@ describe("AgentSelector", () => {
         new Map([[OTHER_CREDENTIAL_ID, expect.objectContaining({ freshness: "fresh" })]]),
       ),
     );
+
+    // The stream confirming it listens is no change: no listing is asked again.
+    await act(async () => {
+      markReady();
+    });
+    expect(loadCredentialModels).toHaveBeenCalledTimes(1);
 
     // A sweep or Refresh models stores a new group list; the held record is asked again.
     await act(async () => {

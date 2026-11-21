@@ -59,6 +59,12 @@ export class LiveEvents {
     };
   }
 
+  /** When a frame last named *subject* (ms since epoch), or 0 when none has: the stream's own
+   *  ready replay calls a listener too, and only a frame is a change. */
+  heardAt(subject: string): number {
+    return this.changedAt.get(subject) ?? 0;
+  }
+
   /** Close every stream and forget what it heard; a later add starts afresh, as when a
    *  StrictMode or hidden-then-shown provider runs its effects again on the same instance. */
   close(): void {

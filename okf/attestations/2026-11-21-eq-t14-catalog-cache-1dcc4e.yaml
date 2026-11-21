@@ -124,3 +124,17 @@
   status: pass
   method: "Re-read the edited stored-list sentence against StoredAccountCatalogs.read (the failed-only group branch); other sections were not re-read."
   details: "A key of a group with only failed listings lists live (PR 2552 round 3)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:48:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the picker paragraph against agent-selector.tsx (the listings subscription and its heardAt guard) and the own-key paragraph against StoredAccountCatalogs.read (a refused key reads its own refusal); other sections were not re-read."
+  details: "Round 4 of PR 2552: the ready replay asks nothing; a not-refused key of a failed-only group lists live."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/eq-t14-catalog-cache"
+  at: "2026-11-21T16:48:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited stored-list sentence against StoredAccountCatalogs.read (a refused key keeps its own refusal); other sections were not re-read."
+  details: "A key not refused of a failed-only group lists live (PR 2552 round 4)."
