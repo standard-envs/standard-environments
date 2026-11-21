@@ -74,10 +74,12 @@ install-hooks:
 			exit 1; \
 		}
 	git config core.hooksPath "$(CURDIR)/.githooks"
-	@if [ -z "$${GIT_SSH-}" ] && ! git config --get core.sshCommand >/dev/null; then \
-		git config core.sshCommand "ssh -o ServerAliveInterval=60"; \
-		echo "set core.sshCommand so GitHub keeps an SSH push connected through the gate"; \
-	fi
+	@url="$$(git remote get-url --push origin 2>/dev/null || true)"; \
+		if [ -z "$${GIT_SSH-}" ] && ! git config --get core.sshCommand >/dev/null && \
+			! sh "$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh" "$$url"; then \
+			git config core.sshCommand "ssh -o ServerAliveInterval=60" && \
+			echo "set core.sshCommand so GitHub keeps an SSH push connected through the gate"; \
+		fi
 	@echo "installed .githooks/pre-push (runs the impacted verification surface)"
 
 test: test-py test-web

@@ -36,44 +36,19 @@ if [ -z "${GE_PRE_PUSH_PYTHON-}" ]; then
   # Review (pre-push), shown invalid: refusing before a gate is chosen also stops a
   # docs-only push, but the fix is one `make install-hooks` per clone, and the plan
   # approved a first-stage check so a clone's every SSH push gets the same answer.
-  ssh_host=
-  case ${2-} in
-    ssh://* | git+ssh://* | ssh+git://*)
-      ssh_host=${2#*://}
-      ssh_host=${ssh_host%%/*}
-      case ${ssh_host##*:} in *[!0-9]*) ;; *) ssh_host=${ssh_host%:*} ;; esac
-      ;;
-    *://*) ;;
-    *\]:*) case ${2%%\]:*} in */*) ;; *) ssh_host=${2%%\]:*}\] ;; esac ;;
-    *:*) case ${2%%:*} in */*) ;; *) ssh_host=${2%%:*} ;; esac ;;
-  esac
-  if [ -n "$ssh_host" ]; then
-    ssh_host=$(printf '%s' "$ssh_host" | tr -d '[]')
+  if ! sh "$tooling/ssh_keepalive.sh" "${2-}"; then
     configured=$(git config --get core.sshCommand || true)
-    ssh_command=${GIT_SSH_COMMAND-$configured}
-    # git runs $GIT_SSH only when neither command is set, and that program keeps its own.
-    [ -n "$ssh_command" ] || [ -z "${GIT_SSH-}" ] || ssh_host=
-  fi
-  if [ -n "$ssh_host" ]; then
-    # The ssh git runs answers `-G` with its own -F and -o; a wrapper is asked as plain ssh.
-    case ${ssh_command:-ssh} in
-      ssh | ssh\ * | */ssh | */ssh\ *) ask=${ssh_command:-ssh} ;;
-      *) ask=ssh ;;
-    esac
-    keepalive='serveraliveinterval[[:space:]=]+[1-9]'
-    if ! printf '%s\n' "$ssh_command" | grep -Eiq "$keepalive" &&
-      ! sh -c "$ask -G -- \"\$1\"" ssh "$ssh_host" 2>/dev/null | grep -Eiq "^$keepalive"; then
-      if [ -n "${GIT_SSH_COMMAND+set}" ]; then
-        fix="add -o ServerAliveInterval=60 to GIT_SSH_COMMAND"
-      elif [ -n "$configured" ]; then
-        fix="add -o ServerAliveInterval=60 to core.sshCommand ($configured)"
-      else
-        fix="run \`make install-hooks\` in $checkout to set core.sshCommand to ssh -o ServerAliveInterval=60"
-      fi
-      echo "pre-push: $2 is an SSH remote with no keepalive; GitHub closes the idle connection while the gate runs, and git then exits 141 without pushing" >&2
-      echo "pre-push: $fix, or push over HTTPS" >&2
-      exit 1
+    ahead="ahead of any ServerAliveInterval it has"
+    if [ -n "${GIT_SSH_COMMAND+set}" ]; then
+      fix="put -o ServerAliveInterval=60 in GIT_SSH_COMMAND $ahead"
+    elif [ -n "$configured" ]; then
+      fix="put -o ServerAliveInterval=60 in core.sshCommand ($configured) $ahead"
+    else
+      fix="run \`make install-hooks\` in $checkout to set core.sshCommand to ssh -o ServerAliveInterval=60"
     fi
+    echo "pre-push: $2 is an SSH remote with no keepalive; GitHub closes the idle connection while the gate runs, and git then exits 141 without pushing" >&2
+    echo "pre-push: $fix, or push over HTTPS" >&2
+    exit 1
   fi
   # mise refuses an untrusted mise.toml, as a new worktree's is; this one sits beside the
   # hook git already runs, so it is trusted for this push.
