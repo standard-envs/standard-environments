@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from textwrap import dedent
 
 import pytest
 from sqlalchemy.engine import make_url
@@ -108,6 +109,69 @@ def test_extra_lanes_come_only_from_free_slots(
     roomy.close()
     for taken in held:
         taken.close()
+
+
+@pytest.mark.parametrize("mode", ["free", "queued"])
+def test_acquiring_slots_preserves_the_callers_child_signal_handler(
+    tmp_path: Path,
+    mode: str,
+) -> None:
+    """Child signals reach the caller on both the free-slot and queued paths."""
+    program = dedent('''
+        import contextlib
+        import fcntl
+        import signal
+        import sys
+        from pathlib import Path
+
+        import suite_lock
+
+        locks, mode = sys.argv[1:]
+        suite_lock.LOCK_DIRECTORY = locks
+        suite_lock.SLOT_COUNT = 1
+        delivered = []
+        checked = []
+        signal.signal(signal.SIGCHLD, lambda signum, _: delivered.append(signum))
+
+        def assert_child_signal_delivered():
+            """Deliver one child signal and verify it reaches the caller."""
+            delivered.clear()
+            signal.raise_signal(signal.SIGCHLD)
+            assert delivered == [signal.SIGCHLD], (mode, delivered)
+            checked.append(mode)
+
+        claim = suite_lock._claim
+        block = suite_lock._ReleaseWatch.block
+
+        def claim_during_child_exit(fd):
+            """Check signal delivery while the free slot is claimed."""
+            assert_child_signal_delivered()
+            return claim(fd)
+
+        with (Path(locks) / "ge-lane-0.lock").open("w") as holder:
+            def block_during_child_exit(watch):
+                """Check delivery with the queued watch armed, then release the slot."""
+                assert_child_signal_delivered()
+                fcntl.flock(holder, fcntl.LOCK_UN)
+                return block(watch)
+
+            if mode == "queued":
+                fcntl.flock(holder, fcntl.LOCK_EX)
+                suite_lock._ReleaseWatch.block = block_during_child_exit
+            else:
+                suite_lock._claim = claim_during_child_exit
+            with contextlib.closing(suite_lock.acquire_slots(1)) as slots:
+                assert slots.indexes == [0]
+                assert mode in checked
+    ''')
+    run = subprocess.run(
+        [sys.executable, "-c", program, str(tmp_path), mode],
+        cwd=Path(suite_lock.__file__).parent,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+    assert run.returncode == 0, run.stderr
 
 
 def test_free_slots_counts_what_nobody_holds_and_keeps_none(
@@ -515,9 +579,8 @@ def test_a_bounded_run_child_keeps_the_slot_after_the_runner_dies(
         with contextlib.suppress(ProcessLookupError):
             os.killpg(child, 9)
         # The group's exit frees the lock. A child waiting on it is that event.
-        freed = suite_lock._lock_waiter(probe)
-        _exited(freed.pid)
-        freed.wait()
+        with suite_lock._lock_waiter(probe) as freed:
+            _exited(freed.pid)
         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(probe, fcntl.LOCK_UN)
     finally:
@@ -1084,84 +1147,43 @@ def test_linux_wait_watches_proc_when_pidfd_is_unavailable(
         os.close(poke)
 
 
-def test_linux_own_helpers_are_not_watched_through_proc(
+def test_a_lock_helpers_exit_wakes_a_linux_wait_without_pidfds(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A helper we still have to reap is not watched through `/proc`."""
-    stamp = tmp_path / "stamp"
-    stamp.write_text("x")
-    notify = os.open(stamp, os.O_RDONLY)
-    calls: list[tuple[object, ...]] = []
-
-    class Init:
-        """A stand-in that returns the inotify descriptor."""
-
-        argtypes = None
-        restype = None
-
-        def __call__(self, *_args: object) -> int:
-            """Return the descriptor the test closes."""
-            return notify
-
-    class Add:
-        """A stand-in that records every inotify_add_watch."""
-
-        argtypes = None
-        restype = None
-
-        def __call__(self, *args: object) -> int:
-            """Record the watch and report success."""
-            calls.append(args)
-            return 1
-
-    class Library:
-        """libc with inotify and no other symbols."""
-
-        def __init__(self) -> None:
-            """Expose the two inotify calls."""
-            self.inotify_init1 = Init()
-            self.inotify_add_watch = Add()
-
-    def missing(_pid: int) -> int:
-        """The kernel has no pidfd."""
-        raise OSError(errno.ENOSYS, "enosys")
-
-    monkeypatch.setattr(suite_lock.ctypes, "CDLL", lambda *_a, **_k: Library())
-    monkeypatch.setattr(suite_lock.os, "pidfd_open", missing, raising=False)
-    watch = suite_lock._arm_linux(str(stamp), [4321, 99], own={4321})
-    try:
-        watched = {(os.fsdecode(path), mask) for _fd, path, mask in calls}
-        assert ("/proc/4321", 0x400) not in watched
-        assert ("/proc/99", 0x400) in watched
-    finally:
-        assert watch is not None
-        watch.close()
-
-
-def test_a_child_signal_wakes_a_pidfd_less_wait() -> None:
-    """A helper's exit signal wakes a wait that cannot see `/proc` disappear."""
+    """A real helper wakes the Linux wait before its process is reaped."""
     quiet_read, quiet_write = os.pipe()
-    child_read, child_write = os.pipe()
-    watch = suite_lock._ReleaseWatch()
-    watch.inotify = quiet_read
-    watch.child_fd = child_read
-    woke = threading.Event()
-
-    def wait() -> None:
-        """Block until the child signal or the stamp is readable."""
-        watch.block()
-        woke.set()
-
-    threading.Thread(target=wait, daemon=True).start()
+    monkeypatch.setattr(suite_lock, "_linux_inotify", lambda _path: quiet_read)
+    lock = tmp_path / "held.lock"
     try:
-        assert not woke.wait(0.2)
-        os.write(child_write, b"x")
-        assert woke.wait(2)
+        with lock.open("w") as holder, lock.open("r") as waiter:
+            fcntl.flock(holder, fcntl.LOCK_EX)
+            with suite_lock._lock_waiter(waiter.fileno()) as helper:
+                assert helper.stdout is not None
+                fd = helper.stdout.fileno()
+                watch = suite_lock._arm_linux(str(lock), [], (fd,))
+                assert watch is not None
+                woke = threading.Event()
+                closed: set[int] = set()
+
+                def wait() -> None:
+                    """Record the closed descriptor reported by the kernel."""
+                    closed.update(watch.block())
+                    woke.set()
+
+                try:
+                    try:
+                        threading.Thread(target=wait, daemon=True).start()
+                        assert not woke.wait(0.2)
+                    finally:
+                        fcntl.flock(holder, fcntl.LOCK_UN)
+                    assert woke.wait(2)
+                    assert closed == {fd}
+                    assert helper.returncode is None
+                    assert helper.wait() == 0
+                finally:
+                    watch.close()
     finally:
-        watch.close()
         os.close(quiet_write)
-        os.close(child_read)
-        os.close(child_write)
 
 
 def test_a_python_without_pidfd_open_watches_proc_instead(
