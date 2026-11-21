@@ -91,6 +91,33 @@ def has_provenance_decision(provenance: Mapping[str, Any] | None) -> bool:
     return True
 
 
+def proven_source_identity(
+    job_id: UUID | None, provenance: Mapping[str, Any] | None
+) -> tuple[UUID, UUID] | None:
+    """Name the source trial bound by a successful provenance record."""
+    if job_id is None or provenance is None or provenance_failure(provenance):
+        return None
+    return job_id, UUID(str(provenance["trial_id"]))
+
+
+async def recorded_source_failures(
+    session: AsyncSession, identities: Collection[tuple[UUID, UUID]]
+) -> dict[tuple[UUID, UUID], AttemptFailure]:
+    """Read explicit failures on the source trials named by successful records."""
+    if not identities:
+        return {}
+    rows = await session.execute(
+        sa.select(Trial.job_id, Trial.trial_id, Trial.harbor_payload).where(
+            sa.tuple_(Trial.job_id, Trial.trial_id).in_(identities)
+        )
+    )
+    return {
+        (job_id, trial_id): failure
+        for job_id, trial_id, payload in rows
+        if job_id is not None and (failure := recorded_agent_failure(payload))
+    }
+
+
 def agent_phase_failure(payload: Mapping[str, Any]) -> AttemptFailure | None:
     """Defer reward-counting exceptions until the grader supplies evidence."""
     pending = False
@@ -344,6 +371,20 @@ async def resolve_regrade_roots(
             if root_job_ids
             else {}
         )
+        identities = {
+            identity
+            for root in resolved.values()
+            if not root.cyclic
+            and root.trial.job_id is not None
+            and (job := root_jobs.get(root.trial.job_id)) is not None
+            and (
+                identity := proven_source_identity(
+                    root.source_agent_job_id, job.source_agent_provenance
+                )
+            )
+            is not None
+        }
+        source_failures = await recorded_source_failures(session, identities)
         for start_id, root in resolved.items():
             if root.source_agent_job_id is None and not root.cyclic:
                 failure = source_agent_trial_failure(
@@ -362,10 +403,14 @@ async def resolve_regrade_roots(
                     root_job.source_agent_provenance if root_job is not None else None
                 )
                 if has_provenance_decision(provenance):
+                    identity = proven_source_identity(
+                        root.source_agent_job_id, provenance
+                    )
                     resolved[start_id] = RegradeRoot(
                         root.trial,
                         root.source_agent_job_id,
-                        provenance_failure(provenance),
+                        provenance_failure(provenance)
+                        or (source_failures.get(identity) if identity else None),
                     )
                     continue
                 record = (

@@ -84,7 +84,9 @@ from ge_api.services.owner_key_spend import (
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
     has_provenance_decision,
+    proven_source_identity,
     provenance_failure,
+    recorded_source_failures,
     recorded_version_refusal,
     regrade_refusals,
     resolve_regrade_roots,
@@ -634,6 +636,14 @@ async def _refused_regrades(
         if root is None and source_id is not None and trial is None:
             source_only_ids.add(source_id)
     source_only_trials = await source_agent_trial_payloads(session, source_only_ids)
+    proven_source_ids = {
+        identity
+        for trial, _, _, root, source_id, provenance in found
+        if trial is None
+        and root is None
+        and (identity := proven_source_identity(source_id, provenance)) is not None
+    }
+    proven_source_failures = await recorded_source_failures(session, proven_source_ids)
     # The press regrades the record of the lineage root, the trial a regrade job graded.
     root_ids = {root for _, _, _, root, _, _ in found if root is not None}
     root_trials = (
@@ -687,6 +697,7 @@ async def _refused_regrades(
     refused = 0
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
     for trial, task, graded_in_place, root, source_id, provenance in found:
+        identity = proven_source_identity(source_id, provenance)
         proven = (
             has_provenance_decision(provenance)
             and provenance_failure(provenance) is None
@@ -704,6 +715,7 @@ async def _refused_regrades(
             and trial is None
             and (
                 provenance_failure(provenance)
+                or (proven_source_failures.get(identity) if identity else None)
                 if has_provenance_decision(provenance)
                 else source_agent_trial_refusal(source_only_trials.get(source_id, []))
             )
@@ -1941,6 +1953,13 @@ async def _source_only_regrade_refusal(
     if has_provenance_decision(source.source_agent_provenance):
         if failure := provenance_failure(source.source_agent_provenance):
             return source_agent_failure_refusal(failure)
+        identity = proven_source_identity(
+            source.source_agent_job_id, source.source_agent_provenance
+        )
+        if identity is not None:
+            failures = await recorded_source_failures(session, [identity])
+            if failure := failures.get(identity):
+                return source_agent_failure_refusal(failure)
         if own and (len(own) != 1 or not agent_outputs_recorded(own[0])):
             return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         return None

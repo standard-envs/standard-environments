@@ -1062,6 +1062,9 @@ since in production they were mostly quotas that reset hours later.
   If an ordinary source trial is later reclassified as an agent failure, that root
   refuses further regrades and its queued replacement grades are errored, even when a
   replacement recorded an earlier successful source outcome.
+  This also applies to a source-only CAS replacement when the trial named by its
+  verified provenance is later stored with an agent failure; an absent trial alone
+  does not undo the verified outcome.
   Nested replacements follow their trial lineage to that source-only root and check its
   original agent, including when an already queued grade is ingested.
   The run-group count checks a retained CAS replacement trial under the same rule as

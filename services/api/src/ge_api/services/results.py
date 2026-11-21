@@ -103,7 +103,9 @@ from ge_api.services.evaluation_config_lineage import (
 from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.regrade import (
     has_provenance_decision,
+    proven_source_identity,
     provenance_failure,
+    recorded_source_failures,
     resolve_regrade_roots,
     source_agent_trial_failure,
     source_agent_trial_payloads,
@@ -1635,6 +1637,11 @@ async def _regrade_source_failure(
     if has_provenance_decision(provenance):
         if failure := provenance_failure(provenance):
             return failure
+        identity = proven_source_identity(source_agent_job_id, provenance)
+        if identity is not None:
+            failures = await recorded_source_failures(session, [identity])
+            if failure := failures.get(identity):
+                return failure
         if retry_of_trial_id is not None:
             source_trial = await session.get(Trial, retry_of_trial_id)
             if source_trial is None:

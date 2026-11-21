@@ -395,6 +395,82 @@ async def test_unknown_source_follows_legacy_regrade_eligibility(
     assert direct.status_code == status, direct.text
 
 
+@pytest.mark.parametrize(
+    "surface", ["retry", "source_only_retry", "source_only_submit", "ingest"]
+)
+async def test_cas_regrade_rechecks_source_trial_failed_after_provenance(
+    client, session, tmp_path, bundle_storage, batch_source_case, surface
+) -> None:
+    """A later original-agent failure overrides a CAS replacement's old success."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+    from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, AttemptFailure
+
+    group_id, source, task, source_trial_id, _, _ = batch_source_case
+    first = await _regrade(client, group_id, "cas-source-before-backfill")
+    assert first.status_code == 202 and first.json()["created_count"] == 1, first.text
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    assert replacement.retry_of_trial_id is None
+    assert replacement.source_agent_job_id == source.job_id
+    assert replacement.source_agent_provenance == {
+        "outcome": "succeeded",
+        "trial_id": str(source_trial_id),
+    }
+    _fail(replacement, stage="grader", reason="grader_transport")
+    retained = (
+        None
+        if surface in {"source_only_retry", "source_only_submit"}
+        else await _keep_trial(session, replacement, task, tmp_path, bundle_storage)
+    )
+    original = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    original.trial_id = source_trial_id
+    await session.flush()
+    await fail_stored_attempt(
+        session,
+        original,
+        AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "failed", False),
+    )
+    await session.flush()
+
+    if surface in {"retry", "source_only_retry", "source_only_submit"}:
+        if surface != "source_only_submit":
+            assert (await _state(client, group_id))["regradable_count"] == 0
+        response = await _regrade(client, group_id, f"after-backfill-{surface}")
+        assert response.status_code == 202 and response.json()["created_count"] == 0
+        if retained is not None:
+            response = await client.post(
+                f"/trials/{retained.trial_id}/retry-grading", headers=as_user(USER)
+            )
+            assert response.status_code == 409, response.text
+            assert "source agent failed" in response.text
+    else:
+        assert retained is not None
+        await ingest_trial_result(
+            session,
+            {
+                "id": str(retained.trial_id),
+                "trial_name": retained.trial_name,
+                "task_name": retained.task_name,
+                "started_at": "2026-11-20T06:00:00Z",
+                "finished_at": "2026-11-20T06:01:00Z",
+                "agent_result": {"n_input_tokens": 10},
+                "verifier_result": {"rewards": {"reward": 1.0}},
+            },
+            job_id=replacement.job_id,
+            submitted_by=USER,
+            _evidence=_TrialEvidence(
+                authority="invalid", reason="batch_regrade_agent_elsewhere"
+            ),
+        )
+        reward = await session.scalar(
+            sa.select(TrialReward).where(TrialReward.trial_id == retained.trial_id)
+        )
+        assert reward is not None and reward.status == "errored"
+
+
 async def test_regrade_rechecks_an_original_trial_failed_by_backfill(
     client, session, tmp_path, bundle_storage, batch_source_case
 ) -> None:
