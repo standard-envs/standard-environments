@@ -32,6 +32,7 @@ from scripts.surface_map import dotted_names, is_source
 
 #: Tooling files shared by every synthetic pre-push repository.
 HOOK_TOOLING_FILES = (
+    "gate_temp.py",
     "run_touched_tests.py",
     "surface_map.py",
     "compile_graph.py",
