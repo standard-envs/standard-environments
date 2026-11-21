@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock
 import pytest
 from test_runtime import harness as harness
 
+from ge_core.gcp_batch.registry import ImageResolveError
 from ge_core.plugins.skill2env.gcp_runner import (
     ConversionHandle,
     Skill2EnvGcpRunner,
@@ -111,6 +112,22 @@ async def test_unresolved_sidecar_refuses_before_any_durable_write(admitted, res
     images = (await runner._clients()).images
     images.digest_for = AsyncMock(return_value=resolved)
     with pytest.raises(ValueError, match="sidecar.*digest"):
+        await runner.submit(spec)
+    assert not batch.requests
+    assert not secrets.payloads
+    assert [name async for name in named.names("", limit=10)] == []
+
+
+async def test_a_sidecar_tag_lookup_outage_refuses_before_any_durable_write(admitted):
+    """A registry outage on the sidecar's tag refuses readiness with that error; no
+    digest an earlier lookup returned stands in for it, so nothing is written."""
+    runner, batch, secrets, named, _, spec = admitted
+    runner.settings.gcpbatch.egress_sidecar_image = (
+        "registry.example.com/ge/egress:stable"
+    )
+    images = (await runner._clients()).images
+    images.digest_for = AsyncMock(side_effect=ImageResolveError("registry down"))
+    with pytest.raises(ImageResolveError, match="registry down"):
         await runner.submit(spec)
     assert not batch.requests
     assert not secrets.payloads

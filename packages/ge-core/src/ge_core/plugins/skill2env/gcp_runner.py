@@ -32,7 +32,11 @@ from ge_core.gcp_batch.client import (
     event_times,
 )
 from ge_core.gcp_batch.objects import NamedObjectMissing
-from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
+from ge_core.gcp_batch.registry import (
+    ImageMetadata,
+    ImageMissingError,
+    ImageResolveError,
+)
 from ge_core.plugins.skill2env.contracts import (
     MAX_VARIANTS,
     PROGRESS_STATUSES,
@@ -231,12 +235,24 @@ class Skill2EnvGcpRunner:
             contract = await asyncio.to_thread(worker_runner_contract_digest)
             if not contract:
                 raise ImageResolveError("worker runner contract unavailable")
-            reason = await provider_reason(
-                images, digest, self.runner_image_provider, refresh=True
-            )
+            metadata: ImageMetadata | None
+            try:
+                # Spec 43: one config read gives the entrypoint and the labels.
+                metadata = await images.metadata_for(digest)
+            except ImageMissingError:
+                metadata = None
+            reason: str | None
+            if metadata is None:
+                # The worker matches this reason by the digest it inspected.
+                reason = f"runner_image_missing: {digest}"
+            else:
+                reason = provider_reason(
+                    digest, metadata.entrypoint, self.runner_image_provider
+                )
             if (
                 reason is None
-                and image_contract_digest(await images.labels_for(digest)) != contract
+                and metadata is not None
+                and image_contract_digest(metadata.labels) != contract
             ):
                 reason = (
                     f"runner_image_behind_contract: {digest} differs from {contract}"
@@ -276,7 +292,7 @@ class Skill2EnvGcpRunner:
             except (ImageResolveError, ValueError) as exc:
                 return [f"skill2env_probe_failed: {exc}"], None
             if replacement is not None:
-                return [], replacement
+                return [], replacement[0]
         return [reason], None
 
     def use_launch_meter(self, meter: LaunchMeter) -> None:
@@ -316,6 +332,8 @@ class Skill2EnvGcpRunner:
         if "@sha256:" in sidecar:
             await c.images.confirm(sidecar)
         else:
+            # A registry outage refuses a tag here, as `confirm` does for a digest
+            # pin, because no process keeps a tag's digest in memory (Code rule 13).
             sidecar = await c.images.digest_for(sidecar)
         if re.fullmatch(r"\S+@sha256:[0-9a-f]{64}", sidecar) is None:
             raise ValueError("Skill2Env egress sidecar requires an immutable digest")
@@ -336,15 +354,14 @@ class Skill2EnvGcpRunner:
         if self._admit_image is not None:
             return
         for profile in self.runner_image_profiles().values():
-            image = profile.runner_image_reference
-            entrypoint = await c.images.entrypoint_for(image)
-            if entrypoint != expected_entrypoint(profile.runner_image_provider):
+            # One config read, so the entrypoint and labels describe one build.
+            metadata = await c.images.metadata_for(profile.runner_image_reference)
+            if metadata.entrypoint != expected_entrypoint(
+                profile.runner_image_provider
+            ):
                 raise ValueError("Skill2Env image has the wrong runner entrypoint")
             expected = worker_runner_contract_digest()
-            if (
-                expected is None
-                or image_contract_digest(await c.images.labels_for(image)) != expected
-            ):
+            if expected is None or image_contract_digest(metadata.labels) != expected:
                 raise ValueError("Skill2Env image toolchain differs from this worker")
 
     def _batch_name(self, job_id: UUID, phase: str) -> str:

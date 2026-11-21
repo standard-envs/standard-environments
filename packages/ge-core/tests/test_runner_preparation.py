@@ -187,7 +187,7 @@ async def test_publication_lookup_adopts_only_the_expected_bootstrap(case):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from ge_core.gcp_batch.registry import ImageResolveError
+    from ge_core.gcp_batch.registry import ImageMetadata, ImageResolveError
     from ge_core.runner_images import compatible_publication, expected_entrypoint
 
     labels = {
@@ -200,21 +200,22 @@ async def test_publication_lookup_adopts_only_the_expected_bootstrap(case):
     digest = "registry.test/ge/runner@sha256:" + "f" * 64
     resolver = SimpleNamespace(
         digest_for=AsyncMock(return_value=digest),
-        labels_for=AsyncMock(return_value=labels),
-        entrypoint_for=AsyncMock(return_value=expected_entrypoint("gcpbatch")),
+        metadata_for=AsyncMock(
+            return_value=ImageMetadata(labels, expected_entrypoint("gcpbatch"))
+        ),
     )
     if case == "contract":
-        resolver.labels_for.return_value = {}
+        resolver.metadata_for.return_value = ImageMetadata(
+            {}, expected_entrypoint("gcpbatch")
+        )
     elif case == "provider":
-        resolver.entrypoint_for.return_value = [
-            "python",
-            "/opt/ge/runner_bootstrap.py",
-            "foreign.runner",
-        ]
+        resolver.metadata_for.return_value = ImageMetadata(
+            labels, ["python", "/opt/ge/runner_bootstrap.py", "foreign.runner"]
+        )
     elif case == "registry":
         resolver.digest_for.side_effect = ImageResolveError("unavailable")
     elif case == "no_labels":
-        del resolver.labels_for
+        del resolver.metadata_for
     result = await compatible_publication(
         resolver,
         "registry.test/ge/runner:old",
@@ -224,7 +225,11 @@ async def test_publication_lookup_adopts_only_the_expected_bootstrap(case):
         if case == "untrusted"
         else AsyncMock(return_value=True),
     )
-    assert result == (digest if case == "match" else None)
+    assert result == (
+        (digest, ImageMetadata(labels, expected_entrypoint("gcpbatch")))
+        if case == "match"
+        else None
+    )
     if case != "no_labels":
         resolver.digest_for.assert_awaited_once_with(
             f"registry.test/ge/runner:toolchain-{contract}-gcpbatch"
@@ -276,17 +281,11 @@ async def test_launch_guard_is_local_to_the_phase_boundary():
 
 
 @pytest.mark.parametrize("provider", ["gcpbatch"])
-@pytest.mark.parametrize("refresh", [False, True])
 @pytest.mark.parametrize(
     "command", ["missing", "empty", "custom", "wrapper", "direct", "extra", "exact"]
 )
-async def test_provider_gate_requires_the_exact_bootstrap_command(
-    provider, refresh, command
-):
+def test_provider_gate_requires_the_exact_bootstrap_command(provider, command):
     """Readable image entrypoints must match the complete provider bootstrap."""
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
     from ge_core.runner_images import expected_entrypoint, provider_reason
 
     expected = expected_entrypoint(provider)
@@ -299,44 +298,13 @@ async def test_provider_gate_requires_the_exact_bootstrap_command(
         "extra": [*expected, "--custom-argument"],
         "exact": expected,
     }[command]
-    images = SimpleNamespace(entrypoint_for=AsyncMock(return_value=entrypoint))
-    reason = await provider_reason(
-        images, "registry.test/ge/runner@sha256:" + "a" * 64, provider, refresh=refresh
+    reason = provider_reason(
+        "registry.test/ge/runner@sha256:" + "a" * 64, entrypoint, provider
     )
     if command == "exact":
         assert reason is None
     else:
         assert reason is not None and reason.startswith("runner_image_wrong_provider:")
-
-
-@pytest.mark.parametrize("refresh", [False, True])
-@pytest.mark.parametrize("fault", ["missing", "transport"])
-async def test_provider_gate_preserves_metadata_fault_policy(refresh, fault):
-    """Unreadable metadata stays tolerated ordinarily; fresh probes hold or repair."""
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
-    from ge_core.gcp_batch.registry import ImageMissingError, ImageResolveError
-    from ge_core.runner_images import provider_reason
-
-    error = (
-        ImageMissingError("deleted")
-        if fault == "missing"
-        else ImageResolveError("unavailable")
-    )
-    images = SimpleNamespace(entrypoint_for=AsyncMock(side_effect=error))
-    if refresh and fault == "transport":
-        with pytest.raises(ImageResolveError, match="unavailable"):
-            await provider_reason(
-                images, "registry.test/ge/runner:main", "gcpbatch", refresh=True
-            )
-    else:
-        reason = await provider_reason(
-            images, "registry.test/ge/runner:main", "gcpbatch", refresh=refresh
-        )
-        assert reason == (
-            "runner_image_missing: registry.test/ge/runner:main" if refresh else None
-        )
 
 
 @pytest.mark.parametrize("refresh", [False, True])
@@ -349,7 +317,7 @@ async def test_publication_lookup_requires_fresh_resolution_capability(
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
-    from ge_core.gcp_batch.registry import ImageResolveError
+    from ge_core.gcp_batch.registry import ImageMetadata, ImageResolveError
     from ge_core.runner_images import compatible_publication, expected_entrypoint
 
     labels = {
@@ -363,8 +331,9 @@ async def test_publication_lookup_requires_fresh_resolution_capability(
     reference = digest if reference_kind == "pin" else "registry.test/ge/runner:main"
     images = SimpleNamespace(
         digest_for=AsyncMock(return_value=digest),
-        labels_for=AsyncMock(return_value=labels),
-        entrypoint_for=AsyncMock(return_value=expected_entrypoint(provider)),
+        metadata_for=AsyncMock(
+            return_value=ImageMetadata(labels, expected_entrypoint(provider))
+        ),
     )
     verifier = AsyncMock(return_value=True)
     if refresh:
@@ -380,16 +349,13 @@ async def test_publication_lookup_requires_fresh_resolution_capability(
         images.digest_for.assert_not_awaited()
         verifier.assert_not_awaited()
     else:
-        assert (
-            await compatible_publication(
-                images,
-                reference,
-                provider,
-                contract=contract,
-                publication_verifier=verifier,
-            )
-            == digest
-        )
+        assert await compatible_publication(
+            images,
+            reference,
+            provider,
+            contract=contract,
+            publication_verifier=verifier,
+        ) == (digest, ImageMetadata(labels, expected_entrypoint(provider)))
         verifier.assert_awaited_once_with(
             provider, "registry.test/ge/runner", contract, digest
         )

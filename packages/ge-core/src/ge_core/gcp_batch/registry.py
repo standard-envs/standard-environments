@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 import httpx
@@ -44,7 +44,6 @@ CONFIG_ACCEPT = ", ".join(
         "application/octet-stream",
     )
 )
-DEFAULT_TTL_SECONDS = 300.0
 
 
 #: Artifact Registry's Docker hosts (`<region>-docker.pkg.dev`), the only ones that
@@ -64,17 +63,23 @@ class ImageMissingError(ImageNotFound):
     """An authenticated registry lookup returned a missing manifest."""
 
 
+@dataclass(frozen=True)
+class ImageMetadata:
+    """One config read of an image: its OCI labels and its `Entrypoint`."""
+
+    labels: dict[str, str]
+    entrypoint: list[str] | None
+
+
 class ImageResolver(Protocol):
     async def digest_for(self, reference: str) -> str: ...
 
-    async def labels_for(self, reference: str) -> dict[str, str]: ...
+    async def metadata_for(self, reference: str) -> ImageMetadata:
+        """The image's labels and entrypoint from one config read."""
+        ...
 
     async def confirm(self, reference: str) -> None:
         """Raise ImageNotFound unless the digest reference's manifest exists now."""
-        ...
-
-    async def entrypoint_for(self, reference: str) -> list[str] | None:
-        """The image's OCI Entrypoint, or None when it has none."""
         ...
 
 
@@ -92,7 +97,8 @@ def split_reference(reference: str) -> tuple[str, str, str]:
 
 
 class RegistryImageResolver:
-    """HEAD the manifest with the worker's own credential; cache per tag."""
+    """HEAD the manifest with the worker's own credential and keep no lookup result:
+    the registry owns tags and configs, so every lookup reads it (Code rule 13)."""
 
     def __init__(
         self,
@@ -100,25 +106,12 @@ class RegistryImageResolver:
         credentials: Any | None = None,
         token: Callable[[], Awaitable[str]] | None = None,
         http: httpx.AsyncClient | None = None,
-        ttl_seconds: float = DEFAULT_TTL_SECONDS,
-        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """Read tokens from `token`, else from the worker's `credentials`."""
         if token is None and credentials is None:
             raise ValueError("a token provider or worker credentials are required")
         self._token = token or self._credentials_token(credentials)
         self._http = http
-        self._ttl = ttl_seconds
-        self._clock = clock
-        self._cache: dict[str, tuple[float, str]] = {}
-        self._generation: dict[
-            str, int
-        ] = {}  # cache writes and forget() fence ordinary in-flight lookups
-        # Only explicit forget() fences a fresh probe; sibling probes may all cache.
-        self._invalidation_generation: dict[str, int] = {}
-        #: 187/233a: OCI config labels per resolved digest reference, cached
-        #: forever -- a digest is content-addressed, so labels never change.
-        self._config_cache: dict[str, dict[str, Any]] = {}
-        self._lock = asyncio.Lock()
 
     @staticmethod
     def _credentials_token(credentials: Any) -> Callable[[], Awaitable[str]]:
@@ -136,51 +129,23 @@ class RegistryImageResolver:
 
         return token
 
-    def forget(self, reference: str) -> None:
-        """Drop the cached tag resolution (233c-2: a rebuilt tag must re-resolve)."""
-        self._cache.pop(reference, None)
-        self._generation[reference] = self._generation.get(reference, 0) + 1
-        self._invalidation_generation[reference] = (
-            self._invalidation_generation.get(reference, 0) + 1
-        )
-
     async def digest_for(self, reference: str) -> str:
+        """The digest the registry names for a tag now; a digest passes through."""
         if "@sha256:" in reference:
             return reference
         host, path, tag = split_reference(reference)
-        async with self._lock:
-            cached = self._cache.get(reference)
-            if cached is not None and cached[0] > self._clock():
-                return cached[1]
-            generation = self._generation.get(reference, 0)
-        # The HEAD runs outside the lock: one slow registry answer must not
-        # hold every other launch, cache hits included.
-        digest = await self._head(host, path, tag)
-        resolved = f"{host}/{path}@{digest}"
-        async with self._lock:
-            if self._generation.get(reference, 0) == generation:
-                self._cache[reference] = (self._clock() + self._ttl, resolved)
-        return resolved
+        return f"{host}/{path}@{await self._head(host, path, tag)}"
 
     async def fresh_digest_for(self, reference: str) -> str:
-        """Return this probe's immutable digest and update the shared tag cache."""
-        # Launches retain the returned digest; another fresh probe may update
-        # the shared tag cache before launch. Re-reading the tag is a new lookup.
+        """Read the tag like `digest_for`, or prove a pinned digest still exists."""
+        # Launches retain the returned digest; a re-read tag can name another digest.
         if "@sha256:" in reference:
             host, path, expected = _split_digest_reference(reference)
             digest = await self._head(host, path, expected)
             if digest != expected:
                 raise ImageResolveError(f"{reference}: manifest digest mismatch")
             return reference
-        host, path, tag = split_reference(reference)
-        async with self._lock:
-            invalidation = self._invalidation_generation.get(reference, 0)
-        resolved = f"{host}/{path}@{await self._head(host, path, tag)}"
-        async with self._lock:
-            if self._invalidation_generation.get(reference, 0) == invalidation:
-                self._generation[reference] = self._generation.get(reference, 0) + 1
-                self._cache[reference] = (self._clock() + self._ttl, resolved)
-        return resolved
+        return await self.digest_for(reference)
 
     async def _bearer(self, host: str, what: str) -> str:
         """The registry token, or ImageResolveError: a refresh failure is a
@@ -232,12 +197,6 @@ class RegistryImageResolver:
         host, path, digest = _split_digest_reference(reference)
         await self._head(host, path, digest)
 
-    async def labels_for(self, reference: str) -> dict[str, str]:
-        """233a: every OCI config label of the resolved image, cached per
-        digest -- content-addressed, so a digest's labels never change."""
-        labels = (await self._image_config(reference)).get("Labels")
-        return labels if isinstance(labels, dict) else {}
-
     async def compressed_bytes_for(self, reference: str) -> int | None:
         """The linux/amd64 image's compressed layer and config bytes, or None when the
         registry cannot say; it sizes the boot disk (f7b5d84f: 72 GiB on 50 GB)."""
@@ -255,28 +214,26 @@ class RegistryImageResolver:
         ]
         return sum(size for size in sizes if isinstance(size, int)) or None
 
-    async def entrypoint_for(self, reference: str) -> list[str] | None:
-        """The image's OCI `Entrypoint`, which names the runner module it starts."""
-        entrypoint = (await self._image_config(reference)).get("Entrypoint")
-        if not isinstance(entrypoint, list):
-            return None
-        return [str(part) for part in entrypoint]
-
-    async def _image_config(self, reference: str) -> dict[str, Any]:
-        """The resolved image's OCI config, cached per digest like its labels."""
+    async def metadata_for(self, reference: str) -> ImageMetadata:
+        """233a: the image's OCI labels and the `Entrypoint` naming its runner module,
+        from one registry config read per call, so both describe one build."""
         resolved = (
             reference if "@sha256:" in reference else await self.digest_for(reference)
         )
-        async with self._lock:
-            if resolved in self._config_cache:
-                return self._config_cache[resolved]
         host, path, digest = _split_digest_reference(resolved)
         config = await self._config(host, path, digest)
         if config is None:
             raise ImageResolveError(f"{resolved}: image labels unreadable")
-        async with self._lock:
-            self._config_cache[resolved] = config
-        return config
+        labels = config.get("Labels")
+        entrypoint = config.get("Entrypoint")
+        return ImageMetadata(
+            labels=labels if isinstance(labels, dict) else {},
+            entrypoint=(
+                [str(part) for part in entrypoint]
+                if isinstance(entrypoint, list)
+                else None
+            ),
+        )
 
     async def _config(self, host: str, path: str, digest: str) -> dict[str, Any] | None:
         """OCI image `config` for one manifest digest: `{}` when it has none,
@@ -385,7 +342,7 @@ def _select_platform(entries: list[Any]) -> str | None:
 
 
 __all__ = [
-    "DEFAULT_TTL_SECONDS",
+    "ImageMetadata",
     "ImageNotFound",
     "ImageResolveError",
     "ImageMissingError",

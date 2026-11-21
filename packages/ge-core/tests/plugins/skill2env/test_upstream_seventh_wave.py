@@ -363,9 +363,11 @@ def test_standalone_creator_owns_enforced_network_and_cleanup(tmp_path, monkeypa
         assert flags[flags.index("--network") + 1] == f"container:{network.owner}"
         assert runner._creator_network_args() == flags
         policy = json.loads((network.policy_root / "build-proxy.json").read_text())
-        assert policy["bypasses"][0]["matchers"] == list(
-            contracts.DEFAULT_GENERATION_HOSTS
-        )
+        hosts = list(contracts.DEFAULT_GENERATION_HOSTS)
+        # #2399 (2026-11-20): github.com's download companions follow it.
+        at = hosts.index("github.com") + 1
+        hosts[at:at] = ["codeload.github.com", "release-assets.githubusercontent.com"]
+        assert policy["bypasses"][0]["matchers"] == hosts
         rules = (network.policy_root / "build-proxy.nft").read_text()
         assert "169.254.0.0/16" in rules and "192.168.0.0/16" in rules
         assert "policy drop" in (network.policy_root / "build-client.nft").read_text()

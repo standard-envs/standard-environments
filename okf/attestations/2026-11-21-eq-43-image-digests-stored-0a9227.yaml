@@ -1,0 +1,35 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:10:08Z"
+  kind: reread
+  status: pass
+  method: "Read the edited paragraph against gcp_batch/registry.py RegistryImageResolver.metadata_for (one _config read returning labels and Entrypoint), GcpBatchRunner._check_source_commit and _contract_mismatch (one metadata_for per check, provider_reason on the read entrypoint), skill2env/gcp_runner.py inspect_runner_image, and the worker's submit activity in service.py (inspect then submit on one digest); a scratch count on the fake registry gave 11 requests per prepared launch, down from 17. The rest of the note was not re-read."
+  details: "A launch makes three config reads, one per step (inspect, submit, phase check), each returning the labels and the Entrypoint from one config; inspect and submit still read the same digest twice because sharing it needs a RunnerImagePreparation port change."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:10:09Z"
+  kind: reread
+  status: pass
+  method: "Read the readiness paragraph against skill2env/gcp_runner.py ensure_ready (one metadata_for per runner_image_profiles() entry, skipped when for_runner_image_admission bound _admit_image) and inspect_runner_image (one metadata_for, runner_image_missing keeps the digest the worker matches); test_readiness_reads_entrypoint_and_labels_from_one_tag_digest and test_one_inspection_reads_the_conversion_config_once red before, green after. The rest of the note was not re-read."
+  details: "Readiness and inspection each read a phase image's entrypoint and labels from one metadata_for config read."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:14:15Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence this branch changed in each note against gcp_batch/registry.py on 4ea822fdce: RegistryImageResolver holds no tag or config map, digest_for and fresh_digest_for HEAD the registry on every call, and metadata_for fetches the manifest and config on every call. test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_metadata_for_reads_the_registry_on_every_call were red before the change and are green after. The rest of each note was not re-read."
+  details: "The registry resolver keeps no tag or config cache, so every tag lookup and every label and entrypoint read goes to the registry."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:14:15Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence this branch changed in each note against gcp_batch/registry.py on 4ea822fdce: RegistryImageResolver holds no tag or config map, digest_for and fresh_digest_for HEAD the registry on every call, and metadata_for fetches the manifest and config on every call. test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_metadata_for_reads_the_registry_on_every_call were red before the change and are green after. The rest of each note was not re-read."
+  details: "The registry resolver keeps no tag or config cache, so every tag lookup and every label and entrypoint read goes to the registry."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/eq-43-image-digests-stored"
+  at: "2026-11-21T15:14:15Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence this branch changed in each note against gcp_batch/registry.py on 4ea822fdce: RegistryImageResolver holds no tag or config map, digest_for and fresh_digest_for HEAD the registry on every call, and metadata_for fetches the manifest and config on every call. test_a_moved_tag_resolves_to_its_new_digest_on_the_next_lookup and test_metadata_for_reads_the_registry_on_every_call were red before the change and are green after. The rest of each note was not re-read."
+  details: "The registry resolver keeps no tag or config cache, so every tag lookup and every label and entrypoint read goes to the registry."
