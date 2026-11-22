@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Event, Thread
 
 import pytest
 
@@ -633,3 +634,84 @@ def test_attest_retracts_all_notes_stamped_in_one_command(
     records, problems = load_attestations(okf)
     assert problems == []
     assert [record.status for record in records] == ["unknown", "unknown"]
+
+
+def test_concurrent_attestation_append_waits_for_retraction_write(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A concurrent append waits and survives a retraction's read-modify-write."""
+    okf = _bundle(tmp_path)
+    _attest(okf, RETRACTABLE, attestation_path(okf, "a").name)
+    note = tmp_path / NOTE
+    worker_started = Event()
+    worker_write_reached = Event()
+    workers: list[Thread] = []
+    append_crossed_retraction = []
+    worker_errors: list[Exception] = []
+    real_write = cli._write_output
+
+    def concurrent_append() -> None:
+        """Append another record from a concurrent CLI invocation."""
+        worker_started.set()
+        try:
+            cli.attest_cmd(
+                [note],
+                by="codex/concurrent",
+                method="Concurrent verification.",
+                dependency_only=False,
+                status="pass",
+                retract_at=None,
+                details=None,
+                name="a",
+                path=okf,
+            )
+        except Exception as exc:
+            worker_errors.append(exc)
+
+    def interleaved_write(path: Path, text: str) -> None:
+        """Start the append before the retraction replaces its source file."""
+        if "status: unknown" in text and not worker_started.is_set():
+            worker = Thread(target=concurrent_append)
+            workers.append(worker)
+            worker.start()
+            assert worker_started.wait(timeout=2)
+            append_crossed_retraction.append(worker_write_reached.wait(timeout=1))
+            real_write(path, text)
+            return
+        if worker_started.is_set():
+            worker_write_reached.set()
+        real_write(path, text)
+
+    monkeypatch.setattr(cli, "_write_output", interleaved_write)
+    retraction = runner.invoke(
+        app,
+        [
+            "attest",
+            str(note),
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+            "--by",
+            "codex/a",
+            "--method",
+            "The earlier review was incomplete.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            "2026-10-12T10:00:00Z",
+        ],
+    )
+
+    for worker in workers:
+        worker.join(timeout=2)
+        assert not worker.is_alive()
+    records, problems = load_attestations(okf)
+    assert retraction.exit_code == 0, retraction.output
+    assert append_crossed_retraction == [False]
+    assert worker_errors == []
+    assert problems == []
+    assert [(record.by, record.status) for record in records] == [
+        ("codex/a", "unknown"),
+        ("codex/concurrent", "pass"),
+    ]

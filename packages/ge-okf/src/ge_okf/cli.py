@@ -454,33 +454,37 @@ def attest_cmd(
             )
             lines.append(render_record(record))
     source = target.relative_to(root.parent).as_posix()
-    if retract_time is not None and not target.is_file():
-        err_console.print(
-            "[bold red]error:[/bold red] no prior reread file to retract from."
-        )
-        raise typer.Exit(code=2)
-    try:
-        held = target.read_text(encoding="utf-8") if target.exists() else ""
-    except (OSError, UnicodeDecodeError) as exc:
-        err_console.print(
-            f"[bold red]error:[/bold red] cannot read attestation file {source}: {exc}."
-        )
-        raise typer.Exit(code=2) from None
-    if retract_time is not None:
-        assert retract_at is not None
-        updated, problem = attestations.retract_records(
-            held, source, note_names, by, retract_time, retract_at, method, details
-        )
-        if problem:
-            err_console.print(f"[bold red]error:[/bold red] {problem}")
+    with attestations.write_lock(workspace):
+        if retract_time is not None and not target.is_file():
+            err_console.print(
+                "[bold red]error:[/bold red] no prior reread file to retract from."
+            )
             raise typer.Exit(code=2)
-        assert updated is not None
-        _write_output(target, updated)
+        try:
+            held = target.read_text(encoding="utf-8") if target.exists() else ""
+        except (OSError, UnicodeDecodeError) as exc:
+            err_console.print(
+                f"[bold red]error:[/bold red] cannot read attestation file "
+                f"{source}: {exc}."
+            )
+            raise typer.Exit(code=2) from None
+        if retract_time is not None:
+            assert retract_at is not None
+            updated, problem = attestations.retract_records(
+                held, source, note_names, by, retract_time, retract_at, method, details
+            )
+            if problem:
+                err_console.print(f"[bold red]error:[/bold red] {problem}")
+                raise typer.Exit(code=2)
+            assert updated is not None
+            _write_output(target, updated)
+        else:
+            folder.mkdir(parents=True, exist_ok=True)
+            separator = "" if not held or held.endswith("\n") else "\n"
+            _write_output(target, held + separator + "".join(lines))
+    if retract_time is not None:
         console.print(f"Retracted {len(set(note_names))} reread record(s) in {source}")
         return
-    folder.mkdir(parents=True, exist_ok=True)
-    separator = "" if not held or held.endswith("\n") else "\n"
-    _write_output(target, held + separator + "".join(lines))
     console.print(
         f"Recorded {len(lines)} {kind} record(s) in {target.relative_to(root.parent)}"
     )

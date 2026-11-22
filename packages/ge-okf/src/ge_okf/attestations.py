@@ -3,9 +3,13 @@ Each YAML file under `<okf>/attestations/` lists records, one file per PR."""
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import re
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -197,6 +201,36 @@ def render_record(record: AttestationRecord) -> str:
     if record.details:
         lines.append(f"  details: {json.dumps(record.details)}")
     return "\n".join(lines) + "\n"
+
+
+@contextmanager
+def write_lock(workspace: Path) -> Iterator[None]:
+    """Serialize attestation file updates across commands in one repository."""
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(workspace),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    lock_root = Path(result.stdout.strip()) if result.returncode == 0 else workspace
+    lock_name = (
+        "ge-okf-attest.lock" if result.returncode == 0 else ".ge-okf-attest.lock"
+    )
+    lock_path = lock_root / lock_name
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def retract_records(
