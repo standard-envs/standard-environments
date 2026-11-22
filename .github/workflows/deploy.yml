@@ -208,7 +208,7 @@ jobs:
       - name: Record the previous successful release
         if: env.SUPERSEDED != 'true'
         run: |
-          if ! previous="$(infra/main-vm/last-release.sh sha 2>&1)"; then
+          if ! previous="$(infra/main-vm/last-release.sh sha 2>/dev/null)"; then
             echo "::warning title=Error group not resolved::the previous release cannot be read"
             echo "PREVIOUS_RELEASE_LOOKUP=failed" >> "$GITHUB_ENV"
             exit 0
@@ -370,7 +370,7 @@ jobs:
           : > "$pulls_file"
           while read -r sha; do
             [ -n "$sha" ] || continue
-            if ! pulls="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" | jq -c '.[] | {number: .number, author: .user.login, body: .body}')"; then
+            if ! pulls="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" | jq -c '.[] | select(.merged_at != null) | {number: .number, author: .user.login, body: .body}')"; then
               echo "::warning title=Error group not resolved::the pull request lookup for $sha failed"
               exit 0
             fi
@@ -401,7 +401,10 @@ jobs:
             exit 0
           fi
           state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved.txt"
-          previous="$(gcloud storage cat "$state_uri" 2>/dev/null || true)"
+          previous=""
+          if gcloud storage ls "$state_uri" >/dev/null 2>&1; then
+            previous="$(gcloud storage cat "$state_uri")"
+          fi
           groups=()
           while IFS= read -r group; do
             [ -n "$group" ] && groups+=("$group")

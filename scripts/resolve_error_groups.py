@@ -21,7 +21,10 @@ import httpx
 BASE = "https://clouderrorreporting.googleapis.com"
 TOKEN_ENV = "GE_ERROR_REPORTING_TOKEN"
 #: A full resource name; the plugin appends it from its code-written evidence.
-MARKER = re.compile(r"^\s*Error-Group:\s*(projects/[^/\s]+/groups/[^/\s]+)\s*$", re.M)
+MARKER = re.compile(
+    r"^\s*Error-Group:\s*(projects/[^/\s]+/(?:locations/[^/\s]+/)?groups/[^/\s]+)\s*$",
+    re.M,
+)
 
 
 def release_commits(previous: str, current: str, repo: Path) -> list[str]:
@@ -48,7 +51,9 @@ def marker_groups(texts: Iterable[str]) -> list[str]:
     return list(seen)
 
 
-TRAILING = re.compile(r"\n\nError-Group:\s*(projects/[^/\s]+/groups/[^/\s]+)\s*$")
+TRAILING = re.compile(
+    r"\n\nError-Group:\s*(projects/[^/\s]+/(?:locations/[^/\s]+/)?groups/[^/\s]+)\s*$"
+)
 
 
 def trailing_marker(body: str) -> list[str]:
@@ -74,26 +79,35 @@ def trusted_markers(pulls: Iterable[dict], author: str) -> list[str]:
     ]
 
 
+def _failure(response: httpx.Response) -> str:
+    """The API's error message, else the body and status of a non-JSON answer."""
+    try:
+        error = response.json().get("error") or {}
+        return str(error.get("message") or response.text or response.status_code)
+    except (ValueError, AttributeError):
+        return response.text or str(response.status_code)
+
+
 def resolve(client: httpx.Client, group: str) -> str:
     """Read the group, change only `resolutionStatus`, and put it back."""
     if not MARKER.fullmatch(f"Error-Group: {group}"):
         raise ValueError(f"not an Error Reporting group: {group}")
     response = client.get(f"/v1beta1/{group}")
     if response.is_error:
-        raise RuntimeError(
-            (response.json().get("error") or {}).get("message", response.text)
-        )
+        raise RuntimeError(_failure(response))
     body = response.json()
     if not isinstance(body, dict):
         raise RuntimeError("the group answer is not an object")
     if body.get("resolutionStatus") == "RESOLVED":
         return "already resolved"
     updated = {**body, "resolutionStatus": "RESOLVED"}
-    response = client.put(f"/v1beta1/{group}", json=updated)
+    response = client.put(
+        f"/v1beta1/{group}",
+        params={"updateMask": "resolutionStatus"},
+        json=updated,
+    )
     if response.is_error:
-        raise RuntimeError(
-            (response.json().get("error") or {}).get("message", response.text)
-        )
+        raise RuntimeError(_failure(response))
     return "resolved"
 
 

@@ -155,6 +155,21 @@ def test_publish_appends_the_error_group_the_run_read(repo, run_dir, target, sig
     assert gh.created()[-1].endswith("\n\nError-Group: projects/p/groups/abc123\n")
 
 
+def test_publish_ignores_malformed_or_ambiguous_evidence(repo, run_dir, target, signed_in, gh):
+    """A broken evidence file is no marker; two groups are ambiguous, not the first one."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text("{not json")
+    (repo / "a.txt").write_text("fixed\n")
+    publish_in(repo, run_dir, target)
+    assert gh.created()[-1] == "## Summary\n\nbody\n"
+
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/a": {}, "projects/p/groups/b": {}}))
+    (repo / "a.txt").write_text("fixed again\n")
+    publish_in(repo, run_dir, target)
+    assert gh.created()[-1] == "## Summary\n\nbody\n"
+
+
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
     """No evidence, or evidence of more than one group, leaves the body alone."""
     (repo / "a.txt").write_text("fixed\n")

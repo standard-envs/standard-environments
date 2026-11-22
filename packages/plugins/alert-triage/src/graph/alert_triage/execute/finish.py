@@ -4,6 +4,7 @@ ended. Run as `python -m alert_triage.execute.finish publish|report` by the exec
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -66,10 +67,14 @@ def error_group_marker(out: Path) -> str | None:
     path = out / ERROR_GROUPS_FILE
     if not path.is_file():
         return None
-    kept = json.loads(path.read_text())
+    try:
+        kept = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
     if not isinstance(kept, dict):
         return None
-    names = [name for name in kept if name.startswith("projects/") and name.count("/") == 3]
+    shape = re.compile(r"projects/[^/]+/(?:locations/[^/]+/)?groups/[^/]+")
+    names = [name for name in kept if shape.fullmatch(name)]
     return f"Error-Group: {names[0]}" if len(names) == 1 else None
 
 
