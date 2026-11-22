@@ -72,7 +72,12 @@ async def task_default_judge_for(
     # Scripts are read whenever the key lands in a variable, judge routed or not: a
     # script naming it would only fail at grading, after a paid agent run (principal).
     for raw in tasks if key_names else ():
-        files = await _read(storage, raw, GRADER_GLOBS, held[raw])
+        try:
+            files = await _read(storage, raw, GRADER_GLOBS, held[raw])
+        except UnroutableTaskJudge:
+            if selector is not None:
+                raise
+            continue  # no judge drops the key, so an unreadable script reads none
         if read := await asyncio.to_thread(grader_script_key_read, files, key_names):
             raise UnroutableTaskJudge(
                 f"the grader script {read[0]} reads {read[1]} itself, and a "

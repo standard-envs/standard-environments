@@ -401,6 +401,25 @@ async def test_a_no_judge_task_whose_script_reads_the_saved_key_refuses_the_laun
     assert "tests/grade.py reads ANTHROPIC_API_KEY itself" in (job.last_error or "")
 
 
+async def test_a_no_judge_task_with_a_script_over_the_read_cap_still_launches(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """No judge drops the key, so a script too large to scan reads none and the launch
+    goes ahead as it did before the refusal."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        None,
+        vendored_bytes=2 * 1024 * 1024 + 1,
+    )
+
+    await session.refresh(job)
+    assert job.failure_reason != "credential_unusable"
+    assert len(runner.submissions) == 1
+
+
 async def test_a_no_judge_task_whose_scripts_read_no_key_still_launches(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
