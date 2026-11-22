@@ -919,7 +919,7 @@ async def _failed_split_agent_trial(
     output_tokens: int = 1291,
     trial_id: UUID | None = None,
     stored: dict | None = None,
-    message: str = _REFUSAL_MESSAGE,
+    message: str | None = _REFUSAL_MESSAGE,
 ) -> UUID:
     """The grader trial of a split run that ingest failed on the agent's error: no
     exception of its own, the grader's rewards retained."""
@@ -938,6 +938,7 @@ async def _failed_split_agent_trial(
                 "code": "agent_environment_error",
                 "phase": "agent",
                 "message": message,
+                "retryable": False,
             },
             **(stored or {}),
         },
@@ -2582,7 +2583,7 @@ async def test_a_timeout_repair_promotes_a_job_whose_error_is_a_stamped_siblings
     session.add(timeout)
     await session.flush()
     await _failed_split_agent_trial(
-        session, job_id=job_id, output_tokens=0, trial_id=UUID(int=2), message=""
+        session, job_id=job_id, output_tokens=0, trial_id=UUID(int=2), message=None
     )
 
     report = await backfill_attempt_outcomes(

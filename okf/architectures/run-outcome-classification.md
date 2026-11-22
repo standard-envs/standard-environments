@@ -1316,7 +1316,9 @@ failed: <error class>`, for example `post-commit recheck_replacements failed` or
 repeats its bound values, while the command still exits 0), loses that recheck. The other side's
 recheck repairs the replacement only if it sees the commit, so when the lost one was
 the one that would have, the replacement stays scored until
-`--include-stored-failures` is rerun; no timer repairs it. Pages are keyed on `trial_id`: a bounded run
+`--include-stored-failures` is rerun; no timer repairs it. A lost `_demote_jobs` is a
+different loss: the replacement is already failed and committed, and the job it belongs to
+stays succeeded. Pages are keyed on `trial_id`: a bounded run
 prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.
 It was run once for the d29caaad group that motivated the ticket.
