@@ -304,7 +304,9 @@ def run(command: list[str], **options: Any) -> None:
     # it, so a caller cannot keep a group the gate would then have to guess about.
     isolated = has_open_scope()
     if isolated:
-        if options.get("process_group") is not None or options.get("start_new_session"):
+        if options.get("process_group") not in (None, 0) or options.get(
+            "start_new_session"
+        ):
             raise ValueError("run owns the command's process group in a gate")
         options["process_group"] = 0
     if data is not None:

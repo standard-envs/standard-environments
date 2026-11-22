@@ -1015,18 +1015,21 @@ def test_the_runner_refuses_a_callers_own_group(tmp_path, monkeypatch) -> None:
                     [sys.executable, "-c", "import sys; sys.exit(0)"], **option
                 )
         # The explicit defaults ask for nothing, so the runner still names the group.
-        run_touched_tests.run(
-            [sys.executable, "-c", "import sys; sys.exit(0)"],
-            process_group=None,
-            start_new_session=False,
-        )
+        for accepted in (
+            {"process_group": None, "start_new_session": False},
+            {"process_group": 0},
+        ):
+            run_touched_tests.run(
+                [sys.executable, "-c", "import sys; sys.exit(0)"], **accepted
+            )
 
     commands = [
         options
         for options in started
         if options.get("start_new_session") or "process_group" in options
     ]
-    assert len(commands) == 1 and commands[0]["process_group"] == 0, commands
+    assert len(commands) == 2, commands
+    assert all(options["process_group"] == 0 for options in commands), commands
 
 
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
