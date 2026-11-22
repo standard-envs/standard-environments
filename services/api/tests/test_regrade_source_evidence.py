@@ -310,3 +310,34 @@ def test_a_single_trial_from_a_multi_trial_job_proves_nothing() -> None:
 
     assert failure is not None and failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN
     assert source_agent_trial_failure([payload], gateway_requests=2) is None
+
+
+async def test_a_one_trial_root_with_answered_calls_resolves_as_a_success(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """An original zero-counter trial whose job ran one trial and whose gateway
+    answered calls has no source failure; a second trial makes the calls shared."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.services.regrade import resolve_regrade_roots
+
+    _, source, task, _, _, _ = batch_source_case
+    trial = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {"requests": 2, "failed_requests": 0, "scope": "job"},
+    }
+    await session.flush()
+
+    roots = await resolve_regrade_roots(session, [trial])
+
+    assert roots[trial.trial_id].source_failure is None

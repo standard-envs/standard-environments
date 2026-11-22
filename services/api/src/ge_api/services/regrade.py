@@ -196,7 +196,7 @@ async def source_agent_provenance(
         # its trials use the unknown path. Batch in-place tests cover this branch.
         if payload.get("_ge_evidence_authority") in {"host_attested", "batch_attested"}:
             failure = source_agent_trial_failure(
-                [payload], gateway_requests=_job_gateway_requests([payload])
+                [payload], gateway_requests=job_gateway_requests([payload])
             )
             outcome = (
                 "succeeded"
@@ -321,12 +321,12 @@ def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | N
     is the source job's whole set, so one of them is a one-trial job's own usage."""
     return source_agent_failure_refusal(
         source_agent_trial_failure(
-            payloads, gateway_requests=_job_gateway_requests(payloads)
+            payloads, gateway_requests=job_gateway_requests(payloads)
         )
     )
 
 
-def _job_gateway_requests(
+def job_gateway_requests(
     payloads: Sequence[Mapping[str, Any]],
 ) -> int | None:
     """The job's answered calls when *payloads* is all of a one-trial job's trials."""
@@ -476,10 +476,26 @@ async def resolve_regrade_roots(
             is not None
         }
         source_failures = await recorded_source_failures(session, identities)
+        root_counts = await source_job_trial_counts(
+            session,
+            {
+                root.trial.job_id
+                for root in resolved.values()
+                if not root.cyclic and root.trial.job_id is not None
+            },
+        )
         for start_id, root in resolved.items():
+            root_requests = source_agent_requests(
+                root.trial.harbor_payload,
+                root_counts.get(root.trial.job_id)
+                if root.trial.job_id is not None
+                else None,
+            )
             if root.source_agent_job_id is None and not root.cyclic:
                 failure = source_agent_trial_failure(
-                    [root.trial.harbor_payload], require_output=False
+                    [root.trial.harbor_payload],
+                    gateway_requests=root_requests,
+                    require_output=False,
                 )
                 if failure is not None:
                     resolved[start_id] = RegradeRoot(root.trial, None, failure)
@@ -510,14 +526,16 @@ async def resolve_regrade_roots(
                 source_payloads = payloads.get(root.source_agent_job_id, [])
                 failure = source_agent_trial_failure(
                     source_payloads,
-                    gateway_requests=_job_gateway_requests(source_payloads),
+                    gateway_requests=job_gateway_requests(source_payloads),
                     agent_record=record,
                 )
                 # This runs only after the source passes, so it can add a failure
                 # from the retained trial but cannot clear a source failure.
                 if failure is None:
                     failure = source_agent_trial_failure(
-                        [root.trial.harbor_payload], require_output=False
+                        [root.trial.harbor_payload],
+                        gateway_requests=root_requests,
+                        require_output=False,
                     )
                 resolved[start_id] = RegradeRoot(
                     root.trial, root.source_agent_job_id, failure

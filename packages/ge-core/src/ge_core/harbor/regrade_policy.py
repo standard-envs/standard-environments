@@ -63,6 +63,8 @@ def _answered_agent_run(
     records = (
         steps_with_agent(steps) if isinstance(steps, list) and steps else [payload]
     )
+    if not records:
+        return False
     return all(
         isinstance(record, Mapping)
         and isinstance(record.get("agent_execution"), Mapping)
@@ -111,6 +113,7 @@ def source_agent_refusal(
                 return None
             info = payload.get("exception_info")
             kind = info.get("exception_type") if isinstance(info, Mapping) else None
+            kind = kind if isinstance(kind, str) else None
             steps = payload.get("step_results")
             step_unclassified = isinstance(steps, list) and any(
                 isinstance(step, Mapping)

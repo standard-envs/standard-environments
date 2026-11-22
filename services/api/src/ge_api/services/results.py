@@ -104,8 +104,8 @@ from ge_api.services.evaluation_config_lineage import (
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.regrade import (
-    _job_gateway_requests,
     has_provenance_decision,
+    job_gateway_requests,
     proven_source_identity,
     provenance_failure,
     recorded_source_failures,
@@ -1771,7 +1771,7 @@ async def _regrade_source_failure(
         source_payloads = rows.get(source_agent_job_id, [])
         failure = source_agent_trial_failure(
             source_payloads,
-            gateway_requests=_job_gateway_requests(source_payloads),
+            gateway_requests=job_gateway_requests(source_payloads),
             agent_record=agent.record,
         )
         if failure is None and agent.batch_tree:
@@ -1983,6 +1983,7 @@ async def ingest_trial_result(
                     JobSubmission.source_agent_job_id,
                     JobSubmission.source_agent_provenance,
                     Trial.harbor_payload.label("source_payload"),
+                    Trial.job_id.label("source_job_id"),
                 )
                 .outerjoin(Trial, Trial.trial_id == JobSubmission.retry_of_trial_id)
                 .where(JobSubmission.job_id == job_id)
@@ -2025,6 +2026,26 @@ async def ingest_trial_result(
         if grading_only and lineage is not None
         else None
     )
+    source_job_id = (
+        lineage.source_agent_job_id or lineage.source_job_id
+        if lineage is not None
+        else None
+    )
+    source_counts = (
+        await source_job_trial_counts(
+            session, [source_job_id] if source_job_id is not None else []
+        )
+        if grading_only and evidence.agent_record is not None
+        else {}
+    )
+    source_requests = (
+        source_agent_requests(
+            lineage.source_payload,
+            source_counts.get(source_job_id) if source_job_id is not None else None,
+        )
+        if lineage is not None and lineage.source_payload is not None
+        else None
+    )
     source_no_calls = (
         classify_agent_phase(
             evidence.agent_record,
@@ -2033,6 +2054,7 @@ async def ingest_trial_result(
                 if evidence.agent_final_message
                 else None
             ),
+            gateway_requests=source_requests,
             graded_error=scored_error,
             include_steps=True,
             trajectory_model_calls=trusted_calls,
