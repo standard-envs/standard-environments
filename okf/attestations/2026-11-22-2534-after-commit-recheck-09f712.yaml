@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T05:46:49Z"
+  kind: reread
+  status: pass
+  method: "Read the ingest paragraph (replacement grades, source failure) and the whole Backfill section's replacement and stored-failure paragraphs against _regrade_source_failure, ingest_trial_result's new ask, fail_stored_attempt, recheck_replacements and the db/session.py listeners. Did not re-read the rest of the note."
+  details: "Replacement recheck (#2534): the Backfill paragraph's deferred-to-#2534 sentence now says each side asks for a recheck after its own commit, names the code and the t1/t2/r1/r2 argument, and names the crash repair; the ingest paragraph gains one sentence; replacement_recheck.py and db/session.py join the sources."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T05:46:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Ingest bullet against ingest_trial_result's ask_recheck; searched the note for results.py, ingest_trial_result, regrade and replacement, and the other hits are about retained evidence and image replacement, not this path. Did not re-read the rest."
+  details: "The Ingest bullet gains one sentence: a grading replacement's score asks for a source-failure recheck after its commit (#2534)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T05:46:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for ingest_trial_result, ingest_job_result, results.py, after_commit, db/session, fail_stored, recheck, replacement and attempt_outcome_backfill. temporal-orchestration.md's after_commit passage (line 393) is the dispatcher wake only, and the survey has no hit. Neither was re-read in full."
+  details: "Named by the impact check because dataset-loading-pipeline.md and run-outcome-classification.md changed."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T05:46:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for ingest_trial_result, ingest_job_result, results.py, after_commit, db/session, fail_stored, recheck, replacement and attempt_outcome_backfill. temporal-orchestration.md's after_commit passage (line 393) is the dispatcher wake only, and the survey has no hit. Neither was re-read in full."
+  details: "Named by the impact check because dataset-loading-pipeline.md and run-outcome-classification.md changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T06:07:35Z"
+  kind: reread
+  status: pass
+  method: "Read the Backfill paragraph again against drain_beside's loop and the recheck chain in recheck_replacements and the db/session.py listener. Did not re-read the rest of the note."
+  details: "Review round: the Backfill paragraph gains the sentence that the backfill command's drain waits for the whole recheck chain before the process exits."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T06:17:10Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence against stop_beside's cancel of every running task and against the recheck's lack of a row that keeps its work. Did not re-read the rest of the note."
+  details: "Second review round: the Backfill paragraph now says a recheck is also dropped when stop_beside cancels it at a graceful shutdown, with the same rerun as the repair."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T07:00:54Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence against _run in replacement_recheck.py: it runs each asked recheck from the same background task, and drain_beside is back to origin/main's. Did not re-read the rest of the note."
+  details: "Third round, after a hung pre-push chunk: a recheck's follow-up now runs in the same background task, so the command's drain waits for the chain without a change to drain_beside."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T08:08:01Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence against _run in replacement_recheck.py: its except logs 'replacement source recheck failed' and continues, and the command's exit status is its own work's. Did not re-read the rest of the note."
+  details: "Review round 2: the Backfill paragraph now names a recheck that raises, with its warning, as a case the --include-stored-failures rerun repairs."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T08:45:37Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence against the soundness argument in the same paragraph (at least one of r1, r2 sees the other commit) and against _run in replacement_recheck.py: a lost recheck repairs nothing, and the other side's recheck repairs only what it sees. Did not re-read the rest of the note."
+  details: "Review round 3: the Backfill paragraph says a lost recheck (crash, shutdown or a raise) leaves the replacement scored only when it was the recheck that would have caught it, since the other side's recheck can repair it if it sees the commit."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T09:16:22Z"
+  kind: reread
+  status: pass
+  method: "Reread both changed sentences against the code: results.py mentions replacements only in _recheck_replacement and its ask, and the two callers of fail_stored_attempt outside it are the attempt-outcome and verifier-details backfills; _run in replacement_recheck.py now logs type(exc).__name__ only. Did not re-read the rest of the note."
+  details: "Review round 4: the Backfill paragraph says live ingest of a source's own failure walks no replacement, and that a failing recheck's warning carries the error's class only."

@@ -292,6 +292,30 @@ def _forget_gateway_cleanup(session: Session) -> None:
         session.info.pop(CLEANUP_KEY, None)
 
 
+@event.listens_for(Session, "after_commit")
+def _start_rechecks_after_commit(session: Session) -> None:
+    """Start the replacement rechecks this transaction asked for, once committed."""
+    from ge_api.services.replacement_recheck import RECHECK_KEY, start_rechecks
+
+    # A released savepoint also fires after_commit: the ask waits for the outermost.
+    if session.get_nested_transaction() is None and (
+        asked := session.info.pop(RECHECK_KEY, None)
+    ):
+        start_rechecks(asked)
+
+
+@event.listens_for(Session, "after_rollback")
+def _forget_rechecks(session: Session) -> None:
+    """A rolled-back transaction wrote nothing to recheck, so it asks for nothing."""
+    from ge_api.services.replacement_recheck import RECHECK_KEY
+
+    # Review finding shown invalid: a rolled-back savepoint keeps its ask, which runs
+    # after the outer commit, but each recheck returns when its source holds no stored
+    # failure, so a stale ask writes nothing and the outer asks must stand.
+    if session.get_nested_transaction() is None:
+        session.info.pop(RECHECK_KEY, None)
+
+
 #: Where a pooled connection keeps its server backend's pid and start time.
 _BACKEND_KEY = "ge_backend"
 _ends: set[asyncio.Task[None]] = set()
