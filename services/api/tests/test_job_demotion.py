@@ -232,6 +232,9 @@ async def test_a_repair_that_commits_as_the_demotion_writes_gets_the_job_put_bac
 
     def on_write(conn, cursor, statement, *_rest) -> None:
         """Signal when the demotion sends its job_submissions update."""
+        # Review finding shown invalid: the hook runs inside the demotion's own task,
+        # which writes the UPDATE to its socket before it yields, so the repair's
+        # commit (a different task) is sent after it; no poll of pg_stat_activity.
         if statement.lstrip().startswith("UPDATE job_submissions"):
             writing.set()
 

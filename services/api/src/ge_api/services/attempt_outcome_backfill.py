@@ -1058,7 +1058,8 @@ async def _backfill_graded_agent_errors(
                 trial.harbor_payload = payload
                 repaired.append(trial.trial_id)
             if trial.job_id is not None:
-                # A graded timeout stores no failure message, so any job error blocks.
+                # A graded timeout adds no failure message, so a job error blocks
+                # unless a stored attempt's own failure repeats it.
                 failures.setdefault(trial.job_id, set())
         await session.flush()
         jobs = await _promote_graded_jobs(session, submissions, failures)
