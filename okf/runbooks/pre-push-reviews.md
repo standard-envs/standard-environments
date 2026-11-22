@@ -533,11 +533,14 @@ socket path over 104 bytes. A gate's contracts folder is 83 bytes (with a `/User
 home) plus the worktree's folder name. Since #2526 that put
 `contracts-terraform` over the limit for any worktree name of four characters or more,
 and it failed with "Unrecognized remote plugin message" though the same tests pass in a
-shell. For `contracts-terraform`, `tf-plan` and `tf-apply` the Makefile sets
-`PLUGIN_UNIX_SOCKET_DIR` to `~/.cache/ge-gate-tmp/contracts` unless the caller already
-set a non-empty one, makes the folder in use before Terraform runs, and
-`cli/tests/test_contracts_terraform_socket.py` tests it. The gate's temp names are
-unchanged: the worktree's folder name is the user's choice, so no name length is safe.
+shell. For `contracts-terraform`, `tf-plan` and `tf-apply` the Makefile runs Terraform
+with `PLUGIN_UNIX_SOCKET_DIR` set on the command itself to `~/.cache/ge-gate-tmp/contracts`
+unless the caller set a non-empty one, in the environment or on the `make` command
+line; an empty value counts as unset. The Makefile makes the folder in use before
+Terraform runs when its path is absolute; Terraform resolves a relative path after
+`-chdir`, so the caller makes that folder. `cli/tests/test_contracts_terraform_socket.py`
+tests each of these cases. The gate's temp names are unchanged: the worktree's folder
+name is the user's choice, so no name length is safe.
 
 ## Merge-result check
 

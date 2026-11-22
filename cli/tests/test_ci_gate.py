@@ -438,10 +438,10 @@ def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
 def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:
     recipe = "\n".join(_contracts_recipe())
 
-    assert "$(TERRAFORM) -chdir=infra/litellm/gcp init -backend=false -input=false" in (
+    assert "$(TF_RUN) -chdir=infra/litellm/gcp init -backend=false -input=false" in (
         recipe
     )
-    assert "$(TERRAFORM) -chdir=infra/litellm/gcp test -no-color" in recipe
+    assert "$(TF_RUN) -chdir=infra/litellm/gcp test -no-color" in recipe
 
 
 def test_contracts_terraform_is_the_mise_pin_unless_ci_overrides_it() -> None:
@@ -516,9 +516,9 @@ def test_shared_contracts_skip_terraform_on_a_tree_without_the_module(
     tree.mkdir()
     # `make TERRAFORM=terraform` is how the CI lint job runs these same lines.
     lines = [
-        line.replace("$(TERRAFORM)", "terraform")
+        line.replace("$(TF_RUN)", "terraform")
         for line in _contracts_recipe()
-        if "$(TERRAFORM)" in line
+        if "$(TF_RUN)" in line
     ]
 
     assert len(lines) == 2

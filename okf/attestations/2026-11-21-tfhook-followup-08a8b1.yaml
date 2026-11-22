@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/tfhook-followup"
+  at: "2026-11-21T23:09:58Z"
+  kind: reread
+  status: pass
+  method: "Reread the Terraform plugin-socket paragraph against the Makefile (TF_SOCKETS, TF_RUN, tf-sockets and the four recipes that run Terraform) and cli/tests/test_contracts_terraform_socket.py; did not reread the rest of the note."
+  details: "The paragraph now says the socket folder is set inline on each Terraform command, an empty value (environment or make command line) counts as unset, and only an absolute folder is made."
