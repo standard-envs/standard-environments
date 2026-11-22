@@ -321,6 +321,25 @@ async def test_grader_files_past_the_expanded_view_budget_refuse_the_launch(
     assert "expanded view exceeds" in (job.last_error or "")
 
 
+async def test_rubrics_and_graders_past_the_view_budget_together_refuse_the_launch(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A task's rubrics and graders share one read budget: each read fits it, their
+    sum does not, and the launch is refused as one view over it would be."""
+    judge = "anthropic/claude-opus-5-5"
+    monkeypatch.setattr(
+        "ge_core.task_tree.MAX_EXPANDED_VIEW_BYTES", len(_rubric_toml(judge)) + 60
+    )
+    job, runner, _ = await _launch_task_default_judge(
+        session, bundle_storage, tmp_path, monkeypatch, judge, script="#" * 100
+    )
+
+    await session.refresh(job)
+    assert runner.submissions == []
+    assert job.failure_reason == "credential_unusable"
+    assert "expanded view exceeds" in (job.last_error or "")
+
+
 async def test_a_rubric_only_under_a_step_still_routes_the_task_default_judge(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:

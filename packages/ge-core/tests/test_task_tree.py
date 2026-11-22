@@ -407,3 +407,31 @@ async def test_files_of_one_content_are_transferred_once(tmp_path: Path) -> None
     assert sorted(tree.files) == [f"tests/{n}.py" for n in "abcd"]
     assert tree.files["tests/c.py"] == b"print('same')\n"
     assert len(storage.reads) == len(set(storage.reads)) == 3  # manifest, same, other
+
+
+async def test_a_file_an_expansion_names_shares_the_first_pass_transfer(
+    tmp_path: Path,
+) -> None:
+    """A file the expansion names that repeats one the first pass read costs no
+    second transfer, so a step Compose equal to the root's is read once."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.task_tree import load_manifest_tree
+
+    root = tmp_path / "task"
+    (root / "steps").mkdir(parents=True)
+    (root / "compose.yaml").write_text("services: {}\n")
+    (root / "steps" / "compose.yaml").write_text("services: {}\n")
+    inner = LocalFileStorage(tmp_path / "cas")
+    digest = (await inner.put_dir_layered(root)).digest
+    storage = _CountingPrefix(inner)
+
+    tree = await load_manifest_tree(
+        storage,  # type: ignore[arg-type]
+        digest,
+        ["compose.yaml"],
+        expand=lambda _files: {"steps/compose.yaml"},
+    )
+
+    assert sorted(tree.files) == ["compose.yaml", "steps/compose.yaml"]
+    assert tree.files["steps/compose.yaml"] == b"services: {}\n"
+    assert len(storage.reads) == len(set(storage.reads)) == 2  # manifest, one file

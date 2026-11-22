@@ -122,6 +122,9 @@ def task_default_judge_selector(
     row = MODEL_PROVIDERS.get(credential_provider)
     prefix = row.own_key_judge_prefix if row is not None else None
     # A rubric names its model by the row's own prefix, or the row's litellm wrapper.
+    # Review finding shown invalid: `openai/byok/...` is the gateway's own route, not
+    # a model a rubric names; a hand-built id the provider does not serve fails on the
+    # caller's key at grading (PR 1703), as any wrong model name does.
     leads = (
         ()
         if row is None

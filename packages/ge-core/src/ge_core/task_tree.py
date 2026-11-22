@@ -611,12 +611,14 @@ async def load_manifest_tree(
     """Fetch matched and named files under per-file and expanded-view limits."""
     raw = await read_layer_manifest(storage, digest)
     entries = decode_layer_manifest(raw)
+    read: dict[str | None, bytes] = {}
     files = await _fetch(
         storage,
         entries,
         _matcher(patterns),
         caps,
         prior={} if expand is not None else None,
+        read=read,
     )
     if expand is not None:
         requested = set(files)
@@ -628,7 +630,9 @@ async def load_manifest_tree(
                 break
             requested.update(named)
             files.update(
-                await _fetch(storage, entries, named.__contains__, caps, prior=files)
+                await _fetch(
+                    storage, entries, named.__contains__, caps, prior=files, read=read
+                )
             )
     return ManifestTree(tuple(entries), files)
 
@@ -649,8 +653,10 @@ async def _fetch(
     caps: Mapping[str, int] | None,
     *,
     prior: Mapping[str, bytes] | None = None,
+    read: dict[str | None, bytes] | None = None,
 ) -> dict[str, bytes]:
-    """The verified bytes of every wanted file entry, each under its cap."""
+    """The verified bytes of every wanted file entry, each under its cap; *read* holds
+    the bytes already transferred by digest, shared across a tree's passes."""
     selected = [
         entry
         for entry in entries
@@ -670,7 +676,7 @@ async def _fetch(
                     f"{entry.path} is {entry.size} bytes, over the {cap}-byte cap"
                 )
     files: dict[str, bytes] = {}
-    read: dict[str | None, bytes] = {}
+    read = {} if read is None else read
     for entry in selected:
         cap = _cap_for(entry.path, caps)
         # A digest names its bytes, so a path sharing one costs no second transfer.

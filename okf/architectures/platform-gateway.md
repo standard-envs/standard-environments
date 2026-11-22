@@ -934,8 +934,9 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   run time is not seen and falls back to the grader's own error, and a `task.toml` that only
   declares the variable in `[verifier.env]` does not count. Only common script extensions
   are read (`py`, `sh`, `bash`, `js`, `ts`, `mjs`, `rb`, `r`); a task reference that is not a
-  stored bundle, a file over the 2 MiB read cap, or matched files together over the bundle's
-  64 MiB expanded-view budget (`MAX_EXPANDED_VIEW_BYTES`), fails the launch the same way, since
+  stored bundle, a file over the 2 MiB read cap, or a task's rubrics and matched scripts
+  together over the bundle's 64 MiB expanded-view budget (`MAX_EXPANDED_VIEW_BYTES`, one
+  budget across both reads), fails the launch the same way, since
   its graders cannot be checked. Every rubric naming one model on the key's own provider (`openai/gpt-5-mini` on an
   OpenAI key; `openai/cheaperinference/<model>` on a CheaperInference key, the row's own
   litellm wrapper `judge_route_prefix`) freezes that model as an own-key judge route and sends the verifier

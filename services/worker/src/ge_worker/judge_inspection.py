@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from ge_api.db.tables import UserCredential
+from ge_core import task_tree
 from ge_core.bundle import open_bundle, task_reference_digest
 from ge_core.models.credential import CredentialNotMaterialisable, env_for
 from ge_core.ports.storage import ObjectStorage
@@ -24,9 +25,10 @@ _CANNOT = "a saved key cannot judge this task: "
 
 
 async def _read(
-    storage: ObjectStorage, raw: str, globs: tuple[str, ...]
+    storage: ObjectStorage, raw: str, globs: tuple[str, ...], held: int = 0
 ) -> dict[str, bytes]:
-    """The files of task *raw* matching *globs*, under the bundle's read budget."""
+    """The files of task *raw* matching *globs*, with the *held* bytes already read
+    for it, under the bundle's read budget."""
     digest = task_reference_digest(raw)
     if digest is None:
         raise UnroutableTaskJudge(
@@ -37,7 +39,12 @@ async def _read(
         async with open_bundle(
             storage, digest, globs, expand=lambda _files: set()
         ) as opened:
-            return dict(opened.files)
+            files = dict(opened.files)
+        if held + sum(map(len, files.values())) > task_tree.MAX_EXPANDED_VIEW_BYTES:
+            raise TooLarge(
+                f"expanded view exceeds {task_tree.MAX_EXPANDED_VIEW_BYTES} bytes"
+            )
+        return files
     except TooLarge as exc:
         raise UnroutableTaskJudge(
             f"{_CANNOT}{exc}, so its graders cannot be checked for key reads"
@@ -55,8 +62,10 @@ async def task_default_judge_for(
         if isinstance(entry, dict) and (raw := entry.get("path"))
     ]
     names: list[str | None] = []
+    held: dict[str, int] = {}
     for raw in tasks:
         files = await _read(storage, raw, RUBRIC_GLOBS)
+        held[raw] = sum(map(len, files.values()))
         names.extend(await asyncio.to_thread(rubric_judge_names, files))
     selector = task_default_judge_selector(names, credential.provider.value)
     try:
@@ -66,11 +75,11 @@ async def task_default_judge_for(
         # the design of every own-key judge (one frozen model, revoked at job end);
         # this scan refuses scripts that name the raw key's variable, text match only.
         key_names = {}
-    # Scripts matter only when a key is handed over, and only for a name it lands in.
-    # Review finding shown invalid: a launch refused for its judges is not scanned, so
-    # a task with both faults names the first; every grader read for it is wasted.
+    # Review findings shown invalid: scripts are read only when a judge routes and a key
+    # lands, so a launch naming no judge, or refused for its judges, reads none; a
+    # grader needing a key it is never handed fails the same with none saved.
     for raw in tasks if selector is not None and key_names else ():
-        files = await _read(storage, raw, GRADER_GLOBS)
+        files = await _read(storage, raw, GRADER_GLOBS, held[raw])
         if read := await asyncio.to_thread(grader_script_key_read, files, key_names):
             raise UnroutableTaskJudge(
                 f"the grader script {read[0]} reads {read[1]} itself, and a "
