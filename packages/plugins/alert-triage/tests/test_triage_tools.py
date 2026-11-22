@@ -36,13 +36,23 @@ def _serve(routes: dict[str, str]) -> httpx.MockTransport:
     return httpx.MockTransport(handler)
 
 
-def _tools(routes: dict[str, str], run_dir: Path = Path("unused"), repo_dir: Path = ROOT) -> dict:
+def _tools(
+    routes: dict[str, str],
+    run_dir: Path = Path("unused"),
+    repo_dir: Path = ROOT,
+    error_transport: httpx.BaseTransport | None = None,
+) -> dict:
     """The read tools by name, built over clients that answer from the recorded `routes`."""
     transport = _serve(routes)
     tools = read_tools(
         monitoring=MonitoringClient("p", token=lambda: "t", base_url="https://m.test", transport=transport),
         logs=LoggingClient("p", token=lambda: "t", base_url="https://l.test", transport=transport),
-        error_reports=ErrorReportingClient("p", token=lambda: "t", base_url="https://e.test", transport=transport),
+        error_reports=ErrorReportingClient(
+            "p",
+            token=lambda: "t",
+            base_url="https://e.test",
+            transport=error_transport or transport,
+        ),
         iam=IamClient("p", token=lambda: "t", base_url="https://i.test", transport=transport),
         osv=OSVClient(base_url="https://o.test", transport=transport),
         repo_dir=repo_dir,
@@ -110,14 +120,18 @@ def test_error_group_opens_the_group_the_mail_links_and_keeps_evidence(tmp_path)
 def test_error_group_masks_a_credential_before_the_agent_or_evidence_sees_it(tmp_path):
     """An event message is arbitrary error text; a token in it is masked in the reply and file."""
     secret = "Authorization: Bearer " + "abcdEFGH1234" * 3
-    tools = _tools(
-        {
-            "/groupStats": "errorreporting/group-stats.json",
-            "/events": "errorreporting/events-secret.json",
-            "/groups/abc123": "errorreporting/group.json",
-        },
-        run_dir=tmp_path,
-    )
+    events = json.loads((PROBES / "errorreporting/events.json").read_text())
+    events["errorEvents"][0]["message"] += f" {secret}"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer the group, stats and the credential-bearing events."""
+        if request.url.path.endswith("/groupStats"):
+            return httpx.Response(200, json=json.loads((PROBES / "errorreporting/group-stats.json").read_text()))
+        if request.url.path.endswith("/events"):
+            return httpx.Response(200, json=events)
+        return httpx.Response(200, json=json.loads((PROBES / "errorreporting/group.json").read_text()))
+
+    tools = _tools({}, run_dir=tmp_path, error_transport=httpx.MockTransport(handler))
     result = tools["error_group"].invoke({"group": "abc123"})
     evidence = (tmp_path / "evidence" / "error-groups.json").read_text()
     assert secret not in result and secret not in evidence
@@ -176,7 +190,12 @@ def test_a_credential_in_a_log_line_never_reaches_the_agent():
         for t in read_tools(
             monitoring=MonitoringClient("p", token=lambda: "t", base_url="https://m.test", transport=transport),
             logs=logs,
-            error_reports=ErrorReportingClient("p", token=lambda: "t", base_url="https://e.test", transport=transport),
+            error_reports=ErrorReportingClient(
+                "p",
+                token=lambda: "t",
+                base_url="https://e.test",
+                transport=transport,
+            ),
             iam=IamClient("p", token=lambda: "t", base_url="https://i.test", transport=transport),
             osv=OSVClient(base_url="https://o.test", transport=transport),
             repo_dir=ROOT,
