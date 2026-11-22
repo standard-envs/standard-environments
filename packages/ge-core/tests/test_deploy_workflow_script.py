@@ -1286,3 +1286,46 @@ def test_a_release_whose_zero_image_cannot_be_built_leaves_the_hold_to_the_zero_
     assert done.returncode == 0, done.stderr
     assert "::warning title=Zero image not built::" in done.stdout
     assert json.loads((tmp_path / "zero.json").read_text()) == {"ref": ""}
+
+
+def test_resolver_read_object_treats_every_listing_error_as_unreadable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A missing object is absent; a failed listing is a read failure, not empty."""
+    (resolve,) = [
+        step
+        for step in _workflow()["jobs"]["apply"]["steps"]
+        if step.get("name") == "Resolve the Error Reporting group a merged fix names"
+    ]
+    script = resolve["run"]
+    start = script.index("read_object() {")
+    end = script.index("\n}\n", start) + len("\n}\n")
+    helper = script[start:end]
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    gcloud = bin_dir / "gcloud"
+    gcloud.write_text(
+        "#!/bin/sh\n"
+        'if [ "$1" = "storage" ] && [ "$2" = "ls" ]; then\n'
+        '  echo "$GCLOUD_LISTING" >&2; exit 1; fi\n'
+        "exit 0\n"
+    )
+    gcloud.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:{os.environ['PATH']}")
+
+    denied = subprocess.run(
+        ["bash", "-c", f"{helper}\nread_object gs://bucket/object"],
+        env={**os.environ, "GCLOUD_LISTING": "Permission denied"},
+        capture_output=True,
+        text=True,
+    )
+    assert denied.returncode == 1
+
+    absent = subprocess.run(
+        ["bash", "-c", f"{helper}\nread_object gs://bucket/object"],
+        env={**os.environ, "GCLOUD_LISTING": "One or more URLs matched no objects."},
+        capture_output=True,
+        text=True,
+    )
+    assert absent.returncode == 0

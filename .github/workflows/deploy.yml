@@ -352,6 +352,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          # Read one GCS object; a missing object is empty, any other listing error is a failure.
           read_object() {
             local uri="$1" listing
             if ! listing="$(gcloud storage ls "$uri" 2>&1)"; then
@@ -477,6 +478,7 @@ jobs:
           resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
           if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
             uv run python scripts/resolve_error_groups.py --mark-retry "${PWD}/.ge-error-group-pending"
+            gcloud storage cp "${PWD}/.ge-error-group-pending" "$fresh_uri" 2>/dev/null || true
             if [ "$state_read_failed" != "true" ]; then
               gcloud storage cp "${PWD}/.ge-error-group-pending" "$state_uri" 2>/dev/null || true
             elif [ "$new_state_read_failed" != "true" ]; then

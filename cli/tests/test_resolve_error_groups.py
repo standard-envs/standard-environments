@@ -285,3 +285,19 @@ def test_checkpoint_encoding_and_retry_marking_live_in_one_place():
     assert mark_retry("projects/p/groups/a\t120\t0\nprojects/p/groups/b\t90\t1\n") == (
         "projects/p/groups/a\t120\t1\nprojects/p/groups/b\t90\t1\n"
     )
+
+
+def test_a_refused_put_is_a_retryable_failure():
+    """A PUT refusal raises, so the checkpoint keeps the group for the next deploy."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Read the group, then refuse its update."""
+        if request.method == "GET":
+            return httpx.Response(200, json={"name": GROUP, "resolutionStatus": "OPEN"})
+        return httpx.Response(403, json={"error": {"message": "denied"}})
+
+    client = httpx.Client(
+        base_url="https://e.test", transport=httpx.MockTransport(handler)
+    )
+    with pytest.raises(RuntimeError, match="denied"):
+        resolve(client, GROUP)

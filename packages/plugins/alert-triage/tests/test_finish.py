@@ -190,6 +190,18 @@ def test_publish_removes_body_supplied_markers(repo, run_dir, target, signed_in,
     assert gh.created()[-1] == "```\na\n\n\nb\n```\n"
 
 
+def test_publish_puts_the_marker_on_an_already_open_pull_request(repo, run_dir, target, signed_in, gh):
+    """A run that reuses an open PR updates its body with the current code-owned marker."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert edited and "Error-Group: projects/p/groups/abc123" in edited[-1]
+
+
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
     """No evidence, or evidence of more than one group, leaves the body alone."""
     (repo / "a.txt").write_text("fixed\n")

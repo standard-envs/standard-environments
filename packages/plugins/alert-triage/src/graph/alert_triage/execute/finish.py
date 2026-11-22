@@ -84,6 +84,10 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
         repo, "pr", "view", branch, "--repo", target.repo, "--json", "url,state", "-q", 'select(.state=="OPEN").url'
     )
     if found.returncode == 0 and found.stdout.strip():
+        if "Error-Group:" in body:
+            edited = _gh(repo, "pr", "edit", branch, "--repo", target.repo, "--body-file", "-", stdin=body)
+            if edited.returncode != 0:
+                raise RuntimeError(f"gh pr edit failed: {edited.stderr.strip()}")
         return found.stdout.strip()
     made = _gh(
         repo, "pr", "create", "--repo", target.repo, "--base", target.default_branch, "--head", branch,
