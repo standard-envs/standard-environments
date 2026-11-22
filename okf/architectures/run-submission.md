@@ -1395,8 +1395,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `visible_to` read per owner decides this before any task.toml is read, so no viewer
   sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
   its lineage walk included, binds its ids as one array, so the preview still loads for a
-  group with more slots than asyncpg's 32767-parameter limit. The runs table shows each reason as an `n × reason` status line in
-  the warn color, also when no slot is left and the button is gone. A run that kept a trial is regraded by the
+  group with more slots than asyncpg's 32767-parameter limit. The runs table shows each
+  reason as an `n × reason` status line in the warn color, also when no slot is left and
+  the button is gone. A run that kept a trial is regraded by the
   task page's own `retry_grading_job`, under every refusal it applies (task regrade
   eligibility, task digest, missing agent result, retained evidence), so every lane that
   regrade serves is served here; a Batch run that kept only its output ref takes

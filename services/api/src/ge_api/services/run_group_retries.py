@@ -830,6 +830,8 @@ class _RegradeEvidence:
                 or (candidate.owner, trial.task_id) in self.hidden
             ):
                 # `retry_grading_job` finds no task the owner can see, or none at all.
+                # Review: with no task id this reads `no task None`, the press's own
+                # `no_task_refusal` text, and the panel repeats the press (#2436).
                 return no_task_refusal(trial.task_id)
             if refusal := grading_evidence_refusal(source, source_trial):
                 return refusal

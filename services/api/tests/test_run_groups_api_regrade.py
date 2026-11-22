@@ -2311,17 +2311,20 @@ async def test_a_lineage_walk_binds_as_many_parameters_whatever_its_size(
     by_id = {trial.trial_id: trial for trial in trials}
     connection = await session.connection()
 
-    async def walk(starts: list[Trial]) -> tuple[dict[UUID, RegradeRoot], list[int]]:
-        """Walk *starts*, with how many parameters each statement bound."""
-        bound: list[int] = []
+    async def walk(
+        starts: list[Trial],
+    ) -> tuple[dict[UUID, RegradeRoot], list[tuple[str, int]]]:
+        """Walk *starts*, with the table and parameter count of each read."""
+        bound: list[tuple[str, int]] = []
 
         def count(
             _conn: object, _cursor: object, sql: str, values: tuple, *_: object
         ) -> None:
             """Record each read of trials or jobs; SQLAlchemy's eager relationship loads
             bind their keys 500 at a time, so they stay under the limit at any size."""
-            if sql.lstrip().startswith(("SELECT job_submissions.", "SELECT trials.")):
-                bound.append(len(values))
+            head = sql.lstrip().split(".", 1)[0]
+            if head in ("SELECT job_submissions", "SELECT trials"):
+                bound.append((head.split()[1], len(values)))
 
         sa.event.listen(connection.sync_connection, "before_cursor_execute", count)
         try:
@@ -2333,6 +2336,7 @@ async def test_a_lineage_walk_binds_as_many_parameters_whatever_its_size(
     resolved, large = await walk(trials)
 
     # An expanding IN binds one parameter per id, so the larger walk would bind more.
+    assert {table for table, _ in small} == {"job_submissions", "trials"}
     assert large == small
     assert {
         trial_id: (root.trial.trial_id, root.source_agent_job_id, root.cyclic)
