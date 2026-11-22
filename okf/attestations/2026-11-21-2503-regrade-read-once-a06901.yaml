@@ -89,3 +89,10 @@
   status: unknown
   method: "Dependency-only: Named by the impact check because okf/architectures/run-submission.md changed. Searched that check's required list. Did not read these notes."
   details: "The run-submission edit is the refusal and trial-slot sentence. These notes were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane7/2503-regrade-read-once"
+  at: "2026-11-22T01:30:06Z"
+  kind: reread
+  status: pass
+  method: "Read the Runs-guide regrade sentences in okf/architectures/docs-authoring.md and the new Retry and rerun sentence beside them. Did not read the rest of that note."
+  details: "The Retry and rerun guide now says the replacement limit bounds the Batch evidence read, and a trial source still takes an unspent slot."
