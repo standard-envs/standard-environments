@@ -1,0 +1,203 @@
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:58:06Z"
+  kind: reread
+  status: pass
+  method: "Read the modified listing, Credentials guide and roster passages against model_catalogs, user_cli_models, agents, the worker drain and agent-selector; other sections were not reread."
+  details: "Page reads use stored key lists, failed routes remain visible with a reason, and retryable listing failures use the existing lease-backed retry."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:58:06Z"
+  kind: reread
+  status: pass
+  method: "Read the modified listing, Credentials guide and roster passages against model_catalogs, user_cli_models, agents, the worker drain and agent-selector; other sections were not reread."
+  details: "Page reads use stored key lists, failed routes remain visible with a reason, and retryable listing failures use the existing lease-backed retry."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:58:06Z"
+  kind: reread
+  status: pass
+  method: "Read the modified listing, Credentials guide and roster passages against model_catalogs, user_cli_models, agents, the worker drain and agent-selector; other sections were not reread."
+  details: "Page reads use stored key lists, failed routes remain visible with a reason, and retryable listing failures use the existing lease-backed retry."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:58:06Z"
+  kind: reread
+  status: pass
+  method: "Read the modified listing, Credentials guide and roster passages against model_catalogs, user_cli_models, agents, the worker drain and agent-selector; other sections were not reread."
+  details: "Page reads use stored key lists, failed routes remain visible with a reason, and retryable listing failures use the existing lease-backed retry."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:59:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for catalog status, reason, unavailability, retry and CatalogUnavailableReason; did not reread the rest of either note."
+  details: "The status registry now names retryability separately from whether a result can replace a stored list."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T21:59:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for catalog status, reason, unavailability, retry and CatalogUnavailableReason; did not reread the rest of either note."
+  details: "The status registry now names retryability separately from whether a result can replace a stored list."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T22:11:08Z"
+  kind: reread
+  status: pass
+  method: "Read the modified stored-list and Credentials guide passages against listed_catalog, agent routes and agent-selector; other sections were not reread."
+  details: "A transient failure leaves existing models selectable and shows its reason; a key with no stored models shows only the failure."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T22:11:08Z"
+  kind: reread
+  status: pass
+  method: "Read the modified stored-list and Credentials guide passages against listed_catalog, agent routes and agent-selector; other sections were not reread."
+  details: "A transient failure leaves existing models selectable and shows its reason; a key with no stored models shows only the failure."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:11:07Z"
+  kind: reread
+  status: pass
+  method: "Read the edited worker retry, local database, listing events and failure presentation passages against the worker and picker changes; other sections were not reread."
+  details: "Retries use claim deadlines, isolated local databases own their listing consumer, and the picker waits for listing events while showing failed keys."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:11:07Z"
+  kind: reread
+  status: pass
+  method: "Read the edited worker retry, local database, listing events and failure presentation passages against the worker and picker changes; other sections were not reread."
+  details: "Retries use claim deadlines, isolated local databases own their listing consumer, and the picker waits for listing events while showing failed keys."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:11:07Z"
+  kind: reread
+  status: pass
+  method: "Read the edited worker retry, local database, listing events and failure presentation passages against the worker and picker changes; other sections were not reread."
+  details: "Retries use claim deadlines, isolated local databases own their listing consumer, and the picker waits for listing events while showing failed keys."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:14:57Z"
+  kind: reread
+  status: pass
+  method: "Read the listing consumer and isolated database passages against worker main, settings and service; other sections were not reread."
+  details: "An isolated loopback development database runs its own consumer while shared databases require the existing switch."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:14:57Z"
+  kind: reread
+  status: pass
+  method: "Read the listing consumer and isolated database passages against worker main, settings and service; other sections were not reread."
+  details: "An isolated loopback development database runs its own consumer while shared databases require the existing switch."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:14:57Z"
+  kind: reread
+  status: pass
+  method: "Read the listing consumer and isolated database passages against worker main, settings and service; other sections were not reread."
+  details: "An isolated loopback development database runs its own consumer while shared databases require the existing switch."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:15:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for CLI model listing, listing consumer, GE_CLI_MODEL_LISTING and ge_test_dev_; the other sections were not read."
+  details: "The worker change enables the existing listing consumer only for an isolated loopback development database; the listed database description remains accurate."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:35:29Z"
+  kind: reread
+  status: pass
+  method: "Read the listing-event and roster-observation passage against rosterReadAfter and the picker effect; the rest of the note was not reread."
+  details: "A newer roster observation triggers another read only for a fresh timestamped listing; stale and unavailable listings wait for an event."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:37:11Z"
+  kind: reread
+  status: pass
+  method: "Read the listing-consumer deployment description against the worker enablement predicate and isolated development database contract; other sections were not reread."
+  details: "The main VM owns listings for shared Cloud SQL; an isolated development database uses its own worker."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:39:50Z"
+  kind: reread
+  status: pass
+  method: "Read rosterReadAfter, the held-record effect and the clock projection; the rest of the note was not reread."
+  details: "The reread condition uses the returned listing freshness, including when a separate clock projection has aged it."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-21T23:54:50Z"
+  kind: reread
+  status: pass
+  method: "Read the transient-failure and selector passages against rosterWithListings and the parent-to-picker regression; other sections were not reread."
+  details: "The parent roster merge carries a retained list provider failure through to the picker."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-22T01:18:22Z"
+  kind: reread
+  status: pass
+  method: "Read the retry and crash-exhaustion passages against claim_listings and the existing no-saved-list crash test; other sections were not reread."
+  details: "A final crashed attempt with no saved list shows listing_timed_out under the current attempt limit."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-22T01:27:40Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass version and refusal paragraphs against _tried and the new real-Postgres startup tests; other sections were not reread."
+  details: "The newest applicable attempt for the baked release determines retry and refusal coverage."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-22T01:51:35Z"
+  kind: reread
+  status: pass
+  method: "Read the listing read-mode, roster recovery and Credentials guide passages against the catalog service, response schema, picker and tests; other sections were not reread."
+  details: "A configured live-account listing is marked on the response; a later-settled successful live roster can clear its held unavailable state, while stored and unknown listings still wait for events."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-22T01:51:35Z"
+  kind: reread
+  status: pass
+  method: "Read the listing read-mode, roster recovery and Credentials guide passages against the catalog service, response schema, picker and tests; other sections were not reread."
+  details: "A configured live-account listing is marked on the response; a later-settled successful live roster can clear its held unavailable state, while stored and unknown listings still wait for events."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-22T01:51:35Z"
+  kind: reread
+  status: pass
+  method: "Read the listing read-mode, roster recovery and Credentials guide passages against the catalog service, response schema, picker and tests; other sections were not reread."
+  details: "A configured live-account listing is marked on the response; a later-settled successful live roster can clear its held unavailable state, while stored and unknown listings still wait for events."

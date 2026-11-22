@@ -373,7 +373,7 @@ from ge_worker.schema_gate import (
     assert_database_schema_current,
     is_schema_programming_error,
 )
-from ge_worker.settings import WorkerSettings
+from ge_worker.settings import WorkerSettings, cli_model_listing_enabled
 from ge_worker.studio_admission import (
     STUDIO_LANE_REFRESH_SECONDS,
     StudioTickAdmission,
@@ -6933,11 +6933,16 @@ class JobService:
             raise
         return synced.deleted + synced.filled
 
+    @property
+    def cli_model_listing_enabled(self) -> bool:
+        """Whether this worker owns model listing for its configured database."""
+        return cli_model_listing_enabled(self._services.settings, get_api_settings())
+
     async def list_cli_models(self) -> int:
         """One lane's `cli-model-listing` pass: list one request with its user's own
-        sign-ins; claims nothing unless this deployment lists (the main VM)."""
+        sign-ins; claims nothing unless this worker owns listing for its database."""
         settings = self._services.settings
-        if not settings.cli_model_listing_enabled:
+        if not self.cli_model_listing_enabled:
             return 0
         async with httpx.AsyncClient(timeout=15.0) as http:
             return await run_listing_sweep(
@@ -6954,10 +6959,10 @@ class JobService:
             )
 
     async def request_stale_cli_lists(self) -> int:
-        """The listing consumer's start pass: queue each group this host's baked CLI
-        has not listed; queues nothing unless this deployment lists (the main VM)."""
+        """Queue each group this host's baked CLI has not listed, only where this
+        worker owns listing for its database."""
         settings = self._services.settings
-        if not settings.cli_model_listing_enabled:
+        if not self.cli_model_listing_enabled:
             return 0
         return await request_stale_listings(
             self._sessionmaker, home_root=settings.cli_home_root

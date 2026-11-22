@@ -762,7 +762,9 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
 
 # Review finding declined: kept among the own-key route tests around it, which share
 # `_register` and the registry setup; splitting this module is a change of its own.
-@pytest.mark.parametrize("case", ["designated", "newest", "newest_lists_none"])
+@pytest.mark.parametrize(
+    "case", ["designated", "newest", "newest_lists_none", "newest_unavailable"]
+)
 async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     client: httpx.AsyncClient,
     api_app,
@@ -779,6 +781,7 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import OpenAICompatibleModelsCatalog
     from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
 
     observed = datetime.now(UTC)
     monkeypatch.setattr(harness_registry, "_utcnow", lambda: observed)
@@ -820,6 +823,13 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
             )
             if case == "newest_lists_none" and len(self.listed) == 1:
                 return dataclasses.replace(listing, models=())
+            if case == "newest_unavailable" and len(self.listed) == 1:
+                return dataclasses.replace(
+                    listing,
+                    models=(),
+                    freshness=CatalogFreshness.UNAVAILABLE,
+                    reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+                )
             return listing
 
     async def accept(*args, **kwargs):
@@ -906,11 +916,20 @@ async def test_the_roster_lists_only_the_preferred_and_named_own_keys(
         first = next(iter(routes))
         assert service.listed == [first]
         assert [routes[key] for key in routes] == [listed, [], [], [], [], []]
-    else:
+    elif case == "newest_lists_none":
         # The newest key lists no model, so its route drops and every other is listed.
         assert sorted(service.listed) == sorted(ids)
         assert set(routes) == set(ids) - {service.listed[0]}
         assert all(choices == listed for choices in routes.values())
+    else:
+        assert service.listed[0] in routes
+        failed = next(
+            route
+            for route in goose["model_routes"]
+            if route.get("credential_id") == service.listed[0]
+        )
+        assert failed["catalog"]["reason"] == "provider_unavailable"
+        assert failed["catalog"]["choices"] == []
     assert asked == []
 
 
@@ -1140,20 +1159,31 @@ async def test_plugin_picks_ask_for_a_key_when_none_can_run_the_harness(
 async def test_plugin_picks_say_so_when_no_key_lists_its_models(
     client: httpx.AsyncClient,
     api_app,
+    session,
     monkeypatch: pytest.MonkeyPatch,
     users: dict[str, str],
 ) -> None:
     """A key its provider refuses still reads usable (three of the owner's did on
     2026-11-12): the verdict list offers langgraph, the picked row says why not."""
+    from ge_api.testing import seed_cli_listing
+
     headers = as_user(users["contributor"])
     async with _own_key_gateway(api_app, monkeypatch, listing_status=401):
-        await _register(
+        credential_id = await _register(
             client,
             users,
             provider="anthropic",
             kind="api_key",
             label="dead_anthropic",
             secret="sk-ant-api03-private-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        )
+        await seed_cli_listing(
+            session,
+            credential_id,
+            harness="anthropic",
+            version="*",
+            slugs=[],
+            reason="credential_unusable",
         )
         picked = await client.get(
             "/agents?agent=langgraph&plugin_picks=true", headers=headers
@@ -1164,7 +1194,9 @@ async def test_plugin_picks_say_so_when_no_key_lists_its_models(
 
     assert picked.status_code == 200, picked.text
     (row,) = picked.json()["items"]
-    assert row["model_routes"] == []
+    (failed_route,) = row["model_routes"]
+    assert failed_route["catalog"]["choices"] == []
+    assert failed_route["catalog"]["reason"] == "credential_unusable"
     assert (row["state"], row["reason"]) == (
         "unavailable",
         "None of your API keys lists its models right now, so langgraph has "

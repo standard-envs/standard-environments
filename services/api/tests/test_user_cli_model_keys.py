@@ -628,6 +628,8 @@ async def test_removing_a_key_preserves_other_keys_in_a_mixed_request(
     assert claim.sign_in == B
 
 
+# Review (PR 2594): these retries share the per-key row and credential fixtures;
+# the repository has no test-file line limit.
 @pytest.mark.parametrize(
     "provider_id", ["anthropic", "cheaperinference", "deepseek", "google", "openai"]
 )
@@ -758,6 +760,7 @@ def test_every_catalog_unavailability_reason_declares_transience():
 
     assert all(
         type(vars(reason).get("_transient")) is bool
+        and type(vars(reason).get("_retryable")) is bool
         for reason in CatalogUnavailableReason
     )
 
@@ -859,3 +862,161 @@ async def test_refresh_queues_key_not_covered_by_old_waiting_request(session):
         )
     assert set(claimed) == {A, B}
     assert len(claimed) == 2
+
+
+@pytest.mark.parametrize(
+    "provider_id", ["anthropic", "cheaperinference", "deepseek", "google", "openai"]
+)
+async def test_every_direct_key_keeps_provider_failure_during_retry_and_giveup(
+    session, provider_id
+):
+    """Every direct key exposes the failure during both claims and after give-up."""
+    from ge_api.services.user_cli_models import renew_listing_lease
+
+    provider = MODEL_PROVIDERS[provider_id]
+    user_id = await _user(session)
+    credential = UserCredential(
+        credential_id=A,
+        user_id=user_id,
+        provider=provider.credential_provider,
+        kind=KEY,
+        label="retry key",
+        secret_ref="file:retry-key",
+        fingerprint="retry-key",
+        hint="test",
+        is_default=False,
+        created_at=datetime.now(UTC),
+    )
+    session.add(credential)
+    await session.flush()
+    await request_listing(
+        session,
+        user_id=user_id,
+        harness=provider_id,
+        kind=KEY,
+        version="*",
+        asked=A,
+        sign_in=A,
+    )
+    for attempt in (1, 2):
+        [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+        assert claim.attempts == attempt
+        await record_listing(
+            session,
+            group=claim,
+            version="*",
+            models=[],
+            reason="provider_unavailable",
+            reported_version=None,
+        )
+        catalog = await user_listed_catalog(session, provider, credential, version=None)
+        assert catalog.reason == "provider_unavailable"
+        assert catalog.models == ()
+        await renew_listing_lease(session, claim=claim, lease=timedelta(seconds=-1))
+    assert await claim_listings(session, lease=timedelta(minutes=5), limit=1) == []
+    row = await read_listing(session, user_id=user_id, harness=provider_id)
+    assert row.requested == []
+    catalog = await user_listed_catalog(session, provider, credential, version=None)
+    assert catalog.reason == "provider_unavailable"
+    assert catalog.models == ()
+
+
+@pytest.mark.parametrize(
+    ("reason", "retryable"),
+    [
+        ("credential_unusable", False),
+        ("harbor_unavailable", True),
+        ("provider_timeout", True),
+        ("provider_rate_limited", True),
+        ("provider_unavailable", True),
+        ("invalid_response", False),
+        ("response_too_large", False),
+        ("connector_replaced", True),
+        ("cache_expired", True),
+        ("platform_key_missing", False),
+        ("listing_unsupported", False),
+        ("platform_key_unusable", False),
+        ("listing", False),
+        ("listing_timed_out", False),
+    ],
+)
+async def test_status_controls_retry_and_restart_recovery(session, reason, retryable):
+    """Only retryable outcomes keep a claim and recover in the startup pass."""
+    from ge_api.services.user_cli_models import renew_listing_lease
+
+    user_id = await _user(session)
+    await _key(session, user_id, A)
+    await _ask(session, user_id, A)
+    [claim] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    await record_listing(
+        session,
+        group=claim,
+        version="*",
+        models=[],
+        reason=reason,
+        reported_version=None,
+        refused=[A] if reason == "credential_unusable" else [],
+    )
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert bool(row.requested) is retryable
+    if retryable:
+        assert row.requested[0]["last_failure"] == reason
+        credential = await session.get(UserCredential, A)
+        catalog = await user_listed_catalog(
+            session, MODEL_PROVIDERS[OPENAI], credential, version=None
+        )
+        assert catalog.reason == reason
+        assert catalog.models == ()
+        await renew_listing_lease(session, claim=claim, lease=timedelta(seconds=-1))
+        [second] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+        await record_listing(
+            session,
+            group=second,
+            version="*",
+            models=[],
+            reason=reason,
+            reported_version=None,
+        )
+        await renew_listing_lease(session, claim=second, lease=timedelta(seconds=-1))
+        assert await claim_listings(session, lease=timedelta(minutes=5), limit=1) == []
+        row = await read_listing(session, user_id=user_id, harness=OPENAI)
+        assert row.versions["*"][str(A)]["reason"] == reason
+        assert await request_unlisted_groups(session, baked={OPENAI: "*"}) == 1
+    else:
+        assert await request_unlisted_groups(session, baked={OPENAI: "*"}) == 0
+
+
+async def test_a_crashed_retry_keeps_the_last_failure_with_its_saved_list(session):
+    """An expired second claim cannot erase the last returned failure status."""
+    from ge_api.services.user_cli_models import renew_listing_lease
+
+    user_id = await _user(session)
+    await _key(session, user_id, A)
+    await _list(session, user_id, A)
+    await _ask(session, user_id, A)
+    [first] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    await record_listing(
+        session,
+        group=first,
+        version="*",
+        models=[],
+        reason="provider_timeout",
+        reported_version=None,
+    )
+    await renew_listing_lease(session, claim=first, lease=timedelta(seconds=-1))
+    [second] = await claim_listings(session, lease=timedelta(seconds=-1), limit=1)
+    assert second.attempts == 2
+    assert await claim_listings(session, lease=timedelta(minutes=5), limit=1) == []
+    row = await read_listing(session, user_id=user_id, harness=OPENAI)
+    assert row.requested == []
+    entry = row.versions["*"][str(A)]
+    assert entry["models"] == MODELS
+    assert entry["checked_reason"] == "provider_timeout"
+    credential = await session.get(UserCredential, A)
+    catalog = await user_listed_catalog(
+        session, MODEL_PROVIDERS[OPENAI], credential, version=None
+    )
+    assert catalog.reason == "provider_timeout"
+    assert [model.provider_model_id for model in catalog.models] == [
+        model["id"] for model in MODELS
+    ]

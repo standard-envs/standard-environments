@@ -103,13 +103,16 @@ and `LiteLlmProxyClient` holds none. A read
 returns the models as the last sync marked them (the sync marks a price older than 24
 hours `cache_expired`), so a model priced fresh at the sync stays listed after its price
 passes 24 hours, until the next start or admin refresh; a provider with no row yet adds
-no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) reads the roster again
-at the earliest price deadline still ahead when it loaded, and for none already past,
-since a stored list read at any age returns the same row. It also drops a held
-credential listing and asks again once, per roster read, when a route of that credential
-was observed after the listing (`rosterObservedAt`), replacing a read already asking again
-that began before it, and `rosterWithListings` leaves such a route to the roster until
-then. A `listings:{viewer}` frame (a sweep or Refresh models
+no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) marks a held credential
+listing stale at its earliest future price or freshness deadline without reading it again.
+A listing event triggers the next read. A newer roster observation also drops a held
+credential listing and asks again once per roster read, when that listing is fresh and
+timestamped and a route was observed after it (`rosterObservedAt`). This replaces a read
+already asking again that began before it, and `rosterWithListings` leaves that route to
+the roster until then. Stored or unknown stale and unavailable listings wait for an
+event. For an unavailable live-account listing, a later-settled successful raw roster
+read clears the held failure; an older request that settles late can temporarily clear
+it too, until the next read or submit. A `listings:{viewer}` frame (a sweep or Refresh models
 storing a group list, or a refresh queued or claimed) drops every held listing and aborts
 the reads in flight, as does a reconnect or resync, which may have missed one; the first
 ready replay of the subject is neither (`LiveEvents.heardRevision`, a place in one sequence of
@@ -159,8 +162,12 @@ and no `freshness`, and costs no listing. Those keys are rechecked in one query 
 listings return, so a key revoked during the read is dropped, as a listed one is. `own_key_catalogs` in
 `services/api/src/ge_api/services/own_key_catalogs.py` makes this choice and lists the keys, and
 `list_agent_roster` builds the routes from what it returns. Each selected Anthropic, CheaperInference, DeepSeek, Google or OpenAI API key reads its
-own stored entry in `user_cli_models`; a missing or failed entry falls back to the
-provider on a page read. A refusal belongs only to that key and its route is dropped. OpenRouter uses its separate catalog path.
+own stored entry in `user_cli_models` with no page-time provider call. A missing or
+failed key with no stored list remains a disabled route with its reason and no
+selectable models. A transient failure leaves stored models selectable and shows
+its reason. Failed non-default keys remain visible with their own reason; when every
+plugin key fails, the harness shows those reasons. A successful empty list is omitted.
+A refusal belongs only to that key. OpenRouter uses its separate catalog path.
 These routes are absent while the server kill switch is off. A harness that takes the
 key's provider natively gets no such route for that provider: claude-code shows no
 Anthropic own-key route, codex and qwen-coder no OpenAI one, the archipelago family no

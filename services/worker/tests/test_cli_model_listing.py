@@ -880,6 +880,10 @@ async def test_a_refresh_the_provider_refuses_is_recorded_and_the_cli_never_runs
 ) -> None:
     """Review finding (2026-10-02): the pre-listing refresh and its reasons had no
     test; a token due within the hour is refreshed before the CLI may use it."""
+    from contextlib import nullcontext
+
+    from ge_worker.cli_model_listing import ListingProviderUnavailable
+
     caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
     credential_id = await _seed(
         sessions,
@@ -896,16 +900,26 @@ async def test_a_refresh_the_provider_refuses_is_recorded_and_the_cli_never_runs
     )
 
     async with httpx.AsyncClient(transport=reply) as token_endpoint:
-        await run_listing_sweep(
-            _deps(isolated_engine, store, tmp_path, cli, token_endpoint), limit=2
+        expected = (
+            pytest.raises(ListingProviderUnavailable)
+            if status == 503
+            else nullcontext()
         )
+        with expected:
+            await run_listing_sweep(
+                _deps(isolated_engine, store, tmp_path, cli, token_endpoint), limit=2
+            )
 
     assert not ran.exists()
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="codex")
     entry = row.versions["0.159.3"]["oauth_subscription"]
     assert (entry["reason"], entry["cause"]) == (reason, cause)
-    assert row.requested == []
+    if status == 503:
+        assert len(row.requested) == 1
+        assert row.requested[0]["last_failure"] == "provider_unavailable"
+    else:
+        assert row.requested == []
     [line] = _failure_lines(caplog, credential_id)
     assert f"reason={reason} cause={cause} exit=None" in line
     # The refresh error's message gives the endpoint's HTTP status, never a token.
@@ -1034,12 +1048,534 @@ async def test_the_worker_lists_only_where_its_switch_is_on(
         assert listed == 0 and len(row.requested) == 1
 
 
+# Review (PR 2594): retry cases share the listing worker's fixtures;
+# the repository has no test-file line limit.
+@pytest.mark.parametrize(
+    ("responses", "expected_calls", "expected_reason", "expected_delays"),
+    [
+        ([503, 200], 2, None, [1.0]),
+        ([503, 503], 2, "provider_unavailable", [1.0, 2.0]),
+        ([429, 200], 2, None, [1.0]),
+        ([429, 429], 2, "provider_rate_limited", [1.0, 2.0]),
+        (["timeout", 200], 2, None, [1.0]),
+        (["timeout", "timeout"], 2, "provider_timeout", [1.0, 2.0]),
+        ([401], 1, "credential_unusable", []),
+    ],
+)
+async def test_provider_failure_retries_without_a_refresh_click(
+    isolated_engine,
+    sessions,
+    store,
+    tmp_path,
+    monkeypatch,
+    responses,
+    expected_calls,
+    expected_reason,
+    expected_delays,
+) -> None:
+    """A transient failure retries twice at most; refusal finishes immediately."""
+    from test_cli_listing_events import HANG_GUARD
+
+    from ge_api.services.model_catalogs import user_listed_catalog
+    from ge_api.services.worker_wakes import WorkerWakes
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_worker import cli_model_listing as listing
+
+    credential_id = await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-test-key-for-retry",
+        request=False,
+    )
+    calls = []
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Answer the first attempt with a failure and optionally recover."""
+        status = responses[len(calls)]
+        calls.append(status)
+        if status == "timeout":
+            raise httpx.ReadTimeout("simulated timeout")
+        return httpx.Response(
+            status,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-3.1-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(listing, "worker_wakes", wakes)
+    stop = asyncio.Event()
+    delays = []
+    lease_lengths = []
+    original_wait = listing._wait_for_listing_change
+    original_renew = listing.renew_listing_lease
+
+    async def observe_renew(*args, **kwargs):
+        """Record the requested retry lease before the database sets its deadline."""
+        lease_lengths.append(kwargs["lease"].total_seconds())
+        return await original_renew(*args, **kwargs)
+
+    monkeypatch.setattr(listing, "renew_listing_lease", observe_renew)
+
+    async def observe_wait(_changed, _stop, delay):
+        """Inspect the persisted status before each retry; stop when idle."""
+        if delay is None:
+            stop.set()
+            return
+        delays.append(delay)
+        async with sessions() as other, other.begin():
+            assert (
+                await claim_listings(other, lease=timedelta(minutes=10), limit=2) == []
+            )
+        async with sessions() as session:
+            credential = await session.get(UserCredential, credential_id)
+            catalog = await user_listed_catalog(
+                session, MODEL_PROVIDERS["google"], credential, version=None
+            )
+            assert (
+                catalog.reason
+                == {
+                    503: "provider_unavailable",
+                    429: "provider_rate_limited",
+                    "timeout": "provider_timeout",
+                }[responses[0]]
+            )
+        await original_wait(_changed, _stop, delay)
+
+    monkeypatch.setattr(listing, "_wait_for_listing_change", observe_wait)
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+
+        async def drain():
+            """Run the same durable sweep used by the worker's lane."""
+            return await run_listing_sweep(deps, limit=2)
+
+        await asyncio.wait_for(
+            listing.run_listing_consumer(sessions, drain, stop), HANG_GUARD
+        )
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="google")
+    entry = row.versions["*"][str(credential_id)]
+    assert len(calls) == expected_calls
+    assert lease_lengths == expected_delays
+    assert len(delays) == len(expected_delays)
+    assert all(
+        0 < actual <= requested
+        for actual, requested in zip(delays, expected_delays, strict=True)
+    )
+    assert entry["reason"] == expected_reason
+    assert row.requested == []
+    if expected_reason is None:
+        assert [model["id"] for model in entry["models"]] == ["gemini-3.1-pro"]
+    else:
+        assert entry["models"] == []
+
+
+async def test_provider_retry_success_reaches_the_listing_stream(
+    isolated_engine, sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A retry commits models and sends its viewer a PostgreSQL-to-SSE wake."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import Request
+    from test_cli_listing_events import HANG_GUARD
+
+    from ge_api.routers import live as live_router
+    from ge_api.services.identity import DatabasePrincipalRepository
+    from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes
+    from ge_api.services.model_catalogs import user_listed_catalog
+    from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+    from ge_api.services.worker_wakes import WorkerWakes
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_worker import cli_model_listing as listing
+
+    credential_id = await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-test-key-for-live-retry",
+        request=False,
+    )
+    retry_started, release = asyncio.Event(), asyncio.Event()
+    stop = asyncio.Event()
+    calls = 0
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        """Hold the claimed retry so only its result write remains ahead."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("simulated timeout")
+        assert calls == 2
+        retry_started.set()
+        await release.wait()
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-3.1-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(listing, "worker_wakes", wakes)
+    original_wait = listing._wait_for_listing_change
+
+    async def wait_until_idle(changed, stop_event, delay):
+        """Use real retry deadlines and stop once the successful request drains."""
+        if delay is None:
+            stop.set()
+            return
+        await original_wait(changed, stop_event, delay)
+
+    monkeypatch.setattr(listing, "_wait_for_listing_change", wait_until_idle)
+    live = LiveWakes()
+    monkeypatch.setattr(live_router, "live_wakes", live)
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        channels={LIVE_CHANNEL: live.receive},
+    )
+    frames = None
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+
+        async def drain():
+            """Run the durable production sweep, including its failure-only retry."""
+            return await run_listing_sweep(deps, limit=1)
+
+        consumer = asyncio.create_task(
+            listing.run_listing_consumer(sessions, drain, stop)
+        )
+        try:
+            await asyncio.wait_for(retry_started.wait(), HANG_GUARD)
+            async with sessions() as session:
+                credential = await session.get(UserCredential, credential_id)
+                failed = await user_listed_catalog(
+                    session, MODEL_PROVIDERS["google"], credential, version=None
+                )
+                viewer = await DatabasePrincipalRepository.read_principal(
+                    session, "lister"
+                )
+            assert failed.freshness == "unavailable"
+            assert failed.reason == "provider_timeout"
+            assert failed.observed_at is None
+            assert viewer is not None
+            # LISTEN starts after the retry claim: earlier queue or failure writes
+            # cannot satisfy the success assertion.
+            await listener.start()
+            assert listener.connected
+            request = Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": "/live/stream",
+                    "headers": [],
+                    "app": SimpleNamespace(
+                        state=SimpleNamespace(sessionmaker=sessions)
+                    ),
+                },
+                receive=AsyncMock(return_value={"type": "http.request", "body": b""}),
+            )
+            response = await live_router.stream_changes(
+                request, viewer, s=["listings:lister", "listings:other"]
+            )
+            frames = aiter(response.body_iterator)
+            assert await asyncio.wait_for(anext(frames), HANG_GUARD) == (
+                'event: ready\ndata: ["listings:lister"]\n\n'
+            )
+            release.set()
+            frame = await asyncio.wait_for(anext(frames), HANG_GUARD)
+            assert frame == 'data: ["listings:lister"]\n\n'
+            await asyncio.wait_for(consumer, HANG_GUARD)
+            async with sessions() as session:
+                credential = await session.get(UserCredential, credential_id)
+                recovered = await user_listed_catalog(
+                    session, MODEL_PROVIDERS["google"], credential, version=None
+                )
+                row = await read_listing(session, user_id="lister", harness="google")
+            assert calls == 2
+            assert recovered.freshness == "fresh" and recovered.reason is None
+            assert [model.provider_model_id for model in recovered.models] == [
+                "gemini-3.1-pro"
+            ]
+            assert row.requested == []
+            print("RETRY_SUCCESS_SSE=" + json.dumps({"calls": calls, "frame": frame}))
+        finally:
+            release.set()
+            stop.set()
+            try:
+                await asyncio.wait_for(consumer, HANG_GUARD)
+            finally:
+                if frames is not None:
+                    await frames.aclose()
+                await listener.close()
+
+
+async def test_a_crashed_retry_is_not_mistaken_for_a_returned_provider_failure(
+    isolated_engine, sessions, store, tmp_path
+) -> None:
+    """A failed first try followed by an expired lease ends as a timeout."""
+    from ge_api.services.user_cli_models import renew_listing_lease
+    from ge_worker.cli_model_listing import ListingProviderUnavailable
+
+    credential_id = await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-test-key-for-expired-retry",
+        request=False,
+    )
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(503))
+    ) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        with pytest.raises(ListingProviderUnavailable) as failed:
+            await run_listing_sweep(deps, limit=1)
+        [first] = failed.value.claims
+        async with sessions() as session, session.begin():
+            await renew_listing_lease(session, claim=first, lease=timedelta(seconds=-1))
+        async with sessions() as session, session.begin():
+            [second] = await claim_listings(
+                session, lease=timedelta(seconds=-1), limit=1
+            )
+        assert second.attempts == 2
+        await run_listing_sweep(deps, limit=1)
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="google")
+    assert row.requested == []
+    assert row.versions["*"][str(credential_id)]["reason"] == "listing_timed_out"
+
+
+async def test_retry_backoff_survives_the_workers_own_queue_notifications(
+    isolated_engine, sessions, store, tmp_path, monkeypatch
+) -> None:
+    """Committed lease changes must not reset the next provider-failure delay."""
+    from test_cli_listing_events import HANG_GUARD
+
+    from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+    from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
+    from ge_worker import cli_model_listing as listing
+
+    await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-test-key-for-notices",
+        request=False,
+    )
+    wakes = WorkerWakes()
+    monkeypatch.setattr(listing, "worker_wakes", wakes)
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        channels={QUEUE_CHANNEL: wakes.receive},
+        on_reconnect=(wakes.resync,),
+        on_disconnect=(wakes.disconnect,),
+    )
+    stop = asyncio.Event()
+    delays = []
+    leases = []
+    original_wait = listing._wait_for_listing_change
+    original_renew = listing.renew_listing_lease
+
+    async def observe_renew(*args, **kwargs):
+        """Capture the requested lease before it becomes a running deadline."""
+        leases.append(kwargs["lease"].total_seconds())
+        return await original_renew(*args, **kwargs)
+
+    monkeypatch.setattr(listing, "renew_listing_lease", observe_renew)
+
+    async def observe_wait(changed, stop_event, delay):
+        """Record actual waits and stop when the completed queue goes idle."""
+        delays.append(delay)
+        if delay is None:
+            stop.set()
+            return
+        await original_wait(changed, stop_event, delay)
+
+    monkeypatch.setattr(listing, "_wait_for_listing_change", observe_wait)
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _request: httpx.Response(503))
+    ) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+
+        async def drain():
+            """Run the real queue sweep."""
+            return await run_listing_sweep(deps, limit=2)
+
+        await listener.start()
+        assert listener.connected
+        wakes.resync()
+        try:
+            await asyncio.wait_for(
+                listing.run_listing_consumer(sessions, drain, stop), HANG_GUARD
+            )
+        finally:
+            await listener.close()
+    assert leases == [1.0, 2.0]
+    assert any(delay is not None and 0 < delay <= 1 for delay in delays)
+    assert any(delay is not None and 1 < delay <= 2 for delay in delays)
+
+
+async def test_refresh_during_retry_lease_is_not_lost(
+    isolated_engine, sessions, store, tmp_path
+) -> None:
+    """A user Refresh queues a separate request even while a retry holds a lease."""
+    from ge_api.services.user_cli_models import renew_listing_lease
+    from ge_worker.cli_model_listing import ListingProviderUnavailable
+
+    credential_id = await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-test-key-for-refresh-during-retry",
+        request=False,
+    )
+    calls = []
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Fail once then return a real provider-shaped list."""
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-3.1-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        with pytest.raises(ListingProviderUnavailable) as failed:
+            await run_listing_sweep(deps, limit=1)
+        [claim] = failed.value.claims
+        async with sessions() as session, session.begin():
+            assert await request_listing(
+                session,
+                user_id="lister",
+                harness="google",
+                kind=CredentialKind.API_KEY,
+                version="*",
+                asked=credential_id,
+                sign_in=credential_id,
+            )
+        async with sessions() as session:
+            row = await read_listing(session, user_id="lister", harness="google")
+            assert len(row.requested) == 2
+        async with sessions() as session, session.begin():
+            await renew_listing_lease(session, claim=claim, lease=timedelta(seconds=-1))
+        assert await run_listing_sweep(deps, limit=1) == 1
+        async with sessions() as session:
+            row = await read_listing(session, user_id="lister", harness="google")
+            assert len(row.requested) == 1
+        assert await run_listing_sweep(deps, limit=1) == 1
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="google")
+    assert row.requested == []
+    assert len(calls) == 3
+
+
+async def test_start_pass_recovers_a_worker_that_died_holding_a_retry_lease(
+    isolated_engine, sessions, store, tmp_path
+) -> None:
+    """A restarted worker keeps the old request and claims it after its lease ends."""
+    from ge_api.services.user_cli_models import (
+        renew_listing_lease,
+        request_unlisted_groups,
+    )
+    from ge_worker.cli_model_listing import ListingProviderUnavailable
+
+    await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-test-key-for-worker-restart",
+        request=False,
+    )
+    calls = []
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """The provider becomes available after the worker restart."""
+        calls.append(1)
+        if len(calls) == 1:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-3.1-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        with pytest.raises(ListingProviderUnavailable) as failed:
+            await run_listing_sweep(deps, limit=1)
+        [claim] = failed.value.claims
+        async with sessions() as session, session.begin():
+            assert await request_unlisted_groups(session, baked={"google": "*"}) == 0
+        assert await run_listing_sweep(deps, limit=1) == 0
+        async with sessions() as session, session.begin():
+            await renew_listing_lease(session, claim=claim, lease=timedelta(seconds=-1))
+        assert await run_listing_sweep(deps, limit=1) == 1
+    async with sessions() as session:
+        row = await read_listing(session, user_id="lister", harness="google")
+    assert row.requested == []
+    assert len(calls) == 2
+
+
 @pytest.mark.parametrize(
     ("outcome", "expected_reason", "expected_models"),
     [
         ("empty", "invalid_response", []),
         ("refused", "credential_unusable", []),
-        ("unavailable", None, ["gemini-old"]),
+        ("unavailable", "provider_unavailable", ["gemini-old"]),
         ("success", None, ["gemini-new"]),
     ],
 )
@@ -1111,7 +1647,13 @@ async def test_a_replaced_direct_key_keeps_old_models_only_until_a_definite_resu
             assert [m["id"] for m in row.versions["*"][str(key)]["models"]] == [
                 "gemini-old"
             ]
-        assert await run_listing_sweep(deps, limit=1) == 1
+        if outcome == "unavailable":
+            from ge_worker.cli_model_listing import ListingProviderUnavailable
+
+            with pytest.raises(ListingProviderUnavailable):
+                await run_listing_sweep(deps, limit=1)
+        else:
+            assert await run_listing_sweep(deps, limit=1) == 1
     async with sessions() as session:
         credential = await session.get(UserCredential, key)
         catalog = await user_listed_catalog(
@@ -1286,3 +1828,187 @@ async def test_refresh_of_a_waiting_old_request_lists_each_key_once(
         assert await run_listing_sweep(deps, limit=1) == 1
         assert await run_listing_sweep(deps, limit=1) == 0
     assert sorted(calls) == sorted(secrets)
+
+
+@pytest.mark.parametrize("failure", [429, "timeout"])
+async def test_rate_limit_and_timeout_signal_a_retry(
+    isolated_engine, sessions, store, tmp_path, failure
+):
+    """The real HTTP adapter sends transient failures to the worker retry."""
+    from ge_worker.cli_model_listing import ListingProviderUnavailable
+
+    await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-retry-check",
+        request=False,
+    )
+
+    def respond(_request):
+        """Simulate the provider rate limit or network timeout."""
+        if failure == "timeout":
+            raise httpx.ReadTimeout("simulated timeout")
+        return httpx.Response(failure)
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        with pytest.raises(ListingProviderUnavailable):
+            await run_listing_sweep(deps, limit=1)
+
+
+async def test_rate_limited_refresh_keeps_stored_model_selectable(
+    isolated_engine, sessions, store, tmp_path
+):
+    """A failed refresh shows its 429 while retaining the saved key's model."""
+    from ge_api.services.agents import _own_key_route
+    from ge_api.services.model_catalogs import user_listed_catalog
+    from ge_api.services.user_cli_models import request_listing
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_worker.cli_model_listing import ListingProviderUnavailable
+
+    key = await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-refresh-retry",
+        request=False,
+    )
+    calls = []
+
+    def respond(_request):
+        """Return a model once, then a provider rate limit."""
+        calls.append(1)
+        if len(calls) > 1:
+            return httpx.Response(429)
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-old",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+        assert await run_listing_sweep(deps, limit=1) == 1
+        async with sessions() as session, session.begin():
+            await request_listing(
+                session,
+                user_id="lister",
+                harness="google",
+                kind=CredentialKind.API_KEY,
+                version="*",
+                asked=key,
+                sign_in=key,
+            )
+        with pytest.raises(ListingProviderUnavailable):
+            await run_listing_sweep(deps, limit=1)
+    async with sessions() as session:
+        credential = await session.get(UserCredential, key)
+        catalog = await user_listed_catalog(
+            session, MODEL_PROVIDERS["google"], credential, version=None
+        )
+        route = _own_key_route(credential, catalog)
+        row = await read_listing(session, user_id="lister", harness="google")
+    assert [model.provider_model_id for model in catalog.models] == ["gemini-old"]
+    assert catalog.reason == "provider_rate_limited"
+    assert route.catalog.choices == ["google/gemini-old"]
+    assert route.catalog.reason == "provider_rate_limited"
+    assert row.requested[0]["last_failure"] == "provider_rate_limited"
+
+
+async def test_one_users_outage_does_not_delay_other_users(
+    isolated_engine, sessions, store, tmp_path, monkeypatch
+):
+    """Fresh requests are drained while failures wait on their own retry leases."""
+    from test_cli_listing_events import HANG_GUARD
+
+    from ge_api.services.worker_wakes import WorkerWakes
+    from ge_worker import cli_model_listing as listing
+
+    secrets = ("google-user-a", "google-user-b", "google-user-c")
+    for index, secret in enumerate(secrets):
+        await _seed(
+            sessions,
+            store,
+            harness="google",
+            version="*",
+            provider=CredentialProvider.GOOGLE,
+            kind=CredentialKind.API_KEY,
+            user_id=f"retry-user-{index}",
+            secret=secret,
+            request=False,
+        )
+    calls = []
+    attempts = {secret: 0 for secret in secrets}
+
+    def respond(request):
+        """Fail the first try for two users; the third always succeeds."""
+        secret = request.headers["x-goog-api-key"]
+        calls.append(secret)
+        attempts[secret] += 1
+        if secret != secrets[2] and attempts[secret] == 1:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(listing, "worker_wakes", wakes)
+    stop = asyncio.Event()
+    original_wait = listing._wait_for_listing_change
+    original_renew = listing.renew_listing_lease
+    retry_leases = {}
+
+    async def observe_renew(*args, **kwargs):
+        """Record the actual lease requested for each user's failed claim."""
+        retry_leases[kwargs["claim"].user_id] = kwargs["lease"].total_seconds()
+        return await original_renew(*args, **kwargs)
+
+    monkeypatch.setattr(listing, "renew_listing_lease", observe_renew)
+
+    async def observe_wait(changed, stop_event, delay):
+        """All three users must have had their first try before any sleep."""
+        if delay is None:
+            stop.set()
+            return
+        assert set(calls) == set(secrets)
+        await original_wait(changed, stop_event, delay)
+
+    monkeypatch.setattr(listing, "_wait_for_listing_change", observe_wait)
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+
+        async def drain():
+            """Use the real durable single-claim sweep."""
+            return await run_listing_sweep(deps, limit=1)
+
+        await asyncio.wait_for(
+            listing.run_listing_consumer(sessions, drain, stop), HANG_GUARD
+        )
+    assert attempts == {secrets[0]: 2, secrets[1]: 2, secrets[2]: 1}
+    assert set(calls[:3]) == set(secrets)
+    assert retry_leases == {"retry-user-0": 1.0, "retry-user-1": 1.0}

@@ -55,6 +55,21 @@ describe("AgentSelector own-key route picks", () => {
     credentialSource: "byo_api_key",
   };
 
+  it("keeps a failed non-default key visible with its reason", async () => {
+    const row = gooseRow([
+      ownKey(CREDENTIAL_ID, "Default CI", [listedModel]),
+      ownKey(OTHER_CREDENTIAL_ID, "Personal CI", []),
+    ]);
+    const load = vi.fn(async (id: string) => id === OTHER_CREDENTIAL_ID
+      ? { items: [], total: 0, freshness: "unavailable" as const, reason: "provider_timeout" as const }
+      : { items: [], total: 0, freshness: "fresh" as const });
+    render(<AgentSelector {...selectorRoster([row])} targets={[gooseCard]} onTargetsChange={vi.fn()} loadCredentialModels={load} />);
+    const route = screen.getByRole("combobox", { name: "goose route" });
+    await waitFor(() => expect(load).toHaveBeenCalledWith(OTHER_CREDENTIAL_ID, expect.any(AbortSignal)));
+    const option = await within(route).findByRole("option", { name: /Personal CI.*timed out/i });
+    expect(option).toBeDisabled();
+  });
+
   it("moves a card onto an unlisted own key only after reading its row naming that key (#1784)", async () => {
     const otherModel = "cheaperinference/other-model";
     /** Goose's row with the default key listed and the other key carrying `other`. */

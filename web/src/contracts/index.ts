@@ -693,6 +693,8 @@ export interface AgentVerdictList {
 
 /** One agent read in full: the verdict plus every model list a pick needs. */
 export interface AgentRosterEntry extends AgentVerdict {
+  /** Client-only order of the actual request that produced this row. */
+  readonly clientReadSequence?: number;
   readonly credentialChoices?: readonly AgentCredentialChoice[];
   /** Present only while version picking is on and the installer honors a pick. */
   readonly harnessVersions?: HarnessVersions;

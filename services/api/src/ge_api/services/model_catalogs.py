@@ -25,6 +25,7 @@ from ge_api.services.user_cli_models import (
     ListingGroup,
     ListingVersionRefused,
     group_entries,
+    last_attempt,
     legacy_request_sign_ins,
     listing_key,
     listing_sign_in,
@@ -63,6 +64,7 @@ __all__ = [
     "user_listed_catalog",
     "enumeration_credential",
     "credential_models_catalog",
+    "credential_live_account_catalog",
     "credential_ref",
     "credential_scope",
     "provider_for_credential",
@@ -105,14 +107,21 @@ async def _group_queued(
     row: UserCliModels | None,
     credential: UserCredential,
     provider: ModelProvider,
+    *,
+    after: datetime | None = None,
 ) -> bool:
-    """True when `credential`'s group has a pending request, group-shaped or legacy."""
+    """True when the group has a pending request, optionally newer than `after`."""
     if row is None or not row.requested:
         return False
+    requests = [
+        request
+        for request in row.requested
+        if after is None or datetime.fromisoformat(request["requested_at"]) > after
+    ]
     group = _group_of(provider, credential)
-    if any(request_covers(pending, group) for pending in row.requested):
+    if any(request_covers(pending, group) for pending in requests):
         return True
-    legacy = legacy_request_sign_ins(row.requested)
+    legacy = legacy_request_sign_ins(requests)
     if not legacy:
         return False
     if credential.credential_id in legacy:
@@ -202,7 +211,15 @@ async def listed_catalog(
         # is the truth, and a reader-side clock would duplicate that rule. The
         # launcher's poll deadline tells the user the main VM has not listed it.
         return unavailable(CatalogUnavailableReason.LISTING)
-    if entry["reason"] is not None:
+    failure = entry.get("checked_reason") or entry["reason"]
+    transient = failure is not None and CatalogUnavailableReason(failure).transient
+    if transient and not entry["models"]:
+        if queued and await _group_queued(
+            session, row, credential, provider, after=last_attempt(entry)
+        ):
+            return unavailable(CatalogUnavailableReason.LISTING)
+        return unavailable(CatalogUnavailableReason(failure))
+    if entry["reason"] is not None and not transient:
         return unavailable(
             CatalogUnavailableReason.LISTING
             if queued or entry["reason"] == CatalogUnavailableReason.CREDENTIAL_UNUSABLE
@@ -220,6 +237,7 @@ async def listed_catalog(
         fresh_until=None,
         stale_until=None,
         provider_total=len(models),
+        reason=CatalogUnavailableReason(failure) if transient else None,
         listed_release=None if listed_version == UNVERSIONED else listed_version,
     )
 
@@ -236,7 +254,7 @@ class StoredAccountCatalogs:
     async def read(
         self, provider: ModelProvider, credential: ModelCredentialRef
     ) -> ModelCatalog | None:
-        """The key's stored list or refusal; a missing or failed list reads live."""
+        """The key's stored result, or None if the key is gone."""
         async with self._turn:
             row = await self._session.get(UserCredential, credential.credential_id)
             if row is None:
@@ -246,19 +264,9 @@ class StoredAccountCatalogs:
                 user_id=row.user_id,
                 harness=listing_provider_id(provider),
             )
-            catalog = await listed_catalog(
+            return await listed_catalog(
                 self._session, provider, row, stored, version=None
             )
-            refused = str(row.credential_id) in unusable_sign_ins(
-                stored.versions if stored is not None else {},
-                _group_of(provider, row).key,
-            )
-            if catalog.reason not in (
-                None,
-                CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
-            ) and not (refused and catalog.reason is CatalogUnavailableReason.LISTING):
-                return None
-            return catalog
 
 
 def credential_ref(credential: UserCredential) -> ModelCredentialRef:
@@ -541,6 +549,24 @@ def provider_for_credential(
     direct = [provider for provider in matching if provider.id in HTTP_CATALOG_ADAPTERS]
     chosen = direct or matching
     return chosen[0] if chosen else None
+
+
+def credential_live_account_catalog(
+    session: AsyncSession, service: ModelCatalogService, credential: UserCredential
+) -> bool:
+    """Whether this credential reads a configured live account source.
+    Read mode is independent of a pending retry or a successful response."""
+    provider = provider_for_credential(service, credential)
+    if provider is None or provider.catalog_source is not CatalogSource.LIVE_ENUMERATED:
+        return False
+    service = service.reading(StoredAccountCatalogs(session))
+    own_key = (
+        litellm_byok_provider(credential.provider, service.providers.values())
+        is provider
+    )
+    return service.can_read_account_catalog(
+        provider.id, own_key=own_key
+    ) and not service.reads_stored_account(provider.id)
 
 
 async def credential_models_catalog(

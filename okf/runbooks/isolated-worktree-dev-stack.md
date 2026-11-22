@@ -44,7 +44,9 @@ production. `.env.local.example` has one block per mode, copied into the root `.
   and migrates `ge_test_dev_<user>` on the local Postgres, adds the five dev identities
   of `DEFAULT_FIXTURES` as `users` rows (`scripts/dev_db.py`, loopback `ge_test*` only),
   and prints its URL; storage is local and the vault is the file vault. It runs its own
-  Zero (section 2a). Zero's authorize step reads the signed-in identity from `users`, so
+  listing consumer for the loopback `ge_test_dev_<user>` database and its own Zero
+  (section 2a). Shared and developer databases do not enable the local consumer.
+  Zero's authorize step reads the signed-in identity from `users`, so
   on 2026-11-16 a database without those rows answered 401 and pages read REST.
 
 Every mode uses the local Temporal dev server (`mise run temporal`, `localhost:7233`).

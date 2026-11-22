@@ -129,6 +129,60 @@ async def test_two_versions_for_one_group_both_stay_on_the_row(session) -> None:
     assert (newest["listed_with"], newest["unusable"]) == (str(A), [])
 
 
+async def test_timeout_after_rollback_preserves_the_later_saved_list(
+    session, monkeypatch
+):
+    """A timeout at the redeployed release keeps the list saved during rollback."""
+    from ge_api.services import model_catalogs
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    user_id = await _user(session)
+    credential = UserCredential(
+        credential_id=A,
+        user_id=user_id,
+        provider=CredentialProvider.OPENAI,
+        kind=KEY,
+        label="first",
+        secret_ref="file:first",
+        fingerprint="first",
+        hint="sk-…",
+        is_default=False,
+        created_at=datetime.now(UTC),
+    )
+    session.add(credential)
+    await session.flush()
+    await _record(
+        session,
+        user_id=user_id,
+        kind=KEY,
+        version="2",
+        models=[],
+        reason="invalid_response",
+    )
+    await _record(session, user_id=user_id, kind=KEY, version="1")
+    await _record(
+        session,
+        user_id=user_id,
+        kind=KEY,
+        version="2",
+        models=[],
+        reason="provider_timeout",
+    )
+
+    async def current_release(*_args, **_kwargs):
+        """The redeployed CLI is on release 2."""
+        return "2"
+
+    monkeypatch.setattr(model_catalogs, "listing_key", current_release)
+    catalog = await model_catalogs.user_listed_catalog(
+        session, MODEL_PROVIDERS["codex"], credential, version=None
+    )
+    assert [model.provider_model_id for model in catalog.models] == [
+        model["id"] for model in MODELS
+    ]
+    assert catalog.reason == "provider_timeout"
+
+
 async def test_a_listing_through_another_sign_in_replaces_the_group_list(
     session,
 ) -> None:
@@ -675,10 +729,9 @@ async def _fail_by_lease(session: AsyncSession, user_id: str) -> None:
     "fail", [_fail_by_listing, _fail_by_lease], ids=["failed", "timed out"]
 )
 async def test_a_failure_that_keeps_an_older_list_counts_as_listed_at_its_release(
-    session, fail
+    session, fail, monkeypatch
 ) -> None:
-    """Review finding (2026-11-18): a failed listing at a newly baked release kept the
-    older list and recorded nothing there, so each start pass queued the group again."""
+    """A transient failure recovers once at start; an expired try is not duplicated."""
     user_id = await _user(session)
     session.add(
         UserCredential(
@@ -702,7 +755,29 @@ async def test_a_failure_that_keeps_an_older_list_counts_as_listed_at_its_releas
     await request_unlisted_groups(session, baked={"codex": "0.160.0"})
 
     row = await read_listing(session, user_id=user_id, harness="codex")
-    assert row.requested == []
+    if fail is _fail_by_listing:
+        assert len(row.requested) == 1
+        assert row.requested[0]["version"] == "0.160.0"
+        assert await request_unlisted_groups(session, baked={"codex": "0.160.0"}) == 0
+        from ge_api.services import model_catalogs
+        from ge_api.services.model_catalogs import user_listed_catalog
+        from ge_core.models.model_providers import MODEL_PROVIDERS
+
+        async def cataloged_release(*_args, **_kwargs):
+            """This fixture has no harness catalog rows."""
+            return "0.159.3"
+
+        monkeypatch.setattr(model_catalogs, "listing_key", cataloged_release)
+        credential = await session.get(UserCredential, A)
+        catalog = await user_listed_catalog(
+            session, MODEL_PROVIDERS["codex"], credential, version=None
+        )
+        assert [model.provider_model_id for model in catalog.models] == [
+            model["id"] for model in MODELS
+        ]
+        assert catalog.reason == "provider_timeout"
+    else:
+        assert row.requested == []
     assert row.versions["0.159.3"]["api_key"]["models"] == MODELS
 
 
@@ -888,8 +963,7 @@ async def test_a_legacy_grok_list_with_a_claimed_relist_queues_no_duplicate(
 
 
 async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
-    """A failed relist over a legacy grok list stamps `checked_version`, so the next
-    start pass queues nothing (the failure-only backoff)."""
+    """An exhausted relist keeps its legacy list without queueing another try."""
     user_id = await _user(session)
     session.add(
         UserCredential(
@@ -945,6 +1019,7 @@ async def test_a_failed_legacy_grok_relist_backs_off(session) -> None:
 
     queued_again = await request_unlisted_groups(session, baked={"grok-build": "*"})
     assert queued_again == 0
+    assert held.versions["*"]["oauth_subscription"]["models"] == legacy
 
 
 async def test_a_legacy_grok_list_failed_before_the_backfill_still_relists_once(
@@ -1455,7 +1530,20 @@ async def test_an_older_releases_spent_request_joins_the_groups_waiting_one(
     later = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
 
     row = await read_listing(session, user_id=user_id, harness="codex")
-    assert (claim.asked, later, row.requested) == ((A,), [], [])
+    assert (claim.asked, later) == ((A,), [])
+    assert len(row.requested) == 1
+    assert row.requested[0]["last_failure"] == "provider_unavailable"
+    from ge_api.services.user_cli_models import renew_listing_lease
+
+    await renew_listing_lease(session, claim=claim, lease=timedelta(seconds=-1))
+    [retry] = await claim_listings(session, lease=timedelta(minutes=5), limit=1)
+    await _record(
+        session, user_id=user_id, kind=KEY, reason="provider_unavailable", claim=retry
+    )
+    await renew_listing_lease(session, claim=retry, lease=timedelta(seconds=-1))
+    assert await claim_listings(session, lease=timedelta(minutes=5), limit=1) == []
+    row = await read_listing(session, user_id=user_id, harness="codex")
+    assert row.requested == []
     reasons = {
         version: groups["api_key"]["reason"] for version, groups in row.versions.items()
     }

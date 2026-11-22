@@ -45,6 +45,11 @@ export function agentOffersSelfHostedModel(
   );
 }
 
+/** A roster choice may use either the provider id or its Harbor name. */
+export function catalogModelMatchesId(model: AgentCatalogModel, id: string): boolean {
+  return model.providerModelId === id || model.harborModelName === id;
+}
+
 /** The roster with each BYOK route's catalog replaced by its credential's
  *  live listing (ticket 424, Codex r6): a fresh listing is the account's
  *  whole catalog and an unavailable one its verdict, so every route check,
@@ -62,7 +67,7 @@ export function rosterWithListings(
       if (!isByokRoute(route)) return route;
       const listing = listings.get(route.credentialId);
       if (listing?.freshness !== "fresh" && listing?.freshness !== "unavailable") return route;
-      if (rosterReadAfter(route.catalog.observedAt, listing)) return route;
+      if (listing.liveAccountCatalog !== true && rosterReadAfter(route.catalog.observedAt, listing)) return route;
       changed = true;
       if (listing.freshness === "unavailable") {
         return {
@@ -76,16 +81,17 @@ export function rosterWithListings(
           },
         };
       }
-      // The submitted id is the Harbor name; the picker matches on it too.
+      // Keep an id already offered by the roster when it names this model.
+      const rosterChoices = new Set(route.catalog.choices);
       const models = listing.items.map((model) => ({
         ...model,
-        providerModelId: model.harborModelName,
+        providerModelId: rosterChoices.has(model.providerModelId) ? model.providerModelId : model.harborModelName,
       }));
       return {
         ...route,
         catalog: {
           ...route.catalog,
-          reason: undefined,
+          reason: listing.reason,
           freshness: "fresh" as const,
           choices: models.filter((model) => model.available).map((model) => model.providerModelId),
           models,
@@ -105,6 +111,8 @@ export function rosterReadAfter(
   seen: string | undefined,
   listing: CredentialModelListing,
 ): boolean {
+  // Review (PR 2594): stored retry success clears failures through a listings event;
+  // live failures without timestamps use page settlement order in the picker.
   if (listing.freshness !== "fresh" || !seen || !listing.observedAt) return false;
   return Date.parse(seen) > Date.parse(listing.observedAt);
 }
@@ -165,11 +173,7 @@ export function credentialListingRefusal(
     if (listing.freshness === "fresh" && target.providerModelId) {
       // A byok gateway target stores the Harbor name; a native target the
       // provider's own id (Codex, 488). Either names the same listed model.
-      const listed = listing.items.find(
-        (model) =>
-          model.harborModelName === target.providerModelId ||
-          model.providerModelId === target.providerModelId,
-      );
+      const listed = listing.items.find((model) => target.providerModelId !== undefined && catalogModelMatchesId(model, target.providerModelId));
       if (!listed) {
         return `${label}: ${target.providerModelId} is no longer in this account's catalog`;
       }
@@ -429,7 +433,7 @@ function routeListsModel(
 ): boolean {
   return route.catalog.models
     ? route.catalog.models.some(
-        (model) => model.providerModelId === providerModelId && model.available,
+        (model) => catalogModelMatchesId(model, providerModelId) && model.available,
       )
     : route.catalog.choices.includes(providerModelId);
 }

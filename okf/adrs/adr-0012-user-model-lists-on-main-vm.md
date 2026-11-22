@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0012: Users' CLI Model Lists Are Listed on the Main VM and Stored"
-description: "codex, claude-code, agy and cursor model lists come from each user's own sign-in, listed only on the main VM by the CLI its image bakes at the newest release, and stored per user in Cloud SQL; no API process or laptop runs a vendor CLI for a list."
+description: "codex, claude-code, agy and cursor model lists come from each user's own sign-in and are stored per user; the main VM lists for Cloud SQL, and an isolated development database uses its own worker."
 resource: "packages/ge-core/src/ge_core/cli_listing.py"
 tags:
   - adr
@@ -95,7 +95,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
    keeps the queued requests, which the claim folds into their groups (2026-11-18);
    the downgrade drops them, since main reads only per-sign-in requests.
    T14b moves an attributable direct-provider kind entry to its live `listed_with`
-   key; a page read for another key can list it live until its own list is stored. It keeps requests, including old
+   key; other keys wait for their own listing. It keeps requests, including old
    kind-wide requests, which a new claim expands to the named keys or to all live
    keys when none was named. Old per-sign-in asks cannot merge into another key's
    request, and the start pass recognizes old pending asks before queueing a new one.
@@ -107,11 +107,18 @@ keeps no state on its host and Harbor already installs the picked release per tr
    exists, upgrade retains the ignored shared entry so the start pass can re-ask a key
    whose own try is older. An outgoing old writer can leave the same entry during deploy.
    Downgrade restores the newest good live list and each key's authoritative refusal.
-2. **The main VM maintains stored lists.** Its CLI listing consumer, enabled by
+   A retryable provider failure remains visible while the drain retries and after
+   it gives up, unless a later attempt crashes without a saved list, which shows
+   `listing_timed_out`; a later Refresh can try again. With no saved models, a new
+   request after the failure reads `listing` until its attempt records a result.
+2. **The main VM maintains shared stored lists.** Its CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), runs vendor CLIs or calls a
-   provider's models API. Gateway-only keys get a mandatory provider check at save;
+   provider's models API. An isolated local `ge_test_dev_<user>` database runs its own
+   consumer; local stacks using a shared database do not. Gateway-only keys get a mandatory provider check at save;
    paid admission checks separately. Page reads use the key's stored direct-provider
-   list, or list live when it is missing or failed.
+   list without a page-time provider call. Credential-list responses identify a
+   configured live account read separately from a stored or unknown source; this
+   describes read mode, not whether a retry is queued. A later-issued successful live roster clears an older held failure and asks for the full account list once; a fresh full list stays available while that refresh runs. Reopening run setup also retries a live list. A newer roster request cancels an older in-flight credential read, while an older roster response cannot clear a newer credential result. An account model keeps the bare or qualified ID the roster already offered.
    No laptop or `mise` task installs a vendor CLI.
    An HTTP catalog response containing the credential sent to the provider is
    rejected as `invalid_response` before any of its models can be stored.
@@ -151,10 +158,11 @@ keeps no state on its host and Harbor already installs the picked release per tr
    no ceiling, until it passes once; a baked CLI that reports no version fails it
    after the other CLIs' groups are queued (2026-11-18). It queues every group in
    one transaction, so an API write to a row it holds waits for that commit: 3,000
-   users with a live key took 3.6 to 5.6 s on local Postgres (2026-11-18). A failed
-   entry counts as a try, as does a kept list whose `checked_version` names that
-   baked release. A group refusal counts only if its `unusable` set covers every
-   live sign-in, so the same start pass can list a group with an untried sign-in
+   users with a live key took 3.6 to 5.6 s on local Postgres (2026-11-18). A
+   non-retryable failure counts as a try, as does a kept list whose `checked_version`
+   names that baked release. The newest try for that release decides; a newer check
+   for another release does not change it. A group refusal counts only if its
+   `unusable` set covers every live sign-in, so the start pass can list an untried sign-in
    after migration. The sweep
    tries a direct-provider key only for its own per-key group; for a shared CLI it
    tries the asked sign-ins first, then `listed_with`, then the group's other live
@@ -213,7 +221,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    12; 2026-11-18). A SQL trigger on inserts, deletions and
    `requested` changes wakes `queue:cli-model-listing` on private
    `ge_worker_queues`. Empty queues have no timer; outstanding leases wake at their
-   actual earliest expiry, and failed queue operations back off from one second,
+   actual earliest expiry. A retryable provider failure sets its own claim's retry
+   deadline, leaving the lane free to claim other users; failed queue operations back off from one second,
    doubling with no ceiling; the next request's notice ends a long wait (the
    `cli-listing-asks` reconcile row that woke it went with PR 35a, 2026-11-17). A refused NOWAIT
    row lock (SQLSTATE 55P03) logs at WARNING and backs off the same way; every other

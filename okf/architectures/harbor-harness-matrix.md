@@ -238,7 +238,7 @@ No API process holds a source's list across requests (2026-11-21, Code rule 13):
 `ge_core.adapters.provider_http_catalogs` a page read takes a stored row at any age,
 the platform key's `platform_catalogs` row or the caller's own credential entry in
 `user_cli_models`. Direct Anthropic, CheaperInference, DeepSeek, Google and OpenAI API
-keys each have their own entry; a page read falls back to the provider when its entry is missing or failed.
+keys each have their own entry; opening a page asks no provider for those lists.
 Paid admission follows its separate freshness rule. The platform
 rows are filled at worker start and by the `POST
 /settings/credentials/catalogs/refresh` action, which for a provider whose list is a stored

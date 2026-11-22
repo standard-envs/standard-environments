@@ -58,7 +58,10 @@ from ge_core.credentials.oauth_refresh import (
 from ge_core.models.credential import CredentialKind
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
 from ge_core.pinned_clis import sweep_homes
-from ge_core.ports.model_gateway import CatalogUnavailableReason
+from ge_core.ports.model_gateway import (
+    CatalogUnavailableReason,
+    retryable_catalog_failure,
+)
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 logger = logging.getLogger(__name__)
@@ -192,6 +195,25 @@ async def _drain_lane(
                     async with sessions() as session:
                         delay = await next_listing_delay(session)
                     backoff = 1.0
+                except ListingProviderUnavailable as exc:
+                    try:
+                        async with sessions() as session, session.begin():
+                            for claim in exc.claims:
+                                # Review (PR 2594): the lease is the retry deadline;
+                                # any lane may claim it afterward under the row lock.
+                                await renew_listing_lease(
+                                    session,
+                                    claim=claim,
+                                    lease=timedelta(
+                                        seconds=2.0 ** (claim.attempts - 1)
+                                    ),
+                                )
+                    except Exception:  # noqa: BLE001 -- the original lease recovers
+                        logger.exception("cli listing retry lease unavailable")
+                        delay, backoff = backoff, backoff * 2
+                    else:
+                        backoff = 1.0
+                        continue
                 except Exception as exc:  # noqa: BLE001 -- retry a failed queue operation
                     if _lock_refused(exc):
                         logger.warning("cli listing queue row locked; retrying")
@@ -260,9 +282,18 @@ async def request_stale_listings(
     return queued
 
 
+class ListingProviderUnavailable(RuntimeError):
+    """Listings failed transiently and their requests remain leased."""
+
+    def __init__(self, claims: Sequence[ListingClaim]) -> None:
+        """Carry the failed claims to the lane that owns their backoff."""
+        super().__init__("provider unavailable; listings remain queued")
+        self.claims = claims
+
+
 async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
-    """One sweep: lease up to `limit` requests and list them concurrently.
-    Returns how many listings ran; the caller decides whether this host lists."""
+    """List up to `limit` requests; return the count, or raise
+    `ListingProviderUnavailable` when a provider failure needs a retry."""
     # A listing killed mid-run leaves its seeded sign-in; nothing else sweeps them
     await asyncio.to_thread(sweep_homes, deps.home_root)
     async with deps.sessions() as session, session.begin():
@@ -271,7 +302,11 @@ async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
         *(_list_one(deps, claim) for claim in claims),
         return_exceptions=True,
     )
+    transient: list[ListingClaim] = []
     for claim, outcome in zip(claims, outcomes, strict=True):
+        if isinstance(outcome, ListingProviderUnavailable):
+            transient.extend(outcome.claims)
+            continue
         if isinstance(outcome, BaseException):
             # The lease expires and the next sweep retries, up to two attempts.
             logger.error(
@@ -280,6 +315,8 @@ async def run_listing_sweep(deps: ListingDeps, *, limit: int) -> int:
                 claim.version,
                 type(outcome).__name__,
             )
+    if transient:
+        raise ListingProviderUnavailable(transient)
     return sum(1 for outcome in outcomes if outcome is True)
 
 
@@ -315,7 +352,7 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
     if row.kind is ListingKind.CLI:
         binary = deps.binary_for(row)
         if binary is None:
-            # This host's image bakes no such CLI; only the main VM lists.
+            # This host has no such CLI; retain any good list and record the failure.
             await _write(sessions, claim, unsupported, (), found=sign_ins)
             return False
     attempts: list[_Attempt] = []
@@ -347,6 +384,8 @@ async def _list_one(deps: ListingDeps, claim: ListingClaim) -> bool:
             shown,
         )
     await _write(sessions, claim, shown.result, attempts)
+    if retryable_catalog_failure(shown.result.reason):
+        raise ListingProviderUnavailable([claim])
     return any(attempt.secret_ref is not None for attempt in attempts)
 
 

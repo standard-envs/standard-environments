@@ -23,7 +23,10 @@ from ge_core.cli_listing import ListingCause, listing_provider_id, listing_row
 from ge_core.harbor.harness_releases import harness_release
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_providers import MODEL_PROVIDERS, ModelProvider
-from ge_core.ports.model_gateway import CatalogUnavailableReason
+from ge_core.ports.model_gateway import (
+    CatalogUnavailableReason,
+    retryable_catalog_failure,
+)
 
 __all__ = [
     "asks_for",
@@ -69,6 +72,8 @@ class ListingGroup:
     """One user's list of one CLI for one credential kind, shared by its sign-ins, or
     for one key when the row lists each on its own (`ListingRow.per_credential`)."""
 
+    # Review (PR 2579): current per-key writers supply sign_in; an outgoing old
+    # writer's kind-only entry is recovered by the next worker start pass.
     user_id: str
     harness: str
     kind: CredentialKind
@@ -185,6 +190,7 @@ def _checked(
     version: str,
     unusable: Iterable[str],
     tried_catalog_fields: Iterable[str] = (),
+    checked_reason: str | None = None,
 ) -> dict[str, Any]:
     """A kept list stamped as the group's newest try: when it failed, the version it
     was recorded at (the worker's `_stored_version`) and the refusals in force."""
@@ -196,6 +202,7 @@ def _checked(
         **entry,
         "checked_at": now.isoformat(),
         "checked_version": version,
+        "checked_reason": checked_reason or entry.get("checked_reason"),
         "unusable": sorted(set(unusable)),
         "tried_catalog_fields": sorted(
             {*entry.get("tried_catalog_fields", ()), *tried_catalog_fields}
@@ -242,13 +249,29 @@ def _tried(
 ) -> bool:
     """A listing at `version` counts as a try, including a failed relist.
     A refusal counts only if it covers every live sign-in."""
-    return any(
-        (listed == version or entry.get("checked_version") == version)
-        and (
-            entry["reason"] != CatalogUnavailableReason.CREDENTIAL_UNUSABLE
-            or live.issubset(entry["unusable"])
-        )
-        for listed, entry in group_entries(versions, kind).items()
+    # Review (PR 2594): a missing CLI counts as tried; Refresh queues another
+    # attempt if its binary is later installed at the same unversioned slot.
+    newest = max(
+        (
+            entry
+            for listed, entry in group_entries(versions, kind).items()
+            if listed == version or entry.get("checked_version") == version
+        ),
+        key=lambda entry: (
+            last_attempt(entry)
+            if entry.get("checked_version") == version
+            else datetime.fromisoformat(entry["listed_at"])
+        ),
+        default=None,
+    )
+    if newest is None:
+        return False
+    reason = newest["reason"]
+    if newest.get("checked_version") == version:
+        reason = newest.get("checked_reason") or reason
+    return not retryable_catalog_failure(reason) and (
+        reason != CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        or live.issubset(newest["unusable"])
     )
 
 
@@ -333,6 +356,8 @@ def _after_listing(
     request: dict[str, Any], group: ListingGroup, version: str, live: Sequence[str]
 ) -> dict[str, Any] | None:
     """Remove this successful listing from a matching old or current request."""
+    # Review (PR 2579): an outgoing old claim can consume a peer's ask during
+    # rollout; PR 1 can list live, and Refresh or the next worker start repairs it.
     if request["version"] != version:
         return request
     if asks_for(request, group):
@@ -375,6 +400,8 @@ def legacy_request_sign_ins(requested: Sequence[Mapping[str, Any]]) -> list[UUID
 
 # Review (PR 2579): request normalization shares this module's row and lease logic;
 # the repository does not impose a module line limit.
+# During the one-release overlap, old and new writers may queue one extra listing
+# for the same key; the resulting write replaces that key's existing result.
 def _grouped(
     requested: Sequence[dict[str, Any]],
     user_id: str,
@@ -707,8 +734,8 @@ async def record_listing(
     listed_with: UUID | None = None,
     refused: Iterable[UUID] = (),
 ) -> None:
-    """Store `group`'s list at `version` (a failure keeps a good one) and drop a
-    claim's request; `refused` joins `unusable` and `listed_with` leaves it."""
+    """Store the result, retaining retryable claims and clearing completed ones;
+    `refused` joins `unusable` and `listed_with` leaves it."""
     row = await _locked_row(
         session, user_id=group.user_id, harness=group.harness, create=True
     )
@@ -737,7 +764,7 @@ async def record_listing(
         and (reason is None or not CatalogUnavailableReason(reason).transient)
     )
     if reason is not None and kept is not None and not replacement_done:
-        entry = _checked(kept[1], now, version, unusable, tried)
+        entry = _checked(kept[1], now, version, unusable, tried, reason)
         row.versions = _with_entry(row.versions, kept[0], key, entry)
     else:
         entry = _entry(
@@ -752,7 +779,13 @@ async def record_listing(
         )
         row.versions = _with_entry(row.versions, version, key, entry)
     if claim is not None:
-        row.requested = [r for r in row.requested if not _holds(r, claim)]
+        if retryable_catalog_failure(reason):
+            row.requested = [
+                {**r, "last_failure": reason} if _holds(r, claim) else r
+                for r in row.requested
+            ]
+        else:
+            row.requested = [r for r in row.requested if not _holds(r, claim)]
     elif reason is None:
         live: list[str] = []
         if group.sign_in is not None and any(
@@ -955,7 +988,11 @@ async def claim_listings(
                 attempts = request["attempts"] + 1
                 kept.append(
                     {
-                        **request,
+                        **{
+                            key: value
+                            for key, value in request.items()
+                            if key != "last_failure"
+                        },
                         "claimed_until": (now + lease).isoformat(),
                         "attempts": attempts,
                     }
@@ -978,6 +1015,8 @@ async def claim_listings(
         versions = dict(row.versions)
         tried = bound_catalog_fields(row.harness)
         for request in failed:
+            if retryable_catalog_failure(request.get("last_failure")):
+                continue
             group = request.get("sign_in") or request["kind"]
             last = _kept_list(versions, request["version"], group)
             if last is not None:

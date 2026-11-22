@@ -4441,6 +4441,29 @@ describe("usePickerRoster", () => {
       Object.entries(row(name)).filter(([key]) => key !== "modelCatalog"),
     ) as unknown as AgentVerdict;
 
+  it("preserves the actual start order when a later pick shares an in-flight roster read", async () => {
+    vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+    let answer!: (value: AgentRosterEntry) => void;
+    const models = vi.spyOn(api, "fetchAgentModels").mockImplementation(
+      () => new Promise<AgentRosterEntry>((resolve) => { answer = resolve; }),
+    );
+    const { Wrapper } = wrapper({ gcTime: 60_000 });
+    const mounted = renderHook(() => usePickerRoster("dev-contributor", []), { wrapper: Wrapper });
+    let first!: Promise<AgentRosterEntry>;
+    await act(async () => { first = mounted.result.current.loadAgentModels("codex"); });
+    expect(models).toHaveBeenCalledTimes(1);
+    const newerCredentialRead = api.nextPickerReadSequence();
+    let rows!: AgentRosterEntry[];
+    await act(async () => {
+      const second = mounted.result.current.loadAgentModels("codex");
+      answer(row("codex") as unknown as AgentRosterEntry);
+      rows = await Promise.all([first, second]);
+    });
+    expect(models).toHaveBeenCalledTimes(1);
+    expect(rows[0]?.clientReadSequence).toBe(rows[1]?.clientReadSequence);
+    expect(rows[0]?.clientReadSequence).toBeLessThan(newerCredentialRead);
+  });
+
   it("keeps the verdict list apart from each picked agent's full row, read fresh on every pick", async () => {
     vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({
       verdicts: [verdict("codex"), verdict("aider")],

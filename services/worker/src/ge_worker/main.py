@@ -560,7 +560,7 @@ async def serve(settings: WorkerSettings) -> None:
                         lanes=settings.cli_model_listing_concurrency,
                     )
                 )
-                if "control" in queues and services.settings.cli_model_listing_enabled
+                if "control" in queues and service.cli_model_listing_enabled
                 else None
             )
             # Provider events set a row's look and wake its workflow; with no

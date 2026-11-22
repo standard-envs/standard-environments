@@ -55,6 +55,7 @@ import {
 import {
   ApiRequestError,
   fetchCredentialModels,
+  nextPickerReadSequence,
   type CredentialModelListing,
 } from "@/data/client";
 import { ModelSamplingForm } from "@/components/model-sampling-form";
@@ -121,7 +122,7 @@ function firstSelectableRoute(
     if (!isByokRoute(route)) continue;
     if (route.catalog.freshness === "unavailable") continue;
     const id = route.catalog.models
-      ? route.catalog.models.find((model) => model.available)?.providerModelId
+      ? route.catalog.models.find((model) => model.available)?.harborModelName
       : route.catalog.choices[0];
     if (id) return { providerModelId: id, gateway: "litellm", credentialId: route.credentialId };
   }
@@ -227,7 +228,17 @@ function harnessReason(
     // harness (ticket 135).
     return "gate probe — use Run gate on the task";
   }
-  if (agent.state !== "available") return agent.reason;
+  if (agent.state !== "available") {
+    const failed = row?.modelRoutes?.filter(
+      (route) => isByokRoute(route) && route.catalog.freshness === "unavailable",
+    ) ?? [];
+    if (failed.length) {
+      return failed.map((route) =>
+        `${byokRouteLabel(route)}: ${catalogUnavailableReasonLabel(route.catalog.reason, route.provider) ?? "catalog unavailable"}`,
+      ).join("; ");
+    }
+    return agent.reason;
+  }
   const own = targets.filter((target) => target.harness === agent.name);
   const cards = own.length;
   if (cards > 0) {
@@ -515,33 +526,19 @@ function routeCredentials(
   );
 }
 
-//: The API caches a transient listing failure for 15 s (`_FAILURE_TTL_SECONDS`).
+//: A failed HTTP read retries after this delay when no Retry-After is supplied.
 const LISTING_RETRY_MS = 15_000;
 //: A price is admissible for 24 h (`PRICE_MAX_AGE` in ge-core's CheaperInference
-//: catalog); a fresh listing is asked again once its earliest price ages out.
+//: catalog); a fresh listing is marked stale once its earliest price ages out.
 const PRICE_TTL_MS = 24 * 60 * 60 * 1000;
-//: The API caches every unavailable verdict for the failure window only; these
-//: name a broken credential or platform setup that stays until someone fixes it.
-const TERMINAL_LISTING_REASONS = new Set<string>([
-  "credential_unusable",
-  "platform_key_missing",
-  "platform_key_unusable",
-  "connector_replaced",
-]);
-
-function transientListing(listing: CredentialModelListing): boolean {
-  return (
-    listing.freshness === "unavailable" &&
-    (listing.reason === undefined || !TERMINAL_LISTING_REASONS.has(listing.reason))
-  );
-}
-
-/** When a record must be asked again: a rejected request, a transient
- *  unavailable verdict or a stale listing after the API's failure window; a
- *  fresh listing when its `freshUntil` passes (Codex r4); never otherwise. */
+/** A rejected read may retry; stored listings wait for an event or roster read. */
 interface ListingRecord {
   readonly listing?: CredentialModelListing;
   readonly loadedAt: number;
+  /** Page-local recovery marker that asks once for the complete live list. */
+  readonly rosterRecovered?: true;
+  /** Refresh a full live list while keeping it visible. */
+  readonly refreshAfterRoster?: true;
   /** The API's `Retry-After` on a refused request; the window otherwise. */
   readonly retryAfterMs?: number;
 }
@@ -560,9 +557,10 @@ function publishedListing(record: ListingRecord, now: number): CredentialModelLi
 }
 
 function listingExpiresAt(record: ListingRecord): number | undefined {
+  if (record.rosterRecovered) return undefined;
   const { listing, loadedAt } = record;
   const window = loadedAt + (record.retryAfterMs ?? LISTING_RETRY_MS);
-  if (!listing || transientListing(listing) || listing.freshness === "stale") return window;
+  if (!listing) return window;
   if (listing.freshness !== "fresh") return undefined;
   const deadlines = [
     listing.freshUntil ? Date.parse(listing.freshUntil) : Number.NaN,
@@ -576,7 +574,7 @@ function listingExpiresAt(record: ListingRecord): number | undefined {
   // Review (PR 2552), shown invalid: it stays `fresh` as the API reports it; its
   // prices are the last sync's, and admission lists live.
   const earliest = Math.min(...deadlines);
-  return earliest <= loadedAt ? undefined : Math.max(earliest, window);
+  return earliest <= loadedAt ? undefined : earliest;
 }
 
 /** A locked target keeps its options: its fieldset blocks input, and this drops a default's effect. */
@@ -609,7 +607,7 @@ export function AgentSelector({
   pickHarnessVersions = false,
   ownRoutesOnly = false,
   targetLocked = false,
-  onLoadAgentModels,
+  onLoadAgentModels: loadAgentModels,
   rows,
   rowErrors = NO_ROW_ERRORS,
   unreadable = NO_UNREADABLE,
@@ -739,15 +737,18 @@ export function AgentSelector({
   // Advanced by the expiry timer: the clock the published listings are read at.
   const [clock, setClock] = useState(() => Date.now());
   const inFlightRef = useRef<Map<string, AbortController>>(new Map());
+  const inFlightRosterRef = useRef<Map<string, string | undefined>>(new Map());
+  const credentialReadSequence = useRef(new Map<string, number>());
   useEffect(() => {
     const inFlight = inFlightRef.current;
+    const inFlightRoster = inFlightRosterRef.current;
     return () => {
       for (const controller of inFlight.values()) controller.abort();
       inFlight.clear();
+      inFlightRoster.clear();
     };
   }, []);
-  // The clock advances at a record's expiry, so a fresh listing whose prices
-  // aged out is published stale while its refresh is in flight (Codex r8).
+  // The clock marks aged listings stale; an event or newer roster read asks again.
   const credentialListings = useMemo(
     () =>
       new Map(
@@ -760,9 +761,8 @@ export function AgentSelector({
   useEffect(() => {
     onCredentialListingsChange?.(credentialListings);
   }, [credentialListings, onCredentialListingsChange]);
-  // Keyed by the joined ids, so a re-rendered `targets` array never aborts
-  // and restarts a fetch that is still in flight; `listingExpiresAt` says
-  // when a record is asked again.
+  // Re-renders do not restart a fetch in flight. A failed HTTP read may retry;
+  // a stored listing waits for a listing event or a newer roster read.
   useEffect(() => {
     if (!credentialFetcher || targetCredentialIds === "") return undefined;
     const now = Date.now();
@@ -772,9 +772,14 @@ export function AgentSelector({
       if (inFlight.has(id)) return false;
       const record = listingRecords.get(id);
       if (!record) return true;
+      if (record.rosterRecovered || record.refreshAfterRoster) return true;
       const expiresAt = listingExpiresAt(record);
       if (expiresAt === undefined) return false;
       const remaining = expiresAt - now;
+      if (record.listing) {
+        if (remaining > 0) nextRetryIn = Math.min(nextRetryIn, remaining);
+        return false;
+      }
       if (remaining <= 0) return true;
       nextRetryIn = Math.min(nextRetryIn, remaining);
       return false;
@@ -791,6 +796,8 @@ export function AgentSelector({
     for (const credentialId of missing) {
       const controller = new AbortController();
       inFlight.set(credentialId, controller);
+      credentialReadSequence.current.set(credentialId, nextPickerReadSequence());
+      inFlightRosterRef.current.set(credentialId, rosterObservedAt(rows.values(), credentialId));
       credentialFetcher(credentialId, controller.signal)
         .then(
           (listing): Omit<ListingRecord, "loadedAt"> => ({ listing }),
@@ -799,6 +806,7 @@ export function AgentSelector({
         .then((result) => {
           if (inFlight.get(credentialId) !== controller) return;
           inFlight.delete(credentialId);
+          inFlightRosterRef.current.delete(credentialId);
           const loadedAt = Date.now();
           setListingRecords((current) =>
             new Map(current).set(credentialId, { ...result, loadedAt }),
@@ -808,7 +816,7 @@ export function AgentSelector({
     return () => {
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [credentialFetcher, targetCredentialIds, listingRecords, clock]);
+  }, [credentialFetcher, targetCredentialIds, listingRecords, clock, rows]);
   // A frame naming the viewer's listings (a sweep or Refresh models): held records are asked
   // again. The stream's ready replay calls this too and is no change, so it is skipped.
   useEffect(() => {
@@ -821,6 +829,7 @@ export function AgentSelector({
       handled = heard;
       for (const controller of inFlightRef.current.values()) controller.abort();
       inFlightRef.current.clear();
+      inFlightRosterRef.current.clear();
       setListingRecords(new Map());
     });
   }, [live, viewerId, targetCredentialIds]);
@@ -828,22 +837,47 @@ export function AgentSelector({
   // record is dropped and asked again, once per roster read, never on a timer.
   const askedAfterRoster = useRef(new Map<string, string>());
   useEffect(() => {
+    let cancelled = false;
+    const refresh: Array<[string, ListingRecord]> = [];
+    for (const [id, controller] of inFlightRef.current) {
+      const sequences = [...rows.values()].flatMap((row) =>
+        row.clientReadSequence !== undefined && row.modelRoutes?.some(
+          (route) => isByokRoute(route) && route.credentialId === id && route.catalog.freshness === "fresh",
+        ) ? [row.clientReadSequence] : [],
+      );
+      const newest = sequences.length ? sequences.reduce((latest, value) => Math.max(latest, value)) : undefined;
+      const before = inFlightRosterRef.current.get(id);
+      const seen = rosterObservedAt(rows.values(), id);
+      if (newest !== undefined) {
+        if (newest <= (credentialReadSequence.current.get(id) ?? 0)) continue;
+      } else if (!before || !seen || Date.parse(seen) <= Date.parse(before)) continue;
+      controller.abort();
+      inFlightRef.current.delete(id);
+      inFlightRosterRef.current.delete(id);
+      cancelled = true;
+    }
     const dropped = Array.from(listingRecords).filter(([id, record]) => {
       const seen = rosterObservedAt(rows.values(), id);
       if (!seen || !record.listing || askedAfterRoster.current.get(id) === seen) return false;
       if (!rosterReadAfter(seen, record.listing)) return false;
       askedAfterRoster.current.set(id, seen);
+      if (record.listing.liveAccountCatalog === true) {
+        refresh.push([id, record]);
+        return false;
+      }
       return true;
     });
-    if (dropped.length === 0) return;
+    if (dropped.length === 0 && refresh.length === 0 && !cancelled) return;
     // A read already asking again began before this roster read: it is replaced, not awaited.
     for (const [id] of dropped) {
       inFlightRef.current.get(id)?.abort();
       inFlightRef.current.delete(id);
+      inFlightRosterRef.current.delete(id);
     }
     setListingRecords((current) => {
       const next = new Map(current);
       for (const [id, record] of dropped) if (next.get(id) === record) next.delete(id);
+      for (const [id, record] of refresh) if (next.get(id) === record) next.set(id, { ...record, refreshAfterRoster: true });
       return next;
     });
   }, [rows, listingRecords]);
@@ -910,6 +944,40 @@ export function AgentSelector({
       for (const wait of waits.values()) wait.abort();
     };
   }, []);
+  /** A newer roster read replaces an older credential read or live failure. */
+  async function onLoadAgentModels(...args: Parameters<typeof loadAgentModels>) {
+    const calledAt = nextPickerReadSequence();
+    const row = await loadAgentModels(...args);
+    if (unmounted.current || row.state !== "available") return row;
+    const sequence = row.clientReadSequence ?? calledAt;
+    const newer = new Set<string>();
+    for (const route of row.modelRoutes ?? []) {
+      if (!isByokRoute(route) || route.catalog.freshness !== "fresh") continue;
+      const previous = credentialReadSequence.current.get(route.credentialId);
+      if (previous === undefined || sequence <= previous) continue;
+      newer.add(route.credentialId);
+      inFlightRef.current.get(route.credentialId)?.abort();
+      inFlightRef.current.delete(route.credentialId);
+      inFlightRosterRef.current.delete(route.credentialId);
+    }
+    if (newer.size === 0) return row;
+    const settledAt = Date.now();
+    setListingRecords((current) => {
+      const next = new Map(current);
+      for (const id of newer) {
+        // A later credential request wins even if it started before this update ran.
+        if ((credentialReadSequence.current.get(id) ?? 0) >= sequence) continue;
+        const record = current.get(id);
+        if (!record || (record.listing?.freshness === "unavailable" && record.listing.liveAccountCatalog === true)) {
+          next.set(id, { loadedAt: settledAt, rosterRecovered: true });
+        } else if (record.listing?.freshness === "fresh" && record.listing.liveAccountCatalog === true) {
+          next.set(id, { ...record, refreshAfterRoster: true });
+        }
+      }
+      return [...next].some(([id, record]) => current.get(id) !== record) ? next : current;
+    });
+    return row;
+  }
   // Rows picks resolved, for a sibling pick landing before `rows` catches up.
   const resolvedRows = useRef(new Map<string, AgentRosterEntry>());
   const { switchingCredential, switchCredential, pickByokRoute } = useCredentialSwitch({
@@ -1375,8 +1443,8 @@ export function AgentSelector({
                 : offersNativeRoute
                   ? DIRECT_SOURCE
                   : null;
-          // An unavailable source is not offered (Dave, 2026-09-16: "only present
-          // to user when available"); only the run's current route stays, disabled.
+          // Failed own-key routes stay disabled with their reason; other unavailable
+          // sources stay hidden unless they are the current route.
           const offered = (value: string, refusal: string | undefined) =>
             ownRoutesOnly || !refusal || value === routeValue;
           // The fallback selects follow the route dropdown too (Codex P2, PR 413 r8).
@@ -1417,8 +1485,8 @@ export function AgentSelector({
                     ) ?? activeByokRoute.catalog.reason)
                   : undefined
                 : ownerKeysNoteActive &&
-                    agent.modelCatalog.freshness &&
-                    agent.modelCatalog.freshness !== "fresh"
+                    (agent.modelCatalog.reason ||
+                      (agent.modelCatalog.freshness && agent.modelCatalog.freshness !== "fresh"))
                   ? (catalogUnavailableReasonLabel(
                       agent.modelCatalog.reason,
                       agent.credentialProvider,
@@ -1617,7 +1685,6 @@ export function AgentSelector({
                             ? credentialListings.get(route.credentialId)
                             : undefined,
                         );
-                        if (!offered(`byok:${route.credentialId}`, refusal)) return null;
                         // Credential labels are editable; the id tail keeps two apart (Codex P2, PR 413 r10).
                         const twin = byokRoutes.some(
                           (other) => other !== route && byokRouteLabel(other) === byokRouteLabel(route),
@@ -1630,7 +1697,7 @@ export function AgentSelector({
                           >
                             {byokRouteLabel(route)}
                             {twin ? ` · ${route.credentialId?.slice(0, 8)}` : ""}
-                            {refusal ? ` (${refusal})` : ""}
+                            {refusal ? ` (${catalogUnavailableReasonLabel(refusal, route.provider) ?? refusal})` : ""}
                           </option>
                         );
                       })}
@@ -1663,6 +1730,12 @@ export function AgentSelector({
                         );
                       })}
                     </select>
+                    {byokRoutes.filter((route) => route.catalog.reason || (route.catalog.freshness && route.catalog.freshness !== "fresh")).map((route) => (
+                      <span key={`unavailable:${route.credentialId}`} role="status" className="font-mono text-[10px] text-err">
+                        {byokRouteLabel(route)}: {catalogUnavailableReasonLabel(route.catalog.reason, route.provider) ?? "The catalog is unavailable."}
+                        {route.catalog.reason === "provider_unavailable" && credentialListings.get(route.credentialId)?.liveAccountCatalog !== true ? <> <Link href="/settings?section=credentials" className="inline-block rounded border border-accent bg-accent px-2 py-1 text-accent-fg">Refresh models in Settings</Link></> : null}
+                      </span>
+                    ))}
                   </>
                 ) : null}
                 {ownRoutesOnly && !target.credentialId && routeChoices.length === 0 && byokRoutes.length === 0 ? (

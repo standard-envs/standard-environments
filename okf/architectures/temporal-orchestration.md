@@ -636,8 +636,9 @@ deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` 
 sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`
 (`okf/runbooks/dataset-image-readiness.md`).
-CLI listings use a control-worker consumer only when `cli_model_listing_enabled`
-is true. Each of its `cli_model_listing_concurrency` (2) lanes subscribes to
+CLI listings use a control-worker consumer when `cli_model_listing_enabled`
+is true or the worker owns an isolated loopback `ge_test_dev_<user>` database.
+Each of its `cli_model_listing_concurrency` (2) lanes subscribes to
 `queue:cli-model-listing` on the private `ge_worker_queues` channel before reading
 `user_cli_models.requested`, drains pending requests at startup and after listener
 reconnect, and calls the existing `list_cli_models` writer for one request at a time

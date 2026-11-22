@@ -814,6 +814,7 @@ async function readCardRow(
   const queryKey = queryKeys.agentModels(
     devUserId, pick.harness, pick.harnessVersion, pluginPicks, credentials);
   const startedAt = Date.now();
+  const clientReadSequence = api.nextPickerReadSequence();
   try {
     const row = await api.fetchAgentModels(
       pick.harness,
@@ -822,7 +823,7 @@ async function readCardRow(
       pluginPicks,
       credentials ? credentials.split(",") : [],
     );
-    const stamped = withListingWait(row, queryClient.getQueryData(queryKey), Date.now());
+    const stamped = { ...withListingWait(row, queryClient.getQueryData(queryKey), Date.now()), clientReadSequence };
     // A read naming no sign-in also fills the preferred sign-in's key, unless a row landed there
     // during this read, so a card taking that sign-in reads nothing again (#1784).
     const preferred = credentials ? undefined : stamped.satisfyingCredentialId;

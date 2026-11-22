@@ -262,6 +262,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("fetchCredentialModels live read mode", () => {
+  it.each([true, false, undefined])("preserves the optional live account catalog flag (%s)", async (live) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+      items: [], total: 0, freshness: "unavailable", ...(live === undefined ? {} : { live_account_catalog: live }),
+    })));
+    const result = await client.fetchCredentialModels("cred-live");
+    expect(result).toEqual({ items: [], total: 0, freshness: "unavailable", ...(live === undefined ? {} : { liveAccountCatalog: live }) });
+  });
+});
+
 describe("fetchJudgeCatalog", () => {
   it("asks for the picked judge credential's own listing", async () => {
     const fetchMock = vi

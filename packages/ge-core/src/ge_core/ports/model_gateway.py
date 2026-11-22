@@ -49,44 +49,58 @@ class CatalogFreshness(StrEnum):
 
 
 class CatalogUnavailableReason(StrEnum):
-    """Why a catalog is unavailable and whether the failure is transient."""
+    """Why a catalog is unavailable and whether it is transient or retryable."""
 
     _transient: bool
+    _retryable: bool
 
-    def __new__(cls, value: str, transient: bool | None = None):
-        """Require each reason to declare its transient behavior."""
-        if transient is None:
-            raise TypeError("catalog reason must declare whether it is transient")
+    def __new__(
+        cls, value: str, transient: bool | None = None, retryable: bool | None = None
+    ):
+        """Require each reason to declare both outcome properties."""
+        if transient is None or retryable is None:
+            raise TypeError("catalog reason must declare transience and retryability")
         member = str.__new__(cls, value)
         member._value_ = value
         member._transient = transient
+        member._retryable = retryable
         return member
 
-    CREDENTIAL_UNUSABLE = ("credential_unusable", False)
-    HARBOR_UNAVAILABLE = ("harbor_unavailable", True)
-    PROVIDER_TIMEOUT = ("provider_timeout", True)
-    PROVIDER_RATE_LIMITED = ("provider_rate_limited", True)
-    PROVIDER_UNAVAILABLE = ("provider_unavailable", True)
-    INVALID_RESPONSE = ("invalid_response", False)
-    RESPONSE_TOO_LARGE = ("response_too_large", True)
+    CREDENTIAL_UNUSABLE = ("credential_unusable", False, False)
+    HARBOR_UNAVAILABLE = ("harbor_unavailable", True, True)
+    PROVIDER_TIMEOUT = ("provider_timeout", True, True)
+    PROVIDER_RATE_LIMITED = ("provider_rate_limited", True, True)
+    PROVIDER_UNAVAILABLE = ("provider_unavailable", True, True)
+    INVALID_RESPONSE = ("invalid_response", False, False)
+    RESPONSE_TOO_LARGE = ("response_too_large", True, False)
     #: The relay connector session changed while the probe was in flight.
-    CONNECTOR_REPLACED = ("connector_replaced", True)
-    CACHE_EXPIRED = ("cache_expired", True)
+    CONNECTOR_REPLACED = ("connector_replaced", True, True)
+    CACHE_EXPIRED = ("cache_expired", True, True)
     #: No operator platform key and no caller credential either (191).
-    PLATFORM_KEY_MISSING = ("platform_key_missing", True)
+    PLATFORM_KEY_MISSING = ("platform_key_missing", True, False)
     #: The credential's provider row declares no catalog kind for it (488).
-    LISTING_UNSUPPORTED = ("listing_unsupported", True)
+    LISTING_UNSUPPORTED = ("listing_unsupported", True, False)
     #: The operator's platform key was rejected; only the operator can fix it.
-    PLATFORM_KEY_UNUSABLE = ("platform_key_unusable", True)
+    PLATFORM_KEY_UNUSABLE = ("platform_key_unusable", True, False)
     #: The main VM is listing this sign-in at this version; read again shortly.
-    LISTING = ("listing", True)
+    LISTING = ("listing", True, False)
     #: Every main-VM attempt at that listing expired without a result.
-    LISTING_TIMED_OUT = ("listing_timed_out", True)
+    LISTING_TIMED_OUT = ("listing_timed_out", True, False)
 
     @property
     def transient(self) -> bool:
         """Whether the provider's failure gives no verdict on the model list."""
         return self._transient
+
+    @property
+    def retryable(self) -> bool:
+        """Whether a failed listing can be retried on this worker."""
+        return self._retryable
+
+
+def retryable_catalog_failure(reason: str | None) -> bool:
+    """Whether a catalog result asks its listing to retry."""
+    return reason is not None and CatalogUnavailableReason(reason).retryable
 
 
 @dataclass(frozen=True, repr=False)

@@ -11,10 +11,18 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from pydantic import SecretStr
 
+from ge_api.settings import ApiSettings
 from ge_core.config import TemporalSettings
 from ge_worker import main
 from ge_worker.schema_gate import WorkerFailFast
+from ge_worker.service import JobService
 from ge_worker.settings import WorkerSettings
+
+
+class _LifecycleService(SimpleNamespace):
+    """Keep the production listing predicate while replacing unrelated services."""
+
+    cli_model_listing_enabled = JobService.cli_model_listing_enabled
 
 
 @pytest.fixture
@@ -29,8 +37,11 @@ async def lifecycle(monkeypatch, tmp_path):
         deployment="test",
         identity=SimpleNamespace(workos_client_id=None),
     )
-    api = SimpleNamespace(
-        required_database_url=lambda: "unused",
+    api = ApiSettings(
+        _env_file=None,
+        database_url="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_t14b_lifecycle",
+        cloud_sql_instance="",
+        cloud_sql_impersonate="",
         workos_api_key=None,
         identity_sync_interval_seconds=300,
     )
@@ -48,7 +59,8 @@ async def lifecycle(monkeypatch, tmp_path):
         ),
         gateway_route_lifecycle=None,
     )
-    service = SimpleNamespace(
+    service = _LifecycleService(
+        _services=services,
         publish_runner_policy=AsyncMock(),
         prepare_runner_images=AsyncMock(),
         sync_platform_catalogs=AsyncMock(return_value=False),
@@ -62,8 +74,6 @@ async def lifecycle(monkeypatch, tmp_path):
     lease = SimpleNamespace(
         release=AsyncMock(side_effect=lambda: events.append("lease released"))
     )
-    api.cloud_sql_instance = None
-    api.cloud_sql_impersonate = None
     state = SimpleNamespace(
         settings=settings,
         core=core,
@@ -143,6 +153,7 @@ async def lifecycle(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "get_worker_settings", lambda: settings)
     monkeypatch.setattr(main, "get_settings", lambda: core)
     monkeypatch.setattr(main, "get_api_settings", lambda: api)
+    monkeypatch.setattr("ge_worker.service.get_api_settings", lambda: api)
     monkeypatch.setattr(main, "database_settings", lambda *_: api)
     monkeypatch.setattr(main, "get_sessionmaker", lambda *_: state.sessionmaker)
     monkeypatch.setattr(
@@ -775,16 +786,57 @@ async def test_shutdown_interrupts_worker_change_waits(lifecycle, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("scope", "enabled", "starts"),
-    [("control", True, True), ("control", False, False), ("shared", True, False)],
+    ("scope", "enabled", "database_url", "cloud_sql_instance", "starts"),
+    [
+        (
+            "control",
+            True,
+            "postgresql+asyncpg://ge:ge@shared.example/ge",
+            "p:r:i",
+            True,
+        ),
+        ("control", False, "postgresql+asyncpg://ge:ge@shared.example/ge", "", False),
+        ("shared", True, "postgresql+asyncpg://ge:ge@shared.example/ge", "", False),
+        (
+            "control",
+            False,
+            "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_dev_alice",
+            "",
+            True,
+        ),
+        (
+            "control",
+            False,
+            "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_dev_alice",
+            "p:r:i",
+            False,
+        ),
+        (
+            "shared",
+            False,
+            "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_dev_alice",
+            "",
+            False,
+        ),
+    ],
+    ids=[
+        "explicit-switch",
+        "shared-disabled",
+        "noncontrol-explicit-switch",
+        "isolated-enabled",
+        "cloud-sql-disabled",
+        "noncontrol-isolated",
+    ],
 )
 async def test_cli_listing_consumer_requires_enabled_control_worker(
-    lifecycle, monkeypatch, scope, enabled, starts
+    lifecycle, monkeypatch, scope, enabled, database_url, cloud_sql_instance, starts
 ):
     """Only the enabled control worker owns the private queue and writer."""
     lifecycle.settings.serves = [scope]
     lifecycle.settings.cli_model_listing_concurrency = 3
     lifecycle.services.settings.cli_model_listing_enabled = enabled
+    lifecycle.api.database_url = database_url
+    lifecycle.api.cloud_sql_instance = cloud_sql_instance
     started = asyncio.Event()
     startup_complete = asyncio.Event()
     lifecycle.service.watch_supervisors.side_effect = lambda *_args: (

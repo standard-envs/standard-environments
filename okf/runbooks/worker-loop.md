@@ -426,8 +426,9 @@ gRPC C core's info lines, such as fork_posix on each subprocess, stay out of the
 lease's own connection goes through `ge_api.db.cloud_sql.connect_one`, so with
 `GE_API_CLOUD_SQL_INSTANCE` set it opens Cloud SQL in-process like the engine.
 
-The control worker runs the CLI listing consumer only where
-`GE_CLI_MODEL_LISTING_ENABLED` is on, the main VM. It runs
+The control worker runs the CLI listing consumer where
+`GE_CLI_MODEL_LISTING_ENABLED` is on (the main VM), or for its own isolated
+loopback `ge_test_dev_<user>` database. It runs
 `GE_WORKER_CLI_MODEL_LISTING_CONCURRENCY` (2) independent lanes, each subscribing to
 the private `ge_worker_queues` channel before reading durable requests, draining at
 startup and listener reconnect, and claiming one request at a time through the

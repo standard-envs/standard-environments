@@ -260,6 +260,21 @@ describe("byokModelOptionsWithListings (ticket 424, Codex r1)", () => {
     ]);
   });
 
+  it("matches a bare roster choice to its Harbor name without duplicating it", () => {
+    const bare = { ...routed, modelRoutes: routed.modelRoutes.map((route) => ({
+      ...route, catalog: { ...route.catalog, choices: [listed.providerModelId] },
+    })) };
+    const options = byokModelOptionsWithListings(
+      bare,
+      new Map([[credentialId, { items: [listed], total: 1, freshness: "fresh" as const }]]),
+    );
+    expect(options).toEqual([expect.objectContaining({
+      providerModelId: listed.providerModelId,
+      displayName: "Claude Fable 5.1",
+      credentialId,
+    })]);
+  });
+
   it("drops a credential's rows when its listing says unavailable", () => {
     const options = byokModelOptionsWithListings(
       routed,

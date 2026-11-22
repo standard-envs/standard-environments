@@ -3982,6 +3982,7 @@ class CredentialModelsRead(BaseModel):
 
     items: list[AgentCatalogModelRead]
     total: int
+    live_account_catalog: bool = False
     freshness: CatalogFreshness | None = None
     reason: CatalogUnavailableReason | None = None
     observed_at: datetime | None = None
