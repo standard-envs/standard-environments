@@ -428,8 +428,25 @@ jobs:
           fi
           fresh=""
           if ! fresh="$(read_object "$fresh_uri")"; then
-            echo "::warning title=Error group not resolved::the fresh checkpoint cannot be read; leaving all retry state untouched"
+            if [ -n "$markers" ]; then
+              printf '%s\n' "$markers" | uv run python scripts/resolve_error_groups.py --write-checkpoint "${PWD}/.ge-error-group-commit" --fixing "$(date +%s)" --retry 1
+              gcloud storage cp "${PWD}/.ge-error-group-commit" "gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-commit-${COMMIT}.txt" 2>/dev/null || true
+            fi
+            echo "::warning title=Error group not resolved::the fresh checkpoint cannot be read; this release's markers were saved separately"
             exit 0
+          fi
+          commit_lines=""
+          commit_uris=()
+          if commit_listing="$(gcloud storage ls "gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-commit-*.txt" 2>/dev/null)"; then
+            while IFS= read -r uri; do
+              [ -n "$uri" ] || continue
+              if part="$(gcloud storage cat "$uri")"; then
+                commit_lines+="$part"$'\n'
+                commit_uris+=("$uri")
+              else
+                echo "::warning title=Error group not resolved::a saved release checkpoint cannot be read"
+              fi
+            done <<< "$commit_listing"
           fi
           previous_new=""
           new_state_read_failed=false
@@ -441,7 +458,7 @@ jobs:
           while IFS= read -r group; do
             [ -n "$group" ] && marker_lines+=("$group")
           done <<< "$markers"
-          prior_lines="${previous}${previous:+$'\n'}${previous_new}${previous_new:+$'\n'}${fallback}${fallback:+$'\n'}${fresh}"
+          prior_lines="${previous}${previous:+$'\n'}${previous_new}${previous_new:+$'\n'}${fallback}${fallback:+$'\n'}${fresh}${fresh:+$'\n'}${commit_lines}"
           groups=("${marker_lines[@]}")
           while IFS= read -r group; do
             [ -n "$group" ] && groups+=("$group")
@@ -500,6 +517,9 @@ jobs:
               gcloud storage rm "$fallback_uri" 2>/dev/null || true
             fi
             gcloud storage rm "$fresh_uri" 2>/dev/null || true
+            for uri in "${commit_uris[@]}"; do
+              gcloud storage rm "$uri" 2>/dev/null || true
+            done
           fi
 
       - name: Record the outcome
