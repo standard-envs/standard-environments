@@ -61,3 +61,17 @@
   status: pass
   method: "Read the Regrade preview paragraph against _RegradeEvidence.withheld and _replaceable_execution in run_group_retries.py and retry_grading_job in jobs.py after narrowing the no-task refusal to a trial whose lineage root has no task either"
   details: "The preview paragraph now says a failed regrade whose own trial has no task id is offered, because retry_grading_job grades its lineage root's latest version; only a trial with no task id whose root has none either is named no task None."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T15:06:27.446745Z"
+  kind: reread
+  status: pass
+  method: "Read the measured-cost authority paragraph against retained_trial_cost_totals in services/api/src/ge_api/services/runs.py and its two callers (_run_group_reads in run_groups.py, _trial_evidence_by_job in runs.py). The rest of the note was not re-read."
+  details: "The measured-cost paragraph now says run totals read every job's measured trial cost in one query whose job ids are one array parameter, so a run group past asyncpg's 32767-parameter limit still totals; the read was an expanding IN before."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T15:08:47.676722Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md changed. Searched the note for retained_trial_cost, measured-cost, cost authority, array and run totals: no matches. The note was not read in full."
+  details: "No change: the dependency's edit adds one sentence that run totals bind their job ids as one array parameter, which this reward-scoring survey does not describe."

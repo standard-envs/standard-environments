@@ -1690,7 +1690,7 @@ async def retained_trial_cost_totals(
     rows = await session.execute(
         sa.select(Trial.job_id, sa.func.sum(shown))
         .join(Job, Job.job_id == Trial.job_id)
-        .where(Trial.job_id.in_(job_ids))
+        .where(Trial.job_id == sa.any_(uuid_array(job_ids)))
         .group_by(Trial.job_id, Job.n_total_trials)
         .having(
             sa.func.count(Trial.trial_id) == Job.n_total_trials,

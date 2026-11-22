@@ -1488,6 +1488,9 @@ responses without summaries. Deferred rows say "Loading trial details…" until 
 failed reads offer Retry instead of treating pending evidence as unavailable.
 Trial details and run totals share measured-cost authority: positive historical
 costs are recorded, while zero is recorded only from explicit ATIF final metrics.
+Run totals read that cost for all their jobs at once (`retained_trial_cost_totals`),
+with the job ids as one array parameter, so a run group with more jobs than asyncpg's
+32767-parameter limit still totals.
 `ge-ingest pricing-backfill --agent antigravity-cli|gemini-cli` gives an uncosted trial with
 stored tokens the cost its Harbor adapter's `aggregate_cost_usd` computes today, labelled
 `harbor_context`, and records it in the trial's usage summary the way ingestion does

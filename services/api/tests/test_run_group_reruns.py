@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -1581,6 +1582,59 @@ async def test_retry_failed_reads_more_void_slots_than_asyncpg_binds(
 
     # One row per failed slot, and the launch runs both its attempts in that one job.
     assert set(settled) == {(task.org, task.name, task.version)}
+
+
+async def test_retry_state_and_retry_failed_bind_as_many_parameters_at_any_size(
+    client, session, users
+) -> None:
+    """Retry-state and Retry failed bind each job and slot list as one array, so a group
+    of three failed slots binds no more parameters per statement than a group of one."""
+    engine = session.bind.engine.sync_engine
+
+    async def binds(count: int, key: str) -> dict[str, int]:
+        """The most parameters each statement bound, its placeholders folded, while
+        retry-state and then Retry failed ran on a group of *count* failed slots."""
+        benchmark_id, _ = await _custom_benchmark(session, count=count)
+        group = await _launch(client, benchmark_id, {"mode": "all"}, key)
+        for job_id in (await _jobs(group)).values():
+            await _fail(session, job_id)
+        bound: dict[str, int] = {}
+
+        def record(_conn, _cursor, sql: str, values, context, _many) -> None:
+            """Skip inserts, which bind each new row, savepoints, and SQLAlchemy's eager
+            loads, which bind their keys 500 at a time."""
+            if (
+                sql.lstrip().startswith("INSERT")
+                or "SAVEPOINT" in sql
+                or ("primary_keys" in getattr(context.compiled, "binds", {}))
+            ):
+                return
+            folded = re.sub(r"\$\d+(::\w+)?(, \$\d+(::\w+)?)*", "$", sql)
+            bound[folded] = max(bound.get(folded, 0), len(values))
+
+        # The launch runs both attempts of each task in its one job, so two slots each.
+        slots = 2 * count
+        sa.event.listen(engine, "before_cursor_execute", record)
+        try:
+            state = await client.get(
+                f"/run-groups/{group['group_id']}/retry-state", headers=as_user(OWNER)
+            )
+            retried = await client.post(
+                f"/run-groups/{group['group_id']}/retry",
+                json={"idempotency_key": f"{key}-retry", "max_replacements": slots},
+                headers=as_user(OWNER),
+            )
+        finally:
+            sa.event.remove(engine, "before_cursor_execute", record)
+        assert state.status_code == 200 and state.json()["retryable_count"] == slots
+        assert retried.status_code == 202 and retried.json()["created_count"] == slots
+        return bound
+
+    one = await binds(1, "retry-binds-one")
+    three = await binds(3, "retry-binds-three")
+
+    # An expanding IN binds one parameter per id, so the larger group would bind more.
+    assert {sql: n for sql, n in three.items() if n != one.get(sql)} == {}
 
 
 async def test_a_reopened_run_offers_a_rerun_that_failed_after_the_reopen(

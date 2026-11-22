@@ -2271,9 +2271,8 @@ async def test_a_lineage_walk_binds_as_many_parameters_whatever_its_size(
             )
         )
 
-    # Copies of the stored run's rows: each walked trial is a regrade of its own
-    # parent's trial, and each own trial a source-only regrade that grades itself.
-    # The parents copy the second slot's trial, so the source job keeps one trial.
+    # Copies of stored rows: each walked trial regrades its parent (a copy of the second
+    # slot's trial), and each own trial is a source-only regrade that grades itself.
     await run(
         """
         INSERT INTO trials SELECT (jsonb_populate_record(NULL::trials, to_jsonb(r)
