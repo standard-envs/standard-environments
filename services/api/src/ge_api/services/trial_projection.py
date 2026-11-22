@@ -288,6 +288,8 @@ async def load_trial_detail(
 ) -> TrialDetail:
     """Authorized scores, criteria, retry eligibility and metadata; *grading_actions*
     and *rerun_offer* skip those; *before_io* runs before reads, *preferences* batch."""
+    # Only a grading_actions read (the trial page) computes the offer below; plugin
+    # and QA capture pass grading_actions=False, so they never run its scans.
     trial = await visible_trial(session, principal, trial_id)
     rewards = await session.scalars(
         sa.select(TrialReward)
