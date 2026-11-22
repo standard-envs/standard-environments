@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2629-followup"
+  at: "2026-11-22T13:14:27.283590Z"
+  kind: reread
+  status: pass
+  method: "Read the merge-check temp paragraph after naming the refusal and its two options against run_touched_tests.run; the rest of the note was not re-read."
+  details: "Attested: inside a gate the runner owns the command's group and refuses a call passing process_group or start_new_session; a stop reaches each group the runner created once, after the child's marker exists."

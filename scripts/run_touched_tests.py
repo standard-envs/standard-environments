@@ -300,13 +300,13 @@ def run(command: list[str], **options: Any) -> None:
     """Run *command* through `Popen` with *options*, raising on a non-zero exit; `input`
     feeds stdin, and the runner owns the command's process group."""
     data = options.pop("input", None)
-    # The runner owns the command's group: it records it and signals it, so a caller
-    # cannot keep a group the gate would then have to guess about.
-    for group_option in ("process_group", "start_new_session"):
-        if group_option in options:
-            raise ValueError(f"run owns the command's {group_option}")
+    # Inside a gate scope the runner owns the command's group: it records it and signals
+    # it, so a caller cannot keep a group the gate would then have to guess about.
     isolated = has_open_scope()
     if isolated:
+        for group_option in ("process_group", "start_new_session"):
+            if group_option in options:
+                raise ValueError(f"run owns the command's {group_option} in a gate")
         options["process_group"] = 0
     if data is not None:
         options.setdefault("stdin", subprocess.PIPE)
@@ -318,7 +318,7 @@ def run(command: list[str], **options: Any) -> None:
             child = subprocess.Popen(command, **options)
             if isolated:
                 group = child.pid
-                record_child_in_scopes(child.pid, group)
+                record_child_in_scopes(child.pid)
         if data is not None:
             child.communicate(data)
             code = child.returncode

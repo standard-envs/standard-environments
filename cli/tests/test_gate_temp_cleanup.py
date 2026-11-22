@@ -639,9 +639,9 @@ def test_a_command_the_gate_started_keeps_its_folder_until_it_ends(
     written = threading.Event()
     real_record = run_touched_tests.record_child_in_scopes
 
-    def record(pid: int, group: int | None = None) -> None:
+    def record(pid: int) -> None:
         """Record the child, then tell the test its marker is in place."""
-        real_record(pid, group)
+        real_record(pid)
         recorded.append(pid)
         written.set()
 
@@ -692,9 +692,9 @@ def test_a_command_is_recorded_in_every_open_scope(tmp_path, monkeypatch) -> Non
     recorded = threading.Event()
     real_record = run_touched_tests.record_child_in_scopes
 
-    def record(pid: int, group: int | None = None) -> None:
+    def record(pid: int) -> None:
         """Record the child, then tell the test its markers are in place."""
-        real_record(pid, group)
+        real_record(pid)
         recorded.set()
 
     def markers(folder: Path) -> list[str]:
@@ -1132,7 +1132,7 @@ def test_a_stop_reaches_a_child_group_once(tmp_path, monkeypatch) -> None:
             gate_temp_dir("ge-prepush-tree-", root=root),
             gate_temp_dir("ge-prepush-contracts-", root=root),
         ):
-            gate_temp.record_child_in_scopes(child.pid, child.pid)
+            gate_temp.record_child_in_scopes(child.pid)
             _readable(ready_r)
             assert os.read(ready_r, 1) == b"g", "the child never ignored TERM"
             real_killpg = gate_temp.os.killpg
