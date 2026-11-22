@@ -27,6 +27,7 @@ from step_world import step_module
 from ge_core.plugin_step import StepContext
 
 world_builder = world_module("world")
+Call = world_module("exchange").Call
 world_server = world_module("server")
 serve = world_server.serve
 
@@ -425,6 +426,32 @@ def test_the_error_reporting_case_serves_its_group(tmp_path):
     assert list(groups) == ["projects/general-envs-poc-20260824/groups/abc123"]
     assert groups[name]["resolutionStatus"] == "OPEN"
     assert reporting["events"][name][0]["message"] == "upstream refused the request"
+
+    # The built world's own sign-in issues the reader's cloud-platform token; the fake must accept it for
+    # this project and refuse another, so a wrong scope or account binding cannot pass the suite.
+    sign_in = world.fakes["google_sign_in"]
+    token = sign_in.issue(
+        f"{SETTINGS.reader_account}@{world.project}.iam.gserviceaccount.com",
+        [world_builder.ERRORREPORTING],
+    )
+    call = Call(
+        "GET",
+        "clouderrorreporting.googleapis.com",
+        f"/v1beta1/projects/{world.project}/groupStats",
+        {"authorization": f"Bearer {token}"},
+        b"",
+        "groupId=abc123",
+    )
+    assert world.router.answer(call).status == 200
+    foreign = Call(
+        "GET",
+        "clouderrorreporting.googleapis.com",
+        "/v1beta1/projects/other/groupStats",
+        {"authorization": f"Bearer {token}"},
+        b"",
+        "groupId=abc123",
+    )
+    assert world.router.answer(foreign).status == 403
 
 
 def test_the_jobs_key_file_is_the_owners_alone(tmp_path):

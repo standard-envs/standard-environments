@@ -17,9 +17,7 @@ class Alert:
     ref: str
 
 
-_ERROR_GROUP = re.compile(
-    r"https?://console\.cloud\.google\.com/errors/(?:detail/)?([^?\s\"'<>]+)"
-)
+_ERROR_GROUP = re.compile(r"https?://console\.cloud\.google\.com/errors/(?:detail/)?([^?#\s\"'<>]+)")
 
 
 def error_group_ref(text: str) -> str | None:

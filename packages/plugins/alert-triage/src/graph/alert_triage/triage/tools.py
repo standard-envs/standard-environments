@@ -85,8 +85,6 @@ def _inside(window: tuple[datetime, datetime], start: str, end: str | None = Non
 def _error_period(window: tuple[datetime, datetime]) -> str:
     """The broadest Error Reporting period the API offers that reaches this alert's window."""
     age = datetime.now(UTC) - window[0]
-    if age > timedelta(days=30):
-        raise ValueError("Error Reporting keeps only the last 30 days; this incident is older")
     if age <= timedelta(days=1):
         return "PERIOD_1_DAY"
     if age <= timedelta(days=7):
@@ -98,7 +96,8 @@ def _safe_context(context: dict[str, Any]) -> dict[str, Any]:
     """Event context without the request URL: a signed URL there is a credential."""
     request = dict(context.get("httpRequest") or {})
     request.pop("url", None)
-    kept = {name: value for name, value in context.items() if name != "httpRequest"}
+    request.pop("remoteIp", None)
+    kept = {name: value for name, value in context.items() if name not in {"httpRequest", "user"}}
     return {**kept, **({"httpRequest": request} if request else {})}
 
 
@@ -220,6 +219,7 @@ def read_tools(
             raise ValueError("this alert names a different Error Reporting group")
         found = error_reports.group(wanted)
         period = _error_period(window)
+        uncovered = window[0] < datetime.now(UTC) - timedelta(days=30)
         stats = next(
             (
                 row
@@ -240,6 +240,7 @@ def read_tools(
                     "name": found.name,
                     "resolution_status": found.resolution_status,
                 },
+                "window_uncovered": uncovered,
                 "stats": {
                     "period": period,
                     "count": stats.count if stats else None,
