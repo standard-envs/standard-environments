@@ -822,7 +822,7 @@ async def test_the_source_lookup_skips_any_number_of_rescored_trials(
     session, users
 ) -> None:
     """A rescore pass is not paged by `--limit`, so the lookup takes its trials as one
-    array bind past asyncpg's 32767 and still reads a failure it does not clear."""
+    array bind past asyncpg's 32767 and drops exactly the failures that array clears."""
     job = uuid4()
     await _failed_split_agent_job(session, job_id=job)
     failed = await _failed_split_agent_trial(session, job_id=job)
@@ -831,6 +831,9 @@ async def test_the_source_lookup_skips_any_number_of_rescored_trials(
     failures = await recorded_source_failures(session, [(job, failed)], cleared=cleared)
 
     assert set(failures) == {(job, failed)}
+    # The failed trial among many others is still cleared, as `!= ANY` would not do.
+    among = [*cleared[:2], failed, *cleared[2:]]
+    assert not await recorded_source_failures(session, [(job, failed)], cleared=among)
 
 
 async def test_a_walk_reads_no_agent_for_a_retry_it_cannot_fail(
