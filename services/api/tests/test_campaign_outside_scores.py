@@ -132,6 +132,43 @@ async def test_a_member_added_back_finishes_on_its_outside_score(
     assert (await _fresh_campaign(session, started)).finished_count == 1
 
 
+async def test_a_member_added_while_a_start_launches_waits_for_its_setup(
+    client, session, users, fake_catalogs
+) -> None:
+    """A member appended while the start's launch runs, before its setup is written,
+    opens a tile the edit leaves open; the sweep finishes it once the setup locks."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=4)
+    started = await _start(client, benchmark_id, run)
+    [job] = await _outside(
+        client, session, {"custom_benchmark_id": benchmark_id}, run, [tasks[3]]
+    )
+    scored = (await _land(session, job, reward=0.5)).trial_id
+    await _order(client, benchmark_id, tasks[:3], tasks)
+    campaign = await _fresh_campaign(session, started)
+    locked = (campaign.status, dict(campaign.setup))
+    # As `_reserve` leaves the row until the start's launch returns.
+    campaign.status, campaign.setup = "starting", {}
+    await session.commit()
+    added = await session.get(Task, tasks[3])
+    assert added is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
+        headers=as_user(ADMIN),
+    )
+
+    assert appended.status_code == 200, appended.text
+    tile = (await _cells(session, started["campaign_id"]))[3]
+    assert (tile.task_id, tile.state) == (tasks[3], "open")
+    campaign = await _fresh_campaign(session, started)
+    campaign.status, campaign.setup = locked
+    await session.commit()
+    await reconcile_campaigns(session)
+    tile = (await _cells(session, started["campaign_id"]))[3]
+    assert (tile.state, tile.trial_id) == ("finished", scored)
+
+
 async def test_a_filling_campaign_completes_when_its_last_task_is_scored_outside(
     client, session, users, fake_catalogs
 ) -> None:

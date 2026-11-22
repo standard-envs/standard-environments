@@ -103,3 +103,10 @@
   status: pass
   method: "Reread the Returning a fork's runs paragraph against routers/custom_benchmarks.py (return_removed_forks after the order route's commit) and services/fork_run_returns.py."
   details: "Names the window where a process stops after the edit commits and before a fork returns: that fork keeps its runs and an admin returns them with POST /forks/{id}/return-runs."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T00:41:32Z"
+  kind: reread
+  status: pass
+  method: "Reread the Pinned tasks on Community bullet against campaigns.adopt_scored (scope narrowed to filling or open unless the start passes its setup) and campaigns._replay (outer join to the tiles, fallback position before the range)."
+  details: "A member write during a start's launch leaves new tiles open for the sweep instead of reading the empty setup; a join replayed after its tasks left reports the count it launched and resumes at its range's start."
