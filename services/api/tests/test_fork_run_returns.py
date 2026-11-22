@@ -146,12 +146,11 @@ async def test_a_returned_forks_run_counts_on_the_source_benchmark_until_undone(
     assert await _counted(session, library.dataset) == []
 
 
-async def _drop_members(client, session, owner: str, *members: Task) -> list[UUID]:
-    """Save an empty member list over *owner*'s benchmark of *members*; the forks
-    returned afterwards."""
+async def _listing(session, owner: str, name: str, *members: Task) -> UUID:
+    """*owner*'s committed benchmark *name* listing *members* in order."""
     benchmark = CustomBenchmark(
         owner_id=owner,
-        name="Holds forks",
+        name=name,
         domain_keys=["software_computing"],
         capability_keys=["coding_software_maintenance"],
         taxonomy_version="v1",
@@ -168,7 +167,13 @@ async def _drop_members(client, session, owner: str, *members: Task) -> list[UUI
         for ordinal, task in enumerate(members)
     )
     await session.commit()
-    benchmark_id = benchmark.benchmark_id
+    return benchmark.benchmark_id
+
+
+async def _drop_members(client, session, owner: str, *members: Task) -> list[UUID]:
+    """Save an empty member list over *owner*'s benchmark of *members*; the forks
+    returned afterwards."""
+    benchmark_id = await _listing(session, owner, "Holds forks", *members)
     dropped = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
         json={
@@ -205,6 +210,17 @@ async def test_a_dropped_fork_that_cannot_be_returned_keeps_its_runs(
     edited = await _fork(session, library.parent, seed="edited", version=2)
 
     assert await _drop_members(client, session, CURATOR, edited) == []
+
+
+async def test_a_dropped_fork_another_benchmark_still_lists_keeps_its_runs(
+    client, session, library
+) -> None:
+    """A fork still listed elsewhere has not left, so its runs stay its own and a board
+    listing it beside its parent never counts them twice."""
+    await _listing(session, CURATOR, "Still holds the fork", library.fork)
+
+    assert await _drop_members(client, session, CURATOR, library.fork) == []
+    assert await _counted(session, library.dataset) == []
 
 
 async def test_a_dropped_fork_whose_return_fails_leaves_the_others_returned(

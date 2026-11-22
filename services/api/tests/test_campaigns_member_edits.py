@@ -40,6 +40,7 @@ from ge_api.db.tables import (
 )
 from ge_api.deps import get_session
 from ge_api.routers import campaigns as campaigns_router
+from ge_api.services import campaigns as campaigns_service
 from ge_api.testing import as_user
 from ge_core.ports.runner import RunStatus
 
@@ -264,16 +265,46 @@ async def _assert_ended_with_groups_cancelled(session, started, job_id: UUID) ->
     assert job.cancel_requested_at is not None
 
 
+async def test_a_join_landing_as_an_edit_ends_its_campaign_refuses_the_edit(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A join whose group commits after the edit cancels its campaign's groups refuses
+    the edit as a conflict to repeat, not a server error; the campaign stays live."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=2)
+    started = await _start(client, benchmark_id, run)
+
+    async def overtaken(*_: object) -> None:
+        """The cancel ran before the join's group committed, so it found none."""
+
+    monkeypatch.setattr(campaigns_service, "cancel_departing_runs", overtaken)
+    edited = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={"task_ids": [], "expected_task_ids": [str(task) for task in tasks]},
+        headers=as_user(ADMIN),
+    )
+
+    assert edited.status_code == 409, edited.text
+    assert edited.json()["detail"] == (
+        "a join landed on a campaign this change ends; try again"
+    )
+    assert (await _fresh_campaign(session, started)).status in ("filling", "open")
+
+
 async def test_a_removed_claimed_tasks_run_lands_without_a_tile(
     client, session, users, fake_catalogs
 ) -> None:
-    """A claimed task's tile leaves with its member, so its run landing later finishes
-    nothing on the campaign."""
+    """A claimed task's tile leaves with its member while its run keeps running, and the
+    run landing later finishes nothing on the campaign."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
     started = await _start(client, benchmark_id, run)
     job_id = (await _cells(session, started["campaign_id"]))[0].job_id
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status = RunStatus.RUNNING
+    await session.commit()
     await _order(client, benchmark_id, tasks[1:], tasks)
 
+    assert await _stamped(session, {job_id}) == set()
     await _land(session, await session.get(JobSubmission, job_id), reward=1.0)
 
     assert await _tiles(session, started["campaign_id"]) == [
@@ -612,6 +643,7 @@ async def test_a_task_an_admin_removed_is_not_retried_in_its_campaign(
     )
     await session.commit()
     await _order(client, benchmark_id, tasks[1:], tasks)
+    removed, kept = [await _task_jobs(session, started, task) for task in tasks]
 
     retried = await client.post(
         f"/run-groups/{group_id}/retry",
@@ -621,3 +653,5 @@ async def test_a_task_an_admin_removed_is_not_retried_in_its_campaign(
 
     assert retried.status_code == 202, retried.text
     assert (retried.json()["created_count"], retried.json()["skipped_count"]) == (1, 1)
+    assert await _task_jobs(session, started, tasks[0]) == removed
+    assert (await _task_jobs(session, started, tasks[1])).isdisjoint(kept)

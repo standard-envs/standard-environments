@@ -5,3 +5,101 @@
   status: pass
   method: "reread"
   details: "Reread the Pinned tasks on Community bullet against campaign_cells.cancel_unpaired_jobs (_current_jobs over attempt slots, awaiting_automatic_retry, ask_at_commit) and follow_members (a starting campaign on an emptied benchmark loses its tiles) and the pinned launch's refusal in run_groups."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:16:04Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Pinned tasks on Community bullet against follow_members (CampaignRefused from close_campaigns re-raised as 'a join landed on a campaign this change ends; try again') and main._campaign_refused (409 for any escaping CampaignRefused)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:16:05Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Returning a fork's runs paragraph against return_removed_forks: a dropped fork any custom_benchmark_tasks row still lists is not selected for return; the manual return route is unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed (a dropped fork another benchmark still lists is not returned). Searched each for return/returned fork, run_return and still list; the one match (analyze-board CountedBy.on) covers how a returned fork counts, not which forks return. Not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed (a dropped fork another benchmark still lists is not returned). Searched each for return/returned fork, run_return and still list; the one match (analyze-board CountedBy.on) covers how a returned fork counts, not which forks return. Not re-read otherwise."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed (a dropped fork another benchmark still lists is not returned). Searched each for return/returned fork, run_return and still list; the one match (analyze-board CountedBy.on) covers how a returned fork counts, not which forks return. Not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: only the PUT /custom-benchmarks/{id}/tasks description (order_benchmark_tasks docstring) now says dropped unedited forks no benchmark lists return their runs. Searched each for custom-benchmarks/{, order_benchmark_tasks and PUT /custom-benchmarks; matches name other routes (rounds, GET tasks, tasks/append, prompts). Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: only the PUT /custom-benchmarks/{id}/tasks description (order_benchmark_tasks docstring) now says dropped unedited forks no benchmark lists return their runs. Searched each for custom-benchmarks/{, order_benchmark_tasks and PUT /custom-benchmarks; matches name other routes (rounds, GET tasks, tasks/append, prompts). Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: only the PUT /custom-benchmarks/{id}/tasks description (order_benchmark_tasks docstring) now says dropped unedited forks no benchmark lists return their runs. Searched each for custom-benchmarks/{, order_benchmark_tasks and PUT /custom-benchmarks; matches name other routes (rounds, GET tasks, tasks/append, prompts). Not re-read otherwise."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: only the PUT /custom-benchmarks/{id}/tasks description (order_benchmark_tasks docstring) now says dropped unedited forks no benchmark lists return their runs. Searched each for custom-benchmarks/{, order_benchmark_tasks and PUT /custom-benchmarks; matches name other routes (rounds, GET tasks, tasks/append, prompts). Not re-read otherwise."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: only the PUT /custom-benchmarks/{id}/tasks description (order_benchmark_tasks docstring) now says dropped unedited forks no benchmark lists return their runs. Searched each for custom-benchmarks/{, order_benchmark_tasks and PUT /custom-benchmarks; matches name other routes (rounds, GET tasks, tasks/append, prompts). Not re-read otherwise."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: only the PUT /custom-benchmarks/{id}/tasks description (order_benchmark_tasks docstring) now says dropped unedited forks no benchmark lists return their runs. Searched each for custom-benchmarks/{, order_benchmark_tasks and PUT /custom-benchmarks; matches name other routes (rounds, GET tasks, tasks/append, prompts). Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed campaigns.json (Benchmark edits row: a join landing as a change ends the campaign refuses it) and custom-benchmarks.json (a fork still listed elsewhere is not returned) changed. Searched for campaigns.json and custom-benchmarks.json; no passage names either guide's content. Not re-read otherwise."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.py gained one exception handler (_campaign_refused: CampaignRefused answers 409 with its message). Searched each for exception_handler, add_exception_handler, CampaignRefused, _campaign_refused and 409; the 409 matches are other routes' refusals, and no passage lists main.py's handlers. Not re-read otherwise."
+- note: "okf/architectures/live-events.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.py gained one exception handler (_campaign_refused: CampaignRefused answers 409 with its message). Searched each for exception_handler, add_exception_handler, CampaignRefused, _campaign_refused and 409; the 409 matches are other routes' refusals, and no passage lists main.py's handlers. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.py gained one exception handler (_campaign_refused: CampaignRefused answers 409 with its message). Searched each for exception_handler, add_exception_handler, CampaignRefused, _campaign_refused and 409; the 409 matches are other routes' refusals, and no passage lists main.py's handlers. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:19:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because main.py gained one exception handler (_campaign_refused: CampaignRefused answers 409 with its message). Searched each for exception_handler, add_exception_handler, CampaignRefused, _campaign_refused and 409; the 409 matches are other routes' refusals, and no passage lists main.py's handlers. Not re-read otherwise."

@@ -434,6 +434,9 @@ async def _replay(
     members = join.source.members(join.campaign_id)
     # A task an admin removed since keeps its job but has no tile, so it still counts;
     # with no tile left, the range resumes at this join's start.
+    # Review finding shown invalid (replay the first answer's ordinal): an edit that
+    # drops one of 2..5 renumbers 6 to 5, so replaying 5 would resume at the old 7 and
+    # skip a task; the last position this join's tasks hold resumes at the right one.
     claimed, last = (
         await session.execute(
             sa.select(
@@ -981,6 +984,9 @@ async def adopt_scored(
     # A task fix moves open tiles under the campaign's row lock, so each campaign is
     # held before the tiles `_carry` writes are read.
     scope = await hold_campaigns(session, campaign_ids)
+    # Review finding shown invalid (scope this to `follow_members`): any caller without
+    # a start's setup would read a starting campaign's empty one, and the reconcile's
+    # `adopt_scored` finishes a tile added during the launch once the campaign is live.
     if starting is None:
         # A start writes its setup once its launch returns; until then the sweep waits.
         scope = sa.and_(scope, Campaign.status.in_(LIVE_STATUSES))

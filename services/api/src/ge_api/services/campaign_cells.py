@@ -364,7 +364,11 @@ async def follow_members(
     # Review finding shown invalid: these import late because the campaign service
     # imports this module at load; moving `adopt_scored` here would move the setup
     # readers it shares with a start and a join.
-    from ge_api.services.campaigns import adopt_scored, close_campaigns
+    from ge_api.services.campaigns import (
+        CampaignRefused,
+        adopt_scored,
+        close_campaigns,
+    )
     from ge_api.services.comparison_verdicts import follow_comparisons
 
     pinned = sa.select(Campaign.campaign_id).where(
@@ -379,7 +383,12 @@ async def follow_members(
     # One whose benchmark lost every member ends as a closed benchmark's does, tiles and
     # all; `cancel_departing_runs` cancelled its groups before the marks.
     if emptied := list(await session.scalars(emptied_campaigns(benchmark_ids))):
-        await close_campaigns(session, emptied)
+        try:
+            await close_campaigns(session, emptied)
+        except CampaignRefused as exc:
+            raise CampaignRefused(
+                "a join landed on a campaign this change ends; try again"
+            ) from exc
     # Review finding shown invalid: no savepoint, as `repoint_members` moves tiles; a
     # skipped rewrite would leave a removed task claimable, so a fault fails the edit.
     if campaigns:
@@ -486,6 +495,10 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
         .join(ranked, paired)
         .subquery("place")
     )
+    # Review finding shown invalid: a renumber during a join's launch strands nothing.
+    # A join claims only its range's open tiles (`_claim`), so its next piece skips
+    # claimed ones, and an open tile moved before its `last_ordinal` stays open for a
+    # later join, as after a reorder between two pieces, which no lock spans.
     await session.execute(
         sa.update(CampaignTask)
         .where(

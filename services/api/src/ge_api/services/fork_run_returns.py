@@ -13,6 +13,7 @@ from sqlalchemy.orm import InstrumentedAttribute, aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
+    CustomBenchmarkTask,
     ScoreRefreshQueue,
     Task,
     TaskEnvironmentImage,
@@ -129,8 +130,8 @@ async def return_removed_forks(
     storage: ObjectStorage,
     task_ids: Iterable[UUID],
 ) -> None:
-    """Return each fork an admin's committed member edit dropped, as the return route
-    would; a refusal or failure is logged with where its runs are; the rest go on."""
+    """Return each fork an admin's committed member edit dropped and no benchmark still
+    lists, as the return route would; a refusal or failure is logged; the rest go on."""
     if not principal.is_admin:
         return
     forks = list(
@@ -139,6 +140,9 @@ async def return_removed_forks(
             .where(
                 Task.task_id == sa.any_(uuid_array(task_ids)),
                 Task.forked_from_digest.is_not(None),
+                # One still listed has not left, and a board listing it beside its
+                # parent would count its runs twice once returned.
+                ~sa.exists().where(CustomBenchmarkTask.task_id == Task.task_id),
             )
             .order_by(Task.task_id)
         )

@@ -692,7 +692,7 @@ async def order_benchmark_tasks(
     storage: Storage,
 ) -> CustomBenchmarkRead:
     """Saves a member order, dropping omitted members; an admin's dropped unedited forks
-    return their runs to their Library tasks. 409 if the members changed since read."""
+    no benchmark lists return their runs. 409 if the members changed since read."""
     try:
         await set_member_order(
             session, principal, benchmark_id, body.task_ids, body.expected_task_ids

@@ -118,6 +118,7 @@ from ge_api.services.authoring import (
     AuthoringStorageUnavailable,
     AuthoringValidationError,
 )
+from ge_api.services.campaigns import CampaignRefused
 from ge_api.services.capabilities import (
     cancel_live_report,
     log_capabilities,
@@ -631,6 +632,15 @@ async def _task_storage_unreachable(request: Request, exc: Exception) -> Respons
     return _apply_private_cache_boundary(request, response)
 
 
+async def _campaign_refused(request: Request, exc: Exception) -> Response:
+    """A campaign rule refused a write outside the campaign routes, such as a member
+    edit a join overtook: a conflict to repeat (409), not a 500."""
+    response = JSONResponse(
+        status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)}
+    )
+    return _apply_private_cache_boundary(request, response)
+
+
 async def _unhandled_error_response(request: Request, exc: Exception) -> Response:
     """Preserve the private boundary on Starlette's outer 500 response."""
     del exc
@@ -701,6 +711,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.add_exception_handler(Exception, _unhandled_error_response)
     app.add_exception_handler(LaneOutputUnavailable, _lane_output_unavailable)
     app.add_exception_handler(TaskStorageUnreachable, _task_storage_unreachable)
+    app.add_exception_handler(CampaignRefused, _campaign_refused)
     for error_type in (
         AuthoringNotFound,
         AuthoringConflict,

@@ -737,6 +737,9 @@ async def _mark_member_boards(
     from ge_api.services.campaigns import cancel_departing_runs
     from ge_api.services.score_projection import project_before_locks
 
+    # Review finding shown invalid (no short-circuit without a campaign): with none on
+    # the benchmark, the cancels and `follow_members` stop after reading its campaigns
+    # (`if not listing`, `if campaigns`), so no pairing query runs.
     await cancel_departing_runs(session, [benchmark.benchmark_id])
     # Queued scores project before the marks, as a repoint's do (`lock_order.STAGES`).
     # Review finding shown invalid: a caller that projected first (the fork batch)

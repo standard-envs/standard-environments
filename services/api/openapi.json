@@ -41138,7 +41138,7 @@
         ]
       },
       "put": {
-        "description": "Saves a member order, dropping omitted members; an admin's dropped unedited forks\nreturn their runs to their Library tasks. 409 if the members changed since read.",
+        "description": "Saves a member order, dropping omitted members; an admin's dropped unedited forks\nno benchmark lists return their runs. 409 if the members changed since read.",
         "operationId": "orderBenchmarkTasks",
         "parameters": [
           {
