@@ -1105,11 +1105,12 @@ def test_a_timed_out_ssh_probe_does_not_take_the_default_keepalive(tmp_path) -> 
 
 
 @pytest.mark.parametrize("caught", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+@pytest.mark.parametrize("target", ["group", "supervisor"])
 def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
-    tmp_path, caught
+    tmp_path, caught, target
 ) -> None:
-    """SIGINT, SIGTERM and SIGHUP reach the supervisor, which kills the probe
-    and a descendant the terminal never reaches."""
+    """A group signal and a signal to the supervisor alone both kill the probe.
+    The shell stays up in the second case and has to exit on that status."""
     _command(
         tmp_path / "bin",
         "ssh",
@@ -1159,8 +1160,20 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
             assert piece
             chunks += piece
         leader = int(chunks.split()[0])
-        os.killpg(proc.pid, caught)
+        if target == "supervisor":
+            supervisor = int(
+                subprocess.check_output(
+                    ["ps", "-o", "ppid=", "-p", str(leader)], text=True
+                )
+            )
+            assert supervisor != proc.pid
+            os.kill(supervisor, caught)
+        else:
+            assert os.getpgid(leader) != proc.pid
+            os.killpg(proc.pid, caught)
         proc.wait(timeout=5)
+        if target == "supervisor":
+            assert proc.returncode > 128
         with pytest.raises(ProcessLookupError):
             os.kill(leader, 0)
         readable, _, _ = select.select([read_fd], [], [], 5)
