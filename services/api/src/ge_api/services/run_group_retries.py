@@ -627,6 +627,128 @@ class _RegradeEvidence:
     active: frozenset[UUID]  # lineage roots with a regrade queued or running
     hidden: frozenset[tuple[str, UUID]]  # (owner, task version) the owner cannot see
 
+    @classmethod
+    async def read(
+        cls, session: AsyncSession, found: Sequence[_RegradeCandidate]
+    ) -> _RegradeEvidence:
+        """Read the evidence of every candidate in *found* in batched reads, before
+        any task.toml."""
+        # Which trial versions each owner can no longer see, read before any task.toml.
+        versions: defaultdict[str, set[UUID]] = defaultdict(set)
+        for candidate in found:
+            if candidate.trial is not None and candidate.trial.task_id is not None:
+                versions[candidate.owner].add(candidate.trial.task_id)
+        # Review (PR 2618): one read per distinct job owner, and a group's jobs share
+        # its submitter, so a group makes one role read and one `visible_to` read here.
+        hidden: set[tuple[str, UUID]] = set()
+        for user_id, task_ids in versions.items():
+            seen = await session.scalars(
+                sa.select(Task.task_id).where(
+                    Task.task_id == sa.any_(uuid_array(list(task_ids))),
+                    visible_to(await owner_principal(session, user_id)),
+                )
+            )
+            hidden.update((user_id, task_id) for task_id in task_ids - set(seen))
+        # A source-only regrade's own trials and its source agent's, as the press reads.
+        payload_job_ids: set[UUID] = set()
+        for candidate in found:
+            if candidate.root_id is None and candidate.source_id is not None:
+                payload_job_ids.add(candidate.source_id)
+                if candidate.trial is not None and candidate.trial.job_id is not None:
+                    payload_job_ids.add(candidate.trial.job_id)
+        trial_payloads = await source_agent_trial_payloads(session, payload_job_ids)
+        proven_source_ids = {
+            identity
+            for candidate in found
+            if candidate.root_id is None
+            and (
+                identity := proven_source_identity(
+                    candidate.source_id, candidate.provenance
+                )
+            )
+            is not None
+        }
+        proven_source_failures = await recorded_source_failures(
+            session, proven_source_ids
+        )
+        # The press regrades the lineage root's record, the trial a regrade job graded.
+        root_ids = {
+            candidate.root_id for candidate in found if candidate.root_id is not None
+        }
+        root_trials = (
+            {
+                trial.trial_id: trial
+                for trial in await session.scalars(
+                    sa.select(Trial).where(Trial.trial_id.in_(root_ids))
+                )
+            }
+            if root_ids
+            else {}
+        )
+        candidates = dict(root_trials)
+        candidates.update(
+            {
+                candidate.trial.trial_id: candidate.trial
+                for candidate in found
+                if candidate.root_id is None
+                and candidate.source_id is not None
+                and candidate.trial is not None
+            }
+        )
+        resolved_roots = await resolve_regrade_roots(session, list(candidates.values()))
+        root_trials = {
+            trial_id: resolved_roots[trial_id].trial for trial_id in root_trials
+        }
+        source_ids = {
+            candidate.source_id or root_trials[candidate.root_id].job_id
+            for candidate in found
+            if candidate.root_id is not None and candidate.root_id in root_trials
+        } | {
+            candidate.source_id or candidate.trial.job_id
+            for candidate in found
+            if candidate.root_id is None and candidate.trial is not None
+        }
+        source_ids.discard(None)
+        sources = (
+            {
+                source.job_id: source
+                for source in await session.scalars(
+                    sa.select(JobSubmission)
+                    .where(JobSubmission.job_id.in_(source_ids))
+                    .options(selectinload(JobSubmission.provider_phases))
+                )
+            }
+            if source_ids
+            else {}
+        )
+        roots = {
+            root_trials[candidate.root_id].trial_id
+            if candidate.root_id in root_trials
+            else candidate.trial.trial_id
+            for candidate in found
+            if candidate.trial is not None
+        }
+        # `_trial_regrade_job` refuses a root whose regrade is queued or running.
+        in_flight = (
+            replacement_gradings(*roots)
+            .with_only_columns(JobSubmission.retry_of_trial_id)
+            .where(JobSubmission.status.in_(GRADING_REPLACEMENT_ACTIVE))
+            .order_by(None)  # a set of roots needs no ranking
+        )
+        active = frozenset(
+            root for root in (await session.scalars(in_flight) if roots else ()) if root
+        )
+        return cls(
+            resolved=resolved_roots,
+            root_trials=root_trials,
+            sources=sources,
+            trial_payloads=trial_payloads,
+            proven_failures=proven_source_failures,
+            refusals=await regrade_refusals(session, roots),
+            active=active,
+            hidden=frozenset(hidden),
+        )
+
     def graded(self, candidate: _RegradeCandidate) -> Trial | None:
         """The lineage root whose record a press would grade for *candidate*."""
         root = self.root_trials.get(candidate.root_id) if candidate.root_id else None
@@ -713,7 +835,6 @@ class _RegradeEvidence:
 async def _withheld_regrades(
     session: AsyncSession,
     group: RunGroup,
-    group_id: UUID,
     current_join: sa.ColumnElement[bool],
     storage: ObjectStorage,
     principal: Principal,
@@ -745,123 +866,13 @@ async def _withheld_regrades(
         .outerjoin(kept, sa.or_(own, kept.trial_id == JobSubmission.retry_of_trial_id))
         .outerjoin(Task, Task.task_id == kept.task_id)
         .where(
-            RunGroupAttemptExecution.group_id == group_id,
+            RunGroupAttemptExecution.group_id == group.group_id,
             _operator_regrade_candidates(group),
         )
         .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
     found = [_RegradeCandidate(*row) for row in rows.tuples()]
-    # Which trial versions each owner can no longer see, read before any task.toml.
-    versions: defaultdict[str, set[UUID]] = defaultdict(set)
-    for candidate in found:
-        if candidate.trial is not None and candidate.trial.task_id is not None:
-            versions[candidate.owner].add(candidate.trial.task_id)
-    # Review (PR 2618): one read per distinct job owner, and a group's jobs share its
-    # submitter, so a group makes one role read and one `visible_to` read here.
-    hidden: set[tuple[str, UUID]] = set()
-    for user_id, task_ids in versions.items():
-        seen = await session.scalars(
-            sa.select(Task.task_id).where(
-                Task.task_id == sa.any_(uuid_array(list(task_ids))),
-                visible_to(await owner_principal(session, user_id)),
-            )
-        )
-        hidden.update((user_id, task_id) for task_id in task_ids - set(seen))
-    # A source-only regrade's own trials and its source agent's, as the press reads.
-    payload_job_ids: set[UUID] = set()
-    for candidate in found:
-        if candidate.root_id is None and candidate.source_id is not None:
-            payload_job_ids.add(candidate.source_id)
-            if candidate.trial is not None and candidate.trial.job_id is not None:
-                payload_job_ids.add(candidate.trial.job_id)
-    trial_payloads = await source_agent_trial_payloads(session, payload_job_ids)
-    proven_source_ids = {
-        identity
-        for candidate in found
-        if candidate.root_id is None
-        and (
-            identity := proven_source_identity(
-                candidate.source_id, candidate.provenance
-            )
-        )
-        is not None
-    }
-    proven_source_failures = await recorded_source_failures(session, proven_source_ids)
-    # The press regrades the record of the lineage root, the trial a regrade job graded.
-    root_ids = {
-        candidate.root_id for candidate in found if candidate.root_id is not None
-    }
-    root_trials = (
-        {
-            trial.trial_id: trial
-            for trial in await session.scalars(
-                sa.select(Trial).where(Trial.trial_id.in_(root_ids))
-            )
-        }
-        if root_ids
-        else {}
-    )
-    candidates = dict(root_trials)
-    candidates.update(
-        {
-            candidate.trial.trial_id: candidate.trial
-            for candidate in found
-            if candidate.root_id is None
-            and candidate.source_id is not None
-            and candidate.trial is not None
-        }
-    )
-    resolved_roots = await resolve_regrade_roots(session, list(candidates.values()))
-    root_trials = {trial_id: resolved_roots[trial_id].trial for trial_id in root_trials}
-    source_ids = {
-        candidate.source_id or root_trials[candidate.root_id].job_id
-        for candidate in found
-        if candidate.root_id is not None and candidate.root_id in root_trials
-    } | {
-        candidate.source_id or candidate.trial.job_id
-        for candidate in found
-        if candidate.root_id is None and candidate.trial is not None
-    }
-    source_ids.discard(None)
-    sources = (
-        {
-            source.job_id: source
-            for source in await session.scalars(
-                sa.select(JobSubmission)
-                .where(JobSubmission.job_id.in_(source_ids))
-                .options(selectinload(JobSubmission.provider_phases))
-            )
-        }
-        if source_ids
-        else {}
-    )
-    roots = {
-        root_trials[candidate.root_id].trial_id
-        if candidate.root_id in root_trials
-        else candidate.trial.trial_id
-        for candidate in found
-        if candidate.trial is not None
-    }
-    # `_trial_regrade_job` refuses a root whose regrade is already queued or running.
-    in_flight = (
-        replacement_gradings(*roots)
-        .with_only_columns(JobSubmission.retry_of_trial_id)
-        .where(JobSubmission.status.in_(GRADING_REPLACEMENT_ACTIVE))
-        .order_by(None)  # a set of roots needs no ranking
-    )
-    active = frozenset(
-        root for root in (await session.scalars(in_flight) if roots else ()) if root
-    )
-    evidence = _RegradeEvidence(
-        resolved=resolved_roots,
-        root_trials=root_trials,
-        sources=sources,
-        trial_payloads=trial_payloads,
-        proven_failures=proven_source_failures,
-        refusals=await regrade_refusals(session, roots),
-        active=active,
-        hidden=frozenset(hidden),
-    )
+    evidence = await _RegradeEvidence.read(session, found)
     withheld: Counter[str] = Counter()
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
     for candidate in found:
@@ -1437,7 +1448,7 @@ async def read_run_group_operator_retry_state(
         void_rerun_count,
     ) = (int(value) for value in row)
     withheld = await _withheld_regrades(
-        session, group, group_id, current_join, storage, principal
+        session, group, current_join, storage, principal
     )
     regradable_count -= sum(withheld.values())
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
