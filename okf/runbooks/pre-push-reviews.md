@@ -108,7 +108,7 @@ lane starts, when `scripts/ssh_keepalive.sh` finds no keepalive. For the ssh com
 runs (`GIT_SSH_COMMAND`, else `core.sshCommand`, else `GIT_SSH` when it is set, else `ssh`),
 the check follows `GIT_SSH_VARIANT` or, when that is unset, `ssh.variant`. `auto` and an
 unset variant keep basename detection. `ssh`, and any other value, is asked for `-G` as
-OpenSSH. `simple`, `plink`, `putty` and `tortoiseplink` are not asked. A simple command is not passed by the default ssh config, including when its first word is not `ssh` (`env ssh -F <file>`): only a `ServerAliveInterval` written in that command counts. A URL-form host
+OpenSSH. `simple`, `plink`, `putty` and `tortoiseplink` are not asked. A simple command is not passed by the default ssh config, including when its first word is not `ssh` (`env ssh -F <file>`): only a `ServerAliveInterval` written in that command counts. With no command set, that default ssh config still counts, and install-hooks does not replace it. A URL-form host
 (`ssh://`, `git+ssh://` or `ssh+git://`) is percent-decoded before the host and port are
 split, as git decodes it (`github%2ecom` is `github.com`, `%3a` is the port colon, `%00`
 stays because git leaves it, a decoded newline is kept, including one at the end of

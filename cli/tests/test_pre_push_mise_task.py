@@ -3,7 +3,6 @@ Python and runs the hook with it from the pushed checkout."""
 
 from __future__ import annotations
 
-import contextlib
 import fcntl
 import json
 import os
@@ -12,7 +11,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import time
 import tomllib
 from pathlib import Path
 
@@ -687,9 +685,9 @@ def test_install_hooks_leaves_the_clones_own_ssh_alone(
     assert asked.exists() == asks
 
 
-# Review (PR 2580), shown invalid: these cases stay beside _ssh_push and the hook
-# copy. CLAUDE.md sets no file length, and a split would export those private
-# helpers. The file crossed 1000 lines because the cases share them.
+# Review (PR 2580, PR 2615), shown invalid: these cases stay beside _ssh_push
+# and the hook copy. CLAUDE.md sets no file length, and a split would export
+# those private helpers. The file crossed 1000 lines because the cases share them.
 @pytest.mark.parametrize(
     ("url", "argv"),
     [
@@ -1030,6 +1028,33 @@ def test_a_simple_env_ssh_does_not_take_the_default_config_keepalive(tmp_path) -
     assert not called.exists()
 
 
+def test_a_simple_default_ssh_keeps_the_config_keepalive(tmp_path) -> None:
+    """ssh.variant=simple with no command still accepts the host config, and
+    install-hooks does not replace that ssh with a clone-wide interval."""
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+
+    done, called = _ssh_push(
+        tmp_path,
+        "git@github.com:acme/repo.git",
+        keepalive_argv=GITHUB,
+        install_hooks=True,
+        ssh_variant="simple",
+    )
+
+    kept = subprocess.run(
+        ["git", "config", "core.sshCommand"],
+        cwd=tmp_path / "repo",
+        env=os.environ | NO_GIT_CONFIG,
+        capture_output=True,
+    )
+    assert kept.stdout == b""
+    assert done.returncode == 5, done.stderr
+    assert called.exists()
+
+
+# Review (PR 2615), shown invalid: the 1:ssh arm was already on main. This fails
+# when that arm is removed and the fallback accepts the default interval.
 def test_a_timed_out_ssh_probe_does_not_take_the_default_keepalive(tmp_path) -> None:
     """A stalled ssh -G stays empty. A later plain ssh -G that reports a keepalive
     must not pass the push."""
@@ -1080,14 +1105,18 @@ def test_a_timed_out_ssh_probe_does_not_take_the_default_keepalive(tmp_path) -> 
 
 
 def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(tmp_path) -> None:
-    """Ctrl-C is delivered to the supervisor's group, not the probe's, so the
-    supervisor kills that group instead of leaving the stalled ssh running."""
-    pidfile = tmp_path / "ssh.pid"
+    """Ctrl-C reaches the supervisor, which kills the probe and a descendant
+    the terminal's signal never reaches."""
     _command(
         tmp_path / "bin",
         "ssh",
         "import os, time\n"
-        f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+        "fd = int(os.environ['PROBE_FD'])\n"
+        "os.write(fd, f'{os.getpid()}\\n'.encode())\n"
+        "if os.fork() == 0:\n"
+        "    time.sleep(60)\n"
+        "    os._exit(0)\n"
+        "os.close(fd)\n"
         "time.sleep(60)\n",
     )
     env = {
@@ -1100,37 +1129,46 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(tmp_path) -> Non
         "GIT_SSH_COMMAND": "ssh",
         **NO_GIT_CONFIG,
     }
-    proc = subprocess.Popen(
-        ["sh", str(ROOT / "scripts/ssh_keepalive.sh"), "git@github.com:acme/repo.git"],
-        env=env,
-        start_new_session=True,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-    )
-    pid = 0
+    read_fd, write_fd = os.pipe()
+    os.set_inheritable(write_fd, True)
+    env["PROBE_FD"] = str(write_fd)
+    proc = None
     try:
-        deadline = time.monotonic() + 5
-        while not pidfile.exists():
-            assert time.monotonic() < deadline and proc.poll() is None
-            time.sleep(0.05)
-        pid = int(pidfile.read_text())
+        proc = subprocess.Popen(
+            [
+                "sh",
+                str(ROOT / "scripts/ssh_keepalive.sh"),
+                "git@github.com:acme/repo.git",
+            ],
+            env=env,
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            pass_fds=(write_fd,),
+        )
+        os.close(write_fd)
+        write_fd = -1
+        chunks = b""
+        while b"\n" not in chunks:
+            ready, _, _ = select.select([read_fd], [], [], 5)
+            assert ready
+            piece = os.read(read_fd, 64)
+            assert piece
+            chunks += piece
+        leader = int(chunks.split()[0])
         os.killpg(proc.pid, signal.SIGINT)
         proc.wait(timeout=5)
-        gone = time.monotonic() + 2
-        while time.monotonic() < gone:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return
-            time.sleep(0.05)
-        raise AssertionError(f"probe {pid} still running after SIGINT")
+        with pytest.raises(ProcessLookupError):
+            os.kill(leader, 0)
+        readable, _, _ = select.select([read_fd], [], [], 5)
+        assert readable and os.read(read_fd, 1) == b""
     finally:
-        if proc.poll() is None:
+        if write_fd >= 0:
+            os.close(write_fd)
+        if proc is not None and proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait(timeout=5)
-        if pid:
-            with contextlib.suppress(ProcessLookupError):
-                os.kill(pid, signal.SIGKILL)
+        os.close(read_fd)
 
 
 def test_a_locking_wrapper_reaches_the_gate_on_the_named_interval(tmp_path) -> None:

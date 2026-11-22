@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the SSH keepalive section against scripts/ssh_keepalive.sh after the follow-up. Did not re-read the rest of the runbook."
   details: "SIGINT, SIGTERM and SIGHUP kill the probe group, and a simple command is not passed by the default ssh config."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2580-keepalive-followup"
+  at: "2026-11-22T03:37:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive section against scripts/ssh_keepalive.sh after the round-1 follow-up. Did not re-read the rest of the runbook."
+  details: "An unset SSH command with variant simple still uses the default ssh config, so install-hooks does not replace it. A cancel still kills the probe group."

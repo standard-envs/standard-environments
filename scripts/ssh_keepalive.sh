@@ -129,35 +129,43 @@ run_g() {
   # The probe is its own process group. TERM at the deadline, then KILL, so a
   # program that ignores TERM cannot hold the push (#2516).
   perl -MPOSIX -e '
-use POSIX qw(setpgid);
+use POSIX qw(setpgid sigprocmask SIG_BLOCK SIG_SETMASK);
 use Errno qw(EINTR);
 my $deadline = shift @ARGV;
 my $pid;
 # Ctrl-C signals this group, not the probe group. Kill that group before exiting.
+# Review (PR 2615), shown invalid: callers ignore this status with true.
+# Basename ssh does not take the fallback. A wrapper empty answer still does.
 my $stop = sub {
     my ($sig) = @_;
     if ($pid) {
         kill "TERM", -$pid;
         kill "KILL", -$pid;
         kill "KILL", $pid;
+        waitpid($pid, 0);
     }
     exit($sig eq "INT" ? 130 : 143);
 };
 local $SIG{INT} = $stop;
 local $SIG{TERM} = $stop;
 local $SIG{HUP} = $stop;
+my $blocked = POSIX::SigSet->new(&POSIX::SIGINT, &POSIX::SIGTERM, &POSIX::SIGHUP);
+my $saved = POSIX::SigSet->new();
+sigprocmask(SIG_BLOCK, $blocked, $saved) or die "sigprocmask: $!\n";
 $pid = fork();
 die "fork: $!\n" unless defined $pid;
 if ($pid == 0) {
     $SIG{INT} = "DEFAULT";
     $SIG{TERM} = "DEFAULT";
     $SIG{HUP} = "DEFAULT";
+    sigprocmask(SIG_SETMASK, $saved) or die "sigprocmask: $!\n";
     setpgid(0, 0);
     open STDIN, "<", "/dev/null";
     open STDERR, ">", "/dev/null";
     exec @ARGV or die "exec: $!\n";
 }
 setpgid($pid, $pid);
+sigprocmask(SIG_SETMASK, $saved) or die "sigprocmask: $!\n";
 my $phase = 0;
 local $SIG{ALRM} = sub {
     if ($phase == 0) {
@@ -261,8 +269,8 @@ command_interval() {
     sed -n '1s/^[A-Za-z]*[[:space:]=]*//p'
 }
 
-# simple is not probed. Only an interval written in the command counts.
-# Plain ssh -G would ignore a -F file and can pass on the default config.
+# An explicit simple command is not probed. Only an interval written in it
+# counts. No command set is the default ssh, and that config still counts.
 take_named() {
   named=$(command_interval)
   if [ -n "$named" ]; then
@@ -275,7 +283,7 @@ case ${probe:-0}:$base in
   1: | 1:ssh) ;;
   0:ssh) take_named ;;
   *)
-    if [ "$variant" = simple ]; then
+    if [ "$variant" = simple ] && [ -n "$command" ]; then
       take_named
     else
       [ -n "$interval" ] || {

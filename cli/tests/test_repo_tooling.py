@@ -967,6 +967,8 @@ def test_a_ge_core_fixture_does_not_write_into_the_checkout(tmp_path: Path) -> N
     repo = tmp_path / "repo"
     repo.mkdir()
     _copy_ge_core(repo)
+    # Review (PR 2615), shown invalid: a directory symlink fails here, before the
+    # write, so the checkout this fixture protects is not overwritten.
     assert not (repo / "packages/ge-core").is_symlink()
     copied = next((repo / "packages/ge-core/src").rglob("*.py"))
     real = GE_CORE_SRC / copied.relative_to(repo / "packages/ge-core/src")
