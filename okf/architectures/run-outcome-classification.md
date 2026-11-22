@@ -697,7 +697,8 @@ Rules that keep it honest:
 - **A succeeded job can move to failed after a backfill.** A later failure path
   (`fail_stored_attempt`: the attempt-outcome backfill and the grader-refusal pass)
   can fail the last counted trial of a job the terminal pass already acked
-  `succeeded`. Each path then runs `job_demotion.demote_failed_jobs` for the jobs it
+  `succeeded`; every `harbor_run` job on every lane can move (the query has no lane
+  filter). Each path then runs `job_demotion.demote_failed_jobs` for the jobs it
   hit, in a fresh transaction after its own commit, and the worker runs it again in
   `finish` after the ack committed, so whichever side commits second reads the
   other's trials and no lock is taken. The command also demotes every `succeeded`
