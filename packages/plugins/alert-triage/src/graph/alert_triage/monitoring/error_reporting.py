@@ -188,8 +188,9 @@ class ErrorReportingClient:
     def events(self, value: str, *, group: ErrorGroup | None = None, period: str = PERIOD) -> list[ErrorEvent]:
         """The group's events over `period`; `group` saves the detail read a lookup would repeat."""
         found = group or self.group(value)
+        parent = found.name.rsplit("/groups/", 1)[0]
         raw = self._pages(
-            f"/v1beta1/projects/{self._project}/events",
+            f"/v1beta1/{parent}/events",
             {"groupId": found.group_id, "timeRange.period": period},
             "errorEvents",
         )
