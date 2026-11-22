@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 from datetime import UTC, datetime
@@ -10,6 +11,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from pydantic import BaseModel
 from run_groups_api_support import (
     USER,
     _bare_sandboxes,
@@ -363,6 +365,16 @@ _UNVERIFIED_REWRITES = {
 }
 
 
+# Stored handle rows the tree read answers differently with no attested field changed.
+_ROW_CHANGES = {
+    "provider": lambda row: setattr(row, "provider", "docker"),
+    "json_provider": lambda row: setattr(
+        row, "handle", json.dumps({**json.loads(row.handle), "provider": "docker"})
+    ),
+    "unreadable": lambda row: setattr(row, "handle", "{"),
+}
+
+
 async def _rewrite_handle(session, job_id: UUID, rewrite) -> None:
     """Store the source's handle as *rewrite* makes it from the stored one."""
     row = await session.get(RunnerHandle, job_id)
@@ -372,12 +384,14 @@ async def _rewrite_handle(session, job_id: UUID, rewrite) -> None:
     ).model_dump_json()
 
 
-@pytest.mark.parametrize("changed", ["ref", "provider", *_VERIFIED_REWRITES])
+@pytest.mark.parametrize(
+    "changed", ["ref", "deleted", *_ROW_CHANGES, *_VERIFIED_REWRITES]
+)
 async def test_prefetched_batch_provenance_refuses_a_changed_source(
     session, bundle_storage, batch_source_case, changed
 ) -> None:
-    """A cached outcome cannot outlive a changed source ref, handle provider, or any
-    handle field the tree read verified."""
+    """A cached outcome cannot outlive a changed source ref, a deleted, unreadable or
+    other-provider handle, or any handle field the tree read verified."""
     from ge_api.services.run_group_retries import (
         _checked_source_provenance,
         _prefetch_source_provenance,
@@ -390,12 +404,14 @@ async def test_prefetched_batch_provenance_refuses_a_changed_source(
         SuiteSession(session), [source.job_id], bundle_storage
     )
     assert snapshots[source.job_id].outcome["outcome"] == "succeeded"
+    row = await session.get(RunnerHandle, source.job_id)
+    assert row is not None
     if changed == "ref":
         source.retained_output_ref = f"cas:sha256:{'b' * 64}:{source.job_id}"
-    elif changed == "provider":
-        row = await session.get(RunnerHandle, source.job_id)
-        assert row is not None
-        row.provider = "docker"
+    elif changed == "deleted":
+        await session.delete(row)
+    elif changed in _ROW_CHANGES:
+        _ROW_CHANGES[changed](row)
     else:
         await _rewrite_handle(session, source.job_id, _VERIFIED_REWRITES[changed])
     await session.flush()
@@ -403,6 +419,83 @@ async def test_prefetched_batch_provenance_refuses_a_changed_source(
         RunGroupRefused, match="retained source agent outcome is unavailable"
     ):
         await _checked_source_provenance(session, source, bundle_storage, snapshots)
+
+
+async def test_a_provider_change_refuses_an_unreadable_handle(
+    session, bundle_storage, batch_source_case
+) -> None:
+    """The provider is compared whatever the handle's text, so an unreadable handle's
+    unknown outcome does not outlive a provider change (#2485)."""
+    from ge_api.services.run_group_retries import (
+        _checked_source_provenance,
+        _prefetch_source_provenance,
+    )
+    from ge_api.services.run_groups import RunGroupRefused
+
+    _, source, _, _, _, _ = batch_source_case
+    row = await session.get(RunnerHandle, source.job_id)
+    assert row is not None
+    row.handle = "{"
+    await session.flush()
+    snapshots = await _prefetch_source_provenance(
+        SuiteSession(session), [source.job_id], bundle_storage
+    )
+    assert snapshots[source.job_id].outcome["outcome"] == "unknown"
+    row = await session.get(RunnerHandle, source.job_id)
+    assert row is not None
+    row.provider = "docker"
+    await session.flush()
+    with pytest.raises(
+        RunGroupRefused, match="retained source agent outcome is unavailable"
+    ):
+        await _checked_source_provenance(session, source, bundle_storage, snapshots)
+
+
+class _RecordedReads:
+    """A model whose field reads are recorded by dotted name."""
+
+    def __init__(self, model: BaseModel, reads: set[str], prefix: str = "") -> None:
+        self._model, self._reads, self._prefix = model, reads, prefix
+
+    def __getattr__(self, name: str) -> object:
+        """Record *name* and return its value, wrapping a nested model."""
+        value = getattr(self._model, name)
+        if isinstance(value, BaseModel):
+            return _RecordedReads(value, self._reads, f"{self._prefix}{name}.")
+        self._reads.add(f"{self._prefix}{name}")
+        return value
+
+
+async def test_the_compared_handle_fields_are_the_ones_the_tree_read_reads(
+    bundle_storage, batch_source_case, monkeypatch
+) -> None:
+    """`attested_agent_trial` reads exactly `ATTESTED_HANDLE_FIELDS` from the handle,
+    so the locked compare misses no field the tree read starts to use (#2485)."""
+    from ge_core.harbor import batch_evidence
+
+    _, source, task, trial_id, _, handle = batch_source_case
+    tree = await batch_evidence.load_phase_tree(
+        source.job_id,
+        [(BatchPhase.AGENT, bundle_storage, handle.agent.output_digest)],
+        handle.model_dump_json(),
+    )
+    reads: set[str] = set()
+    read = batch_evidence.read_batch_handle
+    monkeypatch.setattr(
+        batch_evidence,
+        "read_batch_handle",
+        lambda job_dir: _RecordedReads(read(job_dir), reads),
+    )
+
+    result = await asyncio.to_thread(
+        batch_evidence.attested_agent_trial,
+        tree.root / str(source.job_id),
+        source.job_id,
+        task.digest,
+    )
+
+    assert result is not None and str(result[0]) == str(trial_id)
+    assert reads == set(batch_evidence.ATTESTED_HANDLE_FIELDS)
 
 
 @pytest.mark.parametrize("rewrite", list(_UNVERIFIED_REWRITES))

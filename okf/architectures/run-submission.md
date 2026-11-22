@@ -1111,11 +1111,14 @@ since in production they were mostly quotas that reset hours later.
   when no source trial was ingested. Operator and automatic group retries read that
   Batch evidence before their retry locks, closing the session after the row reads so no
   transaction is open while storage answers, then refuse it if the source reference or
-  task changed before the locked decision, or a handle field the tree read checks: the
-  provider, job, regrade source, or agent phase state, status or output digest (#2485).
-  The runner's other rewrites of a finished handle (terminal status, released holds)
-  keep the checked outcome, and the replacement grades the checked reference, so a
-  handle change after the locked check never changes what is graded. Unknown outcomes use the existing source check;
+  task changed before the locked decision, or what the tree read checks in the handle:
+  its provider column, whether it parses as a GCP Batch handle (`parse_batch_handle`),
+  and the fields in `batch_evidence.ATTESTED_HANDLE_FIELDS` (job, regrade source, and
+  agent phase state, status and output digest) (#2485). The runner's other rewrites of a
+  finished handle (terminal status, released holds) keep the checked outcome. A handle
+  change after the locked check cannot change what is graded: the replacement's
+  `source_jobs` path is the checked reference, and the Batch launch reads that path
+  (`_foreign_regrade_reference`), never the source's handle. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.

@@ -120,7 +120,7 @@ from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
 from ge_api.services.visibility import campaign_readable, runnable_to
 from ge_core.config import retired_lane_refusal
-from ge_core.gcp_batch.handle import GcpBatchHandle
+from ge_core.harbor.batch_evidence import attested_handle_key
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNAVAILABLE,
@@ -1590,29 +1590,11 @@ class _SourceProvenanceState(NamedTuple):
     handle: tuple[str, str] | None
 
     def compared(self) -> tuple[_SourceProvenanceState, tuple[object, ...] | None]:
-        """What the locked check compares: the handle cut to what the tree read checks,
-        so a runner rewrite of the rest (terminal status, released holds) matches."""
-        return self._replace(handle=None), _verified_handle(self.handle)
-
-
-def _verified_handle(row: tuple[str, str] | None) -> tuple[object, ...] | None:
-    """The six fields the tree read checks: the provider, and the job, regrade source
-    and agent state, status and digest `attested_agent_trial` reads (#2485)."""
-    if row is None:
-        return None
-    try:
-        handle = GcpBatchHandle.model_validate_json(row[1])
-    except (ValueError, RecursionError):
-        return None
-    agent = handle.agent
-    return (
-        row[0],
-        handle.job_id,
-        handle.regrade_source_job_id,
-        agent.state,
-        agent.harbor_status,
-        agent.output_digest,
-    )
+        """What the locked check compares: the handle cut to its provider and what the
+        tree read checks, so a runner rewrite of any other field compares equal."""
+        handle = self.handle
+        key = None if handle is None else (handle[0], attested_handle_key(handle[1]))
+        return self._replace(handle=None), key
 
 
 # Review: the snapshot's readers are the retry coordinator's pre-lock and locked phases;
