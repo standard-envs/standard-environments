@@ -1612,12 +1612,13 @@ it("prices the retry from the retry-state and shows each refusal in its own word
 it.each([
   { regradable: 0, offered: false },
   { regradable: 1, offered: true },
-])("names each run Regrade withholds with $regradable left to regrade", async ({
-  regradable,
-  offered,
-}) => {
+])("names each run Regrade withholds with $regradable left to regrade", /**
+ * Render a group with two runs withheld and check each status line, with and without
+ * the Regrade button.
+ */ async ({ regradable, offered }) => {
   vi.stubGlobal(
     "fetch",
+    /** Serve the retry state, an empty lineage and the group for every other read. */
     vi.fn((input: RequestInfo | URL) => {
       const url = String(input);
       if (url.endsWith("/retry-state")) {

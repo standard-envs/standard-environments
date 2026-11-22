@@ -6,7 +6,7 @@ import asyncio
 import hashlib
 import json
 import logging
-from collections import Counter
+from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
@@ -20,6 +20,7 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only, selectinload
 
+from ge_api.db.base import uuid_array
 from ge_api.db.session import ask_at_commit
 from ge_api.db.tables import (
     Campaign,
@@ -78,6 +79,7 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     grading_evidence_refusal,
     grading_replacement_is_active,
+    no_task_refusal,
     regrade_root_trial,
     replacement_gradings,
     replacement_hold,
@@ -124,7 +126,7 @@ from ge_api.services.runs import config_agent_entries
 from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
-from ge_api.services.visibility import campaign_readable, runnable_to
+from ge_api.services.visibility import campaign_readable, runnable_to, visible_to
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.attempt_outcome import AttemptFailure
 from ge_core.harbor.batch_evidence import attested_handle_key
@@ -608,6 +610,7 @@ class _RegradeCandidate:
     source_id: UUID | None
     provenance: dict[str, Any] | None
     purged_at: datetime | None  # the current job's own
+    owner: str  # the user a press regrades as, and whose task access it applies
 
 
 @dataclass(frozen=True, slots=True)
@@ -621,6 +624,7 @@ class _RegradeEvidence:
     proven_failures: Mapping[tuple[UUID, UUID], AttemptFailure]
     refusals: Mapping[UUID, list[Trial]]
     active: frozenset[UUID]  # lineage roots with a regrade queued or running
+    hidden: frozenset[tuple[str, UUID]]  # (owner, task version) the owner cannot see
 
     def graded(self, candidate: _RegradeCandidate) -> Trial | None:
         """The lineage root whose record a press would grade for *candidate*."""
@@ -679,6 +683,9 @@ class _RegradeEvidence:
                 refusal := source_agent_refusal(source_trial.harbor_payload)
             ):
                 return refusal
+            if trial is not None and (candidate.owner, trial.task_id) in self.hidden:
+                # `retry_grading_job` checks the owner's task access next.
+                return no_task_refusal(trial.task_id)
             if refusal := grading_evidence_refusal(source, source_trial):
                 return refusal
         if trial is None or candidate.task is None:
@@ -698,6 +705,7 @@ async def _withheld_regrades(
     group_id: UUID,
     current_join: sa.ColumnElement[bool],
     storage: ObjectStorage,
+    principal: Principal,
 ) -> Counter[str]:
     """The slots the Regrade count holds that a press would skip, by the refusal it
     would name, so the panel offers none of them and names each reason (#2436)."""
@@ -713,6 +721,8 @@ async def _withheld_regrades(
             JobSubmission.source_agent_job_id,
             JobSubmission.source_agent_provenance,
             JobSubmission.purged_at,
+            # A press regrades as the job's owner, else as whoever pressed it.
+            sa.func.coalesce(JobSubmission.submitted_by, principal.user_id),
         )
         .distinct(JobSubmission.job_id)
         .select_from(RunGroupAttemptCurrentExecution)
@@ -730,6 +740,20 @@ async def _withheld_regrades(
         .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
     found = [_RegradeCandidate(*row) for row in rows.tuples()]
+    # Which trial versions each owner can no longer see, read before any task.toml.
+    versions: defaultdict[str, set[UUID]] = defaultdict(set)
+    for candidate in found:
+        if candidate.trial is not None and candidate.trial.task_id is not None:
+            versions[candidate.owner].add(candidate.trial.task_id)
+    hidden: set[tuple[str, UUID]] = set()
+    for user_id, task_ids in versions.items():
+        seen = await session.scalars(
+            sa.select(Task.task_id).where(
+                Task.task_id == sa.any_(uuid_array(list(task_ids))),
+                visible_to(await owner_principal(session, user_id)),
+            )
+        )
+        hidden.update((user_id, task_id) for task_id in task_ids - set(seen))
     # A source-only regrade's own trials and its source agent's, as the press reads.
     payload_job_ids: set[UUID] = set()
     for candidate in found:
@@ -810,6 +834,7 @@ async def _withheld_regrades(
         replacement_gradings(*roots)
         .with_only_columns(JobSubmission.retry_of_trial_id)
         .where(JobSubmission.status.in_(GRADING_REPLACEMENT_ACTIVE))
+        .order_by(None)  # a set of roots needs no ranking
     )
     active = frozenset(
         root for root in (await session.scalars(in_flight) if roots else ()) if root
@@ -822,6 +847,7 @@ async def _withheld_regrades(
         proven_failures=proven_source_failures,
         refusals=await regrade_refusals(session, roots),
         active=active,
+        hidden=frozenset(hidden),
     )
     withheld: Counter[str] = Counter()
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
@@ -1397,7 +1423,9 @@ async def read_run_group_operator_retry_state(
         regradable_count,
         void_rerun_count,
     ) = (int(value) for value in row)
-    withheld = await _withheld_regrades(session, group, group_id, current_join, storage)
+    withheld = await _withheld_regrades(
+        session, group, group_id, current_join, storage, principal
+    )
     regradable_count -= sum(withheld.values())
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
     slots = {

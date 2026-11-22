@@ -1371,9 +1371,11 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   vanished with no reason; a source-only regrade takes the press's own
   `_source_only_refusal`, a root whose regrade is queued or running is named as
   `_trial_regrade_job` refuses it, and a slot whose own job was purged is named first,
-  as `_create_run_group_attempt_replacement` refuses it). It does not check the owner's task access, which the
-  press checks for the owner in `regrade_task_choices`, so an admin's count can hold a
-  run the press skips as `no task <id>`; the runs table shows each as an `n × reason` status line in
+  as `_create_run_group_attempt_replacement` refuses it). A trial whose version the job's
+  owner (else the viewer) can no longer see is named `no task <id>`, as
+  `retry_grading_job` refuses it for that owner. One `visible_to` read per owner decides
+  this before any task.toml is read, so no viewer sees a hidden version's step names or
+  TOML errors. The runs table shows each reason as an `n × reason` status line in
   the warn color, also when no slot is left and the button is gone. A run that kept a trial is regraded by the
   task page's own `retry_grading_job`, under every refusal it applies (task regrade
   eligibility, task digest, missing agent result, retained evidence), so every lane that

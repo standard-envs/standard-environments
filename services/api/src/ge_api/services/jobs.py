@@ -280,6 +280,13 @@ OTHERS_RUN_OWN_VERSION = (
 )
 GRADING_OUTPUTS_UNAVAILABLE = "retained agent outputs are unavailable"
 RETAINED_AGENT_RESULT_MISSING = "retained trial has no successful agent result"
+
+
+def no_task_refusal(task_id: UUID | None) -> str:
+    """The refusal for a task version the principal cannot see, or that is gone."""
+    return f"no task {task_id}"
+
+
 GRADING_OUTPUTS_TOO_LARGE = "retained agent outputs exceed the regrade evidence bound"
 #: Most bytes a worker-local regrade will digest in the API process; matches
 #: the trial artifact snapshot default (Codex PR 397 security review).
@@ -1558,7 +1565,7 @@ async def retry_agent_job(
             )
         )
         if task is None:
-            raise JobSubmissionRefused(f"no task {source.task_id}")
+            raise JobSubmissionRefused(no_task_refusal(source.task_id))
     elif draft_run is not None:
         revision = await session.get(DraftRevision, draft_run.revision_id)
         draft = (
@@ -2066,7 +2073,7 @@ async def retry_grading_job(
         ):
             choice = None
     if choice is None:
-        raise JobSubmissionRefused(f"no task {task_id or trial.task_id}")
+        raise JobSubmissionRefused(no_task_refusal(task_id or trial.task_id))
     task = choice.task
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")

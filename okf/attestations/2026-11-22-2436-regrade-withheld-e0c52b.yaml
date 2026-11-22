@@ -77,3 +77,10 @@
   status: pass
   method: "Reread the Regrade paragraph against _RegradeEvidence.withheld and _create_run_group_attempt_replacement after the Codex review of 75c46abcb"
   details: "The paragraph now says a slot whose own job was purged is named first with the press's 'only an unpurged terminal failed execution can be replaced'; checked against the shared _UNREPLACEABLE_EXECUTION constant and the replacement-purged test case."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T06:54:13Z"
+  kind: reread
+  status: pass
+  method: "Reread the Regrade paragraph against _withheld_regrades, _RegradeEvidence.withheld and retry_grading_job after the round-5 review"
+  details: "Rewrote the passage: the old sentence said the list does not check the owner's task access. It now says a version the job's owner (else the viewer) cannot see is named no task <id> from one visible_to read per owner before any task.toml read; checked against the code and the parametrized owner-visibility test."

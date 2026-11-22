@@ -374,6 +374,8 @@ function GroupRow({
   const retryableCount = retryState.data?.retryableCount ?? 0;
   const regradableCount = retryState.data?.regradableCount ?? 0;
   const regradeWithheld = Object.entries(retryState.data?.regradeSkippedDetails ?? {});
+  // Review (PR 2618): a name lets it carry the doc comment Code rule 2 requires, which
+  // the inline arrow lacked (Codex review of 75c46abcb); it adds no other layer.
   /** One status line per refusal a press would name, with the runs it covers. */
   const withheldLine = ([reason, count]: [string, number]) => (
     <span key={reason} role="status" className="text-warn">

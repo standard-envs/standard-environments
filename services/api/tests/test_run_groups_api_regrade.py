@@ -1016,18 +1016,40 @@ def test_a_reruns_digest_names_no_action_so_stored_keys_still_match() -> None:
     )
 
 
+@pytest.mark.parametrize("in_place", [False, True])
 async def test_an_admins_regrade_keeps_the_owners_task_visibility(
-    client, session, users, tmp_path, stored_bundle, bundle_storage
+    client, session, users, tmp_path, stored_bundle, bundle_storage, in_place
 ) -> None:
     """The regrade is the owner's, so a task the owner can no longer see is refused
     as the task page would refuse it, even when an admin presses the button."""
     group_id, tasks, jobs = await _group(
-        client, session, count=1, key="regrade-hidden", archive=stored_bundle
+        client,
+        session,
+        count=1,
+        key=f"regrade-hidden-{in_place}",
+        archive=stored_bundle,
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    jobs[0].sandbox_graded_in_place = in_place
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    # The record names a step its task.toml lacks, so that file's refusal would show it.
+    trial.harbor_payload = {
+        "step_results": [{"step_name": "solve", "agent_result": {"completed": True}}]
+    }
     tasks[0].visibility = TaskVisibility.PRIVATE
     await session.flush()
+    hidden = {f"no task {tasks[0].task_id}": 1}
+    # Read as the owner and as an admin, the panel names no task.toml detail.
+    for viewer in (USER, "dev-admin"):
+        read = await client.get(
+            f"/run-groups/{group_id}/retry-state", headers=as_user(viewer)
+        )
+        assert read.status_code == 200, read.text
+        state = read.json()
+        assert (state["regradable_count"], state["regrade_skipped_details"]) == (
+            0,
+            hidden,
+        )
 
     response = await client.post(
         f"/run-groups/{group_id}/retry",
@@ -1041,7 +1063,7 @@ async def test_an_admins_regrade_keeps_the_owners_task_visibility(
 
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 0, response.text
-    assert response.json()["skipped_details"] == {f"no task {tasks[0].task_id}": 1}
+    assert response.json()["skipped_details"] == hidden
 
 
 async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
