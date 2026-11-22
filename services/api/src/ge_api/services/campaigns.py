@@ -52,6 +52,7 @@ from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.campaign_cells import (
     LIVE_STATUSES,
     PINNED_STATUSES,
+    cancel_unpaired_jobs,
     carried_tile,
     emptied_campaigns,
     follow_new_versions,
@@ -1511,14 +1512,15 @@ async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> 
         await _end(session, live)
 
 
-async def cancel_emptied_campaigns(
+async def cancel_departing_runs(
     session: AsyncSession, benchmark_ids: Collection[UUID]
 ) -> None:
-    """Cancel the groups of each live campaign a member write left with no task, before
-    its marks; `follow_members` then ends the campaign under its lock."""
+    """Before a member write's marks, cancel an emptied campaign's groups and each
+    queued job on a tile that leaves; `follow_members` then rewrites them under lock."""
     emptied = await session.scalars(emptied_campaigns(benchmark_ids))
     if ids := [c.campaign_id for c in emptied]:
         await cancel_campaign_groups(session, ids)
+    await cancel_unpaired_jobs(session, benchmark_ids)
 
 
 async def _may_end(

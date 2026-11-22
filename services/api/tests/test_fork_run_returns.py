@@ -233,6 +233,31 @@ async def test_a_dropped_fork_whose_return_fails_leaves_the_others_returned(
     ]
 
 
+async def test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned(
+    client, session, library, monkeypatch, caplog
+) -> None:
+    """An error after the return row commits leaves the fork returned, and the log says
+    so rather than that it kept its runs; the saved edit still answers 200."""
+
+    async def failing(session, task_ids):
+        """The image recheck's database read timing out."""
+        raise TimeoutError("database read timed out")
+
+    monkeypatch.setattr(fork_run_returns, "revalidate_returns", failing)
+    caplog.set_level("INFO", logger=fork_run_returns.logger.name)
+
+    returned = await _drop_members(client, session, CURATOR, library.fork)
+
+    assert returned == [library.fork.task_id]
+    logged = [
+        r.getMessage() for r in caplog.records if r.name == fork_run_returns.logger.name
+    ]
+    assert logged == [
+        f"dropped fork {library.fork.task_id} stays returned after an error; "
+        "its next return or re-import rechecks its images"
+    ]
+
+
 async def test_a_contributor_dropping_their_fork_keeps_its_runs(
     client, session, library
 ) -> None:

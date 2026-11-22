@@ -124,3 +124,17 @@
   status: pass
   method: "reread"
   details: "Reread the Pinned-tasks and Closing bullets against campaigns.py (_end, cancel_campaign_groups, close_campaigns, cancel_emptied_campaigns) and campaign_cells.py (emptied_campaigns, follow_members, _match_members) after the round-3 fix: an emptied benchmark's live campaigns end as a close ends them, groups cancelled before marks, tiles kept."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T02:41:06Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the dropped-fork return paragraph against return_removed_forks and return_runs: an error before the return row commits keeps the fork's runs; an error after it (revalidate_returns) leaves the fork returned and logs that, held by test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T02:48:47Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the pinned-tasks paragraph against cancel_departing_runs and cancel_unpaired_jobs: a member write cancels the pending job on each tile no member pairs with, before its marks, and an emptied campaign's groups; a running job still lands without a tile."

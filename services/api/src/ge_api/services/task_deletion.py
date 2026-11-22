@@ -29,7 +29,7 @@ from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.bundles import lock_task_identity
 from ge_api.services.campaign_cells import follow_members
-from ge_api.services.campaigns import cancel_emptied_campaigns
+from ge_api.services.campaigns import cancel_departing_runs
 from ge_api.services.fork_run_returns import undo_return
 from ge_api.services.human_review_access import task_versions
 from ge_api.services.owned_run_deletion import (
@@ -516,7 +516,7 @@ async def mark_removed(session: AsyncSession, removed: Sequence[Removed]) -> Non
             held.setdefault(benchmark.benchmark_id, (benchmark, {}))[1][task_id] = (
                 family
             )
-    await cancel_emptied_campaigns(session, sorted(held))
+    await cancel_departing_runs(session, sorted(held))
     projected = await project_before_locks(session, sorted(held), defer=True)
     for benchmark_id in sorted(held):
         benchmark, changed = held[benchmark_id]

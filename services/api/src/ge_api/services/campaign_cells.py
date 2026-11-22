@@ -288,6 +288,43 @@ def emptied_campaigns(benchmark_ids: Collection[UUID]) -> sa.Select[tuple[Campai
     )
 
 
+async def cancel_unpaired_jobs(
+    session: AsyncSession, benchmark_ids: Collection[UUID]
+) -> None:
+    """Ask each queued job on a tile no member pairs with any more to stop, before the
+    marks, so a filling campaign's pledge never starts for a task that left."""
+    listing = list(
+        await session.scalars(
+            sa.select(Campaign.campaign_id).where(
+                Campaign.custom_benchmark_id == sa.any_(uuid_array(benchmark_ids)),
+                Campaign.status.in_(PINNED_STATUSES),
+                _lists_a_task(),
+            )
+        )
+    )
+    if not listing:
+        return
+    _, tiles, _, paired = _pairing(uuid_array(listing))
+    # A join binds its jobs under a key share on the benchmark row, which a member edit
+    # holds FOR UPDATE, so no job binds to a dropped tile after this.
+    jobs = await session.scalars(
+        sa.select(JobSubmission)
+        .where(
+            JobSubmission.job_id.in_(
+                sa.select(tiles.c.job_id).where(~sa.exists().where(paired))
+            ),
+            JobSubmission.status == RunStatus.PENDING,
+            JobSubmission.terminal_status.is_(None),
+            JobSubmission.cancel_requested_at.is_(None),
+        )
+        .order_by(JobSubmission.job_id)
+        .with_for_update(key_share=True)
+    )
+    now = datetime.now(UTC)
+    for job in jobs:
+        job.cancel_requested_at = now
+
+
 def _lists_a_task() -> sa.Exists:
     """Whether the campaign's benchmark lists at least one task."""
     return sa.exists().where(
@@ -318,7 +355,7 @@ async def follow_members(
         await session.scalars(pinned.order_by(Campaign.campaign_id).with_for_update())
     )
     # One whose benchmark lost every member ends as a closed benchmark's does, tiles and
-    # all; `cancel_emptied_campaigns` cancelled its groups before the marks.
+    # all; `cancel_departing_runs` cancelled its groups before the marks.
     if emptied := list(await session.scalars(emptied_campaigns(benchmark_ids))):
         await close_campaigns(session, emptied)
     # Review finding shown invalid: no savepoint, as `repoint_members` moves tiles; a
@@ -348,80 +385,7 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
     if not tiled_ids:
         return set()
     tiled = uuid_array(tiled_ids)
-    held, listed = aliased(Task, name="tile_task"), aliased(Task, name="member_task")
-    members = (
-        sa.select(
-            Campaign.campaign_id,
-            CustomBenchmarkTask.task_id,
-            CustomBenchmarkTask.ordinal,
-            listed.org,
-            listed.name,
-        )
-        .join(
-            CustomBenchmarkTask,
-            CustomBenchmarkTask.benchmark_id == Campaign.custom_benchmark_id,
-        )
-        .join(
-            listed,
-            sa.and_(
-                listed.task_id == CustomBenchmarkTask.task_id,
-                listed.digest == CustomBenchmarkTask.task_digest,
-            ),
-        )
-        .where(Campaign.campaign_id == sa.any_(tiled))
-        .subquery("members")
-    )
-    # A tile pairs with one member of its family, as `_pin` gives each version a tile:
-    # a listed version with its own row, then an older one a swap left on a finished or
-    # claimed tile with an unheld row, in member order.
-    tile_listed = (
-        sa.exists()
-        .where(
-            members.c.campaign_id == CampaignTask.campaign_id,
-            members.c.task_id == CampaignTask.task_id,
-        )
-        .correlate(CampaignTask)
-    )
-    tiles = (
-        sa.select(
-            CampaignTask.campaign_id,
-            CampaignTask.task_id,
-            held.org,
-            held.name,
-            _family_rank(
-                (CampaignTask.campaign_id, held.org, held.name),
-                tile_listed,
-                CampaignTask.task_id,
-                CampaignTask.ordinal,
-            ),
-        )
-        .outerjoin(held, held.task_id == CampaignTask.task_id)
-        .where(CampaignTask.campaign_id == sa.any_(tiled))
-        .subquery("tiles")
-    )
-    member_held = (
-        sa.exists()
-        .where(
-            CampaignTask.campaign_id == members.c.campaign_id,
-            CampaignTask.task_id == members.c.task_id,
-        )
-        .correlate(members)
-    )
-    ranked = sa.select(
-        members,
-        _family_rank(
-            (members.c.campaign_id, members.c.org, members.c.name),
-            member_held,
-            members.c.task_id,
-            members.c.ordinal,
-        ),
-    ).subquery("ranked")
-    paired = sa.and_(
-        tiles.c.campaign_id == ranked.c.campaign_id,
-        tiles.c.org == ranked.c.org,
-        tiles.c.name == ranked.c.name,
-        tiles.c.rank == ranked.c.rank,
-    )
+    members, tiles, ranked, paired = _pairing(tiled)
     sync = {"synchronize_session": False}
     # Review finding shown invalid: a departed family's tile goes in every state, as the
     # principal asked (2026-11-21); its score leaves, and a late run lands on no tile.
@@ -509,6 +473,88 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
         .execution_options(**sync)
     )
     return gained_ids
+
+
+def _pairing(
+    tiled: Any,
+) -> tuple[sa.Subquery, sa.Subquery, sa.Subquery, sa.ColumnElement[bool]]:
+    """The *tiled* campaigns' members, tiles and ranked members, and the clause that
+    pairs a tile with its member; a tile with no partner leaves its campaign."""
+    held, listed = aliased(Task, name="tile_task"), aliased(Task, name="member_task")
+    members = (
+        sa.select(
+            Campaign.campaign_id,
+            CustomBenchmarkTask.task_id,
+            CustomBenchmarkTask.ordinal,
+            listed.org,
+            listed.name,
+        )
+        .join(
+            CustomBenchmarkTask,
+            CustomBenchmarkTask.benchmark_id == Campaign.custom_benchmark_id,
+        )
+        .join(
+            listed,
+            sa.and_(
+                listed.task_id == CustomBenchmarkTask.task_id,
+                listed.digest == CustomBenchmarkTask.task_digest,
+            ),
+        )
+        .where(Campaign.campaign_id == sa.any_(tiled))
+        .subquery("members")
+    )
+    # A tile pairs with one family member, as `_pin` tiles each version: a listed one
+    # its own row, then one a swap left on a finished or claimed tile an unheld row.
+    tile_listed = (
+        sa.exists()
+        .where(
+            members.c.campaign_id == CampaignTask.campaign_id,
+            members.c.task_id == CampaignTask.task_id,
+        )
+        .correlate(CampaignTask)
+    )
+    tiles = (
+        sa.select(
+            CampaignTask.campaign_id,
+            CampaignTask.task_id,
+            CampaignTask.job_id,
+            held.org,
+            held.name,
+            _family_rank(
+                (CampaignTask.campaign_id, held.org, held.name),
+                tile_listed,
+                CampaignTask.task_id,
+                CampaignTask.ordinal,
+            ),
+        )
+        .outerjoin(held, held.task_id == CampaignTask.task_id)
+        .where(CampaignTask.campaign_id == sa.any_(tiled))
+        .subquery("tiles")
+    )
+    member_held = (
+        sa.exists()
+        .where(
+            CampaignTask.campaign_id == members.c.campaign_id,
+            CampaignTask.task_id == members.c.task_id,
+        )
+        .correlate(members)
+    )
+    ranked = sa.select(
+        members,
+        _family_rank(
+            (members.c.campaign_id, members.c.org, members.c.name),
+            member_held,
+            members.c.task_id,
+            members.c.ordinal,
+        ),
+    ).subquery("ranked")
+    paired = sa.and_(
+        tiles.c.campaign_id == ranked.c.campaign_id,
+        tiles.c.org == ranked.c.org,
+        tiles.c.name == ranked.c.name,
+        tiles.c.rank == ranked.c.rank,
+    )
+    return members, tiles, ranked, paired
 
 
 def _family_rank(

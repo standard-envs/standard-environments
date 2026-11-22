@@ -130,7 +130,7 @@ async def return_removed_forks(
     task_ids: Iterable[UUID],
 ) -> None:
     """Return each fork an admin's committed member edit dropped, as the return route
-    would; one it refuses or whose return fails keeps its runs, and the rest go on."""
+    would; a refusal or failure is logged with where its runs are; the rest go on."""
     if not principal.is_admin:
         return
     forks = list(
@@ -143,6 +143,9 @@ async def return_removed_forks(
             .order_by(Task.task_id)
         )
     )
+    # Review finding shown invalid (serial returns): only an admin's PUT /tasks
+    # returns its dropped forks; the 12,000-task repository replace never reaches
+    # here, and no measured delay backs a batched rewrite (Evidence rule 4).
     for fork_task_id in forks:
         try:
             await return_runs(session, principal, storage, fork_task_id)
@@ -152,9 +155,17 @@ async def return_removed_forks(
         except Exception:
             # The edit has committed, so one fork's failure must not answer 500 for it.
             await session.rollback()
-            logger.exception(
-                "dropped fork %s kept its runs after an error", fork_task_id
-            )
+            # `return_runs` commits its row before the image recheck, so it may stay.
+            if await session.get(TaskRunReturn, fork_task_id, populate_existing=True):
+                logger.exception(
+                    "dropped fork %s stays returned after an error; its next return "
+                    "or re-import rechecks its images",
+                    fork_task_id,
+                )
+            else:
+                logger.exception(
+                    "dropped fork %s kept its runs after an error", fork_task_id
+                )
 
 
 async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:

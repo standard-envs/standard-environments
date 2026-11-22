@@ -3,11 +3,13 @@ campaign keeps one judge."""
 
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER, _children
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_campaign_cells import (
     OTHER_JUDGE,
     _finish,
@@ -22,10 +24,12 @@ from test_campaigns_convert_api import LIBRARY_ROUND, _plan_run
 from test_campaigns_custom_api import (
     _community,
     _fail_and_return,
-    _order,
+    _hold_launches,
     _push_fix,
+    _seed_committed,
     _start,
 )
+from test_campaigns_member_edits import _order
 from test_dataset_reads_api import CURATOR
 from test_fork_run_returns import _fork
 from test_round_completion_api import (
@@ -45,6 +49,8 @@ from ge_api.db.tables import (
     Trial,
     TrialOutcome,
 )
+from ge_api.deps import get_session
+from ge_api.routers import campaigns as campaigns_router
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.testing import as_user
 
@@ -133,40 +139,48 @@ async def test_a_member_added_back_finishes_on_its_outside_score(
 
 
 async def test_a_member_added_while_a_start_launches_waits_for_its_setup(
-    client, session, users, fake_catalogs
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
 ) -> None:
-    """A member appended while the start's launch runs, before its setup is written,
-    opens a tile the edit leaves open; the sweep finishes it once the setup locks."""
-    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=4)
-    started = await _start(client, benchmark_id, run)
-    [job] = await _outside(
-        client, session, {"custom_benchmark_id": benchmark_id}, run, [tasks[3]]
+    """A member appended while a real start's launch is held, before its setup is
+    written, opens a tile left open; the sweep finishes it once the setup locks."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
     )
-    scored = (await _land(session, job, reward=0.5)).trial_id
-    await _order(client, benchmark_id, tasks[:3], tasks)
-    campaign = await _fresh_campaign(session, started)
-    locked = (campaign.status, dict(campaign.setup))
-    # As `_reserve` leaves the row until the start's launch returns.
-    campaign.status, campaign.setup = "starting", {}
-    await session.commit()
-    added = await session.get(Task, tasks[3])
-    assert added is not None
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    async with factory() as seed:
+        await _seed_committed(seed)
+        await seed.commit()
+        benchmark_id, run, tasks = await _community(
+            client, seed, fake_catalogs, count=4
+        )
+        [job] = await _outside(
+            client, seed, {"custom_benchmark_id": benchmark_id}, run, [tasks[3]]
+        )
+        scored = (await _land(seed, job, reward=0.5)).trial_id
+        await seed.commit()
+        await _order(client, benchmark_id, tasks[:3], tasks)
+        added = await seed.get(Task, tasks[3])
+        assert added is not None
+    arrived, release = _hold_launches(monkeypatch, campaigns_router)
+    start = asyncio.create_task(_start(client, benchmark_id, run))
+    await arrived.get()
 
     appended = await client.post(
         f"/custom-benchmarks/{benchmark_id}/tasks/append",
         json={"tasks": [{"task_id": str(added.task_id), "digest": added.digest}]},
         headers=as_user(ADMIN),
     )
+    release.set()
+    started = await start
 
     assert appended.status_code == 200, appended.text
-    tile = (await _cells(session, started["campaign_id"]))[3]
-    assert (tile.task_id, tile.state) == (tasks[3], "open")
-    campaign = await _fresh_campaign(session, started)
-    campaign.status, campaign.setup = locked
-    await session.commit()
-    await reconcile_campaigns(session)
-    tile = (await _cells(session, started["campaign_id"]))[3]
-    assert (tile.state, tile.trial_id) == ("finished", scored)
+    async with factory() as check:
+        tile = (await _cells(check, started["campaign_id"]))[3]
+        assert (tile.task_id, tile.state) == (tasks[3], "open")
+        await reconcile_campaigns(check)
+        tile = (await _cells(check, started["campaign_id"]))[3]
+        assert (tile.state, tile.trial_id) == ("finished", scored)
 
 
 async def test_a_filling_campaign_completes_when_its_last_task_is_scored_outside(
