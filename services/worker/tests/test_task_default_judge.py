@@ -417,7 +417,10 @@ async def test_the_rubric_and_script_scans_run_off_the_event_loop(
     ran_on: dict[str, int] = {}
 
     def spy(name, real):
+        """Wrap *real* so the thread it runs on is recorded under *name*."""
+
         def run(*args):
+            """Record the calling thread, then call the wrapped function."""
             ran_on[name] = threading.get_ident()
             return real(*args)
 

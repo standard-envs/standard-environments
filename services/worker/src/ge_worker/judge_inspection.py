@@ -67,6 +67,8 @@ async def task_default_judge_for(
         # this scan refuses scripts that name the raw key's variable, text match only.
         key_names = {}
     # Scripts matter only when a key is handed over, and only for a name it lands in.
+    # Review finding shown invalid: a launch refused for its judges is not scanned, so
+    # a task with both faults names the first; every grader read for it is wasted.
     for raw in tasks if selector is not None and key_names else ():
         files = await _read(storage, raw, GRADER_GLOBS)
         if read := await asyncio.to_thread(grader_script_key_read, files, key_names):
