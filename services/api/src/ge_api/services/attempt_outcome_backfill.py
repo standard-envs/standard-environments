@@ -267,6 +267,9 @@ async def backfill_attempt_outcomes(
         refusal_trial_ids=refusals,
         reclassified_trial_ids=reclassified,
         replacement_trial_ids=replaced,
+        # Review (PR 2626, dry run omits demotions), shown invalid: which jobs fail
+        # depends on every trial the apply run fails, so a preview would restate the
+        # rule; the apply run names each job in its `demoted_job:` lines.
         failed_job_ids=sorted(failed_jobs),
         # The selected page, since a rescored trial is dropped from `trials`.
         last_trial_id=page[-1][0] if page else None,

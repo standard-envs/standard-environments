@@ -235,7 +235,7 @@ from ge_api.services.ingest import (
     ingest_dataset,
     ingest_job,
 )
-from ge_api.services.job_demotion import demote_failed_jobs
+from ge_api.services.job_demotion import demote_failed_jobs, jobs_with_stored_failures
 from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
@@ -4562,13 +4562,15 @@ async def _run_content_store_sweep(args: argparse.Namespace) -> int:
     return 0
 
 
-async def _demote_failed_jobs(job_ids: list[UUID]) -> None:
+async def _demote_failed_jobs(job_ids: list[UUID], *, dry_run: bool) -> None:
     """Fail the succeeded jobs a backfill left with no counted attempt, in a fresh
-    transaction after the commit that failed their trials."""
-    if not job_ids:
+    transaction after the commit that failed their trials, and those an earlier
+    interrupted run left; a dry run writes nothing."""
+    if dry_run:
         return
     async with session_scope() as session:
-        demoted = await demote_failed_jobs(session, job_ids)
+        stranded = await jobs_with_stored_failures(session)
+        demoted = await demote_failed_jobs(session, {*job_ids, *stranded})
     if demoted:
         print(f"jobs failed with their attempts: {len(demoted)}")
     for identifier in demoted:
@@ -4655,7 +4657,7 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
                 dry_run=args.dry_run,
                 task_storage=build_object_storage(get_settings()),
             )
-        await _demote_failed_jobs(refusals.failed_job_ids)
+        await _demote_failed_jobs(refusals.failed_job_ids, dry_run=args.dry_run)
         print(
             f"grader refusals: {verb}={len(refusals.refused)} "
             f"failed={len(refusals.failed_trial_ids)}"
@@ -4683,7 +4685,7 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
             include_graded_timeouts=args.include_graded_timeouts,
             include_stored_failures=args.include_stored_failures,
         )
-    await _demote_failed_jobs(report.failed_job_ids)
+    await _demote_failed_jobs(report.failed_job_ids, dry_run=args.dry_run)
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "

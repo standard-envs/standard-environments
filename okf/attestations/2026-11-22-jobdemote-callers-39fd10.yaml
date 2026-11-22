@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/jobdemote-callers"
+  at: "2026-11-22T08:34:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched docs-authoring.md for read-a-trial, 'Why a run failed' and run status wording; it describes how guides are authored and seeded, not their run-status text. The rest of the note was not read."
+  details: "Added one sentence to the read-a-trial guide: a succeeded run turns failed after an admin backfill fails its last counted attempt."

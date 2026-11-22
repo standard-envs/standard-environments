@@ -16,7 +16,10 @@ from ge_api.services.attempt_outcome_backfill import (
     backfill_attempt_outcomes,
     fail_stored_attempt,
 )
-from ge_api.services.job_demotion import demote_failed_jobs
+from ge_api.services.job_demotion import (
+    demote_failed_jobs,
+    jobs_with_stored_failures,
+)
 from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
@@ -173,3 +176,21 @@ async def test_a_backfill_names_each_job_it_failed_a_trial_in_and_its_replacemen
 
     assert set(report.failed_job_ids) == {source, replacement}
     assert set(demoted) == {source, replacement}
+
+
+async def test_a_rerun_finds_the_jobs_an_interrupted_backfill_left_succeeded(
+    session, users
+) -> None:
+    """A trial failed before the demotion ran is found again by its job's status."""
+    stranded, (trial,) = await _job_with(session, 1)
+    await _fail(session, trial)
+    _, (healthy,) = await _job_with(session, 1)
+    running, (late,) = await _job_with(session, 1)
+    (await session.get(JobSubmission, running)).status = RunStatus.RUNNING
+    await _fail(session, late)
+
+    found = await jobs_with_stored_failures(session)
+    demoted = await demote_failed_jobs(session, found)
+
+    assert stranded in found and healthy.job_id not in found and running not in found
+    assert stranded in demoted

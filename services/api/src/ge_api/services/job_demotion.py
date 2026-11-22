@@ -110,6 +110,24 @@ async def stored_trials_failures(
     }
 
 
+async def jobs_with_stored_failures(session: AsyncSession) -> list[UUID]:
+    """Succeeded `harbor_run` jobs holding a stored failed attempt: what a backfill that
+    stopped before its demotion left, since a rerun skips trials it already failed."""
+    return list(
+        await session.scalars(
+            sa.select(Trial.job_id)
+            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+            .where(
+                JobSubmission.kind == HARBOR_RUN_KIND,
+                JobSubmission.status == RunStatus.SUCCEEDED,
+                sa.func.jsonb_typeof(Trial.harbor_payload[ATTEMPT_FAILURE_KEY])
+                == "object",
+            )
+            .distinct()
+        )
+    )
+
+
 async def demote_failed_jobs(
     session: AsyncSession, job_ids: Iterable[UUID]
 ) -> list[UUID]:
