@@ -24,10 +24,14 @@ _CANNOT = "a saved key cannot judge this task: "
 
 
 async def _read(
-    storage: ObjectStorage, raw: str, globs: tuple[str, ...], held: int = 0
+    storage: ObjectStorage,
+    raw: str,
+    globs: tuple[str, ...],
+    held: int = 0,
+    skip_over_cap: bool = False,
 ) -> dict[str, bytes]:
-    """The files of task *raw* matching *globs*, with the *held* bytes already read
-    for it, under the bundle's read budget."""
+    """The files of task *raw* matching *globs* under the bundle's read budget, with
+    *held* bytes already read; *skip_over_cap* leaves a file over its cap out."""
     digest = task_reference_digest(raw)
     if digest is None:
         raise UnroutableTaskJudge(
@@ -36,7 +40,12 @@ async def _read(
     try:
         # Passing `expand` puts the read under the bundle's aggregate budget.
         async with open_bundle(
-            storage, digest, globs, expand=lambda _files: set(), held_bytes=held
+            storage,
+            digest,
+            globs,
+            expand=lambda _files: set(),
+            held_bytes=held,
+            skip_over_cap=skip_over_cap,
         ) as opened:
             return dict(opened.files)
     except TooLarge as exc:
@@ -73,11 +82,14 @@ async def task_default_judge_for(
     # script naming it would only fail at grading, after a paid agent run (principal).
     for raw in tasks if key_names else ():
         try:
-            files = await _read(storage, raw, GRADER_GLOBS, held[raw])
+            # No judge drops the key: a script over its cap is left out, others scanned.
+            files = await _read(
+                storage, raw, GRADER_GLOBS, held[raw], skip_over_cap=selector is None
+            )
         except UnroutableTaskJudge:
             if selector is not None:
                 raise
-            continue  # no judge drops the key, so an unreadable script reads none
+            continue  # a task past the view budget on that path reads none
         if read := await asyncio.to_thread(grader_script_key_read, files, key_names):
             raise UnroutableTaskJudge(
                 f"the grader script {read[0]} reads {read[1]} itself, and a "

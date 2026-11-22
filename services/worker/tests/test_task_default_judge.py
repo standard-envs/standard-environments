@@ -420,6 +420,27 @@ async def test_a_no_judge_task_with_a_script_over_the_read_cap_still_launches(
     assert len(runner.submissions) == 1
 
 
+async def test_an_over_cap_script_does_not_hide_a_key_read_in_another_no_judge_script(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The over-cap file is left out, but a readable script beside it that reads the
+    saved key still refuses the launch."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        None,
+        script='import os\nkey = os.environ["ANTHROPIC_API_KEY"]\n',
+        vendored_bytes=2 * 1024 * 1024 + 1,
+    )
+
+    await session.refresh(job)
+    assert runner.submissions == []
+    assert job.failure_reason == "credential_unusable"
+    assert "tests/grade.py reads ANTHROPIC_API_KEY itself" in (job.last_error or "")
+
+
 async def test_a_no_judge_task_whose_scripts_read_no_key_still_launches(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:

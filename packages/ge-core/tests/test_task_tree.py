@@ -499,3 +499,39 @@ async def test_a_shared_digest_declaring_another_size_is_corrupt_not_reused(
 
     with pytest.raises(CorruptObject):
         await _fetch(storage, entries, lambda path: path.startswith("tests/"), None)  # type: ignore[arg-type]
+
+
+async def test_a_file_over_its_cap_is_left_out_when_asked_and_refused_otherwise(
+    tmp_path: Path,
+) -> None:
+    """A read that skips over-cap files keeps the readable ones; without the flag the
+    over-cap file refuses the read, as before."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.storage_stream import TooLarge
+    from ge_core.task_tree import load_manifest_tree
+
+    root = tmp_path / "task"
+    (root / "tests").mkdir(parents=True)
+    (root / "tests" / "big.py").write_text("#" * 100)
+    (root / "tests" / "small.py").write_text("#" * 5)
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    caps = {"tests/*": 50}
+
+    with pytest.raises(TooLarge):
+        await load_manifest_tree(
+            storage,  # type: ignore[arg-type]
+            digest,
+            ["tests/*.py"],
+            caps=caps,
+            expand=lambda _files: set(),
+        )
+    tree = await load_manifest_tree(
+        storage,  # type: ignore[arg-type]
+        digest,
+        ["tests/*.py"],
+        caps=caps,
+        expand=lambda _files: set(),
+        skip_over_cap=True,
+    )
+    assert sorted(tree.files) == ["tests/small.py"]

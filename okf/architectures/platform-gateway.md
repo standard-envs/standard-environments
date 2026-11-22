@@ -939,8 +939,9 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   budget across both reads, checked from the manifest's sizes before the scripts are
   transferred), fails the launch the same way, since
   its graders cannot be checked; when no rubric names a judge the key is dropped, so a script
-  that cannot be read there (over the cap or the budget) counts as reading no key and the
-  launch goes ahead as it did before, while a rubric file that cannot be read still refuses.
+  over the 2 MiB cap is left out there (`skip_over_cap`) and the others are still scanned, a
+  task over the view budget is not scanned and its launch goes ahead as it did before, and a
+  rubric file that cannot be read still refuses.
   Every rubric naming one model on the key's own provider (`openai/gpt-5-mini` on an
   OpenAI key; `openai/cheaperinference/<model>` on a CheaperInference key, the row's own
   litellm wrapper `judge_route_prefix`) freezes that model as an own-key judge route and sends the verifier

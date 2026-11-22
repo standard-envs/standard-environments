@@ -608,9 +608,10 @@ async def load_manifest_tree(
     caps: Mapping[str, int] | None = None,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
     held_bytes: int = 0,
+    skip_over_cap: bool = False,
 ) -> ManifestTree:
-    """Fetch matched and named files under per-file and expanded-view limits, with
-    *held_bytes* already read for this tree counting against the expanded view."""
+    """Fetch matched and named files under per-file and view limits; *held_bytes* read
+    already count in the view, and *skip_over_cap* drops a file over its cap."""
     raw = await read_layer_manifest(storage, digest)
     entries = decode_layer_manifest(raw)
     read: dict[str | None, bytes] = {}
@@ -622,6 +623,7 @@ async def load_manifest_tree(
         prior={} if expand is not None or held_bytes else None,
         read=read,
         held_bytes=held_bytes,
+        skip_over_cap=skip_over_cap,
     )
     if expand is not None:
         requested = set(files)
@@ -641,6 +643,7 @@ async def load_manifest_tree(
                     prior=files,
                     read=read,
                     held_bytes=held_bytes,
+                    skip_over_cap=skip_over_cap,
                 )
             )
     return ManifestTree(tuple(entries), files)
@@ -664,6 +667,7 @@ async def _fetch(
     prior: Mapping[str, bytes] | None = None,
     read: dict[str | None, bytes] | None = None,
     held_bytes: int = 0,
+    skip_over_cap: bool = False,
 ) -> dict[str, bytes]:
     """The verified bytes of every wanted file entry, each under its cap; *read* holds
     the bytes already transferred by digest, shared across a tree's passes."""
@@ -675,6 +679,12 @@ async def _fetch(
         for entry in entries
         if not entry.directory and entry.digest is not None and wanted(entry.path)
     ]
+    if skip_over_cap:
+        selected = [
+            entry
+            for entry in selected
+            if entry.size is None or entry.size <= _cap_for(entry.path, caps)
+        ]
     if prior is not None:
         selected = [entry for entry in selected if entry.path not in prior]
         size = (

@@ -168,9 +168,11 @@ async def open_bundle(
     *,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
     held_bytes: int = 0,
+    skip_over_cap: bool = False,
 ) -> AsyncIterator[OpenedBundle]:
     """The bundle as an in-memory tree: the files matching *patterns* and those *expand*
-    names, each under its cap, with *held_bytes* already read counting in the view."""
+    names, each under its cap, with *held_bytes* counted in the view; *skip_over_cap*
+    leaves a file over its cap out instead of refusing."""
     if await storage.get_prefix(archive_digest, 1) != b"{":
         raise LegacyTarballBundle(archive_digest)
     try:
@@ -181,6 +183,7 @@ async def open_bundle(
             caps=_STEP_COMPOSE_CAPS,
             expand=expand,
             held_bytes=held_bytes,
+            skip_over_cap=skip_over_cap,
         )
     except CorruptObject as exc:
         raise CorruptBundleObject(archive_digest, str(exc)) from exc
