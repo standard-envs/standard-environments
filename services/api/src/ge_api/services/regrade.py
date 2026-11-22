@@ -12,6 +12,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
+from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.db.tables.harbor import Trial
 from ge_api.db.tables.jobs import JobSubmission, RunnerHandle
 from ge_api.db.tables.tasks import Task
@@ -40,6 +41,10 @@ from ge_core.harbor.regrade_policy import (
     source_agent_failure_refusal,
     source_agent_refusal,
     source_gateway_requests,
+)
+from ge_core.models.model_shapes import (
+    is_cheaperinference_judge_route,
+    is_self_hosted_judge_route,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -294,10 +299,12 @@ async def source_agent_trial_payloads(
     return records
 
 
+# A quarantined trial's savepoint rolls its row back, so the count is admitted trials;
+# a job whose judge shares the agent's gateway is left out of the count.
 async def source_job_trial_counts(
     session: AsyncSession, job_ids: Collection[UUID]
 ) -> dict[UUID, int]:
-    """How many trials each of *job_ids* has, in one batched query."""
+    """How many admitted trials each of *job_ids* has, in one batched query."""
     if not job_ids:
         return {}
     rows = await session.execute(
@@ -305,7 +312,22 @@ async def source_job_trial_counts(
         .where(Trial.job_id.in_(list(job_ids)))
         .group_by(Trial.job_id)
     )
-    return {job_id: int(count) for job_id, count in rows if job_id is not None}
+    counts = {job_id: int(count) for job_id, count in rows if job_id is not None}
+    routes = await session.execute(
+        sa.select(JobGatewayRoute.job_id, JobGatewayRoute.judge_model).where(
+            JobGatewayRoute.job_id.in_(list(job_ids))
+        )
+    )
+    shared = {
+        job_id
+        for job_id, judge_model in routes
+        if isinstance(judge_model, str)
+        and (
+            is_self_hosted_judge_route(judge_model)
+            or is_cheaperinference_judge_route(judge_model)
+        )
+    }
+    return {job_id: count for job_id, count in counts.items() if job_id not in shared}
 
 
 def source_agent_requests(

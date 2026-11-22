@@ -98,10 +98,32 @@ def source_agent_refusal(
         proof = (
             gateway_requests if _answered_agent_run(payload, gateway_requests) else None
         )
-        if marker is not None and classify_agent_phase(
-            {**payload, "exception_info": None},
-            gateway_requests=proof,
-            include_steps=True,
+        steps = payload.get("step_results")
+        # A step's grader exception is grading-only when the agent evidence shows it
+        # ran; its agent exception yields only to a grade the trial actually earned.
+        step_blocks = False
+        for step in steps if isinstance(steps, list) else []:
+            info = step.get("exception_info") if isinstance(step, Mapping) else None
+            if not _unclassified_exception(info):
+                continue
+            kind = info.get("exception_type") if isinstance(info, Mapping) else None
+            if kind in GRADER_EXCEPTION_TYPES:
+                step_blocks = (
+                    step_blocks
+                    or classify_agent_phase(
+                        payload, gateway_requests=proof, include_steps=True
+                    )
+                    is not None
+                )
+            elif not scored_agent_error(payload):
+                step_blocks = True
+        if marker is not None and (
+            step_blocks
+            or classify_agent_phase(
+                {**payload, "exception_info": None},
+                gateway_requests=proof,
+                include_steps=True,
+            )
         ):
             return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         if marker is None:
@@ -114,23 +136,13 @@ def source_agent_refusal(
             info = payload.get("exception_info")
             kind = info.get("exception_type") if isinstance(info, Mapping) else None
             kind = kind if isinstance(kind, str) else None
-            steps = payload.get("step_results")
-            step_unclassified = isinstance(steps, list) and any(
-                isinstance(step, Mapping)
-                and _unclassified_exception(step.get("exception_info"))
-                for step in steps
-            )
             # A grader exception with the agent proven to have run is grading-only,
-            # unless a step recorded its own unclassified failure.
-            if (
-                proof is not None
-                and kind in GRADER_EXCEPTION_TYPES
-                and not step_unclassified
-            ):
+            # unless a step recorded its own failure.
+            if proof is not None and kind in GRADER_EXCEPTION_TYPES and not step_blocks:
                 return None
             if (
                 _unclassified_exception(info)
-                or step_unclassified
+                or step_blocks
                 # Stored usage alone cannot prove a zero-counter agent ran; the
                 # source-scoped calls above are the proof (#2436).
                 or classify_agent_phase(

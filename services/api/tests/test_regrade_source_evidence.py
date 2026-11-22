@@ -341,3 +341,38 @@ async def test_a_one_trial_root_with_answered_calls_resolves_as_a_success(
     roots = await resolve_regrade_roots(session, [trial])
 
     assert roots[trial.trial_id].source_failure is None
+
+
+async def test_a_judge_on_the_agents_gateway_withholds_the_source_proof(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """A job whose judge calls the agent's own gateway mixes judge traffic into the
+    job-scoped usage, so its trial count proves nothing."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.db.tables.gateway_routes import JobGatewayRoute
+    from ge_api.services.regrade import source_job_trial_counts
+
+    _, source, task, _, _, _ = batch_source_case
+    await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    await session.flush()
+    assert source.job_id in await source_job_trial_counts(session, [source.job_id])
+
+    session.add(
+        JobGatewayRoute(
+            job_id=source.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=str(source.job_id),
+            model="openai/gpt-5",
+            secret_ref=f"secret://gateway/{source.job_id}",
+            judge_model="openai/sh-0a1b2c3d-ownjudge",
+        )
+    )
+    await session.flush()
+
+    counts = await source_job_trial_counts(session, [source.job_id])
+
+    assert source.job_id not in counts
