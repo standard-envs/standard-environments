@@ -2977,9 +2977,15 @@ async def ingest_trial_result(
             # are the backfills' own, and no measured depth or latency asks for a skip.
             replaced: list[UUID] = []
             jobs: set[UUID] = set()
+            # Review finding shown invalid: a retry's own ingest and the backfills
+            # already store the source's failure, message included; a non-owner's
+            # read drops it (`trial_projection`), so this path stores no more.
             await fail_replacements_of(
                 session, stored, attempt_failure, replaced=replaced, jobs=jobs
             )
+            # Review finding shown invalid: the worker's terminal pass and `finish`
+            # demote the source's own job after this ingest; only a replacement's
+            # job, already succeeded, needs this ask.
             if replaced:
                 ask_demotion(session, jobs)
     if grading_only and lineage is not None and attempt_failure is None:

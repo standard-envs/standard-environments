@@ -495,9 +495,10 @@ async def test_a_sources_failure_that_ingest_stores_fails_its_scored_replacement
 
     await _ingest_the_source(factory, source_id, source_job, 0)
 
-    assert recorded_agent_failure(await _payload(factory, source_id)) is not None
+    source = recorded_agent_failure(await _payload(factory, source_id))
+    assert source is not None
     assert await _statuses(factory, replacement_id) == {"errored"}
-    assert recorded_agent_failure(await _payload(factory, replacement_id)) is not None
+    assert recorded_agent_failure(await _payload(factory, replacement_id)) == source
 
 
 async def test_a_sources_failure_that_ingest_stores_fails_its_replacements_job(
