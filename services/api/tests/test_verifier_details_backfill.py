@@ -973,7 +973,7 @@ async def test_a_writer_after_the_locked_reread_waits_for_the_refusal(
     real = backfill_module.fail_stored_attempt
     raced: list[str] = []
 
-    async def racing(session, locked, failure):
+    async def racing(session, locked, failure, **collectors):
         """Ingest tries to fail the attempt once the refusal pass has re-read it."""
         async with factory() as other:
             try:
@@ -996,7 +996,7 @@ async def test_a_writer_after_the_locked_reread_waits_for_the_refusal(
                 )
                 await other.commit()
                 raced.append("wrote")
-        return await real(session, locked, failure)
+        return await real(session, locked, failure, **collectors)
 
     monkeypatch.setattr(backfill_module, "fail_stored_attempt", racing)
 
@@ -1285,3 +1285,27 @@ async def test_a_run_whose_credentials_cannot_be_masked_stores_nothing(
     assert report.failed_trial_ids == [trial.trial_id]
     assert report.backfilled_trial_ids == [] and report.skipped_trial_ids == []
     assert await _criteria(session, trial) == []
+
+
+async def test_a_backfilled_refusal_names_its_job_so_the_run_is_demoted(
+    session, users, tmp_path, attested
+) -> None:
+    """A refusal that fails a succeeded run's only trial is reported by job id, and the
+    demotion the CLI runs then fails that run. Red before: the report named no job."""
+    from ge_api.services.job_demotion import demote_failed_jobs
+    from ge_api.services.verifier_details_backfill import backfill_grader_refusals
+
+    trial = await _stored_trial(session)
+    await _stored_crash_row(session, trial)
+    resolve = _resolver(tmp_path, trial)
+    _crash_retained_grade(tmp_path, trial)
+    before = (await session.get(JobSubmission, trial.job_id)).status
+
+    report = await backfill_grader_refusals(
+        session, resolve, task_bundle_root=None, job_id=trial.job_id
+    )
+    demoted = await demote_failed_jobs(session, report.failed_job_ids)
+
+    assert before == RunStatus.SUCCEEDED
+    assert report.failed_job_ids == [trial.job_id] == demoted
+    assert (await session.get(JobSubmission, trial.job_id)).status == RunStatus.FAILED

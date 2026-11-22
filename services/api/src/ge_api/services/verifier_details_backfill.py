@@ -364,6 +364,8 @@ class GraderRefusalBackfillReport:
     refused: dict[UUID, AttemptFailure] = field(default_factory=dict)
     #: Grader files unread, or raised while read or written; the run went on.
     failed_trial_ids: list[UUID] = field(default_factory=list)
+    #: The jobs of the trials it failed and committed, for `demote_failed_jobs`.
+    failed_job_ids: list[UUID] = field(default_factory=list)
 
 
 async def _unset_outcome(session: AsyncSession, trial_id: UUID) -> Trial | None:
@@ -432,7 +434,9 @@ async def backfill_grader_refusals(
         query = query.where(Trial.job_id == job_id)
     refused: dict[UUID, AttemptFailure] = {}
     failed: list[UUID] = []
+    failed_jobs: set[UUID] = set()
     for trial_id in list(await session.scalars(query)):
+        hit_jobs: set[UUID] = set()
         try:
             # Loaded per trial: a commit or rollback expires what came before it.
             trial = await session.get(Trial, trial_id)
@@ -469,11 +473,16 @@ async def backfill_grader_refusals(
                 if locked is not None:
                     refused[trial_id] = failure
                     if not dry_run:
-                        await fail_stored_attempt(session, locked, failure)
+                        await fail_stored_attempt(
+                            session, locked, failure, jobs=hit_jobs
+                        )
             await session.commit()
+            failed_jobs |= hit_jobs
         except Exception:
             logger.exception("grader refusal backfill failed for trial %s", trial_id)
             failed.append(trial_id)
             refused.pop(trial_id, None)
             await session.rollback()
-    return GraderRefusalBackfillReport(refused=refused, failed_trial_ids=failed)
+    return GraderRefusalBackfillReport(
+        refused=refused, failed_trial_ids=failed, failed_job_ids=sorted(failed_jobs)
+    )

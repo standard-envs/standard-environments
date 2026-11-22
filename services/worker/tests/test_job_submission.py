@@ -9996,3 +9996,116 @@ async def test_settle_keeps_serving_providers_when_success_has_no_result_file(
     assert [
         (row.provider, row.calls, row.prompt_tokens, row.cached_tokens) for row in rows
     ] == [("Wafer", 2, 10000, 9600)]
+
+
+async def test_finish_fails_a_job_whose_every_attempt_failed_after_it_succeeded(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A job acked succeeded whose trials all hold a stored failure is failed with the
+    first one's stage and reason, as the terminal pass does."""
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "late-demote", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE, JUDGE_FAILURE]
+    )
+    job.status = RunStatus.SUCCEEDED
+    job.workflow_run_id = "test-run-fixture"
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    await session.refresh(job)
+    assert job.status == RunStatus.FAILED
+    assert (job.failure_stage, job.failure_reason) == (
+        "grader",
+        "judge_credential_unusable",
+    )
+
+
+async def test_finish_leaves_a_succeeded_job_with_no_trials_succeeded(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """No trials is no failed attempts: the late demotion does not fail the job."""
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "no-trials", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(session, ingested_task, service, [])
+    job.status = RunStatus.SUCCEEDED
+    job.workflow_run_id = "test-run-fixture"
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    await session.refresh(job)
+    assert job.status == RunStatus.SUCCEEDED
+
+
+async def test_a_backfill_commit_between_the_workers_read_and_its_ack_is_not_lost(
+    isolated_engine, bundle_storage, tmp_path
+) -> None:
+    """The backfill and its demotion commit on their own connections while the job runs,
+    so the demotion leaves it; once the worker acks it, `finish` fails it."""
+    from ge_api.db.tables import Contributor
+    from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+    from ge_api.services.job_demotion import demote_failed_jobs
+    from ge_core.harbor.attempt_outcome import AttemptFailure
+    from ge_core.models.user import ContributorStatus
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        session.add(User(user_id="dev-contributor", role=Role.CONTRIBUTOR))
+        await session.flush()
+        session.add(
+            Contributor(
+                user_id="dev-contributor",
+                handle="dev-contributor",
+                status=ContributorStatus.ACTIVE,
+            )
+        )
+        await session.flush()
+        ingested = await ingest_bundle(
+            session, bundle_storage, CONTRIBUTOR, write_bundle(tmp_path / "race-bundle")
+        )
+        service = make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "racing-demote",
+            storage=bundle_storage,
+        )
+        job = await _harbor_job_with_trials(
+            session, ingested.task, service, [{"agent_result": {"n_input_tokens": 9}}]
+        )
+        job.status = RunStatus.RUNNING
+        job.workflow_run_id = "test-run-fixture"
+        job_id = job.job_id
+        await session.commit()
+        failure = AttemptFailure(
+            "agent", "agent_no_model_calls", "no model calls", False
+        )
+
+        async with factory() as backfill:
+            trial = await backfill.scalar(
+                sa.select(Trial).where(Trial.job_id == job.job_id)
+            )
+            jobs: set = set()
+            await fail_stored_attempt(backfill, trial, failure, jobs=jobs)
+            await backfill.commit()
+        async with factory() as fresh:
+            assert await demote_failed_jobs(fresh, jobs) == []
+            await fresh.commit()
+        async with factory() as ack:
+            await ack.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job.job_id)
+                .values(status=RunStatus.SUCCEEDED)
+            )
+            await ack.commit()
+        session.expire_all()
+
+        await service.finish(job_id, "test-run-fixture")
+
+        async with factory() as check:
+            row = await check.get(JobSubmission, job_id)
+            assert row is not None and row.status == RunStatus.FAILED
+            assert row.failure_reason == "agent_no_model_calls"

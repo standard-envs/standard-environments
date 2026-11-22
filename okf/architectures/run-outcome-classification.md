@@ -693,6 +693,25 @@ Rules that keep it honest:
   (`FAILURE_REASON_LABEL`); an operator's Retry failed reruns the agent and an
   operator's Regrade grades the retained output again (2026-10-07; before that Retry
   failed regraded).
+- **A succeeded job can move to failed after a backfill.** A later failure path
+  (`fail_stored_attempt`: the attempt-outcome backfill and the grader-refusal pass)
+  can fail the last counted trial of a job the terminal pass already acked
+  `succeeded`. Each path then runs `job_demotion.demote_failed_jobs` for the jobs it
+  hit, in a fresh transaction after its own commit, and the worker runs it again in
+  `finish` after the ack committed, so whichever side commits second reads the
+  other's trials and no lock is taken. The command also demotes every `succeeded`
+  `harbor_run` job already holding a stored failed attempt
+  (`jobs_with_stored_failures`), so a backfill stopped between its trial commit and
+  its demotion heals on the next run (`--job-id` limits that to the one job); a dry
+  run demotes nothing. The demotion fails a
+  still-`succeeded` job whose trials all failed with the terminal pass's own
+  classification (`attempts_failure`, else `stored_trials_failure`), and writes
+  `status`, `terminal_status`, the error columns and `failure_*`, all watched by the
+  `job_submissions` live-change trigger (live-events.md), so open pages update. It
+  then rereads the trials and puts those columns back for a job a soft-refusal repair
+  restored meanwhile: the write waits for a repair holding the row, so the reread sees
+  its commit; a repair that starts later finds the job failed and applies its usual
+  promotion check, which still needs matching errors and a complete counted result.
 - **A job whose result processing is exhausted still gets a classification**
   (ticket 445). `_finalize_terminalization_failure` runs when
   `terminalization_attempts` reaches `max_attempts`, a path that never calls
