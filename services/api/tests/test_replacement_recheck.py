@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_attempt_outcome_backfill import FINISHED, _reward_rows, _trial
 from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
 
-from ge_api.db.tables import Trial, User
+from ge_api.db.tables import JobSubmission, Trial, User
 from ge_api.services import attempt_outcome_backfill, results
 from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
 from ge_api.services.replacement_recheck import ask_recheck, start_rechecks
@@ -24,6 +24,7 @@ from ge_core.harbor.attempt_outcome import (
     recorded_agent_failure,
 )
 from ge_core.ports.identity import Role
+from ge_core.ports.runner import RunStatus
 
 FAILURE = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "failed", False)
 SHAPES = ("retry", "verified", "source-job")
@@ -39,9 +40,9 @@ def held(monkeypatch):
         coroutine.close()
 
 
-async def _world(factory, shape: str) -> tuple[UUID, UUID]:
-    """A committed source trial and a replacement job that names it as *shape* says;
-    returns the source trial id and the replacement's job id."""
+async def _world(factory, shape: str, **job_fields) -> tuple[UUID, UUID]:
+    """A committed source trial and a replacement job (with *job_fields*) that names it
+    as *shape* says; returns the source trial id and the replacement's job id."""
     async with factory() as seed:
         seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
         await seed.flush()
@@ -58,7 +59,7 @@ async def _world(factory, shape: str) -> tuple[UUID, UUID]:
             },
             "source-job": {"source_agent_job_id": source_job},
         }
-        replacement_job = await _batch_job(seed, **links[shape])
+        replacement_job = await _batch_job(seed, **links[shape], **job_fields)
         await seed.commit()
         return source.trial_id, replacement_job
 
@@ -151,11 +152,11 @@ async def test_a_source_failed_after_ingest_read_it_fails_the_replacement(
 
 
 async def _scored_in_the_backfill_window(
-    factory, held: list, monkeypatch, shape: str
+    factory, held: list, monkeypatch, shape: str, **job_fields
 ) -> tuple[UUID, list, list]:
     """Fail a source while ingest commits a replacement's score right after the
     backfill's search; returns the replacement's id and the work each side asked for."""
-    source_id, job_id = await _world(factory, shape)
+    source_id, job_id = await _world(factory, shape, **job_fields)
     search = attempt_outcome_backfill._graded_replacements
     scored: list[tuple[UUID, list]] = []
 
@@ -379,3 +380,38 @@ async def test_a_retry_of_a_retry_scored_before_the_source_failure_is_failed(
     await _run(asked)
 
     assert await _statuses(factory, second_id) == {"errored"}
+
+
+async def test_a_recheck_that_fails_a_jobs_only_attempt_fails_the_job(
+    isolated_engine, held, monkeypatch
+) -> None:
+    """The recheck errors the replacement that was the job's one attempt, so it asks for
+    the job's demotion after its own commit and the job ends failed."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, job_id = await _world(factory, "retry", kind="harbor_run")
+    _, asked = await _ingest_while_the_source_fails(
+        factory, held, monkeypatch, source_id, job_id
+    )
+
+    await _run(asked)
+
+    async with factory() as check:
+        job = await check.get(JobSubmission, job_id)
+        assert job.status == RunStatus.FAILED
+
+
+async def test_the_backfills_recheck_that_fails_a_jobs_only_attempt_fails_the_job(
+    isolated_engine, held, monkeypatch
+) -> None:
+    """The backfill's recheck errors the replacement that was the job's one attempt, so
+    the job ends failed once the recheck's commit and the demotion it asked for ran."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    replacement_id, _, backfill_asked = await _scored_in_the_backfill_window(
+        factory, held, monkeypatch, "retry", kind="harbor_run"
+    )
+
+    await _run(backfill_asked)
+
+    async with factory() as check:
+        job_id = (await check.get(Trial, replacement_id)).job_id
+        assert (await check.get(JobSubmission, job_id)).status == RunStatus.FAILED

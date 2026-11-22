@@ -4,7 +4,7 @@ would have failed it (166): one batched rule for every later failure path."""
 from __future__ import annotations
 
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -270,19 +270,20 @@ async def test_a_repair_that_commits_as_the_demotion_writes_gets_the_job_put_bac
         assert job.failure_reason is None
 
 
-async def _run_command(session, monkeypatch, **overrides) -> int:
-    """Run the real `attempt-outcome-backfill` command on the test's own session."""
+async def _run_command(session, monkeypatch, *, scope=None, **overrides) -> int:
+    """Run the real `attempt-outcome-backfill` command on the test's own session, or
+    on the sessions *scope* opens."""
     import contextlib
     from argparse import Namespace
 
     from ge_api import cli
 
     @contextlib.asynccontextmanager
-    async def session_scope():
+    async def own_session():
         """The test's own session."""
         yield session
 
-    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "session_scope", scope or own_session)
     args = Namespace(
         limit=None,
         job_id=None,
@@ -336,16 +337,22 @@ async def test_a_command_scoped_to_one_job_leaves_another_jobs_stranded_failure_
 async def test_the_command_demotes_the_jobs_a_refusal_pass_failed_before_it_stops(
     session, users, monkeypatch
 ) -> None:
-    """The refusal pass stops the command on an unread candidate, so its own demotion
-    call must fail the jobs it did fail; `--job-id` scopes the stranded sweep away from
-    this one, so only the pass's ids name it."""
+    """A refusal pass that stops the command still fails the jobs it named; the sweep
+    scoped by `--job-id` misses the replacement's job, so only the ids name it."""
     from ge_api import cli
     from ge_api.services.verifier_details_backfill import GraderRefusalBackfillReport
 
     job_id, (trial,) = await _job_with(session, 1)
+    replacement = await _batch_job(
+        session,
+        kind="harbor_run",
+        source_agent_job_id=job_id,
+        source_agent_provenance=UNNAMED,
+    )
+    await _scored_in(session, _trial(412), replacement)
 
     async def refusals(*_args, **_kwargs) -> GraderRefusalBackfillReport:
-        """A pass that failed this job's trial as production does; one stays unread."""
+        """A pass that failed the job's trial and its replacement; one stays unread."""
         jobs = await _fail(session, trial)
         return GraderRefusalBackfillReport(
             failed_trial_ids=[trial.trial_id], failed_job_ids=sorted(jobs)
@@ -357,11 +364,43 @@ async def test_the_command_demotes_the_jobs_a_refusal_pass_failed_before_it_stop
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
 
-    other = uuid4()  # scopes the stranded sweep away from this job
     assert (
         await _run_command(
-            session, monkeypatch, include_grader_refusals=True, job_id=other
+            session, monkeypatch, include_grader_refusals=True, job_id=job_id
         )
         == 1
     )
     assert await _status(session, job_id) == RunStatus.FAILED
+    assert await _status(session, replacement) == RunStatus.FAILED
+
+
+async def test_the_command_demotes_in_a_session_that_reads_the_backfills_commit(
+    isolated_engine, monkeypatch
+) -> None:
+    """Each of the command's scopes is its own committing session, so the demotion
+    reads the failure the backfill committed; one run inside that scope would not."""
+    import contextlib
+
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_core.models.user import Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        setup.add(User(user_id="dev-admin", role=Role.ADMIN))
+        await setup.flush()
+        job_id = await _batch_job(setup, kind="harbor_run")
+        await _scored_in(setup, _trial(0), job_id)
+        await setup.commit()
+
+    @contextlib.asynccontextmanager
+    async def committing_scope():
+        """A new session per scope, committed on exit as `session_scope` does."""
+        async with factory() as scoped:
+            yield scoped
+            await scoped.commit()
+
+    assert await _run_command(None, monkeypatch, scope=committing_scope) == 0
+    async with factory() as check:
+        assert (await check.get(JobSubmission, job_id)).status == RunStatus.FAILED

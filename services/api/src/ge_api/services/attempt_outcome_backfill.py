@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Collection, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -20,7 +20,10 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
-from ge_api.services.job_demotion import jobs_with_every_attempt_failed
+from ge_api.services.job_demotion import (
+    demote_failed_jobs,
+    jobs_with_every_attempt_failed,
+)
 from ge_api.services.regrade import (
     has_provenance_decision,
     proven_source_identity,
@@ -310,9 +313,21 @@ async def recheck_replacements(session: AsyncSession, *, trial_id: UUID) -> None
     if trial is None or failure is None:
         return
     replaced: list[UUID] = []
-    await _fail_replacements(session, trial, failure, replaced=replaced)
+    jobs: set[UUID] = set()
+    await _fail_replacements(session, trial, failure, replaced=replaced, jobs=jobs)
     if replaced:
         ask_recheck(session, partial(recheck_replacements, trial_id=trial_id))
+        ask_demotion(session, jobs)
+
+
+def ask_demotion(session: AsyncSession, job_ids: Iterable[UUID]) -> None:
+    """Ask for *job_ids*' demotion once this session's commit succeeds."""
+    ask_recheck(session, partial(_demote_jobs, job_ids=sorted(set(job_ids))))
+
+
+async def _demote_jobs(session: AsyncSession, *, job_ids: list[UUID]) -> None:
+    """Fail each of *job_ids* whose every attempt now failed."""
+    await demote_failed_jobs(session, job_ids)
 
 
 async def _fail_replacements(
@@ -788,9 +803,8 @@ async def _promote_graded_jobs(
             )
         )
     )
-    # Review (2026-11-22): a job with one counted trial and other failed attempts is
-    # succeeded by the worker's own rule (not every attempt failed), so promoting it
-    # here is the ruling, not a gap; demotion reads this same rule.
+    # A job with a counted trial and other failed attempts is promoted, as the worker
+    # does; demotion reads this same rule.
     failed = await jobs_with_every_attempt_failed(session, eligible)
     for identifier in eligible:
         if identifier not in counted or identifier in failed:

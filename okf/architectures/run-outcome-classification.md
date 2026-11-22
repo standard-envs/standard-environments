@@ -1303,7 +1303,10 @@ their rechecks, both missing needs r1 < t2 and r2 < t1, which no order allows, s
 is taken. Live ingest of a source's own failure walks no replacement, before or after
 this change, so it is not one of the two writers. A recheck that fails a replacement asks again for the walk below it, which the
 same background task runs once that commit lands, so the backfill command's drain waits
-for the whole chain before it exits. A process
+for the whole chain before it exits. Each recheck that fails a replacement also asks for
+`demote_failed_jobs` on the jobs it touched (`ask_demotion`, run after that recheck's commit
+like every other caller's demotion), so a job whose last counted attempt a recheck fails
+ends failed with no further command. A process
 that stops between a commit and its recheck, by a crash or by `stop_beside` cancelling
 it at a graceful shutdown, or a recheck that raises (logged as `replacement source
 recheck failed` with the error's class only, since a database error repeats its bound
