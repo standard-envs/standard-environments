@@ -419,9 +419,12 @@ def test_the_error_reporting_case_serves_its_group(tmp_path):
     """The Error Reporting case builds a world whose fake opens the group its mail links."""
     world = world_builder.build(CASE.parent / "error-reporting-group", tmp_path, REPO_ROOT)
 
-    groups = world.state()["error-reporting"]["groups"]
+    reporting = world.state()["error-reporting"]
+    groups = reporting["groups"]
+    name = next(iter(groups))
     assert list(groups) == ["projects/general-envs-poc-20260824/groups/abc123"]
-    assert groups[next(iter(groups))]["resolutionStatus"] == "OPEN"
+    assert groups[name]["resolutionStatus"] == "OPEN"
+    assert reporting["events"][name][0]["message"] == "upstream refused the request"
 
 
 def test_the_jobs_key_file_is_the_owners_alone(tmp_path):

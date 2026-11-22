@@ -120,13 +120,15 @@ class ErrorReporting:
                 403, "PERMISSION_DENIED", "The caller does not have permission"
             )
         if call.method == "GET" and kind == "groupStats":
-            return {"method": "groupStats.list"}, Answer(
+            wanted = {key: values[-1] for key, values in parse_qs(call.query).items()}.get("groupId")
+            groups = {
+                name: value
+                for name, value in sorted(self._groups.items())
+                if wanted is None or value["groupId"] == wanted
+            }
+            return {"method": "groupStats.list", "groupId": wanted}, Answer(
                 200,
-                {
-                    "errorGroupStats": [
-                        _stats(value, self._events.get(name, ())) for name, value in sorted(self._groups.items())
-                    ]
-                },
+                {"errorGroupStats": [_stats(value, self._events.get(name, ())) for name, value in groups.items()]},
             )
         if call.method == "GET" and kind == "events":
             name = {key: values[-1] for key, values in parse_qs(call.query).items()}.get("groupId")

@@ -223,19 +223,22 @@ def read_tools(
                     "name": found.name,
                     "resolution_status": found.resolution_status,
                 },
-                "count": stats.count if stats else None,
-                "affected_users": stats.affected_users if stats else None,
-                "first_seen": stats.first_seen.isoformat() if stats and stats.first_seen else None,
-                "last_seen": stats.last_seen.isoformat() if stats and stats.last_seen else None,
+                "stats": {
+                    "period": period,
+                    "count": stats.count if stats else None,
+                    "affected_users": stats.affected_users if stats else None,
+                    "first_seen": stats.first_seen.isoformat() if stats and stats.first_seen else None,
+                    "last_seen": stats.last_seen.isoformat() if stats and stats.last_seen else None,
+                },
                 "events": [
                     {
                         "time": event.event_time.isoformat() if event.event_time else None,
                         "service": event.service,
                         "message": event.message,
+                        "context": event.context,
                     }
                     for event in events
                 ],
-                "stats_period": period,
             }
         )
         with evidence_lock:

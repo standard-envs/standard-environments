@@ -170,11 +170,23 @@ def test_the_agent_cannot_write_the_files_the_gate_reads(run_dir):
     checks.write_text("{}")
     alerts = run_dir / "evidence/gcp-alerts.json"
     alerts.write_text("{}")
-    kept = ("/evidence/locked-copies.json", "/evidence/url-checks.json", "/evidence/gcp-alerts.json")
+    groups = run_dir / "evidence/error-groups.json"
+    groups.write_text("{}")
+    kept = (
+        "/evidence/locked-copies.json",
+        "/evidence/url-checks.json",
+        "/evidence/gcp-alerts.json",
+        "/evidence/error-groups.json",
+    )
     paths = (*kept, "/decision.json")
     calls = [_call("write_file", {"file_path": path, "content": "[]"}, path) for path in paths]
     result = _run(*calls, repo=FIXTURES / "repo", agent_dir=FIXTURES / "agent", run_dir=run_dir)
-    assert evidence.read_text() == "{}" and checks.read_text() == "{}" and alerts.read_text() == "{}"
+    assert (
+        evidence.read_text() == "{}"
+        and checks.read_text() == "{}"
+        and alerts.read_text() == "{}"
+        and groups.read_text() == "{}"
+    )
     assert not (run_dir / "decision.json").exists()
     for path in paths:
         assert "denied" in _tool_text(result, path).lower()

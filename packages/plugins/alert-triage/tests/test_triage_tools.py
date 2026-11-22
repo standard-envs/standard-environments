@@ -101,7 +101,7 @@ def test_error_group_opens_the_group_the_mail_links_and_keeps_evidence(tmp_path)
     out = json.loads(tools["error_group"].invoke({"group": "https://console.cloud.google.com/errors/abc123?project=p"}))
     assert out["group"]["id"] == "abc123"
     assert out["group"]["resolution_status"] == "OPEN"
-    assert out["count"] == 3
+    assert out["stats"]["count"] == 3
     assert [event["message"] for event in out["events"]] == ["upstream refused"]
     kept = json.loads((tmp_path / "evidence" / "error-groups.json").read_text())
     assert kept["projects/p/groups/abc123"]["events"][0]["service"] == "ge-litellm-poc"
@@ -122,6 +122,13 @@ def test_error_group_masks_a_credential_before_the_agent_or_evidence_sees_it(tmp
     evidence = (tmp_path / "evidence" / "error-groups.json").read_text()
     assert secret not in result and secret not in evidence
     assert "upstream refused" in result
+
+
+def test_error_group_reports_an_api_refusal_to_the_agent():
+    """A refused group read is a handled tool error, not a crash that aborts triage."""
+    tools = _tools({})
+    result = tools["error_group"].invoke({"group": "abc123"})
+    assert "Not Found" in str(result)
 
 
 def test_metric_summary_reports_counts_extremes_and_false_samples():
