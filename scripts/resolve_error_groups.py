@@ -99,11 +99,7 @@ def resolve(client: httpx.Client, group: str) -> str:
     if body.get("resolutionStatus") == "RESOLVED":
         return "already resolved"
     updated = {**body, "resolutionStatus": "RESOLVED"}
-    response = client.put(
-        f"/v1beta1/{group}",
-        params={"updateMask": "resolutionStatus"},
-        json=updated,
-    )
+    response = client.put(f"/v1beta1/{group}", json=updated)
     if response.is_error:
         raise RuntimeError(_failure(response))
     return "resolved"

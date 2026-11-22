@@ -402,8 +402,12 @@ jobs:
           fi
           state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved.txt"
           previous=""
+          state_read_failed=false
           if gcloud storage ls "$state_uri" >/dev/null 2>&1; then
-            previous="$(gcloud storage cat "$state_uri")"
+            if ! previous="$(gcloud storage cat "$state_uri")"; then
+              echo "::warning title=Error group not resolved::the retry list cannot be read"
+              state_read_failed=true
+            fi
           fi
           groups=()
           while IFS= read -r group; do
@@ -433,7 +437,7 @@ jobs:
           if [ -s "$failed_file" ]; then
             sort -u "$failed_file" | gcloud storage cp - "$state_uri" 2>/dev/null \
               || echo "::warning title=Error group not resolved::the failed groups cannot be saved for the next deploy"
-          else
+          elif [ "$state_read_failed" != "true" ]; then
             gcloud storage rm "$state_uri" 2>/dev/null || true
           fi
 
