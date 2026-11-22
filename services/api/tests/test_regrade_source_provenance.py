@@ -26,7 +26,7 @@ from test_run_groups_api_regrade import (
     _state,
 )
 
-from ge_api.db.tables import JobSubmission, RunnerHandle
+from ge_api.db.tables import JobSubmission, RunnerHandle, Task
 from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SuiteSession, as_user, write_bundle
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord, TerminalFailure
@@ -233,16 +233,15 @@ async def test_regrade_prefetch_reads_only_the_selected_reason(
 # Review finding shown invalid (split these cases out): they test which sources the
 # provenance prefetch reads, this module's subject, through its `source_bundle`
 # fixture and the `_retain_attested_agent_phase` helper `batch_source_case` uses.
-async def test_regrade_prefetch_reads_only_sources_the_slot_budget_keeps(
-    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
-) -> None:
-    """A regrade reads retained Batch trees only for sources the slot budget keeps."""
-    from ge_api.services import run_group_retries
-
-    dataset_id, tasks = await _benchmark(session, count=2)
+async def _failed_batch_sources(
+    client, session, monkeypatch, tmp_path, bundle_storage, source_bundle, *, count, key
+) -> tuple[str, dict[UUID, Task], list[JobSubmission]]:
+    """A Batch group of *count* tasks whose sources kept attested agent output and then
+    failed grading; returns the group id, its tasks by id and the sources."""
+    dataset_id, tasks = await _benchmark(session, count=count)
     for task in tasks:
         task.archive_digest = source_bundle
-    request = _request(dataset_id, tasks, key="budget-sources")
+    request = _request(dataset_id, tasks, key=key)
     request["run"]["n_attempts"] = 1
     request["run"]["sandbox"] = {"provider": "gcpbatch"}
     _stub_lane_reasons(monkeypatch, "gcpbatch", [])
@@ -251,7 +250,6 @@ async def test_regrade_prefetch_reads_only_sources_the_slot_budget_keeps(
     )
     created = await client.post("/run-groups", json=request, headers=as_user(USER))
     assert created.status_code == 202, created.text
-    group_id = created.json()["group_id"]
     by_task = {task.task_id: task for task in tasks}
     sources = []
     for child in created.json()["children"]:
@@ -267,6 +265,25 @@ async def test_regrade_prefetch_reads_only_sources_the_slot_budget_keeps(
         _fail(source, stage="grader", reason="capacity_unavailable")
         sources.append(source)
     await session.flush()
+    return created.json()["group_id"], by_task, sources
+
+
+async def test_regrade_prefetch_reads_only_sources_the_slot_budget_keeps(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+) -> None:
+    """A regrade reads retained Batch trees only for sources the slot budget keeps."""
+    from ge_api.services import run_group_retries
+
+    group_id, _, sources = await _failed_batch_sources(
+        client,
+        session,
+        monkeypatch,
+        tmp_path,
+        bundle_storage,
+        source_bundle,
+        count=2,
+        key="budget-sources",
+    )
     first = min(sources, key=lambda source: source.task_id)
     original = run_group_retries.retained_agent_provenance
     reads = []
@@ -299,33 +316,16 @@ async def test_a_spent_regrade_slot_does_not_query_the_next_batch_source(
 ) -> None:
     """Once the replacement budget is spent, a later Batch source is skipped
     without a trial lookup while the retry lock is held."""
-    dataset_id, tasks = await _benchmark(session, count=2)
-    for task in tasks:
-        task.archive_digest = source_bundle
-    request = _request(dataset_id, tasks, key="budget-no-trial-probe")
-    request["run"]["n_attempts"] = 1
-    request["run"]["sandbox"] = {"provider": "gcpbatch"}
-    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    group_id, _, sources = await _failed_batch_sources(
+        client,
+        session,
+        monkeypatch,
+        tmp_path,
+        bundle_storage,
+        source_bundle,
+        count=2,
+        key="budget-no-trial-probe",
     )
-    created = await client.post("/run-groups", json=request, headers=as_user(USER))
-    assert created.status_code == 202, created.text
-    group_id = created.json()["group_id"]
-    by_task = {task.task_id: task for task in tasks}
-    sources = []
-    for child in created.json()["children"]:
-        source = await session.get(JobSubmission, UUID(child["job_id"]))
-        await _retain_attested_agent_phase(
-            session,
-            source,
-            by_task[source.task_id],
-            tmp_path / str(source.job_id),
-            bundle_storage,
-        )
-        _fail(source, stage="grader", reason="capacity_unavailable")
-        sources.append(source)
-    await session.flush()
     later = max(sources, key=lambda source: source.task_id)
     probes: list[str] = []
 
@@ -361,33 +361,16 @@ async def test_regrade_prefetch_keeps_the_later_source_the_reason_filter_matches
     from ge_api.db.tables import RunGroupAttemptExecution
     from ge_api.services import run_group_retries
 
-    dataset_id, tasks = await _benchmark(session, count=2)
-    for task in tasks:
-        task.archive_digest = source_bundle
-    request = _request(dataset_id, tasks, key="budget-reason-sources")
-    request["run"]["n_attempts"] = 1
-    request["run"]["sandbox"] = {"provider": "gcpbatch"}
-    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    group_id, _, sources = await _failed_batch_sources(
+        client,
+        session,
+        monkeypatch,
+        tmp_path,
+        bundle_storage,
+        source_bundle,
+        count=2,
+        key="budget-reason-sources",
     )
-    created = await client.post("/run-groups", json=request, headers=as_user(USER))
-    assert created.status_code == 202, created.text
-    group_id = created.json()["group_id"]
-    by_task = {task.task_id: task for task in tasks}
-    sources = []
-    for child in created.json()["children"]:
-        source = await session.get(JobSubmission, UUID(child["job_id"]))
-        await _retain_attested_agent_phase(
-            session,
-            source,
-            by_task[source.task_id],
-            tmp_path / str(source.job_id),
-            bundle_storage,
-        )
-        _fail(source, stage="grader", reason="capacity_unavailable")
-        sources.append(source)
-    await session.flush()
     first = min(sources, key=lambda source: source.task_id)
     later = max(sources, key=lambda source: source.task_id)
     first.failure_retryable = True
@@ -433,33 +416,16 @@ async def test_a_refused_batch_source_does_not_read_the_next_tree(
     from ge_api.db.tables import RunGroupAttemptCurrentExecution
     from ge_api.services import run_group_retries
 
-    dataset_id, tasks = await _benchmark(session, count=2)
-    for task in tasks:
-        task.archive_digest = source_bundle
-    request = _request(dataset_id, tasks, key="budget-refused-batch")
-    request["run"]["n_attempts"] = 1
-    request["run"]["sandbox"] = {"provider": "gcpbatch"}
-    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    group_id, _, sources = await _failed_batch_sources(
+        client,
+        session,
+        monkeypatch,
+        tmp_path,
+        bundle_storage,
+        source_bundle,
+        count=2,
+        key="budget-refused-batch",
     )
-    created = await client.post("/run-groups", json=request, headers=as_user(USER))
-    assert created.status_code == 202, created.text
-    group_id = created.json()["group_id"]
-    by_task = {task.task_id: task for task in tasks}
-    sources = []
-    for child in created.json()["children"]:
-        source = await session.get(JobSubmission, UUID(child["job_id"]))
-        await _retain_attested_agent_phase(
-            session,
-            source,
-            by_task[source.task_id],
-            tmp_path / str(source.job_id),
-            bundle_storage,
-        )
-        _fail(source, stage="grader", reason="capacity_unavailable")
-        sources.append(source)
-    await session.flush()
     first = min(sources, key=lambda source: source.task_id)
     later = max(sources, key=lambda source: source.task_id)
     original = run_group_retries.retained_agent_provenance
@@ -501,32 +467,16 @@ async def test_a_refused_batch_trial_leaves_its_slot_to_a_later_batch_trial(
 ) -> None:
     """After a refusal, a later Batch source that kept its trial takes the slot and an
     unread one is skipped, from one trial read rather than a lookup per source."""
-    dataset_id, tasks = await _benchmark(session, count=3)
-    for task in tasks:
-        task.archive_digest = source_bundle
-    request = _request(dataset_id, tasks, key="budget-refused-batch-trial")
-    request["run"]["n_attempts"] = 1
-    request["run"]["sandbox"] = {"provider": "gcpbatch"}
-    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    group_id, by_task, sources = await _failed_batch_sources(
+        client,
+        session,
+        monkeypatch,
+        tmp_path,
+        bundle_storage,
+        source_bundle,
+        count=3,
+        key="budget-refused-batch-trial",
     )
-    created = await client.post("/run-groups", json=request, headers=as_user(USER))
-    assert created.status_code == 202, created.text
-    group_id = created.json()["group_id"]
-    by_task = {task.task_id: task for task in tasks}
-    sources = []
-    for child in created.json()["children"]:
-        source = await session.get(JobSubmission, UUID(child["job_id"]))
-        await _retain_attested_agent_phase(
-            session,
-            source,
-            by_task[source.task_id],
-            tmp_path / str(source.job_id),
-            bundle_storage,
-        )
-        _fail(source, stage="grader", reason="capacity_unavailable")
-        sources.append(source)
     first, unread, kept = sorted(sources, key=lambda source: source.task_id)
     refused = await _keep_trial(
         session, first, by_task[first.task_id], tmp_path, bundle_storage
@@ -593,33 +543,16 @@ async def test_a_source_outside_the_read_set_does_not_become_unavailable(
     from ge_api.services import run_group_retries
     from ge_core.ports.runner import RunStatus
 
-    dataset_id, tasks = await _benchmark(session, count=2)
-    for task in tasks:
-        task.archive_digest = source_bundle
-    request = _request(dataset_id, tasks, key="budget-race-sources")
-    request["run"]["n_attempts"] = 1
-    request["run"]["sandbox"] = {"provider": "gcpbatch"}
-    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
-    monkeypatch.setattr(
-        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    group_id, _, sources = await _failed_batch_sources(
+        client,
+        session,
+        monkeypatch,
+        tmp_path,
+        bundle_storage,
+        source_bundle,
+        count=2,
+        key="budget-race-sources",
     )
-    created = await client.post("/run-groups", json=request, headers=as_user(USER))
-    assert created.status_code == 202, created.text
-    group_id = created.json()["group_id"]
-    by_task = {task.task_id: task for task in tasks}
-    sources = []
-    for child in created.json()["children"]:
-        source = await session.get(JobSubmission, UUID(child["job_id"]))
-        await _retain_attested_agent_phase(
-            session,
-            source,
-            by_task[source.task_id],
-            tmp_path / str(source.job_id),
-            bundle_storage,
-        )
-        _fail(source, stage="grader", reason="capacity_unavailable")
-        sources.append(source)
-    await session.flush()
     first = min(sources, key=lambda source: source.task_id)
     later = max(sources, key=lambda source: source.task_id)
     original = run_group_retries._prefetch_source_provenance
