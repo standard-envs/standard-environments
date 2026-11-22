@@ -107,6 +107,7 @@ from ge_api.services.regrade import (
     source_agent_requests,
     source_agent_trial_payloads,
     source_agent_trial_refusal,
+    source_job_trial_counts,
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
@@ -649,6 +650,8 @@ class _RegradeEvidence:
     root_trials: Mapping[UUID, Trial]
     sources: Mapping[UUID, JobSubmission]
     trial_payloads: Mapping[UUID, list[Mapping[str, Any]]]
+    #: The calculator's validated one-trial counts; a payload list alone proves nothing.
+    trial_counts: Mapping[UUID, int]
     proven_failures: Mapping[tuple[UUID, UUID], AttemptFailure]
     refusals: Mapping[UUID, list[Trial]]
     active: frozenset[UUID]  # lineage roots with a regrade queued or running
@@ -796,6 +799,9 @@ class _RegradeEvidence:
             root_trials=root_trials,
             sources=sources,
             trial_payloads=trial_payloads,
+            trial_counts=await source_job_trial_counts(
+                session, {job_id for job_id in payload_job_ids | source_ids if job_id}
+            ),
             proven_failures=proven_source_failures,
             refusals=await regrade_refusals(session, roots),
             active=active,
@@ -860,11 +866,21 @@ class _RegradeEvidence:
             # The press checks a source-only regrade's trials before its record.
             identity = proven_source_identity(source_id, provenance)
             own_job = trial.job_id if trial is not None else None
+            own_payloads = self.trial_payloads.get(own_job, []) if own_job else []
+            retained_payloads = self.trial_payloads.get(source_id, [])
             if refusal := _source_only_refusal(
                 provenance,
                 self.proven_failures.get(identity) if identity else None,
-                self.trial_payloads.get(own_job, []) if own_job else [],
-                self.trial_payloads.get(source_id, []),
+                own_payloads,
+                retained_payloads,
+                source_agent_requests(own_payloads[0], self.trial_counts.get(own_job))
+                if len(own_payloads) == 1 and own_job is not None
+                else None,
+                source_agent_requests(
+                    retained_payloads[0], self.trial_counts.get(source_id)
+                )
+                if len(retained_payloads) == 1
+                else None,
             ):
                 return refusal
         resolution_id = root or (
@@ -2324,6 +2340,8 @@ def _source_only_refusal(
     recorded: AttemptFailure | None,
     own: list[Mapping[str, Any]],
     retained: list[Mapping[str, Any]],
+    own_requests: int | None = None,
+    retained_requests: int | None = None,
 ) -> str | None:
     """A source-only regrade's refusal from its provenance, its source's recorded
     failure, its own trials and its source agent's; preview and press share it."""
@@ -2333,9 +2351,9 @@ def _source_only_refusal(
         if own and (len(own) != 1 or not agent_outputs_recorded(own[0])):
             return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         return None
-    if own and (refusal := source_agent_trial_refusal(own)):
+    if own and (refusal := source_agent_trial_refusal(own, own_requests)):
         return refusal
-    return source_agent_trial_refusal(retained)
+    return source_agent_trial_refusal(retained, retained_requests)
 
 
 async def _source_only_regrade_refusal(
@@ -2360,7 +2378,21 @@ async def _source_only_regrade_refusal(
         if identity is not None
         else None
     )
-    refusal = _source_only_refusal(provenance, recorded, own, retained)
+    counts = await source_job_trial_counts(
+        session, [source.job_id, source.source_agent_job_id]
+    )
+    refusal = _source_only_refusal(
+        provenance,
+        recorded,
+        own,
+        retained,
+        source_agent_requests(own[0], counts.get(source.job_id))
+        if len(own) == 1
+        else None,
+        source_agent_requests(retained[0], counts.get(source.source_agent_job_id))
+        if len(retained) == 1
+        else None,
+    )
     if refusal and automatic and not decided and not retained and not own:
         original = await session.scalar(
             sa.select(JobSubmission)

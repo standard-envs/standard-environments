@@ -362,13 +362,13 @@ def source_agent_requests(
     return source_gateway_requests(payload) if trial_count == 1 else None
 
 
-def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | None:
-    """Refuse an unknown, ambiguous or failed source agent before regrading; *payloads*
-    is the source job's whole set, so one of them is a one-trial job's own usage."""
+def source_agent_trial_refusal(
+    payloads: Sequence[Mapping[str, Any]], gateway_requests: int | None = None
+) -> str | None:
+    """Refuse an unknown, ambiguous or failed source agent before regrading; the caller
+    supplies *gateway_requests* only from a validated one-trial count."""
     return source_agent_failure_refusal(
-        source_agent_trial_failure(
-            payloads, gateway_requests=job_gateway_requests(payloads)
-        )
+        source_agent_trial_failure(payloads, gateway_requests=gateway_requests)
     )
 
 

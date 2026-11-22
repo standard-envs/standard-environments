@@ -22,3 +22,9 @@
   kind: reread
   status: pass
   method: "Read both notes against the changed run() docstring scope and the added guide sentence naming the Docker lane and the two attested authorities."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane8/2436b-followup"
+  at: "2026-11-22T20:22:19.131245Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the run-group preview/press taking the validated source count instead of payload lists."

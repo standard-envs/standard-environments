@@ -1630,7 +1630,14 @@ async def test_regrade_retries_cas_replacement_only_while_source_is_retained(
 
 @pytest.mark.parametrize(
     "source_case",
-    ["failed", "markerless", "missing", "missing-with-trial", "ambiguous"],
+    [
+        "failed",
+        "markerless",
+        "missing",
+        "missing-with-trial",
+        "ambiguous",
+        "planned-two",
+    ],
 )
 async def test_cas_regrade_withholds_an_unverified_source_agent(
     client, session, users, tmp_path, bundle_storage, source_case
@@ -1653,7 +1660,7 @@ async def test_cas_regrade_withholds_an_unverified_source_agent(
         replacement_trial = await _keep_trial(
             session, replacement, tasks[0], tmp_path, bundle_storage
         )
-    if source_case in ("failed", "markerless", "ambiguous"):
+    if source_case in ("failed", "markerless", "ambiguous", "planned-two"):
         source_trial = await _keep_trial(
             session, jobs[0], tasks[0], tmp_path, bundle_storage
         )
@@ -1672,6 +1679,19 @@ async def test_cas_regrade_withholds_an_unverified_source_agent(
                 "agent_result": {"completed": True},
                 "exception_info": {"exception_type": "AgentAuthenticationError"},
             }
+        elif source_case == "planned-two":
+            # One surviving trial, but the job planned two: its answered calls are
+            # shared and prove nothing about this trial.
+            source_trial.harbor_payload = {
+                "agent_result": {"completed": True},
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "_ge_gateway_usage": {"requests": 2, "scope": "job"},
+                "exception_info": {"exception_type": "VerifierTransportError"},
+            }
+            await session.flush()
+            stats = await session.get(Job, jobs[0].job_id)
+            assert stats is not None
+            stats.n_total_trials = 2
         else:
             session.add(
                 Trial(
