@@ -15,7 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.base import in_arrays, uuid_array
-from ge_api.db.session import wake_dispatcher_on_commit
+from ge_api.db.session import ask_at_commit, wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -94,20 +94,12 @@ def _pairs_clause(pairs: Sequence[tuple[UUID, UUID]]) -> sa.ColumnElement[bool]:
     )
 
 
-async def _attempts(
-    session: AsyncSession, pairs: Sequence[tuple[UUID, UUID]]
-) -> dict[tuple[UUID, UUID], _Attempts]:
-    """Each pair's current jobs and its authoritative outcomes, in two reads: a retry
-    replaces a slot's job, and a replaced trial never counts."""
-    seen: dict[tuple[UUID, UUID], _Attempts] = {}
-    current = await session.execute(
-        sa.select(
-            RunGroupAttemptSlot.group_id,
-            RunGroupAttemptSlot.task_id,
-            JobSubmission.job_id,
-            JobSubmission.status,
-            awaiting_automatic_retry().label("awaiting"),
-        )
+def _current_jobs(*columns: Any) -> sa.Select[Any]:
+    """*columns* over each attempt slot's current execution and its job: one slot per
+    attempt, so a task of a group may have several."""
+    return (
+        sa.select(*columns)
+        .select_from(RunGroupAttemptSlot)
         .join(
             RunGroupAttemptCurrentExecution,
             RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
@@ -125,7 +117,23 @@ async def _attempts(
             JobSubmission,
             JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
         )
-        .where(_pairs_clause(pairs))
+    )
+
+
+async def _attempts(
+    session: AsyncSession, pairs: Sequence[tuple[UUID, UUID]]
+) -> dict[tuple[UUID, UUID], _Attempts]:
+    """Each pair's current jobs and its authoritative outcomes, in two reads: a retry
+    replaces a slot's job, and a replaced trial never counts."""
+    seen: dict[tuple[UUID, UUID], _Attempts] = {}
+    current = await session.execute(
+        _current_jobs(
+            RunGroupAttemptSlot.group_id,
+            RunGroupAttemptSlot.task_id,
+            JobSubmission.job_id,
+            JobSubmission.status,
+            awaiting_automatic_retry().label("awaiting"),
+        ).where(_pairs_clause(pairs))
     )
     for group_id, task_id, job_id, status, awaiting in current:
         attempts = seen.setdefault((group_id, task_id), _Attempts())
@@ -291,8 +299,8 @@ def emptied_campaigns(benchmark_ids: Collection[UUID]) -> sa.Select[tuple[Campai
 async def cancel_unpaired_jobs(
     session: AsyncSession, benchmark_ids: Collection[UUID]
 ) -> None:
-    """Ask each queued job on a tile no member pairs with any more to stop, before the
-    marks, so a filling campaign's pledge never starts for a task that left."""
+    """Stop each queued attempt of a tile no member pairs with any more, and each failed
+    one awaiting its automatic retry, before the marks, as a group cancel does."""
     listing = list(
         await session.scalars(
             sa.select(Campaign.campaign_id).where(
@@ -305,24 +313,38 @@ async def cancel_unpaired_jobs(
     if not listing:
         return
     _, tiles, _, paired = _pairing(uuid_array(listing))
+    departing = sa.select(tiles.c.group_id, tiles.c.task_id).where(
+        ~sa.exists().where(paired)
+    )
     # A join binds its jobs under a key share on the benchmark row, which a member edit
     # holds FOR UPDATE, so no job binds to a dropped tile after this.
     jobs = await session.scalars(
-        sa.select(JobSubmission)
+        _current_jobs(JobSubmission)
         .where(
-            JobSubmission.job_id.in_(
-                sa.select(tiles.c.job_id).where(~sa.exists().where(paired))
+            sa.tuple_(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.task_id).in_(
+                departing
             ),
-            JobSubmission.status == RunStatus.PENDING,
-            JobSubmission.terminal_status.is_(None),
+            sa.or_(
+                sa.and_(
+                    JobSubmission.status == RunStatus.PENDING,
+                    JobSubmission.terminal_status.is_(None),
+                ),
+                awaiting_automatic_retry(),
+            ),
             JobSubmission.cancel_requested_at.is_(None),
         )
         .order_by(JobSubmission.job_id)
-        .with_for_update(key_share=True)
+        .with_for_update(key_share=True, of=JobSubmission)
     )
     now = datetime.now(UTC)
+    settled = []
     for job in jobs:
         job.cancel_requested_at = now
+        if job.status is RunStatus.FAILED:
+            settled.append(job.job_id)
+    # A run whose last open job awaited its retry ends with no status change, so the
+    # projection before the marks asks for it, as `request_group_cancel` does.
+    ask_at_commit(session, settled)
 
 
 def _lists_a_task() -> sa.Exists:
@@ -361,6 +383,21 @@ async def follow_members(
     # Review finding shown invalid: no savepoint, as `repoint_members` moves tiles; a
     # skipped rewrite would leave a removed task claimable, so a fault fails the edit.
     if campaigns:
+        # A start holds no lock between its claim's commit and its launch, so an emptied
+        # benchmark's start loses its tiles here; its launch finds none and rolls back.
+        await session.execute(
+            sa.delete(CampaignTask)
+            .where(
+                CampaignTask.campaign_id.in_(
+                    sa.select(Campaign.campaign_id).where(
+                        Campaign.campaign_id == sa.any_(uuid_array(campaigns)),
+                        Campaign.status == "starting",
+                        ~_lists_a_task(),
+                    )
+                )
+            )
+            .execution_options(synchronize_session=False)
+        )
         gained = await _match_members(session, campaigns)
         if gained:
             await adopt_scored(session, gained)
@@ -517,7 +554,7 @@ def _pairing(
         sa.select(
             CampaignTask.campaign_id,
             CampaignTask.task_id,
-            CampaignTask.job_id,
+            CampaignTask.group_id,
             held.org,
             held.name,
             _family_rank(

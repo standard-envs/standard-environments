@@ -3,23 +3,43 @@ leave, renumber and pair by version, and an emptied benchmark's campaign ends.""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
 from run_groups_api_support import USER
-from test_campaign_cells import _fresh_campaign, _land
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_campaign_cells import (
+    RETRYABLE,
+    _finish,
+    _fresh_campaign,
+    _land,
+    _replacement,
+    _trial,
+)
 from test_campaigns_api import ADMIN, _cells, _other_run, _range
-from test_campaigns_custom_api import _community, _push_fix, _start
+from test_campaigns_custom_api import (
+    _community,
+    _hold_launches,
+    _push_fix,
+    _seed_committed,
+    _start,
+)
 from test_round_completion_api import OTHER
 
 from ge_api.db.tables import (
+    Campaign,
     CanonicalDatasetTask,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
+    RunGroupAttemptSlot,
     Task,
 )
+from ge_api.deps import get_session
+from ge_api.routers import campaigns as campaigns_router
 from ge_api.testing import as_user
 from ge_core.ports.runner import RunStatus
 
@@ -289,6 +309,140 @@ async def test_removing_a_claimed_task_cancels_its_pledged_job(
     )
     assert cancels[removed] is not None
     assert cancels[kept] is None
+
+
+async def _stamped(session, job_ids) -> set[UUID]:
+    """Those of *job_ids* asked to stop, read fresh."""
+    return set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id)
+            .where(
+                JobSubmission.job_id.in_(job_ids),
+                JobSubmission.cancel_requested_at.is_not(None),
+            )
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+async def _task_jobs(session, started: dict, task_id: UUID) -> set[UUID]:
+    """The current job of each attempt slot the start's group holds for *task_id*."""
+    return set(
+        await session.scalars(
+            sa.select(RunGroupAttemptCurrentExecution.job_id)
+            .join(
+                RunGroupAttemptSlot,
+                RunGroupAttemptSlot.slot_id == RunGroupAttemptCurrentExecution.slot_id,
+            )
+            .where(
+                RunGroupAttemptSlot.group_id == UUID(started["group_id"]),
+                RunGroupAttemptSlot.task_id == task_id,
+            )
+            .execution_options(populate_existing=True)
+        )
+    )
+
+
+async def test_removing_a_claimed_task_cancels_every_attempt_it_queued(
+    client, session, users, fake_catalogs
+) -> None:
+    """A two-attempt start runs both in one job, and its automatic retry queues one job
+    per attempt while the tile names one; removing the task cancels both."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, {**run, "n_attempts": 2})
+    [shared] = await _task_jobs(session, started, tasks[0])
+    job = await session.get(JobSubmission, shared)
+    assert job is not None
+    failed = [
+        await _trial(session, job, reward=None, exception="RateLimitError")
+        for _ in range(2)
+    ]
+    await _finish(session, job, RunStatus.FAILED, **RETRYABLE)
+    for trial in failed:
+        await _replacement(session, job, trial)
+    removed = await _task_jobs(session, started, tasks[0])
+    kept = await _task_jobs(session, started, tasks[1])
+    assert len(removed) == 2
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, removed | kept) == removed
+
+
+async def test_removing_a_task_whose_job_awaits_its_retry_cancels_the_retry(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A removed task's failed job the automatic scheduler has not decided on is asked
+    to stop, so no replacement runs, and the edit asks for its run's end at once."""
+    from ge_api.services import run_ends
+
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    [failed] = await _task_jobs(session, started, tasks[0])
+    job = await session.get(JobSubmission, failed)
+    assert job is not None
+    await _finish(session, job, RunStatus.FAILED, **RETRYABLE)
+    asked: set[UUID] = set()
+    ask = run_ends.ask_after_retry_decisions
+
+    async def recorded(session, jobs) -> None:
+        """Note the jobs whose run end is asked, then ask."""
+        asked.update(jobs)
+        await ask(session, jobs)
+
+    monkeypatch.setattr(run_ends, "ask_after_retry_decisions", recorded)
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, [failed]) == {failed}
+    assert failed in asked
+
+
+async def test_emptying_the_benchmark_while_a_start_launches_refuses_it(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """A start's claim commits before its launch; an admin who empties the benchmark in
+    between takes its tiles, so the launch finds no pinned task and nothing is left."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    async with factory() as seed:
+        await _seed_committed(seed)
+        await seed.commit()
+        benchmark_id, run, tasks = await _community(
+            client, seed, fake_catalogs, count=3
+        )
+    arrived, release = _hold_launches(monkeypatch, campaigns_router)
+    start = asyncio.create_task(
+        client.post(
+            "/campaigns",
+            json=_range(run, 0, 1, "start", custom_benchmark_id=benchmark_id),
+            headers=as_user(USER),
+        )
+    )
+    await asyncio.wait_for(arrived.get(), 30)
+
+    await _order(client, benchmark_id, [], tasks)
+    release.set()
+    refused = await asyncio.wait_for(start, 60)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "the exact task selection is not runnable"
+    async with factory() as check:
+        left = await check.scalars(
+            sa.select(Campaign.campaign_id).where(
+                Campaign.custom_benchmark_id == UUID(benchmark_id)
+            )
+        )
+        assert list(left) == []
+        jobs = await check.scalars(
+            sa.select(RunGroupAttemptExecution.job_id).where(
+                RunGroupAttemptExecution.task_id.in_(tasks)
+            )
+        )
+        assert list(jobs) == []
 
 
 async def test_a_member_added_mid_campaign_opens_a_tile_a_join_can_claim(

@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-22T04:04:50Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Pinned tasks on Community bullet against campaign_cells.cancel_unpaired_jobs (_current_jobs over attempt slots, awaiting_automatic_retry, ask_at_commit) and follow_members (a starting campaign on an emptied benchmark loses its tiles) and the pinned launch's refusal in run_groups."
