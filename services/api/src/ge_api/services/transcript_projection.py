@@ -88,8 +88,15 @@ async def record_projection(
         trial_id=trial_id, document=document, version=TRANSCRIPT_PROJECTION_VERSION
     )
     if document is None:
-        # A negative result never replaces a stored document; it only fills no row.
-        statement = statement.on_conflict_do_nothing(index_elements=["trial_id"])
+        # A negative result refreshes a negative row, never a stored document.
+        statement = statement.on_conflict_do_update(
+            index_elements=["trial_id"],
+            set_={"version": statement.excluded.version},
+            where=sa.func.coalesce(
+                sa.func.jsonb_typeof(TrialTranscriptProjection.document), "null"
+            )
+            == "null",
+        )
     else:
         statement = statement.on_conflict_do_update(
             index_elements=["trial_id"],
