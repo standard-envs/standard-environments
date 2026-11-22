@@ -4,6 +4,7 @@ sets or clears its own keys through `payload_patch`, or is named in `ALLOWED`.""
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -11,42 +12,80 @@ import pytest
 ROOT = Path(__file__).resolve().parents[3]
 SOURCES = ("services/*/src", "packages/*/src")
 MUTATORS = {"update", "pop", "setdefault", "clear", "popitem"}
+PAYLOAD = "harbor_payload"
 
-ALLOWED: dict[tuple[str, str], str] = {
+#: One write: its file, the function that holds it and how it writes.
+Write = tuple[str, str, str]
+
+#: One row per write, with why it stays whole; a function's second write needs its own.
+ALLOWED: list[tuple[str, str, str, str]] = [
     (
         "services/api/src/ge_api/services/results.py",
         "ingest_job_result",
-    ): "ingest's upsert stores the job document it was given",
+        "dict",
+        "ingest's upsert stores the job document it was given",
+    ),
     (
         "services/api/src/ge_api/services/results.py",
         "ingest_trial_result",
-    ): "ingest's upsert stores the trial document it was given",
+        "dict",
+        "ingest's upsert stores the trial document it was given",
+    ),
     (
         "services/api/src/ge_api/services/ingest.py",
         "_upsert_dataset",
-    ): "a dataset row's own manifest, not a trial or job payload",
+        "keyword",
+        "a dataset row's own manifest, not a trial or job payload",
+    ),
     (
         "services/api/src/ge_api/services/harbor_dataset_publish.py",
         "PostgresDatasetPublisher._publish_locked",
-    ): "a dataset row's own manifest, not a trial or job payload",
+        "keyword",
+        "a dataset row's own manifest, not a trial or job payload",
+    ),
     (
         "services/api/src/ge_api/services/observability.py",
         "_project_trial",
-    ): "edits the response object it builds, never the stored row",
+        "assign",
+        "sets the response object's payload to a copy of the chosen keys",
+    ),
+    (
+        "services/api/src/ge_api/services/observability.py",
+        "_project_trial",
+        "item",
+        "sets one key on that response copy, never on the stored row",
+    ),
+    (
+        "services/api/src/ge_api/services/observability.py",
+        "_project_trial",
+        "method",
+        "drops one key from that response copy, never from the stored row",
+    ),
     (
         "services/api/src/ge_api/services/trial_projection.py",
         "load_trial_detail",
-    ): "copies the stored payload onto the response object",
+        "assign",
+        "copies the stored payload onto the response object",
+    ),
     (
         "services/api/src/ge_api/services/score_projection.py",
         "_metric_values.record",
-    ): "copies the stored payload into a read-only record",
-}
+        "keyword",
+        "copies the stored payload into a read-only record",
+    ),
+]
 
 
-def _is_payload(node: ast.AST) -> bool:
+def _is_payload(node: ast.AST | None) -> bool:
     """Whether *node* reads or names a `harbor_payload` attribute."""
-    return isinstance(node, ast.Attribute) and node.attr == "harbor_payload"
+    return isinstance(node, ast.Attribute) and node.attr == PAYLOAD
+
+
+def _names_payload(node: ast.AST | None) -> bool:
+    """Whether *node* is the column, as an attribute or the string `harbor_payload`."""
+    return _is_payload(node) or (
+        isinstance(node, ast.Constant) and node.value == PAYLOAD
+    )
 
 
 def _is_key_patch(node: ast.AST) -> bool:
@@ -70,6 +109,8 @@ def _whole_payload_writes(source: str) -> list[tuple[str, str]]:
             return "assign"
         if isinstance(target, ast.Subscript) and _is_payload(target.value):
             return "item"
+        if isinstance(target, ast.Subscript) and _names_payload(target.slice):
+            return "keyed"
         return None
 
     class Walk(ast.NodeVisitor):
@@ -93,7 +134,10 @@ def _whole_payload_writes(source: str) -> list[tuple[str, str]]:
         def visit_Assign(self, node: ast.Assign) -> None:
             """A plain assignment to a payload or one of its items."""
             for target in node.targets:
-                self.add(target_kind(target))
+                kind = target_kind(target)
+                if kind == "keyed" and _is_key_patch(node.value):
+                    continue
+                self.add(kind)
             self.generic_visit(node)
 
         def visit_AugAssign(self, node: ast.AugAssign) -> None:
@@ -135,13 +179,10 @@ def _whole_payload_writes(source: str) -> list[tuple[str, str]]:
             self.generic_visit(node)
 
         def visit_Dict(self, node: ast.Dict) -> None:
-            """A `{"harbor_payload": value}` mapping, as `.values(...)` takes."""
+            """A mapping keyed by the column or by `"harbor_payload"`, as `.values()`
+            takes."""
             for key, value in zip(node.keys, node.values, strict=True):
-                if (
-                    isinstance(key, ast.Constant)
-                    and key.value == "harbor_payload"
-                    and not _is_key_patch(value)
-                ):
+                if _names_payload(key) and not _is_key_patch(value):
                     self.add("dict")
             self.generic_visit(node)
 
@@ -160,6 +201,8 @@ def _whole_payload_writes(source: str) -> list[tuple[str, str]]:
         ("def f(row):\n    row.harbor_payload.pop('k')\n", "method"),
         ("def f(sa):\n    sa.update(T).values(harbor_payload=x)\n", "keyword"),
         ("def f(sa):\n    sa.update(T).values({'harbor_payload': x})\n", "dict"),
+        ("def f(sa):\n    sa.update(T).values({T.harbor_payload: x})\n", "dict"),
+        ("def f(values):\n    values['harbor_payload'] = x\n", "keyed"),
         ("def f(row):\n    setattr(row, 'harbor_payload', x)\n", "setattr"),
     ],
 )
@@ -175,6 +218,8 @@ def test_the_detector_flags_each_way_a_payload_is_written_whole(source, kind) ->
         "def f(sa):\n"
         "    sa.update(T).values(harbor_payload=patched(T.harbor_payload))\n",
         "def f(sa):\n    return {'harbor_payload': patched(T.harbor_payload, {})}\n",
+        "def f(sa):\n    return {T.harbor_payload: patched(T.harbor_payload, {})}\n",
+        "def f(values):\n    values['harbor_payload'] = patched(T.harbor_payload)\n",
         "async def f(s, row):\n    await patch_payload(s, row, {'k': 1})\n",
         "def f(row):\n    return row.harbor_payload.get('k')\n",
     ],
@@ -184,18 +229,36 @@ def test_the_detector_accepts_a_key_patch_and_a_read(source) -> None:
     assert _whole_payload_writes(source) == []
 
 
+def _differences(
+    found: list[Write], allowed: list[Write]
+) -> tuple[list[Write], list[Write]]:
+    """The writes found beyond those allowed and the allowed ones not found, each write
+    counted on its own."""
+    seen, listed = Counter(found), Counter(allowed)
+    return sorted((seen - listed).elements()), sorted((listed - seen).elements())
+
+
+def test_a_second_write_in_an_allowed_function_is_not_hidden() -> None:
+    """One more write in a function that already holds an allowed one is reported, and
+    an allowed write that is gone is stale."""
+    write = ("a.py", "f", "dict")
+    assert _differences([write, write], [write]) == ([write], [])
+    assert _differences([write], [write, write]) == ([], [write])
+
+
 def test_every_whole_payload_write_is_a_named_exception() -> None:
-    """Source writes a payload whole or in place only where `ALLOWED` names it, and each
-    name still matches a write."""
-    found: set[tuple[str, str]] = set()
+    """Source writes a payload whole or in place only where `ALLOWED` names that write,
+    and each name still matches a write."""
+    found: list[Write] = []
     for pattern in SOURCES:
         for path in sorted(ROOT.glob(pattern)):
             for module in sorted(path.rglob("*.py")):
                 relative = str(module.relative_to(ROOT))
-                for function, _ in _whole_payload_writes(module.read_text()):
-                    found.add((relative, function))
+                for function, kind in _whole_payload_writes(module.read_text()):
+                    found.append((relative, function, kind))
 
-    assert sorted(found - ALLOWED.keys()) == [], (
-        "assign these keys with payload_patch.patch_payload or patched()"
+    unlisted, stale = _differences(found, [write[:3] for write in ALLOWED])
+    assert unlisted == [], (
+        f"assign these keys with payload_patch.patch_payload or patched(): {unlisted}"
     )
-    assert sorted(ALLOWED.keys() - found) == [], "remove these stale ALLOWED entries"
+    assert stale == [], f"remove these stale ALLOWED entries: {stale}"

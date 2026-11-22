@@ -236,10 +236,11 @@ async def backfill_reasoning_efforts(
 
 
 async def _store(session: AsyncSession, row: Any, levels: list[str]) -> None:
-    """Put the levels on the trial and, when it has any, under its digest."""
+    """Put the levels under the trial's digest, when it has any, and on the trial."""
     trial = await session.get(Trial, row.trial_id)
     if trial is None:
         return
-    await patch_payload(session, trial, {RETAINED_REASONING_EFFORTS_KEY: levels})
+    # Digest row first, as receipt replay writes it, so they never lock oppositely.
     if levels and row.evaluation_config_digest:
         await record_observed_efforts(session, row.evaluation_config_digest, levels)
+    await patch_payload(session, trial, {RETAINED_REASONING_EFFORTS_KEY: levels})

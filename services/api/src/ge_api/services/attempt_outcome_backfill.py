@@ -289,6 +289,9 @@ async def _stamp_score_reason(
     only checks the clause."""
     if dry_run:
         return bool(await session.scalar(sa.select(clause)))
+    # Review finding shown invalid: the decision reads many payload keys, so the whole
+    # payload is compared; an unrelated write skips the label until the next run, where
+    # a key list could stamp on an input that changed.
     updated = await session.scalar(
         sa.update(Trial)
         .where(

@@ -141,6 +141,42 @@ async def test_patch_payload_sets_and_clears_by_key_on_a_row_read_before_a_commi
     assert stored[RETAINED_METRICS_KEY] == {"n": 1}
 
 
+async def test_the_effort_backfill_writes_the_digest_row_before_the_trial_row(
+    isolated_engine,
+) -> None:
+    """Receipt replay records a level under its digest before it patches the trial, so
+    the backfill writes in that order too and the two never lock the rows oppositely."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    trial = _trial(412)
+    async with factory() as seed:
+        seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
+        await seed.flush()
+        seed.add(trial)
+        await seed.commit()
+    written: list[str] = []
+
+    def record(conn, cursor, statement, *_) -> None:
+        """Keep each statement that writes either row, in the order it was sent."""
+        if statement.startswith("UPDATE trials "):
+            written.append("trials")
+        elif statement.startswith("INSERT INTO configuration_observed_efforts "):
+            written.append("configuration_observed_efforts")
+
+    sync_engine = isolated_engine.sync_engine
+    sa.event.listen(sync_engine, "before_cursor_execute", record)
+    try:
+        async with factory() as session:
+            row = SimpleNamespace(
+                trial_id=trial.trial_id, evaluation_config_digest=f"sha256:{'a' * 64}"
+            )
+            await _store(session, row, ["high"])
+            await session.commit()
+    finally:
+        sa.event.remove(sync_engine, "before_cursor_execute", record)
+
+    assert written == ["configuration_observed_efforts", "trials"]
+
+
 @pytest.mark.parametrize("model", [Trial, Job])
 async def test_a_patch_with_no_guard_works_on_a_row_whose_payload_is_expired(
     isolated_engine, model

@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because cli_run_import.py changed: its job totals now write the retained-metrics key with patch_payload. Searched the note body for retained_metrics, _set_one_trial_stats and job payload claims; the only hits are in the attestation history, no claim in the body names the write. The note was not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-22T23:41:40.068946Z"
+  kind: reread
+  status: pass
+  method: "Reread the two sentences added in round 1 against the code: the effort backfill's _store (reasoning_effort_backfill.py) now records the digest row before patching the trial, as _backfill_replayed_usage (results.py) calls record_default_efforts before patch_payload, and test_the_effort_backfill_writes_the_digest_row_before_the_trial_row holds the order; and the guard test (test_payload_writers_are_key_patches.py) counts each write per (file, function, kind) and finds a dict keyed by the column attribute or a subscript keyed by the string harbor_payload, each held by a detector case. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 1: the effort backfill writes the digest row before the trial's, and the guard test counts each write and finds two more write shapes."

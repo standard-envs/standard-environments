@@ -1150,7 +1150,8 @@ reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing defaul
 a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each trial's levels, fills the
 digest rows, then marks every stored page that shows a default effort for a rebuild. A trial that
 already holds levels is not read again; they are copied to its digest. A replay records a trial's
-levels under its digest the same way.
+levels under its digest the same way, and both write the digest row before the trial's own, so
+the two never lock the rows in opposite orders.
 
 The run list (`list_runs`, `GET /runs`) leaves out a run whose files an admin
 purged (`job_submissions.purged_at`, ticket 455) unless `include_purged=true`.
@@ -1390,7 +1391,9 @@ metrics. A key another writer commits after the writer read the row survives, an
 row carries the stored payload afterwards. The named exceptions are ingest's two
 upserts, which store the document they were given, the dataset rows' manifests, and the
 response objects that copy a payload; `test_payload_writers_are_key_patches.py` fails
-for a new write outside that list.
+for a new write outside that list. It counts each write, so a second write in a listed
+function needs its own row, and finds an update keyed by the column or by the string
+`harbor_payload` as well as an attribute assignment.
 
 `--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
 no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,
