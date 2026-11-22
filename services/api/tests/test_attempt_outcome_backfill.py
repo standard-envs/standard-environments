@@ -2491,3 +2491,58 @@ async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
 
     assert seen["score_reasons"] == ("resolver", None)
     assert seen["criteria"] == ("resolver", store)
+
+
+async def test_a_timeout_page_that_excludes_a_failed_sibling_still_promotes_its_job(
+    session, users
+):
+    """`--limit 1` pages the timeout repair past the failed sibling whose message the
+    job's error repeats, so the promotion reads that failure from storage."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    await _failed_split_agent_job(
+        session, job_id=job_id, n_trials=2, error="first attempt failed"
+    )
+    finished = datetime(2026, 11, 2, 14, 35, tzinfo=UTC)
+    timeout = _trial(
+        412,
+        trial_id=UUID(int=1),
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": None,
+            "verifier": {
+                "started_at": "2026-11-02T14:34:57Z",
+                "finished_at": "2026-11-02T14:35:06Z",
+            },
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "verifier_isolation_unproven",
+        },
+    )
+    timeout.job_id = job_id
+    timeout.finished_at = finished
+    timeout.exception_type = "AgentTimeoutError"
+    session.add(timeout)
+    await session.flush()
+    await _failed_split_agent_trial(
+        session,
+        job_id=job_id,
+        output_tokens=0,
+        trial_id=UUID(int=2),
+        message="first attempt failed",
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, limit=1, include_graded_timeouts=True
+    )
+
+    assert report.graded_agent_error_trial_ids == [timeout.trial_id]
+    assert report.repaired_job_ids == [job_id]
+    assert (await session.get(Trial, timeout.trial_id)).harbor_payload[
+        TIMEOUT_ZERO_KEY
+    ] is True
+    submission = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert submission.status == RunStatus.SUCCEEDED
