@@ -38,9 +38,9 @@ resource "google_project_iam_member" "alert_triage_reader_reads" {
     "roles/errorreporting.viewer",
     "roles/browser",
   ])
-  project  = var.project_id
-  role     = each.value
-  member   = "serviceAccount:${google_service_account.alert_triage_reader.email}"
+  project = var.project_id
+  role    = each.value
+  member  = "serviceAccount:${google_service_account.alert_triage_reader.email}"
 }
 
 resource "google_service_account_iam_member" "plugin_run_mints_alert_triage_reader" {
@@ -83,6 +83,16 @@ resource "google_service_account_iam_member" "deployer_mints_alert_triage_resolv
   service_account_id = google_service_account.alert_triage_resolver.name
   role               = "roles/iam.serviceAccountTokenCreator"
   member             = "serviceAccount:${each.value.email}"
+}
+
+# The deployer reads the plugin's GitHub sign-in identity so it can accept a marker only from
+# PRs the plugin opened and only the plugin edited. It never uses the token to write.
+resource "google_secret_manager_secret_iam_member" "deployer_reads_alert_triage_oauth" {
+  for_each  = google_service_account.deployer
+  project   = var.project_id
+  secret_id = "alert-triage-github-oauth-token"
+  role      = "roles/secretmanager.secretAccessor"
+  member    = "serviceAccount:${each.value.email}"
 }
 
 resource "google_service_account_iam_member" "plugin_run_mints_alert_triage_resolver" {

@@ -8,6 +8,7 @@ never a failed deploy.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import subprocess
@@ -47,6 +48,20 @@ def marker_groups(texts: Iterable[str]) -> list[str]:
     return list(seen)
 
 
+def pull_is_trusted(pull: dict, author: str) -> bool:
+    """Whether the plugin opened this PR and only the plugin edited its body."""
+    return pull.get("author") == author and all(
+        editor == author for editor in pull.get("editors") or ()
+    )
+
+
+def trusted_markers(pulls: Iterable[dict], author: str) -> list[str]:
+    """Markers from PRs the plugin opened and only the plugin edited."""
+    return marker_groups(
+        pull.get("body") or "" for pull in pulls if pull_is_trusted(pull, author)
+    )
+
+
 def resolve(client: httpx.Client, group: str) -> str:
     """Read the group, change only `resolutionStatus`, and put it back."""
     if not MARKER.fullmatch(f"Error-Group: {group}"):
@@ -83,6 +98,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="print the release's commits",
     )
     parser.add_argument(
+        "--trusted-pulls",
+        metavar="AUTHOR",
+        help="print markers from stdin's PRs authored and only edited by AUTHOR",
+    )
+    parser.add_argument(
         "--group", action="append", default=[], help="projects/<p>/groups/<id>"
     )
     parser.add_argument("--base", default=BASE, help="the Error Reporting API host")
@@ -92,6 +112,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
     if args.markers:
         print("\n".join(marker_groups([sys.stdin.read()])))
+        return 0
+    if args.trusted_pulls:
+        pulls = json.load(sys.stdin)
+        for pull in pulls:
+            if not pull_is_trusted(pull, args.trusted_pulls):
+                print(
+                    f"::warning title=Error group not resolved::pull request "
+                    f"#{pull.get('number')} was not opened and edited only by "
+                    f"{args.trusted_pulls}",
+                    file=sys.stderr,
+                )
+        print("\n".join(trusted_markers(pulls, args.trusted_pulls)))
         return 0
     token = os.environ.get(TOKEN_ENV, "")
     if not token:

@@ -10,7 +10,13 @@ import subprocess
 import httpx
 import pytest
 
-from scripts.resolve_error_groups import main, marker_groups, release_commits, resolve
+from scripts.resolve_error_groups import (
+    main,
+    marker_groups,
+    release_commits,
+    resolve,
+    trusted_markers,
+)
 
 GROUP = "projects/p/groups/abc123"
 BODY = {
@@ -168,3 +174,50 @@ def test_a_refused_read_or_write_names_the_api_message():
         pytest.raises(RuntimeError, match="does not have permission"),
     ):
         resolve(client, GROUP)
+
+
+def test_trusted_markers_accept_the_plugin_author_and_its_own_edits():
+    """A PR the plugin opened and edited is the only place its marker is trusted."""
+    pulls = [
+        {
+            "author": "plugin",
+            "editors": ["plugin"],
+            "body": "body\n\nError-Group: projects/p/groups/a\n",
+        },
+        {
+            "author": "plugin",
+            "editors": [],
+            "body": "Error-Group: projects/p/groups/b\n",
+        },
+    ]
+    assert trusted_markers(pulls, "plugin") == [
+        "projects/p/groups/a",
+        "projects/p/groups/b",
+    ]
+
+
+def test_trusted_markers_skip_another_author_or_another_editor():
+    """A forged body or a collaborator edit is not authority to resolve a group."""
+    pulls = [
+        {
+            "author": "someone",
+            "editors": [],
+            "body": "Error-Group: projects/p/groups/a\n",
+        },
+        {
+            "author": "plugin",
+            "editors": ["someone"],
+            "body": "Error-Group: projects/p/groups/b\n",
+        },
+        {
+            "author": "plugin",
+            "editors": ["plugin", "someone"],
+            "body": "Error-Group: projects/p/groups/c\n",
+        },
+        {
+            "author": "plugin",
+            "editors": ["plugin"],
+            "body": "Error-Group: projects/p/groups/d\n",
+        },
+    ]
+    assert trusted_markers(pulls, "plugin") == ["projects/p/groups/d"]

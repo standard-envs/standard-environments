@@ -129,6 +129,19 @@ run "resolving_an_error_group_is_an_account_and_a_role_of_its_own" {
 
   assert {
     condition = (
+      length(google_secret_manager_secret_iam_member.deployer_reads_alert_triage_oauth) == length(google_service_account.deployer)
+      && alltrue([
+        for grant in google_secret_manager_secret_iam_member.deployer_reads_alert_triage_oauth :
+        grant.secret_id == "alert-triage-github-oauth-token"
+        && grant.role == "roles/secretmanager.secretAccessor"
+        && startswith(grant.member, "serviceAccount:ge-dev-deployer@")
+      ])
+    )
+    error_message = "Each deployer reads the plugin's GitHub sign-in identity, and nothing else about it."
+  }
+
+  assert {
+    condition = (
       alltrue([
         for grant in google_service_account_iam_member.deployer_mints_alert_triage_resolver :
         grant.role == "roles/iam.serviceAccountTokenCreator"

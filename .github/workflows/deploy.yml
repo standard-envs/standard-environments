@@ -369,16 +369,35 @@ jobs:
           else
             commits="$COMMIT"
           fi
-          bodies=""
+          if ! plugin_token="$(gcloud secrets versions access latest --secret=alert-triage-github-oauth-token 2>/dev/null)"; then
+            echo "::warning title=Error group not resolved::the plugin's GitHub identity cannot be read"
+            exit 0
+          fi
+          if ! plugin_login="$(GH_TOKEN="$plugin_token" gh api user --jq .login)"; then
+            echo "::warning title=Error group not resolved::the plugin's GitHub identity cannot be read"
+            exit 0
+          fi
+          pulls_file="$(mktemp)"
           while read -r sha; do
             [ -n "$sha" ] || continue
-            if ! body="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" --jq '.[].body')"; then
+            if ! pulls="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" --jq '.[] | {number: .number, author: .user.login, body: .body}' -c)"; then
               echo "::warning title=Error group not resolved::the pull request lookup for $sha failed"
               exit 0
             fi
-            bodies+="$body"$'\n'
+            while IFS= read -r pull; do
+              [ -n "$pull" ] || continue
+              number="$(jq -r .number <<<"$pull")"
+              if ! edits="$(gh api graphql \
+                -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { userContentEdits(first: 100) { nodes { editor { login } } } } } }' \
+                -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" \
+                --jq '[.data.repository.pullRequest.userContentEdits.nodes[].editor.login]')"; then
+                echo "::warning title=Error group not resolved::the edit history for #$number cannot be read"
+                exit 0
+              fi
+              jq -c --argjson edit "$edits" '. + {editors: $edit}' <<<"$pull" >> "$pulls_file"
+            done <<< "$pulls"
           done <<< "$commits"
-          if ! markers="$(printf '%s' "$bodies" | uv run python scripts/resolve_error_groups.py --markers)"; then
+          if ! markers="$(uv run python scripts/resolve_error_groups.py --trusted-pulls "$plugin_login" < "$pulls_file")"; then
             echo "::warning title=Error group not resolved::the marker lookup failed"
             exit 0
           fi
