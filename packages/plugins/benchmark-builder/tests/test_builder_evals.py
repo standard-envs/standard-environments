@@ -30,6 +30,7 @@ from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.harbor.source_approval import approved_source_images
 from ge_core.harbor.task_env import SERVICE_CHANNEL_NAMES
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
+from ge_core.plugin_script import load
 from ge_core.run_plugins import plugin
 
 PACKAGE = Path(__file__).resolve().parents[1]
@@ -46,7 +47,7 @@ FULL = {"discovery": 1.0, "fit": 1.0}
 
 
 def _load(name: str, path: Path) -> ModuleType:
-    """A generator file under its own name, so eval sets cannot shadow each other."""
+    """The checks module, which finish.py imports by the bare name checks."""
     spec = importlib.util.spec_from_file_location(name, path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
@@ -57,10 +58,10 @@ def _load(name: str, path: Path) -> ModuleType:
 
 sys.path.insert(0, str(GENERATOR / "rubric"))
 checks = _load("checks", GENERATOR / "rubric/checks.py")
-finish = _load("builder_evals_finish", GENERATOR / "rubric/finish.py")
-catalog = _load("builder_world_catalog", GENERATOR / "world/catalog.py")
-generate = _load("builder_evals_generate", GENERATOR / "generate.py")
-snapshot = _load("builder_evals_snapshot", GENERATOR / "snapshot.py")
+finish = load(GENERATOR / "rubric/finish.py")
+catalog = load(GENERATOR / "world/catalog.py")
+generate = load(GENERATOR / "generate.py")
+snapshot = load(GENERATOR / "snapshot.py")
 
 
 @pytest.fixture(scope="module")
@@ -298,7 +299,7 @@ def _server(tasks: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mod
     _catalog_file(folder / "snapshot" / "catalog.sqlite")
     (tmp_path / "out").mkdir()
     monkeypatch.setenv("WORLD_OUT", str(tmp_path / "out"))
-    return _load("builder_world_server", folder / "server.py")
+    return load(folder / "server.py")
 
 
 def test_a_reply_counts_for_the_list_the_user_was_shown(

@@ -16,7 +16,7 @@ row in bundle.toml; a criterion a row in criteria.toml.
 from __future__ import annotations
 
 import argparse
-import importlib.util
+import importlib
 import json
 import math
 import re
@@ -32,6 +32,7 @@ from typing import IO, Any
 from ge_core.bundle import MAX_BUNDLE_ENTRIES
 from ge_core.pinned_clis import UPDATE_OFF
 from ge_core.plugin_exec import MAX_REPORT_FILE_BYTES, REPORT_FILE_LIMITS
+from ge_core.plugin_script import load
 from ge_core.run_plugins import Plugin, copy_skill, plugin
 
 HERE = Path(__file__).resolve().parent
@@ -84,22 +85,8 @@ _CAPABILITY = re.compile(r"[a-z0-9][a-z0-9_-]*")
 
 
 def _code_review_generator():
-    """The code-review evals' generator module, whose grader installers both eval sets share.
-    Both generators hold a `snapshot.py`, so it loads against its own and this eval's comes back."""
-    path = REPO_ROOT / "packages/plugins/code-review/generator/generate.py"
-    spec = importlib.util.spec_from_file_location("code_review_generate", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    ours = sys.modules.pop("snapshot", None)
-    sys.path.insert(0, str(path.parent))
-    try:
-        spec.loader.exec_module(module)
-    finally:
-        sys.path.remove(str(path.parent))
-        sys.modules.pop("snapshot", None)
-        if ours is not None:
-            sys.modules["snapshot"] = ours
-    return module
+    """The code-review generator, loaded by path so its snapshot stays its own."""
+    return load(REPO_ROOT / "packages/plugins/code-review/generator/generate.py")
 
 
 class GenerationError(Exception):

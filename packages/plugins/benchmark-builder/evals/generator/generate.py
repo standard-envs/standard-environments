@@ -13,13 +13,11 @@ case is a folder; a pin or host a row in bundle.toml; a judged criterion a row i
 from __future__ import annotations
 
 import argparse
-import importlib.util
 import json
 import shutil
 import sys
 import tomllib
 from pathlib import Path
-from types import ModuleType
 from uuid import NAMESPACE_URL, uuid5
 
 from ge_api.custom_benchmark_limits import FORK_BATCH_LIMIT
@@ -31,6 +29,7 @@ from ge_api.services.task_qa_tools import PAGE_SIZE, QaTools
 from ge_core.conversation_tools import OPERATIONS, tool_spec
 from ge_core.harbor.task_env import SERVICE_CHANNEL_NAMES
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
+from ge_core.plugin_script import load
 from ge_core.run_plugins import Plugin, copy_skill, plugin
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -61,19 +60,9 @@ class GenerationError(Exception):
     """An input is unusable or a case may not become a task."""
 
 
-def _sibling(relative: str) -> ModuleType:
-    """Another eval set's generator, whose shared pieces this one reuses."""
-    path = REPO_ROOT / relative
-    spec = importlib.util.spec_from_file_location(path.parent.parent.parent.name + "_generate", path)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 # Review (PR 1337): shared on purpose, as run-analysis shares code-review's generator. A
 # refactor there shows up in test_the_committed_tasks_match_a_fresh_generation here.
-RUN_ANALYSIS = _sibling("packages/plugins/run-analysis/evals/generator/generate.py")
+RUN_ANALYSIS = load(REPO_ROOT / "packages/plugins/run-analysis/evals/generator/generate.py")
 
 
 # --- inputs --------------------------------------------------------------------------------

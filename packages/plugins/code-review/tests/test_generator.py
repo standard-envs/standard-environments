@@ -5,7 +5,6 @@ with full commit ids, golden.json as the pull-request miner writes it, intent.md
 repository whose history holds the base and head commits, and the shipped skills in src/.
 """
 
-import importlib.util
 import json
 import os
 import re
@@ -18,6 +17,7 @@ from pathlib import Path
 import pytest
 from ge_core.harbor.reward_details import parse_reward_details
 from ge_core.pinned_clis import Artifact, PinnedCli
+from ge_core.plugin_script import load
 
 PACKAGE = Path(__file__).resolve().parents[1]
 GENERATOR = PACKAGE / "generator"
@@ -27,18 +27,9 @@ GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM":
            "GIT_COMMITTER_EMAIL": "t@t"}  # fmt: skip
 
 
-def _load(name: str, path: Path):
-    """Import a script by path, as Harbor and the generator run it."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-GEN = _load("code_review_generate", GENERATOR / "generate.py")
-COLLECT = _load("code_review_collect", GENERATOR / "team" / "collect_findings.py")
-FINISH = _load("code_review_finish", GENERATOR / "rubric" / "finish.py")
+GEN = load(GENERATOR / "generate.py")
+COLLECT = load(GENERATOR / "team" / "collect_findings.py")
+FINISH = load(GENERATOR / "rubric" / "finish.py")
 BUNDLE = tomllib.loads((GENERATOR / "bundle.toml").read_text())
 AGGREGATE = GEN.SKILLS / "review-orchestrator" / "scripts" / "aggregate.py"
 
@@ -115,11 +106,9 @@ def test_a_new_case_is_exported_from_history_without_excluded_paths(made):
 def test_the_compliance_reviewer_looks_for_the_rules_file_every_case_ships():
     """A case's rules file must carry a name the compliance skill searches for, or that
     reviewer audits against no rules at all."""
-    import snapshot
-
     skill = (PACKAGE / "src/plugin/skills/review-compliance/SKILL.md").read_text()
     searched = re.search(r"Find every (.+?) in the repository", skill).group(1)
-    assert f"`{snapshot.RULES_NAME}`" in searched
+    assert f"`{GEN.snapshot.RULES_NAME}`" in searched
 
 
 def test_a_new_case_never_carries_this_plugins_answer_keys_or_evals(tmp_path, case_dir):
@@ -402,7 +391,7 @@ def test_the_grader_installs_the_pinned_agy_build_for_its_machine(
     import platform
     import urllib.request
 
-    gen = _load("generate_agy", GENERATOR / "generate.py")
+    gen = load(GENERATOR / "generate.py")
     tars = {}
     for name in ("x64", "arm64"):
         payload = io.BytesIO()
@@ -443,7 +432,7 @@ def test_the_grader_refuses_an_agy_download_that_does_not_match_its_digest(tmp_p
     import platform
     import urllib.request
 
-    gen = _load("generate_agy_bad", GENERATOR / "generate.py")
+    gen = load(GENERATOR / "generate.py")
     row = PinnedCli(
         name="agy",
         version="1.2.14",
@@ -483,7 +472,7 @@ def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
 
     monkeypatch.setattr(platform, "machine", lambda: machine)
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    script = _load("generate_agy_pins", GENERATOR / "generate.py").install_agy_py()
+    script = load(GENERATOR / "generate.py").install_agy_py()
     with pytest.raises(ConnectionAbortedError):
         exec(compile(script, "install_agy", "exec"))
 
@@ -515,7 +504,7 @@ def test_install_agy_py_sends_the_pinned_client_name(monkeypatch):
 
     monkeypatch.setattr(platform, "machine", lambda: "x86_64")
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
-    script = _load("generate_agy_agent", GENERATOR / "generate.py").install_agy_py()
+    script = load(GENERATOR / "generate.py").install_agy_py()
     with pytest.raises(ConnectionAbortedError):
         exec(compile(script, "install_agy", "exec"))
 
@@ -690,11 +679,9 @@ def test_every_shipped_golden_file_matches_its_schema():
 def test_what_is_graded_comes_from_the_frozen_archive_not_todays_excludes(tmp_path, monkeypatch):
     """Codex P2: a published case rebuilds from its archive, so an exclude.txt edit must not move
     its criteria; with an empty exclude list d02 still grades only the files its archive holds."""
-    import snapshot
-
     empty = tmp_path / "exclude.txt"
     empty.write_text("")
-    monkeypatch.setattr(snapshot, "EXCLUDE", empty)
+    monkeypatch.setattr(GEN.snapshot, "EXCLUDE", empty)
 
     assert sorted(_rows("ge-d02", tmp_path)) == ["g01", "g03", "g05"]
 
