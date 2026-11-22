@@ -372,7 +372,8 @@ jobs:
           # The plugin opens its pull requests as the target repository's owner, a non-secret
           # setting both sides already carry; a PR from any other login is warned about and skipped.
           plugin_login="${GITHUB_REPOSITORY_OWNER}"
-          pulls_file="$(mktemp)"
+          pulls_file="${PWD}/.ge-error-group-pulls"
+          : > "$pulls_file"
           while read -r sha; do
             [ -n "$sha" ] || continue
             if ! pulls="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" | jq -c '.[] | {number: .number, author: .user.login, body: .body}')"; then
@@ -382,7 +383,8 @@ jobs:
             while IFS= read -r pull; do
               [ -n "$pull" ] || continue
               number="$(jq -r .number <<<"$pull")"
-              edits_file="$(mktemp)"
+              edits_file="${PWD}/.ge-error-group-edits-${number}"
+              : > "$edits_file"
               cursor=""
               while :; do
                 if ! page="$(gh api graphql \
