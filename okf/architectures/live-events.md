@@ -455,7 +455,8 @@ The subject follows the `run_group` read rule (`SAME_RULE`), so whoever may read
 hears its retry state. The Runs row's retry state and the campaign panel's subscribe to it,
 one subscription per group, and re-read on the group's facts. Access facts (the asker's
 role, a task's visibility, owner, review state and shares, a benchmark's grants,
-publication, archive and deletion) wake nothing: they are checked each time a row reads its
+publication, archive and deletion, and each job's owner, whose task access a Regrade
+applies) wake nothing: they are checked each time a row reads its
 retry state, and again by the server on every action. A row already open can show a stale
 answer until its next read: a Retry or Run again the server then refuses, or none where a
 new grant allows one. On 2026-11-14 the campaign panel heard `run_group:` under one key for

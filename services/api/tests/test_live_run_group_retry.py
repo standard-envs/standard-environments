@@ -201,6 +201,10 @@ RETRY_ACCESS: dict[str, dict[str, str]] = {
         "submitted_by": "only its submitter, or an admin, reads retry state",
         "owner_only": "an owner-only group shuts an admin out",
     },
+    "job_submissions": {
+        "submitted_by": "a press regrades as the job's owner, under that owner's "
+        "`visible_to`, which the read and the press each check",
+    },
 }
 #: Each column written with an already watched column by its production writer.
 RETRY_CO_WRITTEN: dict[str, dict[str, str]] = {

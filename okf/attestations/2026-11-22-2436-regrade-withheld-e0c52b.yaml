@@ -84,3 +84,17 @@
   status: pass
   method: "Reread the Regrade paragraph against _withheld_regrades, _RegradeEvidence.withheld and retry_grading_job after the round-5 review"
   details: "Rewrote the passage: the old sentence said the list does not check the owner's task access. It now says a version the job's owner (else the viewer) cannot see is named no task <id> from one visible_to read per owner before any task.toml read; checked against the code and the parametrized owner-visibility test."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T08:34:40Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the run_group_retry paragraph against test_live_run_group_retry.py: RETRY_ACCESS now places job_submissions.submitted_by, the job owner whose visible_to the retry-state Regrade preview applies (run_group_retries._withheld_regrades); the access-facts sentence now names it."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T08:37:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency-search"
+  details: "Named only because its source okf/architectures/live-events.md changed (the retry-state access-facts sentence now names each job's owner). Searched in-app-docs.md for retry, run_group, regrade, submitted_by and access fact: no matches. Did not re-read its docs persistence, page, image or video sections against code."
