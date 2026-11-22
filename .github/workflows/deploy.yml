@@ -382,18 +382,22 @@ jobs:
             while IFS= read -r pull; do
               [ -n "$pull" ] || continue
               number="$(jq -r .number <<<"$pull")"
-              if ! edits="$(gh api graphql \
-                -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { userContentEdits(first: 100) { nodes { editor { login } } pageInfo { hasNextPage } } } } }' \
-                -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" \
-                --jq '{editors: [.data.repository.pullRequest.userContentEdits.nodes[].editor.login], more: .data.repository.pullRequest.userContentEdits.pageInfo.hasNextPage}')"; then
-                echo "::warning title=Error group not resolved::the edit history for #$number cannot be read"
-                exit 0
-              fi
-              if [ "$(jq -r .more <<<"$edits")" = "true" ]; then
-                echo "::warning title=Error group not resolved::the edit history for #$number is truncated"
-                exit 0
-              fi
-              jq -c --argjson edit "$(jq -c .editors <<<"$edits")" '. + {editors: $edit}' <<<"$pull" >> "$pulls_file"
+              edits_file="$(mktemp)"
+              cursor=""
+              while :; do
+                if ! page="$(gh api graphql \
+                  -f query='query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { userContentEdits(first: 100, after: $after) { nodes { editor { login } } pageInfo { hasNextPage endCursor } } } } }' \
+                  -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" -f after="$cursor" \
+                  --jq '{editors: [.data.repository.pullRequest.userContentEdits.nodes[].editor.login], more: .data.repository.pullRequest.userContentEdits.pageInfo.hasNextPage, cursor: .data.repository.pullRequest.userContentEdits.pageInfo.endCursor}')"; then
+                  echo "::warning title=Error group not resolved::the edit history for #$number cannot be read"
+                  exit 0
+                fi
+                jq -r '.editors[]' <<<"$page" >> "$edits_file"
+                [ "$(jq -r .more <<<"$page")" = "true" ] || break
+                cursor="$(jq -r .cursor <<<"$page")"
+              done
+              edits="$(jq -R -s 'split("\n") | map(select(. != ""))' < "$edits_file")"
+              jq -c --argjson edit "$edits" '. + {editors: $edit}' <<<"$pull" >> "$pulls_file"
             done <<< "$pulls"
           done <<< "$commits"
           if ! markers="$(uv run python scripts/resolve_error_groups.py --trusted-pulls "$plugin_login" < "$pulls_file")"; then
