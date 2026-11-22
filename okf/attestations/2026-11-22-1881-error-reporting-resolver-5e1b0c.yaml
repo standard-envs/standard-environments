@@ -75,3 +75,10 @@
   status: pass
   method: "Read the resolver paragraph against alert_triage.tf, its tftest, deploy.yml's unresolved-group variable retry and the trusted marker script; the rest was not re-read."
   details: "T55 #1881 PR 2: only the deployer mints the resolver; failed groups are saved in a repository variable for the next deploy."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T09:24:17Z"
+  kind: reread
+  status: pass
+  method: "Read the in-app docs rule and the Plugins guide's Error Reporting period sentence against tools.py and settings-plugins.json; the rest was not re-read."
+  details: "T55 #1881 PR 2: the guide states the API period, event clipping and the uncovered marker."

@@ -176,7 +176,8 @@ def read_tools(
     window: tuple[datetime, datetime],
     web: WebClient | None = None,
 ) -> list[BaseTool]:
-    """Build the agent's tools; none can write outside the run's own evidence or read outside `window`."""
+    """Build the agent's tools; none writes outside the evidence, and only Error Reporting stats read
+    beyond `window`, over the one-day, one-week or 30-day period they name."""
     site = web or WebClient(sites=())
     # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
     evidence_lock = Lock()
