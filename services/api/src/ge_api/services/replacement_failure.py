@@ -223,7 +223,8 @@ async def _walk_replacements(
     names = _source_names(trial)
     # A worklist, since a retry chain has no depth limit (#2524); each entry names who
     # submitted the agent run its failure came from.
-    pending = [(trial, inherited, trial.submitted_by)]
+    origin, whole = await _walk_origin(session, trial)
+    pending = [(trial, uncut(inherited, whole), origin)]
     while pending:
         source, carried, origin = pending.pop()
         if source.trial_id in skipped:
@@ -309,6 +310,14 @@ def inherited_by(
     return failure._replace(message=kind if kind in GRADED_AGENT_ERROR_TYPES else None)
 
 
+def uncut(failure: AttemptFailure, whole: AttemptFailure | None) -> AttemptFailure:
+    """*whole* when *failure* is that failure as another user's replacement cut it, so
+    the submitter of the agent run still reads the text below that replacement."""
+    if whole is not None and failure == inherited_by(whole, None, None):
+        return whole
+    return failure
+
+
 async def inherited_from_source(
     session: AsyncSession,
     failure: AttemptFailure,
@@ -356,6 +365,27 @@ async def _agent_submitter(
             JobSubmission.job_id == source_agent_job_id
         )
     )
+
+
+async def _walk_origin(
+    session: AsyncSession, trial: Trial
+) -> tuple[str | None, AttemptFailure | None]:
+    """Who submitted the agent run *trial*'s lineage grades, and the failure its root
+    stores; *trial*'s own submitter when it grades none."""
+    root = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
+    if root.cyclic:
+        return None, None
+    whole = root.source_failure or recorded_agent_failure(
+        root.trial.harbor_payload or {}
+    )
+    if root.source_agent_job_id is None:
+        return root.trial.submitted_by, whole
+    submitter = await session.scalar(
+        sa.select(JobSubmission.submitted_by).where(
+            JobSubmission.job_id == root.source_agent_job_id
+        )
+    )
+    return submitter, whole
 
 
 def _source_names(trial: Trial) -> set[str]:

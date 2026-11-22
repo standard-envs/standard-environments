@@ -1,4 +1,4 @@
-"""Restore the failure text a retry of its owner's own failed run lost below another user's.
+"""Restore the failure text a retry of its owner's failed run lost below another user's.
 Revision ID: 9e4b7a1c3d62. Revises: c54b2a7e190f."""
 
 from __future__ import annotations
@@ -56,7 +56,8 @@ WITH RECURSIVE batch AS (
     WHERE NOT (c.parent = c.cur_id AND c.source_job IS NOT NULL)
       AND NOT p.trial_id = ANY(c.seen)
 ), root AS (
-    SELECT DISTINCT ON (r.start_id) r.start_id, r.cur_id AS root_id, r.owner AS submitter
+    SELECT DISTINCT ON (r.start_id) r.start_id, r.cur_id AS root_id,
+           r.owner AS submitter
     FROM chain r
     WHERE r.parent IS NULL AND r.source_job IS NULL
     ORDER BY r.start_id, cardinality(r.seen) DESC

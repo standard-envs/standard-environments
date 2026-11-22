@@ -118,8 +118,8 @@ from ge_api.services.replacement_failure import (
     ask_demotion,
     fail_replacements_of,
     fail_stored_attempt,
-    inherited_by,
     inherited_from_source,
+    uncut,
 )
 from ge_api.services.replacement_recheck import ask_recheck
 from ge_api.services.retained_agent_metadata import (
@@ -1755,13 +1755,8 @@ async def _regrade_source_failure(
         if root.cyclic:
             return unknown_source_agent_failure()
         whole = root.source_failure or recorded_agent_failure(root.trial.harbor_payload)
-        if (
-            failure is not None
-            and whole is not None
-            and failure == inherited_by(whole, None, None)
-        ):
-            # The parent holds the root's failure as another user's replacement cut it.
-            failure = whole
+        if failure is not None:
+            failure = uncut(failure, whole)
         if failure is None:
             failure = whole
             if failure is None:
