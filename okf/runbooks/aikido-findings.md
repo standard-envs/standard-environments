@@ -90,7 +90,7 @@ Then search the whole repository for the package name outside the lockfiles: ima
   When the fix is newer than 14 days, its `[tool.uv.exclude-newer-package]` cutoff sits just after the chosen release, so the lock takes that release and nothing newer (#1165's certifi cutoff takes 2026.10.19, not 2026.10.23).
 - For a transitive Node copy, first check its parent: when a newer release of the parent accepts the fixed version, upgrade the parent (#1124 moved `solid-js` to 1.9.16, whose `~1.6.8` range takes the fixed seroval; 1.9.15 allowed only `~1.5.4`).
 - An exact override in the root's `package.json` is for a parent that still pins the vulnerable release:
-  - pnpm roots (`web`, `landing`, `ramp-up`, `motion`) keep overrides under `pnpm.overrides`;
+  - pnpm roots (`web`, `landing`, `ramp-up`, `motion`, `scripts/polling_guard/parser`) keep overrides under `pnpm.overrides`;
   - `services/zero` (npm) keeps them under top-level `overrides`.
 - When one root locks the package on several major lines, write one override per major, keyed by its range (`"undici@^7": "7.30.1"`, `"undici@^8": "8.12.3"`), so an override never moves a copy to another major.
 - The research note names the parent that pins the vulnerable release. An override stays after that parent moves, because a `pinned` floor row requires it (#1124's `sharp` override is the example).
