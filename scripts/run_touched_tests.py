@@ -303,7 +303,7 @@ def run(command: list[str], **options: Any) -> None:
     # Only a command we name the group of gets recorded: a caller's own `process_group`
     # is the caller's to signal, and with no scope there is no marker to hold.
     isolated = (
-        options.get("process_group") is None
+        options.get("process_group") in (None, 0)
         and not options.get("start_new_session")
         and has_open_scope()
     )
