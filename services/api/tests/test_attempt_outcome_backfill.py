@@ -2493,11 +2493,11 @@ async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
     assert seen["criteria"] == ("resolver", store)
 
 
-async def test_a_timeout_page_that_excludes_a_failed_sibling_still_promotes_its_job(
+async def test_a_timeout_repair_promotes_a_job_whose_error_a_stamped_sibling_explains(
     session, users
 ):
-    """`--limit 1` pages the timeout repair past the failed sibling whose message the
-    job's error repeats, so the promotion reads that failure from storage."""
+    """The repair's page holds only unstamped trials, so a sibling an earlier page
+    stamped is never read by it; the promotion reads that failure from storage."""
     from ge_api.db.tables import JobSubmission
     from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
     from ge_core.ports.runner import RunStatus
@@ -2536,7 +2536,7 @@ async def test_a_timeout_page_that_excludes_a_failed_sibling_still_promotes_its_
     )
 
     report = await backfill_attempt_outcomes(
-        session, job_id=job_id, limit=1, include_graded_timeouts=True
+        session, job_id=job_id, include_graded_timeouts=True
     )
 
     assert report.graded_agent_error_trial_ids == [timeout.trial_id]
