@@ -1677,6 +1677,9 @@ async def _ensure_submission(
     job row we already wrote and reuses its `job_id` rather than creating a
     second submission that would split one job's trials across two records.
     """
+    # Review (#2539 asked for one lookup): read again here, because the caller's read
+    # precedes classifying every trial, and an import of the same directory running
+    # alongside may have written the row since; this read narrows that window (#2601).
     existing = await _imported_submission(session, payload)
     if existing is not None:
         return existing, False

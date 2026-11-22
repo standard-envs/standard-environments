@@ -346,6 +346,7 @@ async def test_the_outcome_backfill_command_names_every_trial(
         include_graded_timeouts=False,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 1
@@ -422,6 +423,7 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
         include_graded_timeouts=False,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -477,6 +479,7 @@ async def test_the_outcome_backfill_builds_no_stores_without_score_reasons(
         include_graded_timeouts=False,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -551,6 +554,7 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
         include_graded_timeouts=False,
         include_grader_refusals=True,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -612,10 +616,50 @@ async def test_a_refusal_left_unread_stops_before_the_other_passes(
         include_graded_timeouts=True,
         include_grader_refusals=True,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 1
     assert f"  grader_refusal_failed: {unread}" in capsys.readouterr().out
+
+
+async def test_the_stored_failure_flag_reaches_the_backfill(monkeypatch) -> None:
+    """The flag an operator types, `--include-stored-failures`, is parsed and handed to
+    the backfill, which the service tests call directly (#2563)."""
+    import contextlib
+    from types import SimpleNamespace
+
+    from ge_api import cli
+    from ge_api.services.attempt_outcome_backfill import (
+        AttemptOutcomeBackfillReport,
+    )
+
+    seen: list[object] = []
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """No database."""
+        yield object()
+
+    async def backfill(_session, **kwargs):
+        """Record whether the stored-failure walk was asked for."""
+        seen.append(kwargs["include_stored_failures"])
+        return AttemptOutcomeBackfillReport()
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: "store")
+    monkeypatch.setattr(
+        cli, "_admin_trial_resolver", lambda _user, secrets=None: "resolver"
+    )
+    monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
+    parser = cli.build_parser()
+    for argv in (["--include-stored-failures"], []):
+        args = parser.parse_args(["attempt-outcome-backfill", "--dry-run", *argv])
+        assert await cli._run_attempt_outcome_backfill(args) == 0
+
+    assert seen == [True, False]
 
 
 def test_the_parser_accepts_the_grader_refusal_flag() -> None:
@@ -661,6 +705,7 @@ async def test_grader_refusals_refuse_a_page_they_would_ignore(
         include_graded_timeouts=False,
         include_grader_refusals=True,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 2
@@ -1171,6 +1216,7 @@ async def test_the_outcome_backfill_command_names_rescored_trials(
         include_graded_timeouts=True,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -1235,6 +1281,7 @@ async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
             include_graded_timeouts=True,
             include_grader_refusals=False,
             include_soft_refusals=False,
+            include_stored_failures=False,
         )
         assert await cli._run_attempt_outcome_backfill(args) == 0
 
@@ -2394,6 +2441,7 @@ async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
         include_graded_timeouts=False,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0

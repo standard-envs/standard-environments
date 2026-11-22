@@ -1097,10 +1097,22 @@ since in production they were mostly quotas that reset hours later.
   that failure (`fail_stored_attempt`) also errors, in the same write, the scored
   grades of replacements already graded from that trial, and of the replacements
   graded from those (#2524); a replacement whose provenance names no trial is included
-  only when its source job ran one trial, as ingest reads it. A trial stored with no
+  only when its source job ran one trial, as ingest reads it. The walk passes through a
+  replacement whatever its rewards and stores the source's failure on one not yet
+  failed, as its ingest would, so a scored retry of an all-errored retry is errored too;
+  one already failed with no score keeps its own failure, which its replacements take
+  when it is an agent failure, as their ingest reads it first (#2563). A replacement
+  whose job has a provenance decision is failed only by the agent trial that decision
+  verified (or a grader trial linked to it), as ingest reads it, never by a failure
+  stored on the trial it retried. Without a decision, the source job is read directly
+  only for a job with no `retry_of_trial_id` or a retry written over the trial it
+  retried. A trial stored with no
   job is no job's source, so only its own retries are included. The backfill report
   and CLI list these replacement trials (`replacement: <id>`), and a `--dry-run` lists
-  the same ones without writing.
+  the same ones without writing, walking through each trial it would fail earlier in
+  the run as apply does. `--include-stored-failures` also walks from trials an earlier
+  pass already failed on the agent and fails only what that walk yields, skipping a
+  trial the graded-timeout rescore gives its grade back to.
   This also applies to a source-only CAS replacement when its verified source trial
   or a stored grader trial linked to it has an agent failure; an absent trial alone
   does not undo the verified outcome.

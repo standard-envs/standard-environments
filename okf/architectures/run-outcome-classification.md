@@ -651,7 +651,9 @@ Rules that keep it honest:
   its stdout is read for diagnosis the same way. Its mounted agent digest is laid out
   under the source job's id (`regrade_source_job_id`), and ingest reads the source
   agent trial there (#2524): the stored trial takes that run's window, token usage and
-  retained metrics, and its `lock.json` task digest. A failed grader phase stays
+  retained metrics. The agent trial's `lock.json` task digest is read only to check,
+  for a source-only regrade, that it names the source job's task; `Trial.task_digest`
+  keeps the grader lock's digest, which may differ (#2563). A failed grader phase stays
   `batch_phase_not_succeeded`. `verifier-details-backfill` stores the criteria of scored regrades
   ingested under the older stamp. Any grader's `[<grader>] NOT SCORED` or `HARD FAIL` line counts, and the
   detail adds the exception that ends a traceback, or the last line when none
@@ -1210,13 +1212,48 @@ Trials ingested before the classification existed keep their stored document.
 only: verifier stdout was not retained), rewrites their scored rewards to
 `errored`, and is idempotent. In the same write it rewrites each scored replacement
 graded from such a trial, and the replacements graded from those, as ingest does once
-the source failure is stored (`fail_stored_attempt`, #2524). A replacement whose
+the source failure is stored (`fail_stored_attempt`, #2524). The walk passes through a
+replacement with no score, and stores the source's failure on each one not yet failed,
+since ingest of a retry reads that failure up the whole chain (#2563); one already
+failed with no score keeps its own failure, and its replacements take that failure when
+it is an agent failure, as ingest of a retry reads its own source's stored agent failure
+before the root's. A replacement whose job has a provenance decision
+(`has_provenance_decision`, as `retry_grading_job` stores on Batch replacements) is
+different: ingest reads the agent trial that decision verified, or a grader trial
+linked to it in the same job (`recorded_source_failures`), and never the trial it
+retried. So the walk passes such a replacement the failing trial's own failure only
+when that trial is the verified agent. Otherwise it passes the failure stored on the
+verified agent, read the same way, so a rewalk scoped to a later job still fails that
+job's retries. A failure stored on a grader trial in between leaves a replacement scored
+when its agent holds none. When that agent holds no agent failure, ingest falls back to
+the retry chain's root (`resolve_regrade_roots`). `retry_grading_job` takes each retry's
+`source_agent_job_id` and provenance from the job it regrades, so every retry in a chain
+names the same source job and provenance as the chain's first retry. For a root with a
+source job, the fallback reads the root's source failure through that same verified
+agent. For a root with none, the first retry names the root's own job and trial, and the
+fallback reads that trial's payload directly. Either way it is the agent the walk
+compared, so the walk needs no other rule. Without a decision, a retry is reached through the trial it
+retried, and the source job is read directly only for a job with no
+`retry_of_trial_id`, or for a retry that ingest wrote over the trial it retried, which
+`resolve_regrade_roots` reads as its own root. This applies on every lane (`docker`, `gke`, `gcpbatch`):
+neither the page query nor the replacement query reads the lane. Only an agent failure is passed on, so the
+grader-refusal backfill's verifier failure leaves replacements scored. A replacement whose
 provenance names no trial is rewritten only when its source job ran one trial, the case
 ingest reads, and a trial rewritten this way is not classified again later in the same
 page. A trial stored with no job is no job's source, so only its own retries are
 rewritten. The report lists the replacements (`replacement: <id>`), and `--dry-run`
 lists the same ones, read without writing, so a pass scoped by `--job-id` still names
-the trials it would rewrite in other jobs. A replacement whose ingest
+the trials it would rewrite in other jobs. A dry run treats each trial it has already
+listed in the run as apply leaves it: failed, with no score. Its walk passes through
+such a trial as apply's does, so a retry whose id sorts before its source's and that
+fails on its own grader still leads to its scored retries. `--include-stored-failures` also selects, in the same pages, each trial an
+earlier pass already failed on the agent, and fails only the replacements its walk
+yields, so a rerun is idempotent. It reaches replacements an earlier pass left scored:
+passes before #2539 failed no replacement, and #2539's walk stopped at a replacement
+with no score. Those trials are not classified again and never reach the graded-timeout
+pass. `--include-graded-timeouts`' rescore of failed graded agent errors still selects
+failed trials by job, with or without this flag, and a trial it rescores (or would, in
+a dry run) is not walked, since its stored failure is gone after apply. A replacement whose ingest
 read its source before that write committed, and stored its score after, stays scored;
 a recheck after ingest's write, with no lock, is #2534. Pages are keyed on `trial_id`: a bounded run
 prints the `--after` cursor for the next page, because scored trials never

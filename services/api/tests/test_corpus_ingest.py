@@ -942,6 +942,39 @@ async def test_job_re_ingest_is_idempotent_and_refreshes_stats(
     assert job.finished_at is not None
 
 
+async def test_a_re_import_reuses_a_submission_written_after_its_first_lookup(
+    session, users, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """An import of the same directory may write the submission after this one's first
+    lookup, while it classifies the trials, so the submission is looked up again."""
+    from ge_api.services import ingest
+
+    job_dir = write_job(tmp_path / "job", finished=True, n_running=0)
+    write_trial(
+        job_dir,
+        trial_name="alpha__aaa",
+        task_name="alpha",
+        task_digest="sha256:" + "b" * 64,
+        trial_id=UUID("11111111-1111-1111-1111-111111111111"),
+    )
+    first = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    lookup = ingest._imported_submission
+    calls: list[object] = []
+
+    async def before_the_other_import(session, payload):
+        """The first lookup runs before the other import writes its row; later ones
+        find it."""
+        calls.append(payload.get("id"))
+        return None if len(calls) == 1 else await lookup(session, payload)
+
+    monkeypatch.setattr(ingest, "_imported_submission", before_the_other_import)
+
+    second = await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert second.job_created is False
+    assert second.job_id == first.job_id
+
+
 async def test_agents_and_models_are_interned_not_repeated(
     session, users, bundle_storage, tmp_path: Path
 ) -> None:
