@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+from collections import Counter
 from pathlib import Path
 
 import ge_worker
@@ -20,6 +21,10 @@ ALLOWED = {
     ),
     "workflows/reconcile.py:ReconcileWorkflow.run": (
         "the one reconcile timer per deployment, shared by every registry row"
+    ),
+    "workflows/task_qa.py:TaskQaWorkflow.run": (
+        "one deadline at the credential expiry a poll reports, never re-armed for the "
+        "same expiry (Code rule 11); otherwise it waits for the wake signal"
     ),
     "workflows/preparation_awaiter.py:PreparationAwaiterWorkflow.run": (
         "one shared build's restart backoff after a failed attempt, not a job's"
@@ -106,12 +111,31 @@ def _timers(path: Path) -> list[str]:
     return found
 
 
+def _site_counts(root: Path) -> Counter[str]:
+    """`<path>:<function>` under *root* with how many timers each holds."""
+    return Counter(
+        f"{path.relative_to(root).as_posix()}:{function}"
+        for path in sorted(root.rglob("*.py"))
+        for function in _timers(path)
+    )
+
+
 def test_every_worker_timer_is_listed_with_its_reason() -> None:
     """Every worker timer is listed with a reason, and no listed timer is gone."""
-    sites = {
-        f"{path.relative_to(ROOT).as_posix()}:{function}"
-        for path in sorted(ROOT.rglob("*.py"))
-        for function in _timers(path)
-    }
+    sites = set(_site_counts(ROOT))
     assert sorted(sites - ALLOWED.keys()) == [], "a new timer: wait for an event"
     assert sorted(ALLOWED.keys() - sites) == [], "a listed timer is gone: drop it"
+
+
+def test_a_listed_function_holds_one_timer() -> None:
+    """A listed entry covers one timer, so a second in that function fails."""
+    crowded = sorted(s for s, n in _site_counts(ROOT).items() if n > 1)
+    assert crowded == [], "a second timer in one function: wait for an event"
+
+
+def test_site_counts_keep_a_second_timer_in_one_function(tmp_path: Path) -> None:
+    """Two sleeps in one function count as two, not as one listed site."""
+    (tmp_path / "m.py").write_text(
+        "async def run():\n    await sleep(1)\n    await sleep(2)\n", encoding="utf-8"
+    )
+    assert _site_counts(tmp_path) == {"m.py:run": 2}

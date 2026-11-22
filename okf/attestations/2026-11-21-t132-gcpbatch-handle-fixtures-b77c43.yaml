@@ -1,0 +1,63 @@
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T14:44:04Z"
+  kind: reread
+  status: pass
+  method: "Read the whole body (lines 26-66). Read the new paragraph (lines 49-60) against batch_handle_json and move_to_lane in ge_worker/testing.py, both FakeRunner.submit bodies (test_durability.py, test_job_submission.py), ConversionRunner.submit in test_skill2env_worker.py, the guard and marker in tests/conftest.py, and test_gcpbatch_ref_guard.py; searched services for the marker (conftest.py and one use in test_batch_sweep.py). Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
+  details: "T132: gcpbatch rows in worker tests hold a typed GcpBatchHandle JSON ref; added the paragraph on batch_handle_json, FakeRunner.submit, move_to_lane, ConversionRunner, the conftest guard and the corrupt_gcpbatch_ref marker. The rollback poll-order paragraphs are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T14:44:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the 1144-line body for FakeRunner, ConversionRunner, ConversionHandle, ge_worker.testing, external_ref, batch_handle_json, 4242, conftest, move_to_lane and the three test file names; found only the sources-list entries and one unrelated ConversionHandle mention at line 1144 (a ge-user sentence). Did not read the note against the runner code."
+  details: "T132 changed three of this note's listed source tests (test_runner_policy_configuration.py, test_runner_selected_policy.py, test_skill2env_worker.py): gcpbatch fixture refs now come from batch_handle_json, and ConversionRunner.submit returns the ConversionHandle journal. No sentence here describes these fixtures."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T15:04:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new paragraph (lines 49-61) against launch_ref, batch_handle_json and move_to_lane in ge_worker/testing.py, both FakeRunner.submit bodies (they call launch_ref), ConversionRunner.submit in test_skill2env_worker.py, and the guard in tests/conftest.py (_decode_gcpbatch_ref: _parse_handle for ordinary kinds, the readers table for creation kinds, pytest.fail naming a kind with no reader), and test_gcpbatch_ref_guard.py. Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
+  details: "T132 review fixes: the runbook paragraph now names launch_ref (the shared FakeRunner.submit ref), says a new creation kind needs a reader in the conftest guard, and is rewrapped. The rollback poll-order paragraphs are unchanged."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T15:24:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph (lines 49-63) against the guard in tests/conftest.py (before_insert and before_update listeners on JobSubmission, ValueError-only handler, the note on bulk writes), ge_worker/testing.py (batch_handle_json, launch_ref, move_to_lane) and test_gcpbatch_ref_guard.py (12 cases). Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
+  details: "T132 second review round: the runbook paragraph now says the guard checks ORM inserts and updates only and a bulk sa.update is not checked. The rest of the paragraph and the older rollback paragraphs are unchanged."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T15:38:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the 205-line body for retry-agent, agent entry, model_name, model route, hermes, judge, test_jobs_api and the two test names. The only hits are setup prose (retrying a failed setup, using your own provider credentials) and this note's frontmatter. The body was not read end to end."
+  details: "T132 (#2528): two model-route retry tests in services/api/tests/test_jobs_api.py now freeze the agent entry with model_name as _agent_entries writes it. No WorkOS setup step reads those tests."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T19:09:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph (lines 49-66) against the guard in services/worker/tests/conftest.py (_ref_guard defaults to armed=False, the gcpbatch_ref_guard autouse fixture arms it for a worker test unless the closest marker is corrupt_gcpbatch_ref and disarms it after, the listeners, the readers table), test_gcpbatch_ref_guard.py (the module fixture asserting the guard is off outside a worker test, and its refusal cases that never carry the marker), and the one marker use in test_batch_sweep.py. Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
+  details: "T132 review round 1: the paragraph now says the guard is armed only while a worker test runs, and that the marker turns it off for a test that must store an undecodable ref past the flush while a test expecting the guard's refusal never carries it. The rest is unchanged."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T19:38:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraph (lines 49-67) against the guard in services/worker/tests/conftest.py (armed flag default and fixture, the listener's armed check), and searched services for corrupt_gcpbatch_ref: it is used by test_batch_sweep.py's unparseable-handle test and by test_a_disarmed_guard_lets_a_bad_ref_through in test_gcpbatch_ref_guard.py, and by no test that expects the refusal. Did not re-verify the older rollback, job_ids, synthetic-policy and capacity-lock paragraphs against code; this PR changes none of what they describe."
+  details: "T132 review round 1 follow-up: the runbook now names the two tests that carry the corrupt_gcpbatch_ref marker, where it said only test_batch_sweep.py's did. The rest is unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T20:21:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 396-410 (the heartbeat and timer paragraph) against services/worker/tests/test_no_per_item_timers.py: counted timers per listed function with the guard's own scanner (18 sites, one each, none listed-but-absent) and ran the new one-timer test, which goes red when a second wait_condition is added to TaskQaWorkflow.run. Did not re-read the rest of the 400-line note."
+  details: "T132 review round 4: the sentence on test_no_per_item_timers.py now says one timer per listed function and that a second one in it fails. The rest of the note is unchanged."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/T132-gcpbatch-handle-fixtures"
+  at: "2026-11-21T20:24:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the 234-line body for per_item_timer, per-item timer, timer, sleep, wait_condition, TaskQa and ALLOWED. The only hit is line 137, the dispatcher launch pass 'on the timer', which the guard test does not touch. Did not re-read the rest of the note."
+  details: "T132 review round 4: temporal-orchestration.md now says the timer guard allows one timer per listed function. Nothing in this note describes that guard."

@@ -18,6 +18,7 @@ from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
 from ge_worker.service import HOLD_RETRY
 from ge_worker.settings import WorkerSettings
+from ge_worker.testing import batch_handle_json
 from ge_worker.workflows.payloads import Phase
 
 
@@ -464,7 +465,7 @@ async def test_public_poll_policy_timeout_retains_original_permanent_error(
     service, _ = worker(session, request, request.repository + ":main")
     row = await prepared_job(session, service, request, request.repository + ":main")
     row.status = RunStatus.RUNNING
-    row.external_ref = "live-agent"
+    row.external_ref = batch_handle_json(row.job_id)
     row.runner_image_started_at = datetime.now(UTC) - timedelta(minutes=46)
     row.runner_image_error = "signed receipt permanently refused"
     await session.commit()

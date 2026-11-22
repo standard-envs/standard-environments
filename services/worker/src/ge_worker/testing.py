@@ -13,8 +13,9 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import JobSubmission, RunnerPreparationPolicy
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.lanes import RUNNER_IMAGE_LANES
-from ge_core.ports.runner import RunStatus
+from ge_core.ports.runner import JobSpec, RunStatus
 from ge_core.runner_images import RunnerImageRequest
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
@@ -27,6 +28,35 @@ _ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 def run_id_for(job_id: UUID) -> str:
     """The chain id a test workflow for an unowned `job_id` binds with."""
     return f"test-run-{job_id}"
+
+
+def batch_handle_json(job_id: UUID, **agent: Any) -> str:
+    """The `external_ref` production writes for a gcpbatch row: a typed handle as JSON.
+    `agent` sets the agent phase's fields; `job_name` stays unset unless passed."""
+    # Project, region and bucket stay fixed: the conftest guard checks the handle's
+    # shape, not these values, and a test that needs others builds its own handle.
+    typed = GcpBatchHandle(
+        job_id=job_id,
+        project="p",
+        region="us-east1",
+        bucket="b",
+        agent=PhaseRecord(**agent),
+    )
+    return typed.model_dump_json()
+
+
+def launch_ref(spec: JobSpec) -> str:
+    """A fake runner's `external_ref`: a typed handle on gcpbatch, else a pid."""
+    return batch_handle_json(spec.job_id) if spec.environment == "gcpbatch" else "4242"
+
+
+def move_to_lane(job: JobSubmission, lane: str) -> None:
+    """Move a launched test job to `lane`; gcpbatch also gets a typed handle ref."""
+    # Callers launch on a local lane, then move to gcpbatch or stay local; none moves a
+    # gcpbatch job off it, and a move onto gcpbatch always sets the typed ref.
+    job.environment = lane
+    if lane == "gcpbatch":
+        job.external_ref = batch_handle_json(job.job_id)
 
 
 async def bind_all(

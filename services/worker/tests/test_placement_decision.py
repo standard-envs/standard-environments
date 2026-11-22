@@ -57,7 +57,7 @@ from ge_core.ports.runner import JobSpec, PlacementObserver, RunHandle, RunStatu
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import select_runner_policy
+from ge_worker.testing import batch_handle_json, select_runner_policy
 
 ADMIN = "dev-admin"
 
@@ -927,9 +927,11 @@ class MovingHandleRunner(PlacementFakeRunner):
     async def status(  # type: ignore[override]
         self, handle: RunHandle, *, observer: PlacementObserver | None = None
     ) -> RunHandle:
+        """Poll as the base runner does, then return a handle whose ref moved on."""
         self.polls += 1
         current = await super().status(handle, observer=observer)
-        return current.model_copy(update={"external_ref": f"moved-{self.polls}"})
+        moved = batch_handle_json(handle.job_id, job_name=f"moved-{self.polls}")
+        return current.model_copy(update={"external_ref": moved})
 
 
 async def test_a_live_poll_persists_the_runners_moved_handle(session, users) -> None:
@@ -942,7 +944,8 @@ async def test_a_live_poll_persists_the_runners_moved_handle(session, users) -> 
     before = jobs[0].external_ref
     await service.poll(session, jobs[0])
     await session.refresh(jobs[0])
-    assert jobs[0].external_ref == "moved-1" and jobs[0].external_ref != before
+    moved = batch_handle_json(jobs[0].job_id, job_name="moved-1")
+    assert jobs[0].external_ref == moved != before
     assert jobs[0].status is RunStatus.RUNNING
 
 

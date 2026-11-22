@@ -28,20 +28,7 @@ from ge_api.db.tables import (
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.ports.runner import PlacementObserver, RunHandle, RunStatus
 from ge_worker import store
-
-
-def _batch_ref(job_id: UUID, job_name: str) -> str:
-    """The external_ref a gcpbatch row holds in production: its typed handle's JSON."""
-    # `GcpBatchHandle` defines the handle's shape. Other tests set their own fields on
-    # it; this helper only covers the two plain-string refs in this file.
-    typed = GcpBatchHandle(
-        job_id=job_id,
-        project="p",
-        region="us-east1",
-        bucket="b",
-        agent=PhaseRecord(job_name=job_name),
-    )
-    return typed.model_dump_json()
+from ge_worker.testing import batch_handle_json
 
 
 class SecuringRunner(PlacementFakeRunner):
@@ -60,7 +47,7 @@ class SecuringRunner(PlacementFakeRunner):
         """Return a moved handle whose phase has secured a VM."""
         self.secured = True
         current = await super().status(handle, observer=observer)
-        ref = _batch_ref(handle.job_id, "secured")
+        ref = batch_handle_json(handle.job_id, job_name="secured")
         return current.model_copy(update={"external_ref": ref})
 
     async def provider_metadata(self, job_id: UUID) -> dict[str, Any]:
@@ -109,7 +96,8 @@ async def test_a_poll_move_records_a_secured_vm_and_stops_counting_the_sibling(
     assert await store.run_group_vm_count(session, group_id) == 2
     await service.poll(session, jobs[0])
     await session.refresh(jobs[0], ["provider_phases", "external_ref"])
-    assert jobs[0].external_ref == _batch_ref(jobs[0].job_id, "secured")
+    secured = batch_handle_json(jobs[0].job_id, job_name="secured")
+    assert jobs[0].external_ref == secured
     assert {row.phase for row in jobs[0].provider_phases} == {"agent"}
     assert await store.run_group_vm_count(session, group_id) == 1
 
@@ -178,7 +166,7 @@ async def test_a_checkpoint_records_provider_metadata(
     job.workflow_run_id = "run"
     # The commit below fails on a plain-string ref: the settlement query's
     # `parked_batch_trial` casts it to JSONB on a gcpbatch row, so no assert is needed.
-    job.external_ref = _batch_ref(job.job_id, "before")
+    job.external_ref = batch_handle_json(job.job_id, job_name="before")
     await session.commit()
     runner = PlacementFakeRunner()
     service = _service(session, runner, gcp=_two_regions("e2-standard-4"))
@@ -191,7 +179,10 @@ async def test_a_checkpoint_records_provider_metadata(
 
     monkeypatch.setattr(service, "_record_provider_metadata", record)
     await service._checkpoint_runner_preparation(
-        session, job, _batch_ref(job.job_id, "secured"), preparing=True
+        session,
+        job,
+        batch_handle_json(job.job_id, job_name="secured"),
+        preparing=True,
     )
     assert recorded == [job.job_id]
 

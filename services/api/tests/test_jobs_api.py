@@ -3362,9 +3362,10 @@ async def test_a_model_route_agent_retry_with_a_judge_keeps_its_agent_credential
     assert created.status_code == 202, created.text
     source = await session.get(JobSubmission, created.json()["job_id"])
     assert source is not None
-    # hermes, because pinned Harbor routes OpenRouter for it and refuses nop.
+    # hermes, because pinned Harbor routes OpenRouter for it and refuses nop; the entry
+    # is what `_agent_entries` writes for the route's target below.
     config = dict(source.harbor_job_config)
-    config["agents"] = [{**row, "name": "hermes"} for row in config["agents"]]
+    config["agents"] = [{"name": "hermes", "model_name": "openrouter/model-a"}]
     source.harbor_job_config = config
     judge = await _openai_key(client, "judge")
     stray = await client.post(
@@ -3449,9 +3450,10 @@ async def test_a_model_route_retry_keeps_a_google_judge_key_only_with_no_selecto
     assert created.status_code == 202, created.text
     source = await session.get(JobSubmission, created.json()["job_id"])
     assert source is not None
-    # hermes, because pinned Harbor routes OpenRouter for it and refuses nop.
+    # hermes, because pinned Harbor routes OpenRouter for it and refuses nop; the entry
+    # is what `_agent_entries` writes for the route's target below.
     config = dict(source.harbor_job_config)
-    config["agents"] = [{**row, "name": "hermes"} for row in config["agents"]]
+    config["agents"] = [{"name": "hermes", "model_name": "openrouter/model-a"}]
     source.harbor_job_config = config
     judge = await _google_key(client, "gemini")
     source.credentials[:] = [

@@ -78,7 +78,13 @@ from ge_worker.ingest import ingest_job_result as real_ingest_job_result
 from ge_worker.schema_gate import WorkerRestartRequired
 from ge_worker.service import JobService, PollOutcome
 from ge_worker.settings import WorkerSettings
-from ge_worker.testing import claim, drive, launch_next
+from ge_worker.testing import (
+    claim,
+    drive,
+    launch_next,
+    launch_ref,
+    move_to_lane,
+)
 
 #: The host queue a test worker resolved at startup.
 HOST_QUEUE = "ge-runs-local-test"
@@ -132,13 +138,14 @@ class FakeRunner:
         self.discarded.append(job_id)
 
     async def submit(self, spec: JobSpec) -> RunHandle:
+        """Raise the scripted error, else record the spec and return a handle."""
         if self.submit_error is not None:
             raise self.submit_error
         self.submissions.append(spec)
         return RunHandle(
             job_id=spec.job_id,
             status=RunStatus.RUNNING,
-            external_ref="4242",
+            external_ref=launch_ref(spec),
             output_dir=Path(f"/tmp/ge-runs/{spec.job_id}/jobs/{spec.job_id}"),
             started_at=datetime.now(UTC),
         )
@@ -1816,7 +1823,7 @@ async def test_ingest_reads_tasks_from_the_store_and_a_local_root_only_locally(
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
-    job.environment = lane
+    move_to_lane(job, lane)
     await session.flush()
     runner.status_value = RunStatus.SUCCEEDED
 
@@ -5682,7 +5689,7 @@ async def test_a_finished_job_has_no_runner_output_for_the_worker_to_discard(
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
-    job.environment = lane
+    move_to_lane(job, lane)
     await session.flush()
     await service.poll(session, job)
     assert runner.trees_discarded == []  # never while the job runs
@@ -5949,7 +5956,7 @@ async def test_a_gcpbatch_job_is_never_uploaded_through_the_docker_ship_path(
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
-    job.environment = "gcpbatch"
+    move_to_lane(job, "gcpbatch")
     await session.flush()
     await service.poll(session, job)
     runner.status_value = RunStatus.SUCCEEDED
@@ -5976,7 +5983,7 @@ async def test_a_batch_lane_job_gets_no_preview_work_from_the_worker(
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None and job.output_dir is not None
-    job.environment = "gcpbatch"
+    move_to_lane(job, "gcpbatch")
     await session.flush()
 
     running = await service.poll(session, job)
@@ -5998,7 +6005,7 @@ async def test_a_running_trial_is_polled_without_runner_preparation(
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
-    job.environment = "gcpbatch"
+    move_to_lane(job, "gcpbatch")
 
     async def prepare(*args):
         """A moved toolchain would need preparation only before another launch."""
@@ -6031,7 +6038,7 @@ async def test_runner_preparation_at_a_phase_boundary_preserves_observation(
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job = await launch_next(service, session)
     assert job is not None
-    job.environment = "gcpbatch"
+    move_to_lane(job, "gcpbatch")
 
     async def status(*args, session=None):
         """The finished predecessor reaches an adapter's new-phase boundary."""

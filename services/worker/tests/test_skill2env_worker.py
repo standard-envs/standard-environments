@@ -59,6 +59,11 @@ class ConversionRunner(FakeRunner):
             ).model_dump_json(),
         )
 
+    async def submit(self, spec):
+        """Return the conversion journal as the ref, as the production runner does."""
+        started = await super().submit(spec)
+        return started.model_copy(update={"external_ref": self.handle().external_ref})
+
     async def status(self, handle):
         """Expose the next phase and status as a real kind runner does."""
         return self.handle(self.status_value)
