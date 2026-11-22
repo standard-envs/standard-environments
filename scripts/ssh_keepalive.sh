@@ -136,10 +136,10 @@ my $pid;
 # Ctrl-C signals this group, not the probe group. Kill that group before exiting.
 my $stop = sub {
     my ($sig) = @_;
-    if ($pid) {
+    # An empty group is not signalled: its id can be reused.
+    if ($pid && kill(0, -$pid)) {
         kill "TERM", -$pid;
         kill "KILL", -$pid;
-        kill "KILL", $pid;
         waitpid($pid, 0);
     }
     exit($sig eq "INT" ? 130 : 143);
@@ -162,6 +162,8 @@ if ($pid == 0) {
     exec @ARGV or die "exec: $!\n";
 }
 setpgid($pid, $pid);
+# Review (PR 2615), shown invalid: these stay blocked until the pid is stored
+# and the group is set, so this handler cannot run with an empty pid.
 sigprocmask(SIG_UNBLOCK, $blocked) or die "sigprocmask: $!\n";
 my $phase = 0;
 local $SIG{ALRM} = sub {
@@ -191,8 +193,8 @@ alarm 0;
 
 # Print ServerAliveInterval from that ssh -G output. Arguments are run_g's,
 # including the optional interval and --exec for one program path.
-# A cancelled supervisor exits above 128 and stops the check. Any other failure
-# prints no interval, which already refuses.
+# A cancelled supervisor exits above 128. Any other failure prints no interval,
+# which already refuses. ask runs in a substitution, so take exits this script.
 ask() {
   code=0
   raw=$(run_g "$@") || code=$?
@@ -200,6 +202,12 @@ ask() {
     exit "$code"
   fi
   printf '%s\n' "$raw" | sed -n 's/^serveraliveinterval //p'
+}
+
+take() {
+  code=0
+  interval=$(ask "$@") || code=$?
+  [ "$code" -le 128 ] || exit "$code"
 }
 
 # Warn when ControlMaster is on and a ControlPath is set. A running master
@@ -251,9 +259,9 @@ interval=
 if [ -n "$probe" ]; then
   require_perl
   if [ -n "$exec_one" ]; then
-    interval=$(ask --exec "$command") || true
+    take --exec "$command"
   else
-    interval=$(ask "${command:-ssh}") || true
+    take "${command:-ssh}"
   fi
 fi
 # Review (#2506), shown invalid: plink, putty and a wrapper failing `-G` are judged by
@@ -277,7 +285,7 @@ take_named() {
   named=$(command_interval)
   if [ -n "$named" ]; then
     require_perl
-    interval=$(ask ssh "$named") || true
+    take ssh "$named"
   fi
 }
 
@@ -290,7 +298,7 @@ case ${probe:-0}:$base in
     else
       [ -n "$interval" ] || {
         require_perl
-        interval=$(ask ssh "$(command_interval)") || true
+        take ssh "$(command_interval)"
       }
     fi
     ;;

@@ -1104,9 +1104,12 @@ def test_a_timed_out_ssh_probe_does_not_take_the_default_keepalive(tmp_path) -> 
     assert not called.exists()
 
 
-def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(tmp_path) -> None:
-    """Ctrl-C reaches the supervisor, which kills the probe and a descendant
-    the terminal's signal never reaches."""
+@pytest.mark.parametrize("caught", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
+def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
+    tmp_path, caught
+) -> None:
+    """SIGINT, SIGTERM and SIGHUP reach the supervisor, which kills the probe
+    and a descendant the terminal never reaches."""
     _command(
         tmp_path / "bin",
         "ssh",
@@ -1126,7 +1129,7 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(tmp_path) -> Non
     }
     env |= {
         "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
-        "GIT_SSH_COMMAND": "ssh",
+        "GIT_SSH_COMMAND": "env ssh",
         **NO_GIT_CONFIG,
     }
     read_fd, write_fd = os.pipe()
@@ -1156,7 +1159,7 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(tmp_path) -> Non
             assert piece
             chunks += piece
         leader = int(chunks.split()[0])
-        os.killpg(proc.pid, signal.SIGINT)
+        os.killpg(proc.pid, caught)
         proc.wait(timeout=5)
         with pytest.raises(ProcessLookupError):
             os.kill(leader, 0)
