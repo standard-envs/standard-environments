@@ -48,6 +48,9 @@ def test_credentials_guide_says_where_a_saved_key_or_sign_in_goes():
     assert "no page or API returns one" not in kept
 
 
+# Review finding shown invalid (tautological): this guards the guide text In-app
+# docs rule 1 requires, as this module's other guide tests do, and fails if that
+# sentence is removed.
 def test_retry_guide_says_the_regrade_limit_bounds_the_batch_read():
     """The retry guide states that a regrade limit bounds the Batch evidence read."""
     text = "".join(
@@ -60,6 +63,7 @@ def test_retry_guide_says_the_regrade_limit_bounds_the_batch_read():
     assert "replacement limit also bounds the Batch evidence read" in text
     assert "stays unread when an earlier source is refused" in text
     assert "graded from its trial still takes a slot" in text
+    assert "listed as over the replacement limit, and a higher limit" in text
 
 
 def _block(slug: str, block_id: str) -> dict:

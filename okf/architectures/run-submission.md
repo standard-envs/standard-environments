@@ -1148,7 +1148,8 @@ since in production they were mostly quotas that reset hours later.
   replacement loop's order. That budget is the caller's existing replacement limit,
   not a separate cap. A Batch source outside that read stays outside it, including
   when an earlier source is refused and spends no slot, because reading the tree
-  then would hold the retry lock. A source the limit already excludes when the loop
+  then would hold the retry lock. Its runs count under `replacement_limit`, which the runs
+  table shows as over the replacement limit, and a higher limit reads the source. A source the limit already excludes when the loop
   reaches it is skipped before any trial lookup. Which of those Batch sources kept a
   trial is read in one query under the retry lock, when the first of them still has a
   slot, and that query also covers later ones the limit then skips.

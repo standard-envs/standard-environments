@@ -49,6 +49,8 @@ async def source_bundle(session, users, bundle_storage, tmp_path) -> str:
     return result.task.archive_digest
 
 
+# Review finding shown invalid (no positive control): the refused-slot test asserts
+# this matches the one batched lookup, so a change to that SQL fails there.
 def _trial_lookup(statement: str) -> bool:
     """Whether a statement asks which sources kept a trial, per source or batched."""
     sql = " ".join(statement.split())

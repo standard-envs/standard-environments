@@ -1,0 +1,68 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:21:18.618548Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade budget paragraph and the skipped-reasons paragraph against run_group_retries.py's source loop (the unbudgeted_batch skip) and the runs table's replacement_limit label; the rest of the note was not reread."
+  details: "An unread Batch source after a refusal is counted under replacement_limit, shown as over the replacement limit, and a higher limit reads it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:21:20.207342Z"
+  kind: reread
+  status: pass
+  method: "Read the Retry and rerun guide passage against retry-and-rerun.json's regrade paragraph; the rest of the note was not reread."
+  details: "The guide passage now says a skipped unread Batch source is listed as over the replacement limit, which a higher limit includes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:21:21.802983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run_group_retries.py changed; the only change there is a review note comment above unbudgeted_batch. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements and regrade budget with no match; not reread."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:21:21.802983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run_group_retries.py changed; the only change there is a review note comment above unbudgeted_batch. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements and regrade budget with no match; not reread."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:21:21.802983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run_group_retries.py changed; the only change there is a review note comment above unbudgeted_batch. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements and regrade budget with no match; not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:21:21.802983Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run_group_retries.py changed; the only change there is a review note comment above unbudgeted_batch. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements and regrade budget with no match; not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:23:18.930899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on how a skipped unread Batch Regrade source is counted. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget and evidence read: only task-qa matched evidence read, about QA refinement, not Regrade; not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:23:18.930899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on how a skipped unread Batch Regrade source is counted. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget and evidence read: only task-qa matched evidence read, about QA refinement, not Regrade; not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:23:18.930899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on how a skipped unread Batch Regrade source is counted. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget and evidence read: only task-qa matched evidence read, about QA refinement, not Regrade; not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:23:18.930899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on how a skipped unread Batch Regrade source is counted. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget and evidence read: only task-qa matched evidence read, about QA refinement, not Regrade; not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T20:23:18.930899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on how a skipped unread Batch Regrade source is counted. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget and evidence read: only task-qa matched evidence read, about QA refinement, not Regrade; not reread."
