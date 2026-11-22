@@ -768,14 +768,19 @@ def _signalled_task(
     *,
     own_group: bool,
     start_seconds: float = 120,
+    under_nohup: bool = False,
 ) -> subprocess.Popen[str]:
     """Start the real task on a command that names the stop signal it is sent and exits
     7, and return mise's process once that command has said it is ready."""
     task = _real_task(tmp_path, monkeypatch)
-    # Blocked before "started" and read with sigwait, so an early signal is kept.
+    if under_nohup:
+        task = ["nohup", *task]
+    # Blocked before "started" and read with sigwait, so an early signal is kept; SIGHUP
+    # is reset first, because a signal `nohup` left ignored is dropped, not held.
     waits = (
         "import signal\n"
         "stops = {signal.SIGTERM, signal.SIGHUP, signal.SIGINT}\n"
+        "signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
         "signal.pthread_sigmask(signal.SIG_BLOCK, stops)\n"
         "print('started', flush=True)\n"
         "print(signal.Signals(signal.sigwait(stops)).name, flush=True)\n"
@@ -826,13 +831,21 @@ def test_a_task_that_never_starts_fails_the_test_and_is_stopped(
     assert spawned[0].returncode == -signal.SIGKILL
 
 
-@pytest.mark.parametrize("name", ["SIGTERM", "SIGHUP"])
-def test_mise_forwards_a_stop_signal_to_the_task(tmp_path, monkeypatch, name) -> None:
-    """A stop signal sent to the process git started, which is mise, arrives at the
-    command the task runs, as the hook's own traps need."""
+@pytest.mark.parametrize(
+    ("name", "under_nohup"),
+    [("SIGTERM", False), ("SIGHUP", False), ("SIGHUP", True)],
+    ids=["SIGTERM", "SIGHUP", "SIGHUP-under-nohup"],
+)
+def test_mise_forwards_a_stop_signal_to_the_task(
+    tmp_path, monkeypatch, name, under_nohup
+) -> None:
+    """A stop signal sent to mise, the process git started, arrives at the command the
+    task runs, as the hook's own traps need, also when `nohup` ignores SIGHUP."""
     # SIGINT is the next test's: mise hands it to its Ctrl-C handler, not this
     # forwarding thread, and on a heavily loaded machine that path can lose it.
-    process = _signalled_task(tmp_path, monkeypatch, own_group=False)
+    process = _signalled_task(
+        tmp_path, monkeypatch, own_group=False, under_nohup=under_nohup
+    )
     try:
         process.send_signal(getattr(signal, name))
         output, _ = process.communicate(timeout=30)
