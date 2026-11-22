@@ -5,3 +5,10 @@
   status: pass
   method: "Read the owner-rule paragraph, the nested-retry sentence and the new migration sentence against results._regrade_source_failure, replacement_failure.inherited_by and migration 9e4b7a1c3d62 (_RESTORE, root, GRADED)."
   details: "Follow-up to 2636: a retry's ingest below another user's replacement reads the root's failure when the parent's copy is its cut, and a migration restores rows stored cut."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-22T22:21:06.808232Z"
+  kind: reread
+  status: pass
+  method: "Reread the nested-retry sentences against replacement_failure._walk_origin, uncut and _walk_replacements, and results._regrade_source_failure."
+  details: "The walk that starts below another user's replacement now reads the root's whole failure and the agent run's submitter, as ingest does."
