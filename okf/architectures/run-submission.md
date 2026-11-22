@@ -1393,7 +1393,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   longer see is named `no task <id>`, as `retry_grading_job` refuses it for that owner,
   and so is a trial whose task row is gone, or that has no task id when the trial it
   regrades has none either (`no task None`). A failed regrade whose own trial has no task
-  id is offered, since `retry_grading_job` grades its lineage root's latest version. One
+  id is read against the newest version of its lineage root's task that the owner may
+  run, the version `retry_grading_job` grades (`latest_regrade_choice`), and with none it
+  is named `no task <root's task id>`. One
   `visible_to` read per owner decides this before any task.toml is read, so no viewer
   sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
   its lineage walk included, binds its ids as one array, so the preview still loads for a

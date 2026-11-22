@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: Named only because run-outcome-classification.md changed. Searched the note for retained_trial_cost, measured-cost, cost authority, array and run totals: no matches. The note was not read in full."
   details: "No change: the dependency's edit adds one sentence that run totals bind their job ids as one array parameter, which this reward-scoring survey does not describe."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T15:44:39.902058Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview's no-task sentences against _RegradeEvidence.read, version and withheld in run_group_retries.py, latest_runnable_versions and latest_regrade_choice in regrade.py, and retry_grading_job in jobs.py (lines 2085-2123)."
+  details: "The preview paragraph now says a failed regrade whose own trial has no task id is read against the newest version of its lineage root's task the owner may run, the version retry_grading_job grades, and is named no task <root's task id> when there is none; before, it was offered whenever the root had a task id."

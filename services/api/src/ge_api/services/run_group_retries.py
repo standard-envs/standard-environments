@@ -94,6 +94,7 @@ from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
     RegradeRoot,
     has_provenance_decision,
+    latest_runnable_versions,
     proven_source_identity,
     provenance_failure,
     recorded_source_failures,
@@ -651,6 +652,7 @@ class _RegradeEvidence:
     refusals: Mapping[UUID, list[Trial]]
     active: frozenset[UUID]  # lineage roots with a regrade queued or running
     hidden: frozenset[tuple[str, UUID]]  # (owner, task version) the owner cannot see
+    chosen: Mapping[tuple[str, UUID], Task]  # (owner, root's task): version it may run
 
     @classmethod
     async def read(
@@ -665,12 +667,16 @@ class _RegradeEvidence:
                 versions[candidate.owner].add(candidate.trial.task_id)
         # Review (PR 2618): one read per distinct job owner, and a group's jobs share
         # its submitter, so a group makes one role read and one `visible_to` read here.
+        principals = {
+            user_id: await owner_principal(session, user_id)
+            for user_id in {candidate.owner for candidate in found}
+        }
         hidden: set[tuple[str, UUID]] = set()
         for user_id, task_ids in versions.items():
             seen = await session.scalars(
                 sa.select(Task.task_id).where(
                     Task.task_id == sa.any_(uuid_array(list(task_ids))),
-                    visible_to(await owner_principal(session, user_id)),
+                    visible_to(principals[user_id]),
                 )
             )
             hidden.update((user_id, task_id) for task_id in task_ids - set(seen))
@@ -726,6 +732,22 @@ class _RegradeEvidence:
         root_trials = {
             trial_id: resolved_roots[trial_id].trial for trial_id in root_trials
         }
+        # A trial with no task id grades the newest version of its root's task that the
+        # owner may run (`latest_regrade_choice`), read once per owner.
+        lineages: defaultdict[str, set[UUID]] = defaultdict(set)
+        for candidate in found:
+            root = root_trials.get(candidate.root_id) if candidate.root_id else None
+            own = candidate.trial
+            if own is not None and own.task_id is None and root and root.task_id:
+                lineages[candidate.owner].add(root.task_id)
+        chosen: dict[tuple[str, UUID], Task] = {}
+        for user_id, task_ids in lineages.items():
+            newest = await latest_runnable_versions(
+                session, task_ids, principals[user_id]
+            )
+            chosen.update(
+                ((user_id, task_id), task) for task_id, task in newest.items()
+            )
         source_ids = {
             candidate.source_id or root_trials[candidate.root_id].job_id
             for candidate in found
@@ -777,12 +799,23 @@ class _RegradeEvidence:
             refusals=await regrade_refusals(session, roots),
             active=active,
             hidden=frozenset(hidden),
+            chosen=chosen,
         )
 
     def graded(self, candidate: _RegradeCandidate) -> Trial | None:
         """The lineage root whose record a press would grade for *candidate*."""
         root = self.root_trials.get(candidate.root_id) if candidate.root_id else None
         return root or candidate.trial
+
+    def version(self, candidate: _RegradeCandidate) -> Task | None:
+        """The task version a press grades for *candidate*: its trial's own, or for a
+        trial with no task id the one `latest_regrade_choice` takes for its root."""
+        trial, graded = candidate.trial, self.graded(candidate)
+        if trial is None or trial.task_id is not None:
+            return candidate.task
+        if graded is None or graded.task_id is None:
+            return None
+        return self.chosen.get((candidate.owner, graded.task_id))
 
     def regrades_of(self, candidate: _RegradeCandidate) -> list[Trial]:
         """The refused regrades of the record a press would grade for *candidate*."""
@@ -846,26 +879,22 @@ class _RegradeEvidence:
                 )
                 if refusal:
                     return refusal
-            # `retry_grading_job` finds no task the owner can see, or none; a trial with
-            # no task id grades its lineage root's latest version instead.
+            # `retry_grading_job` finds no version the owner can see and run, or none.
             if trial is not None and (
                 (candidate.owner, trial.task_id) in self.hidden
-                or (
-                    candidate.task is None  # its task row is gone
-                    if trial.task_id is not None
-                    else graded is None or graded.task_id is None
-                )
+                or self.version(candidate) is None
             ):
                 # Review: `no task None` is the press's `no_task_refusal` text (#2436).
-                return no_task_refusal(trial.task_id)
+                return no_task_refusal(trial.task_id or (graded or trial).task_id)
             if refusal := grading_evidence_refusal(source, source_trial):
                 return refusal
-        if trial is None or candidate.task is None:
+        task = self.version(candidate)
+        if trial is None or task is None:
             return None  # A retained CAS tree can be regraded without a trial row.
-        # A slot regrades its trial's own version; one not graded in place ran that
-        # version's steps, so only Harbor's recorded verdict can refuse it (no read).
+        # A slot regrades the version above; one not graded in place ran that version's
+        # steps, so only Harbor's recorded verdict can refuse it (no read).
         refusal = recorded_version_refusal(
-            trial.task_id, trial, self.regrades_of(candidate)
+            task.task_id, trial, self.regrades_of(candidate)
         )
         # The press names it among the task's reasons (`regrade_task_choices`).
         return task_regrade_refusal_reason([refusal]) if refusal else None
@@ -920,7 +949,7 @@ async def _withheld_regrades(
     withheld: Counter[str] = Counter()
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
     for candidate in found:
-        trial, task = candidate.trial, candidate.task
+        trial, task = candidate.trial, evidence.version(candidate)
         if (reason := evidence.withheld(candidate)) is not None:
             withheld[reason] += 1
         elif candidate.graded_in_place and trial is not None and task is not None:

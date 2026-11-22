@@ -10,6 +10,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables.gateway_routes import JobGatewayRoute
@@ -772,20 +773,32 @@ async def regrade_task_choices(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+async def latest_runnable_versions(
+    session: AsyncSession, task_ids: Collection[UUID], principal: Principal
+) -> dict[UUID, Task]:
+    """The newest version of each given task's lineage the principal may run; a View
+    grant reads a version but cannot run it, so that author's verifier stays out."""
+    if not task_ids:
+        return {}
+    given = aliased(Task)
+    rows = await session.execute(
+        sa.select(given.task_id, Task)
+        .join(Task, sa.and_(Task.org == given.org, Task.name == given.name))
+        .where(given.task_id == sa.any_(uuid_array(task_ids)), runnable_to(principal))
+        .order_by(given.task_id, Task.version.desc())
+        .distinct(given.task_id)
+    )
+    return {task_id: task for task_id, task in rows.tuples()}
+
+
 async def latest_task_versions(
     session: AsyncSession, tasks: Iterable[Task], principal: Principal
 ) -> dict[tuple[str, str], int]:
-    """The newest version of each task the principal may run, by org and name; a View
-    grant reads a version but cannot run it, so that author's verifier stays out."""
-    names = list({(task.org, task.name) for task in tasks})
-    if not names:
-        return {}
-    rows = await session.execute(
-        sa.select(Task.org, Task.name, sa.func.max(Task.version))
-        .where(sa.tuple_(Task.org, Task.name).in_(names), runnable_to(principal))
-        .group_by(Task.org, Task.name)
+    """The newest version of each task the principal may run, by org and name."""
+    newest = await latest_runnable_versions(
+        session, {task.task_id for task in tasks}, principal
     )
-    return {(org, name): version for org, name, version in rows.tuples()}
+    return {(task.org, task.name): task.version for task in newest.values()}
 
 
 async def latest_regrade_choice(
