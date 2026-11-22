@@ -1408,7 +1408,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   reads the task.toml of every version the owner can see (`regrade_task_choices`). The
   preview reads only the version the slot would grade, and only when the slot's own run
   or its root's run graded in place, or the slot grades another version than the root's
-  run ran. Otherwise that run ran the version's steps, so Harbor's same-steps rule passes. One
+  run ran. Otherwise that run ran the version's steps, so Harbor's same-steps rule passes,
+  but a version with no stored bundle is still named `task cannot be regraded: task has no
+  stored bundle` with no read, as `regrade_task_choices` refuses every such version. A
+  record's agent is proven by its job's answered gateway calls only when
+  `source_job_trial_counts` gives that job one admitted trial, the count the press reads,
+  for a lineage root's record as for a slot's own. One
   `visible_to` read per owner decides this before any task.toml is read, so no viewer
   sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
   its lineage walk included, binds its ids as one array, so the preview still loads for a

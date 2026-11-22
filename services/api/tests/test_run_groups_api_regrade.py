@@ -2362,3 +2362,68 @@ async def test_a_source_only_retry_is_offered_without_its_own_trial(
     pressed = await _regrade(client, group_id, "source-only-offered-press")
 
     assert pressed.status_code == 202 and pressed.json()["created_count"] == 1
+
+
+async def test_regrade_withholds_a_version_with_no_stored_bundle_as_the_press_does(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A slot graded at its root's own version whose bundle is gone is refused by the
+    press's per-version rule, so the panel names that refusal and offers the other."""
+    group_id, tasks, _, _, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-no-bundle"
+    )
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        await _keep_trial(session, job, task, tmp_path, bundle_storage)
+    tasks[0].archive_digest = None
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-no-bundle-again")
+
+    withheld = {"task cannot be regraded: task has no stored bundle": 1}
+    assert state["regrade_skipped_details"] == withheld
+    assert state["regradable_count"] == 1
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
+
+
+async def test_regrade_reads_a_roots_answered_calls_as_the_press_does(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A root whose one-trial job's gateway answered calls proves its agent ran, as the
+    press reads it from the job's trial count, so the panel offers both slots."""
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-calls"
+    )
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        await _keep_trial(session, job, task, tmp_path, bundle_storage)
+    roots[0].harbor_payload = {
+        **roots[0].harbor_payload,
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {"requests": 2, "failed_requests": 0, "scope": "job"},
+        "_ge_attempt_outcome": "failed",
+        "_ge_attempt_failure": {
+            "phase": "verifier",
+            "code": "verifier_not_scored",
+            "message": "grader timed out",
+            "retryable": False,
+        },
+    }
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-root-calls-again")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["skipped_details"] == {}, response.text
+    assert response.json()["created_count"] == 2, response.text
+    assert state["regrade_skipped_details"] == {}
+    assert state["regradable_count"] == 2

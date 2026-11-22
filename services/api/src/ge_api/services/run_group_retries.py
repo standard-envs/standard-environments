@@ -92,6 +92,7 @@ from ge_api.services.owner_key_spend import (
     group_spends_owner_keys,
 )
 from ge_api.services.regrade import (
+    NO_STORED_BUNDLE,
     RegradeEligibilityUnavailable,
     RegradeRoot,
     has_provenance_decision,
@@ -806,13 +807,24 @@ class _RegradeEvidence:
         active = frozenset(
             root for root in (await session.scalars(in_flight) if roots else ()) if root
         )
+        record_jobs = {
+            trial.job_id for trial in root_trials.values() if trial.job_id is not None
+        } | {
+            candidate.trial.job_id
+            for candidate in found
+            if candidate.root_id is None
+            and candidate.trial is not None
+            and candidate.trial.job_id is not None
+        }
         return cls(
             resolved=resolved_roots,
             root_trials=root_trials,
             sources=sources,
             trial_payloads=trial_payloads,
             trial_counts=await source_job_trial_counts(
-                session, {job_id for job_id in payload_job_ids | source_ids if job_id}
+                session,
+                {job_id for job_id in payload_job_ids | source_ids if job_id}
+                | record_jobs,
             ),
             proven_failures=proven_source_failures,
             refusals=await regrade_refusals(session, roots),
@@ -916,16 +928,14 @@ class _RegradeEvidence:
                 and provenance_failure(provenance) is None
             )
             if not proven:
-                own_payloads = (
-                    self.trial_payloads.get(source_trial.job_id, [])
+                count = (
+                    self.trial_counts.get(source_trial.job_id)
                     if source_trial.job_id is not None
-                    else []
+                    else None
                 )
                 refusal = source_agent_refusal(
                     source_trial.harbor_payload,
-                    source_agent_requests(
-                        source_trial.harbor_payload, len(own_payloads)
-                    ),
+                    source_agent_requests(source_trial.harbor_payload, count),
                 )
                 if refusal:
                     return refusal
@@ -947,6 +957,8 @@ class _RegradeEvidence:
         task = self.version(candidate)
         if trial is None or task is None or graded is None:
             return None  # A retained CAS tree can be regraded without a trial row.
+        if task.archive_digest is None:  # `regrade_task_choices` refuses it unread
+            return task_regrade_refusal_reason([NO_STORED_BUNDLE])
         if self.reads_toml(candidate):
             return None  # `_withheld_regrades` applies the press's task.toml rule
         # Its record's run ran this version's steps, so only Harbor's recorded verdict

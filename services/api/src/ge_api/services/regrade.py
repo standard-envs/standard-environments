@@ -671,6 +671,10 @@ def recorded_version_refusal(
     return None
 
 
+#: The press's per-version reason for a task whose bundle was never stored or is gone.
+NO_STORED_BUNDLE = "task has no stored bundle"
+
+
 async def task_toml_regrade_reasons(
     task: Task,
     task_toml: str | None,
@@ -680,7 +684,7 @@ async def task_toml_regrade_reasons(
     """Harbor's regrade rule for *task*'s stored task.toml, over *trial*'s record when
     given, which Harbor's recorded refusals bind per version; checked in a thread."""
     if task.archive_digest is None:
-        return ["task has no stored bundle"]
+        return [NO_STORED_BUNDLE]
     if task_toml is None:
         return ["task bundle has no task.toml"]
     if trial is None:
