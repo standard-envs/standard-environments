@@ -214,11 +214,13 @@ warn_control() {
   # The warning reads ssh -G, so a variant the keepalive check does not probe is not asked.
   [ -n "$probe" ] || return 0
   require_perl
+  code=0
   if [ -n "$exec_one" ]; then
-    raw=$(run_g --exec "$command") || true
+    raw=$(run_g --exec "$command") || code=$?
   else
-    raw=$(run_g "${command:-ssh}") || true
+    raw=$(run_g "${command:-ssh}") || code=$?
   fi
+  [ "$code" -le 128 ] || exit "$code"
   # sed reads the saved ssh -G text to the end. A here-doc would expand `$` in it.
   master=$(printf '%s\n' "$raw" | sed -n 's/^controlmaster //p' | sed -n '1p')
   cpath=$(printf '%s\n' "$raw" | sed -n 's/^controlpath //p' | sed -n '1p')

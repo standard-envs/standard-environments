@@ -1664,6 +1664,84 @@ def test_install_hooks_stops_when_the_keepalive_probe_is_cancelled(tmp_path) -> 
         os.close(read_fd)
 
 
+def test_install_hooks_stops_when_the_control_probe_is_cancelled(tmp_path) -> None:
+    """Cancelling the ControlMaster probe stops install-hooks before it writes
+    core.sshCommand for a keepalive the first probe already found missing."""
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    calls = tmp_path / "calls"
+    _command(
+        tmp_path / "bin",
+        "ssh",
+        "import os, time\n"
+        f"path = {str(calls)!r}\n"
+        "n = int(open(path).read() or '0') if os.path.exists(path) else 0\n"
+        "open(path, 'w').write(str(n + 1))\n"
+        "if n == 0:\n"
+        "    print('serveraliveinterval 0')\n"
+        "    raise SystemExit(0)\n"
+        "fd = int(os.environ['PROBE_FD'])\n"
+        "os.write(fd, f'{os.getpid()}\\n'.encode())\n"
+        "os.close(fd)\n"
+        "time.sleep(60)\n",
+    )
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
+    } | NO_GIT_CONFIG
+    base["PATH"] = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    subprocess.run(["git", "init", "-q"], cwd=repo, env=base, check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    read_fd, write_fd = os.pipe()
+    os.set_inheritable(write_fd, True)
+    base["PROBE_FD"] = str(write_fd)
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],
+            cwd=repo,
+            env=base,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            pass_fds=(write_fd,),
+        )
+        os.close(write_fd)
+        write_fd = -1
+        chunks = b""
+        while b"\n" not in chunks:
+            ready, _, _ = select.select([read_fd], [], [], 10)
+            assert ready, proc.stderr.read() if proc.stderr else b""
+            piece = os.read(read_fd, 64)
+            assert piece
+            chunks += piece
+        os.kill(_perl_supervisor(int(chunks.split()[0])), signal.SIGTERM)
+        done = proc.wait(timeout=15)
+        error = proc.stderr.read().decode() if proc.stderr else ""
+        assert done != 0, error
+        kept = subprocess.run(
+            ["git", "config", "core.sshCommand"],
+            cwd=repo,
+            env=base,
+            capture_output=True,
+        )
+        assert kept.stdout == b""
+    finally:
+        if write_fd >= 0:
+            os.close(write_fd)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        os.close(read_fd)
+
+
 @pytest.mark.parametrize(
     ("master", "path", "warns"),
     [
