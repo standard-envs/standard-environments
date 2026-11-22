@@ -1021,7 +1021,11 @@ def test_the_runner_refuses_a_callers_own_group(tmp_path, monkeypatch) -> None:
             start_new_session=False,
         )
 
-    commands = [options for options in started if "process_group" in options]
+    commands = [
+        options
+        for options in started
+        if options.get("start_new_session") or "process_group" in options
+    ]
     assert len(commands) == 1 and commands[0]["process_group"] == 0, commands
 
 
