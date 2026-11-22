@@ -563,6 +563,61 @@ def test_attest_retraction_preserves_another_confirming_record(
     assert _tier(okf) == "machine_confirmed"
 
 
+def test_attest_retraction_preserves_fractional_timestamps(tmp_path: Path) -> None:
+    """Retraction keeps timestamp precision on every valid reread record."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    source = attestation_path(okf, "a")
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(
+        """- note: "okf/architectures/service.md"
+  by: "codex/a"
+  at: "2026-10-12T10:00:00.123456Z"
+  kind: reread
+  status: pass
+  method: "Read the service note."
+- note: "okf/architectures/service.md"
+  by: "codex/a"
+  at: "2026-10-12T10:00:00.654321Z"
+  kind: reread
+  status: pass
+  method: "Verify the service note."
+""",
+        encoding="utf-8",
+    )
+
+    retraction = runner.invoke(
+        app,
+        [
+            "attest",
+            str(note),
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+            "--by",
+            "codex/a",
+            "--method",
+            "The first review was incomplete.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            "2026-10-12T10:00:00.123456Z",
+        ],
+    )
+
+    assert retraction.exit_code == 0, retraction.output
+    held = source.read_text(encoding="utf-8")
+    assert 'at: "2026-10-12T10:00:00.123456Z"' in held
+    assert 'at: "2026-10-12T10:00:00.654321Z"' in held
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert [(record.at.microsecond, record.status) for record in records] == [
+        (123456, "unknown"),
+        (654321, "pass"),
+    ]
+
+
 @pytest.mark.parametrize(
     "by,method",
     [("human:dave", "Read the passage."), ("claude/a", "manual-read of the passage")],

@@ -178,7 +178,7 @@ def attestation_path(okf_dir: Path, name: str, today: date | None = None) -> Pat
 
 def render_record(record: AttestationRecord) -> str:
     """One record as YAML list lines, strings double-quoted (JSON strings are YAML)."""
-    at = record.at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    at = record.at.astimezone(UTC).isoformat(timespec="auto").replace("+00:00", "Z")
     lines = [
         f"- note: {json.dumps(record.note)}",
         f"  by: {json.dumps(record.by)}",

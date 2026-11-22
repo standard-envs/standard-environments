@@ -450,7 +450,7 @@ def attest_cmd(
             record = AttestationRecord(
                 note=note_name,
                 by=by,
-                at=datetime.now(UTC),
+                at=datetime.now(UTC).replace(microsecond=0),
                 kind=kind,
                 status=verdict,
                 method=text,
