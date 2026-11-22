@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping
+from collections import defaultdict
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -768,18 +776,39 @@ async def _locked_submissions(
     }
 
 
+async def _stored_failure_texts(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> defaultdict[UUID, set[str]]:
+    """The message and code of each failed attempt stored in *job_ids*, as the demotion
+    writes one into a job's error columns."""
+    failure = Trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    texts: defaultdict[UUID, set[str]] = defaultdict(set)
+    rows = await session.execute(
+        sa.select(
+            Trial.job_id, failure["message"].astext, failure["code"].astext
+        ).where(
+            Trial.job_id == sa.any_(sa.literal(list(job_ids), sa.ARRAY(sa.Uuid))),
+            sa.func.jsonb_typeof(failure) == "object",
+        )
+    )
+    for job_id, message, code in rows:
+        texts[job_id].update(text for text in (message, code) if text)
+    return texts
+
+
 async def _promote_graded_jobs(
     session: AsyncSession,
     submissions: dict[UUID, JobSubmission],
     failures: dict[UUID, set[str]],
 ) -> list[UUID]:
     """Succeed each failed `harbor_run` job in *failures* with an attempt that counts
-    now; its error columns may only repeat a repaired attempt's own failure message."""
+    now; its error columns may only repeat an attempt's own failure message."""
     promoted: list[UUID] = []
     eligible: list[UUID] = []
+    stored = await _stored_failure_texts(session, sorted(failures))
     for identifier in sorted(failures):
         submission = submissions.get(identifier)
-        own = failures[identifier]
+        own = failures[identifier] | stored[identifier]
         if (
             submission is None
             or submission.kind != "harbor_run"

@@ -565,7 +565,8 @@ whose grader attested `batch_grader_incomplete`, which ingest fails as
 reason, so this pass never writes a 0. It is not paged by
 `--limit`: the outcome cursor never visits failed attempts. A job flips to succeeded only
 when a trial counts (and not every attempt failed) and its `last_error` and
-`terminal_error` are empty or repeat a rescored attempt's own failure message; both
+`terminal_error` are empty or repeat the failure message of an attempt the job stores,
+rescored now or still failed (a paged `--after` repair may reach only one of them); both
 passes lock submissions in job UUID order before trial rows. The timeout repair also clears a one-machine trial's stored
 `AgentSafetyRefusalError` column and leaves a stored `NonZeroAgentExitCodeError` one. Ingest deleted the criterion rows of every attempt it
 failed, so an applied run then runs the verifier-details backfill on exactly the trials
@@ -1305,8 +1306,9 @@ this change, so it is not one of the two writers. A recheck that fails a replace
 same background task runs once that commit lands, so the backfill command's drain waits
 for the whole chain before it exits. Each recheck that fails a replacement also asks for
 `demote_failed_jobs` on the jobs it touched (`ask_demotion`, run after that recheck's commit
-like every other caller's demotion), so a job whose last counted attempt a recheck fails
-ends failed with no further command. A process
+like every other caller's demotion), so a job whose every other attempt had already
+failed, once a recheck fails its last counted one, ends failed with no further command;
+a stored attempt with no failure record and no exception keeps it succeeded. A process
 that stops between a commit and its recheck, by a crash or by `stop_beside` cancelling
 it at a graceful shutdown, or a recheck that raises (logged as `replacement source
 recheck failed` with the error's class only, since a database error repeats its bound

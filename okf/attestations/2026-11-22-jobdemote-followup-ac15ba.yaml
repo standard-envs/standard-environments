@@ -1,0 +1,14 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/jobdemote-followup"
+  at: "2026-11-22T15:21:14.169843Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for promot, demot, every attempt, job_demotion and attempt_outcome; its only match is the link to run-outcome-classification.md about the reward mean, which this change does not touch. The rest was not read."
+  details: "run-outcome-classification.md now qualifies when a recheck's failure demotes a job; the survey cites that note only for how a reward is averaged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/jobdemote-followup"
+  at: "2026-11-22T15:21:15.850106Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for read-a-trial, promot, demot and every attempt and found no match; it covers how guides are authored and bound to pages, not one guide sentence. The rest was not read."
+  details: "read-a-trial.json qualifies one sentence on when a run turns failed; guide authoring rules are unchanged."

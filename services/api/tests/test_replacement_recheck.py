@@ -164,7 +164,8 @@ async def _scored_in_the_backfill_window(
         """Search as the backfill does, then let ingest commit a score it read before
         the failure was stored."""
         found = await search(*args, **kwargs)
-        scored.append(await _ingest(factory, job_id, held))
+        if not scored:
+            scored.append(await _ingest(factory, job_id, held))
         return found
 
     monkeypatch.setattr(
@@ -414,4 +415,8 @@ async def test_the_backfills_recheck_that_fails_a_jobs_only_attempt_fails_the_jo
 
     async with factory() as check:
         job_id = (await check.get(Trial, replacement_id)).job_id
+        stored = await check.scalar(
+            sa.select(sa.func.count()).select_from(Trial).where(Trial.job_id == job_id)
+        )
+        assert stored == 1
         assert (await check.get(JobSubmission, job_id)).status == RunStatus.FAILED

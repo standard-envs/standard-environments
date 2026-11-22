@@ -1332,6 +1332,33 @@ async def test_a_rescored_agent_exit_promotes_a_job_whose_other_trial_failed(
     assert submission.terminal_error is None
 
 
+async def test_a_paged_repair_of_one_trial_promotes_a_job_failed_with_another_s_message(
+    session, users
+):
+    """A job failed with a still-failed attempt's message is promoted once a later
+    page repairs a different attempt, as when both are repaired in one run."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    await _failed_split_agent_job(
+        session, job_id=job_id, n_trials=2, error="first attempt failed"
+    )
+    await _failed_split_agent_trial(
+        session, job_id=job_id, output_tokens=0, message="first attempt failed"
+    )
+    called = await _failed_split_agent_trial(session, job_id=job_id)
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == [called]
+    assert report.repaired_job_ids == [job_id]
+    submission = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert submission.status == RunStatus.SUCCEEDED
+
+
 async def test_a_rescored_agent_exit_keeps_a_job_error_naming_another_failure(
     session, users
 ):

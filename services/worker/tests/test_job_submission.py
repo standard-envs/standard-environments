@@ -10028,6 +10028,38 @@ async def test_finish_fails_a_job_whose_every_attempt_failed_after_it_succeeded(
     )
 
 
+async def test_finish_schedules_the_retry_of_a_job_it_demoted_late(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The demotion runs before the retry decision, so a late-demoted job's run group
+    is evaluated for its automatic retry in the same finish."""
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    scheduled: list[list[UUID] | None] = []
+
+    async def schedule(session_arg, *, source_job_ids=None, **_):
+        """Record the sources the finish evaluates."""
+        scheduled.append(source_job_ids)
+        return AutomaticRetryBatchResult(1, 0, 0, 0)
+
+    monkeypatch.setattr(
+        "ge_worker.service.schedule_automatic_run_group_retries", schedule
+    )
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "late-retry", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE, JUDGE_FAILURE]
+    )
+    job.status = RunStatus.SUCCEEDED
+    job.workflow_run_id = "test-run-fixture"
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    assert scheduled == [[job.job_id]]
+
+
 async def test_finish_leaves_a_succeeded_job_with_no_trials_succeeded(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
