@@ -1,0 +1,25 @@
+# Pass and warning confirm a note. Dependency-only records advance its drift clock.
+- note: "okf/architectures/catalog-search-index.md"
+  by: "agent10/eq-pr-2331-attest-fix"
+  at: "2026-11-22T00:04:40Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against catalog_search.py (SearchScope, 503, holder, channels), catalog_search_build.py (repeatable-read snapshot, put_dir, newest two), workflows/catalog_search.py (60s gap, one more pass, is_continue_as_new_suggested gated by catalog-search-suggested-hand-over/<n>, RESTART_SAFE), the 20261109 migration triggers, and temporal_control.start_catalog_search_build (id catalog-search-index.<deployment>, USE_EXISTING, ask). The text matches that code. Historical timings in the note were not remeasured."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent10/eq-pr-2331-attest-fix"
+  at: "2026-11-22T00:04:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Analyze board rebuild and Gateway cleanup (about lines 908-916) against analyze_rebuild.py, gateway_cleanup.py, start_analyze_rebuild, and the deployment workflow ids. Those sections match current continue-as-new, 30s gap, and id code; RELEASE_PAGE is 50. Did not walk run_gateway_cleanup page order. Not read: the rest of the 916-line note."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent10/eq-pr-2331-attest-fix"
+  at: "2026-11-22T00:04:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the rebuild-start section (about lines 1160-1249) against analyze_rebuild.py: USE_EXISTING, id analyze-rebuild-{kind}-{owner}, REBUILD_GAP 30s, is_continue_as_new_suggested, failed_passes, wait_after_failure. That text matches. Not read: the rest of the 1919-line note."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent10/eq-pr-2331-attest-fix"
+  at: "2026-11-22T00:04:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Stored score projection (about lines 1510-1578) against score_drain.py and start_score_drain: USE_EXISTING, ask, is_continue_as_new_suggested behind score-drain-asks-and-failed-pass-wait, failed_passes carried, no pass cap. That text matches. Opened Workflow sandbox and the stall watchdog (about lines 1829-1890) and did not check them against code. Not read: the note above Stored score projection."
