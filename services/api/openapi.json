@@ -5625,6 +5625,7 @@
         "type": "object"
       },
       "CatalogUnavailableReason": {
+        "description": "Why a catalog is unavailable and whether the failure is transient.",
         "enum": [
           "credential_unusable",
           "harbor_unavailable",
