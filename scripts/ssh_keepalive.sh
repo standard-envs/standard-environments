@@ -191,10 +191,8 @@ alarm 0;
 ' "$probe_deadline" "$@"
 }
 
-# Print ServerAliveInterval from that ssh -G output. Arguments are run_g's,
-# including the optional interval and --exec for one program path.
-# A cancelled supervisor exits above 128. Any other failure prints no interval,
-# which already refuses. ask runs in a substitution, so take exits this script.
+# Print ServerAliveInterval from ssh -G. A signal exit is above 128.
+# take leaves this script; any other failure is an empty interval and refuses.
 ask() {
   code=0
   raw=$(run_g "$@") || code=$?
