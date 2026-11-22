@@ -26,3 +26,10 @@
   status: pass
   method: "Read okf/runbooks/pre-push-reviews.md through against scripts/ssh_keepalive.sh, the pre-push hook, and the install-hooks target. The sections after the SSH keepalive paragraph do not describe that check."
   details: "The SSH keepalive section matches ssh_keepalive.sh, including simple default ssh, the empty process group, and a signal status that stops the check. The review, polling, surface, merge-check and watcher sections were read and do not state the keepalive behavior."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2580-keepalive-followup"
+  at: "2026-11-22T04:44:31Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/pre-push-reviews.md through against scripts/ssh_keepalive.sh, the pre-push hook, and the install-hooks target, including the signal status that now stops that target."
+  details: "install-hooks exits on a probe signal status before it writes core.sshCommand. The rest of the note was read against the keepalive script, the hook, and the install-hooks target."

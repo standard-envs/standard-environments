@@ -127,7 +127,8 @@ push. The deadline stays armed after the leader exits, including when it exits b
 TERM, so a grandchild that still holds the probe's output is killed too. An empty group
 is not signalled, because its id can be reused. SIGINT, SIGTERM or SIGHUP to the supervisor kills that group before the supervisor exits, and that signal status stops the check instead of starting another probe, so cancelling the push does not leave the probe running. The deadline is a perl process; when perl is not on PATH the script says so and
 exits 2, and the hook and `make install-hooks` stop on that instead of treating it as a
-missing keepalive. A probed `ssh` keeps that answer, including an empty one when the
+missing keepalive. A signal status stops install-hooks the same way, before it writes
+`core.sshCommand` or asks another URL. A probed `ssh` keeps that answer, including an empty one when the
 deadline kills it. When the variant is not simple, an empty answer from a command whose first word is not `ssh`
 is read by plain `ssh -G` with the first `ServerAliveInterval` the command's text
 names and `-F /dev/null`, so OpenSSH reads its units (`10m` is 600 s and is refused). With

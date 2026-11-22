@@ -93,7 +93,8 @@ install-hooks:
 # The script decides whether to probe, the hook which refusal to print, and this
 # target whether core.sshCommand would outrank GIT_SSH. Variant does not change
 # that last decision, so one shared exit code would mix the three.
-# `check` exits the target when perl is missing and returns every other status.
+# `check` exits the target when perl is missing or a probe was cancelled,
+# and returns every other status.
 # A GIT_SSH path is shell-quoted: core.sshCommand is read by the shell.
 	@keepalive="$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh"; \
 		configured=$$(git config --get core.sshCommand || true); \
@@ -107,6 +108,7 @@ install-hooks:
 		check() { \
 			sh "$$keepalive" "$$@"; status=$$?; \
 			[ "$$status" -ne 2 ] || exit 2; \
+			[ "$$status" -le 128 ] || exit "$$status"; \
 			return $$status; \
 		}; \
 		nl=$$(printf '\n_'); IFS=$${nl%_}; set -f; \
@@ -116,6 +118,7 @@ install-hooks:
 					status=0; \
 					(unset GIT_SSH_COMMAND; sh "$$keepalive" "$$url") || status=$$?; \
 					[ "$$status" -ne 2 ] || exit 2; \
+					[ "$$status" -le 128 ] || exit "$$status"; \
 					[ "$$status" -eq 0 ] || missing=$$url; \
 				fi; \
 				[ -z "$${GIT_SSH_COMMAND+set}" ] || check "$$url" || refused=$$url; \

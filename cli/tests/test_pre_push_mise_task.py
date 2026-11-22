@@ -1104,6 +1104,22 @@ def test_a_timed_out_ssh_probe_does_not_take_the_default_keepalive(tmp_path) -> 
     assert not called.exists()
 
 
+def _perl_supervisor(pid: int) -> int:
+    """The perl process above *pid*, including a versioned perl binary."""
+    seen: set[int] = set()
+    while pid > 1 and pid not in seen:
+        seen.add(pid)
+        comm = subprocess.check_output(
+            ["ps", "-o", "comm=", "-p", str(pid)], text=True
+        ).strip()
+        if os.path.basename(comm).startswith("perl"):
+            return pid
+        pid = int(
+            subprocess.check_output(["ps", "-o", "ppid=", "-p", str(pid)], text=True)
+        )
+    raise AssertionError("perl supervisor not found")
+
+
 @pytest.mark.parametrize("caught", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP])
 @pytest.mark.parametrize("target", ["group", "supervisor"])
 def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
@@ -1161,23 +1177,8 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
             chunks += piece
         leader = int(chunks.split()[0])
         if target == "supervisor":
-            pid = leader
-            supervisor = 0
-            seen: set[int] = set()
-            while pid > 1 and pid not in seen:
-                seen.add(pid)
-                comm = subprocess.check_output(
-                    ["ps", "-o", "comm=", "-p", str(pid)], text=True
-                ).strip()
-                if os.path.basename(comm) == "perl":
-                    supervisor = pid
-                    break
-                pid = int(
-                    subprocess.check_output(
-                        ["ps", "-o", "ppid=", "-p", str(pid)], text=True
-                    )
-                )
-            assert supervisor and supervisor != proc.pid
+            supervisor = _perl_supervisor(leader)
+            assert supervisor != proc.pid
             os.kill(supervisor, caught)
         else:
             assert os.getpgid(leader) != proc.pid
@@ -1590,6 +1591,77 @@ def test_install_hooks_does_not_invent_a_keepalive_when_perl_is_missing(
         capture_output=True,
     )
     assert kept.stdout == b""
+
+
+def test_install_hooks_stops_when_the_keepalive_probe_is_cancelled(tmp_path) -> None:
+    """A cancelled probe stops install-hooks before it writes core.sshCommand."""
+    if shutil.which("make") is None:
+        pytest.skip("make is not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _command(
+        tmp_path / "bin",
+        "ssh",
+        "import os, time\n"
+        "fd = int(os.environ['PROBE_FD'])\n"
+        "os.write(fd, f'{os.getpid()}\\n'.encode())\n"
+        "os.close(fd)\n"
+        "time.sleep(60)\n",
+    )
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
+    } | NO_GIT_CONFIG
+    base["PATH"] = f"{tmp_path / 'bin'}:{os.environ['PATH']}"
+    subprocess.run(["git", "init", "-q"], cwd=repo, env=base, check=True)
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    read_fd, write_fd = os.pipe()
+    os.set_inheritable(write_fd, True)
+    base["PROBE_FD"] = str(write_fd)
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],
+            cwd=repo,
+            env=base,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            pass_fds=(write_fd,),
+        )
+        os.close(write_fd)
+        write_fd = -1
+        chunks = b""
+        while b"\n" not in chunks:
+            ready, _, _ = select.select([read_fd], [], [], 5)
+            assert ready, proc.stderr.read() if proc.stderr else b""
+            piece = os.read(read_fd, 64)
+            assert piece
+            chunks += piece
+        os.kill(_perl_supervisor(int(chunks.split()[0])), signal.SIGTERM)
+        done = proc.wait(timeout=15)
+        error = proc.stderr.read().decode() if proc.stderr else ""
+        assert done != 0, error
+        assert "perl is not on PATH" not in error
+        kept = subprocess.run(
+            ["git", "config", "core.sshCommand"],
+            cwd=repo,
+            env=base,
+            capture_output=True,
+        )
+        assert kept.stdout == b""
+    finally:
+        if write_fd >= 0:
+            os.close(write_fd)
+        if proc is not None and proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)
+        os.close(read_fd)
 
 
 @pytest.mark.parametrize(
