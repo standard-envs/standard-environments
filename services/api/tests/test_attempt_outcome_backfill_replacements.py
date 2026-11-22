@@ -3,9 +3,11 @@ as ingest does once that failure is stored (#2524, #2563)."""
 
 from __future__ import annotations
 
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_attempt_outcome_backfill import (
     FINISHED,
     _failed_split_agent_job,
@@ -622,7 +624,7 @@ async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_li
     failure = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, None, False)
 
     rewritten = await backfill.fail_stored_attempt(
-        Session(), links[0], failure, replaced=replaced
+        cast(AsyncSession, Session()), links[0], failure, replaced=replaced
     )
 
     assert replaced == [link.trial_id for link in links[1:]]
