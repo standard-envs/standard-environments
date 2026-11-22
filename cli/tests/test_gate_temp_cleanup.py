@@ -1313,15 +1313,20 @@ def test_an_in_memory_child_with_a_stale_identity_reads_dead(tmp_path) -> None:
     root = _gate_root(tmp_path)
     folder = root / "ge-prepush-tree-in-memory"
     folder.mkdir()
-    gate_temp.record_child(folder, os.getpid())
-    (folder / gate_temp.CHILDREN_DIR / str(os.getpid())).unlink()
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
+    )
     try:
+        gate_temp.record_child(folder, child.pid)
+        (folder / gate_temp.CHILDREN_DIR / str(child.pid)).unlink()
         # No marker: only the in-memory record can answer, and it must.
         assert gate_temp._children_alive(folder)
-        gate_temp._CHILDREN[str(folder)] = {os.getpid(): "0" * 16}
+        gate_temp._CHILDREN[str(folder)] = {child.pid: "0" * 16}
         assert not gate_temp._children_alive(folder), "a reused pid kept the folder"
     finally:
-        gate_temp.forget_child(folder, os.getpid())
+        child.kill()
+        child.wait()
+        gate_temp.forget_child(folder, child.pid)
 
 
 def test_a_marker_whose_identity_probe_failed_still_reads_alive(
@@ -1612,7 +1617,9 @@ def test_a_scope_keeps_its_folder_while_a_child_it_started_runs(tmp_path) -> Non
     folder = root / "ge-prepush-contracts-child"
     folder.mkdir()
     gate_temp._write_marker(folder / OWNER_FILE, f"{os.getpid()} -")
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
+    )
     owned = gate_temp._Owned(folder)
     gate_temp._ACTIVE.append(owned)
     record_child(folder, child.pid)
