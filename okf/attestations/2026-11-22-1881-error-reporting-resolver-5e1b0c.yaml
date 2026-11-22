@@ -82,3 +82,10 @@
   status: pass
   method: "Read the in-app docs rule and the Plugins guide's Error Reporting period sentence against tools.py and settings-plugins.json; the rest was not re-read."
   details: "T55 #1881 PR 2: the guide states the API period, event clipping and the uncovered marker."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T09:35:27.341319Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugins guide's Error Reporting query sentence against tools.py's period selection and event clip; the rest was not re-read."
+  details: "T55 #1881 PR 2: the guide says query window, not retention."

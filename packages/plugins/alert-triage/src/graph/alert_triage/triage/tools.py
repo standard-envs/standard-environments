@@ -105,13 +105,19 @@ IP = re.compile(r"(?<![\w:.])[0-9a-f:.]+(?![\w:.])", re.I)
 
 def _mask_ip(match: re.Match[str]) -> str:
     """Mask a token only when it parses as an IP address, never a clock time or stack address."""
-    if match[0] == "::":
-        return match[0]
+    original = match[0]
+    token = original.rstrip(".")
+    suffix = original[len(token) :]
+    if token == "::":
+        return original
+    host, _, port = token.rpartition(":")
+    if port.isdigit() and token.count(":") == 1:
+        token = host
     try:
-        ipaddress.ip_address(match[0])
+        ipaddress.ip_address(token)
     except ValueError:
-        return match[0]
-    return "[redacted:ip]"
+        return original
+    return "[redacted:ip]" + suffix
 
 
 def _safe_text(text: str) -> str:

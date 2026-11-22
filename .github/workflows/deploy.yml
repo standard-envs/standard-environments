@@ -401,6 +401,7 @@ jobs:
             exit 0
           fi
           state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved.txt"
+          new_state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved-new.txt"
           previous=""
           state_read_failed=false
           if gcloud storage ls "$state_uri" >/dev/null 2>&1; then
@@ -409,10 +410,11 @@ jobs:
               state_read_failed=true
             fi
           fi
+          previous_new="$(gcloud storage cat "$new_state_uri" 2>/dev/null || true)"
           groups=()
           while IFS= read -r group; do
             [ -n "$group" ] && groups+=("$group")
-          done <<< "${markers}${markers:+$'\n'}${previous}"
+          done <<< "${markers}${markers:+$'\n'}${previous}${previous:+$'\n'}${previous_new}"
           if [ "${#groups[@]}" -eq 0 ]; then
             echo "no Error-Group marker in the merged pull requests"
             exit 0
@@ -423,6 +425,8 @@ jobs:
           if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
             if [ "$state_read_failed" != "true" ]; then
               gcloud storage cp "${PWD}/.ge-error-group-pending" "$state_uri" 2>/dev/null || true
+            else
+              gcloud storage cp "${PWD}/.ge-error-group-pending" "$new_state_uri" 2>/dev/null || true
             fi
             echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver; groups saved for the next deploy"
             exit 0
@@ -441,7 +445,8 @@ jobs:
               sort -u "$failed_file" | gcloud storage cp - "$state_uri" 2>/dev/null \
                 || echo "::warning title=Error group not resolved::the failed groups cannot be saved for the next deploy"
             else
-              echo "::warning title=Error group not resolved::the retry list is unreadable; it was left unchanged"
+              sort -u "$failed_file" | gcloud storage cp - "$new_state_uri" 2>/dev/null \
+                || echo "::warning title=Error group not resolved::the failed groups cannot be saved separately"
             fi
           elif [ "$state_read_failed" != "true" ]; then
             gcloud storage rm "$state_uri" 2>/dev/null || true
