@@ -54,8 +54,8 @@ def all_attempts_failed(outcomes: Sequence[tuple[Any, str | None]]) -> bool:
 def attempts_failure(
     job: JobSubmission, outcomes: Sequence[tuple[Any, str | None]]
 ) -> JobFailure | None:
-    """The first stored attempt failure's classification, or None when a trial failed by
-    an ordinary Harbor exception instead, which `stored_trials_failure` classifies."""
+    """The first attempt failure's classification, or None when a trial failed by an
+    ordinary Harbor exception; call it only once `all_attempts_failed` held."""
     if not all(isinstance(failure, dict) for failure, _ in outcomes):
         return None
     first = outcomes[0][0]
