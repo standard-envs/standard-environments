@@ -1,7 +1,4 @@
-"""Resolve the Error Reporting groups a merged fix names, status-only, after a deploy.
-
-The deploy step reads trusted markers and impersonates the resolver; failures warn.
-"""
+"""Resolve the Error Reporting groups a merged fix names, status-only, post-deploy."""
 
 from __future__ import annotations
 
@@ -148,6 +145,7 @@ def resolve(
     if body.get("resolutionStatus") == "RESOLVED":
         return "already resolved"
     updated = {**body, "resolutionStatus": "RESOLVED"}
+    # UpdateGroupRequest has no etag or updateMask; this full object is its replacement.
     response = client.put(f"/v1beta1/{group}", json=updated)
     if response.is_error:
         raise RuntimeError(_failure(response))

@@ -100,7 +100,11 @@ SIGNED_URL = re.compile(
 
 
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]++(?:\.[\w-]++)+")
-IP = re.compile(r"(?<![\w:.])[0-9a-f:.]+(?![\w:.])", re.I)
+IP = re.compile(
+    r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b|"
+    r"(?<![\w:.])[0-9a-f:.]+(?![\w:.])",
+    re.I,
+)
 
 
 def _mask_ip(match: re.Match[str]) -> str:
