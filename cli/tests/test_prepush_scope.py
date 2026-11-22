@@ -1559,6 +1559,38 @@ def web_tree(
     return commands
 
 
+def test_a_rescanned_tree_sees_an_edited_web_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hook is one process over several pushed trees: a tree read again must read
+    the file again, not answer with the text it read before (a per-tree snapshot)."""
+    web_tree(
+        tmp_path,
+        monkeypatch,
+        {"web/src/lib/catalog.test.ts": 'read("../services/api/openapi.json")\n'},
+    )
+
+    first = gate.web_readers(["services/api/openapi.json"])
+    (tmp_path / "web/src/lib/catalog.test.ts").write_text(
+        'read("../services/api/unread.json")\n'
+    )
+    second = gate.web_readers(["services/api/unread.json"])
+    other = tmp_path / "other"
+    other.mkdir()
+    web_tree(
+        other,
+        monkeypatch,
+        {"web/src/lib/other.test.ts": 'read("../services/api/other.json")\n'},
+    )
+    third = gate.web_readers(["services/api/other.json"])
+
+    assert first == ["web/src/lib/catalog.test.ts"]
+    assert second == ["web/src/lib/catalog.test.ts"], "the second read used a snapshot"
+    assert third == ["web/src/lib/other.test.ts"], (
+        "the other tree used this tree's text"
+    )
+
+
 def test_a_web_test_naming_a_changed_file_outside_web_runs_alone(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
