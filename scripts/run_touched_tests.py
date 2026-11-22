@@ -298,14 +298,10 @@ def web_readers(paths: list[str]) -> list[str]:
 
 def run(command: list[str], **options: Any) -> None:
     """Run *command* through `Popen` with *options*, raising on a non-zero exit; `input`
-    feeds stdin, and an open scope records it and its group so its folder waits.
-
-    A stop that lands while the child starts waits until its marker is written.
-    """
+    feeds stdin, and an open scope records it and its group until its marker exists."""
     data = options.pop("input", None)
-    # Only a command we name the group of gets recorded: with no scope open there is no
-    # marker to hold its folder and no handler to forward the gate's stop to it, and a
-    # caller's own `process_group` is the caller's to signal.
+    # Only a command we name the group of gets recorded: a caller's own `process_group`
+    # is the caller's to signal, and with no scope there is no marker to hold.
     isolated = (
         options.get("process_group") is None
         and not options.get("start_new_session")

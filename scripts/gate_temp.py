@@ -46,6 +46,7 @@ __all__ = [
     "LANES_DIR",
     "OWNER_FILE",
     "child_start",
+    "deliver_held_stops",
     "enclosing_gate_folder",
     "forget_child",
     "forget_child_in_scopes",
@@ -67,8 +68,7 @@ GATE_ROOT_ENV = "GATE_TEMP_ROOT"
 #: The marker naming the process that owns a folder; a dead pid means a dead run.
 OWNER_FILE = "owner.pid"
 #: Children a scope started, per folder with their start identity, so its folder waits
-#: for them: every gate command runs in one scope, and a signal to the gate alone must
-#: not take it away.
+#: for them, even when a signal sent to the gate alone would take it away.
 _CHILDREN: dict[str, dict[int, str | None]] = {}
 #: The marker a running child leaves in its folder, so a later gate's prune waits too.
 CHILDREN_DIR = "children"

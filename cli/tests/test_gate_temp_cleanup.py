@@ -993,6 +993,30 @@ def test_an_interrupt_kills_a_command_that_ignores_the_stop(
             os.kill(pid, 0)
 
 
+def test_a_callers_own_group_is_left_to_the_caller(tmp_path, monkeypatch) -> None:
+    """A caller that names its own `process_group` is not recorded or re-grouped: the
+    runner cannot know whether that group is shared with the caller's own work."""
+    from scripts import run_touched_tests
+
+    root = _gate_root(tmp_path)
+    seen: list[dict] = []
+    real_popen = run_touched_tests.subprocess.Popen
+
+    def watched(command, **options):
+        """Note the options, then start the real command."""
+        seen.append(dict(options))
+        return real_popen(command, **options)
+
+    monkeypatch.setattr(run_touched_tests.subprocess, "Popen", watched)
+    with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
+        run_touched_tests.run(
+            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=-1
+        )
+
+        assert seen and seen[0].get("process_group") == -1
+        assert not list((folder / gate_temp.CHILDREN_DIR).glob("*"))
+
+
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
     """A missing executable raises the launch error itself, never one about a child that
     was never made."""
