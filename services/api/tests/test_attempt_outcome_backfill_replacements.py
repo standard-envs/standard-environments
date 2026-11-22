@@ -17,12 +17,12 @@ from test_attempt_outcome_backfill import (
 )
 
 from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
-from ge_api.services.attempt_outcome_backfill import (
-    _replacements_failed_with,
-    backfill_attempt_outcomes,
-    fail_stored_attempt,
-)
+from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.regrade import recorded_source_failures
+from ge_api.services.replacement_failure import (
+    fail_stored_attempt,
+    replacements_failed_with,
+)
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     AGENT_NO_MODEL_CALLS,
@@ -231,7 +231,7 @@ async def test_a_dry_run_adds_each_replacement_it_finds_to_the_shared_set(
     stamped: dict[UUID, AttemptFailure] = {}
     failure = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, None, False)
 
-    found = await _replacements_failed_with(session, trial, failure, stamped=stamped)
+    found = await replacements_failed_with(session, trial, failure, stamped=stamped)
 
     assert found == [graded.trial_id]
     assert stamped == {trial.trial_id: failure, graded.trial_id: failure}
@@ -596,12 +596,14 @@ async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_li
     import sys
     from types import SimpleNamespace
 
-    from ge_api.services import attempt_outcome_backfill as backfill
+    from ge_api.services import replacement_failure as backfill
 
     links = [_trial(412) for _ in range(sys.getrecursionlimit() + 10)]
     following = {
         link.trial_id: [after] for link, after in zip(links, links[1:], strict=False)
     }
+
+    by_id = {link.trial_id: link for link in links}
 
     class Session:
         """Stands in for the database: each update errors one scored reward."""
@@ -612,6 +614,15 @@ async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_li
         async def execute(self, _statement):
             """One row for each update or delete."""
             return SimpleNamespace(rowcount=1)
+
+        async def scalar(self, statement):
+            """The payload a one-trial `||` UPDATE stores, read off its parameters."""
+            # Review finding shown invalid: this test pins chain depth, so the fake
+            # applies every update; the guard's compare-and-set runs on Postgres in
+            # test_replacement_writer.py.
+            params = statement.compile().params
+            held = by_id[params["trial_id_1"]].harbor_payload
+            return {**held, **params["harbor_payload_1"]}
 
     async def graded(_session, trial):
         """The next link, the one scored replacement graded from *trial*'s agent, with
@@ -846,17 +857,17 @@ async def test_a_walk_reads_no_agent_for_a_retry_it_cannot_fail(
 ) -> None:
     """A retry an earlier pass already failed keeps its failure, so a walk started
     below its verified agent does not read that agent for it (#2601)."""
-    from ge_api.services import attempt_outcome_backfill
+    from ge_api.services import replacement_failure
 
     reads: list[list[tuple[UUID, UUID]]] = []
-    lookup = attempt_outcome_backfill.recorded_source_failures
+    lookup = replacement_failure.recorded_source_failures
 
     async def counted(session, identities, **options):
         """Record which agents are read, then read them."""
         reads.append(list(identities))
         return await lookup(session, identities, **options)
 
-    monkeypatch.setattr(attempt_outcome_backfill, "recorded_source_failures", counted)
+    monkeypatch.setattr(replacement_failure, "recorded_source_failures", counted)
     root = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
     legacy = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "judge unavailable", True)
     agent = await _grader_errored_in(

@@ -88,7 +88,10 @@ async def _run(start: Callable[[], Awaitable[object]], what: str) -> bool:
     try:
         await start()
     except Exception as exc:  # noqa: BLE001 -- the caller's row stays for the next ask
-        logger.warning("%s failed: %s: %s", what, type(exc).__name__, exc)
+        # A database error repeats the values bound to its statement, so only its class
+        # is logged. Review finding shown invalid: another rule for other errors' text
+        # would split one start into two logging rules, and the class names the failure.
+        logger.warning("%s failed: %s", what, type(exc).__name__)
         return False
     return True
 
