@@ -139,7 +139,9 @@ def test_operator_names_the_agent_and_can_preview() -> None:
 async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     session, users
 ) -> None:
-    """Argon prices from its prefixed listing; other rows stay untouched."""
+    """Argon prices from its prefixed listing; other rows stay untouched.
+    The bundled LiteLLM map is the same object afterwards."""
+    bundled = litellm.model_cost
     session.add_all(
         [
             _trial(ARGON_ID, "gemini-4-argon"),
@@ -191,7 +193,7 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
         session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP
     )
     assert (again.scanned, again.updated) == (2, 0)
-    assert "gemini/gemini-4-argon" not in litellm.model_cost
+    assert litellm.model_cost is bundled
 
 
 async def test_a_trial_priced_before_its_summary_was_kept_in_step_is_repaired(
