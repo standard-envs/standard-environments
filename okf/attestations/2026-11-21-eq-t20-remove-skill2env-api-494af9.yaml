@@ -1,0 +1,127 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:13Z"
+  kind: reread
+  status: pass
+  method: "Read the intro, the new Removal section and the frontmatter sources against B's diff: routers/services/plugins skill2env and skill2env_schemas deleted, ge-core plugins/skill2env deleted, Skill2EnvSettings and the skill2env.enabled switch removed, migration 0fe4b2a49b67, sandbox._require_generated_validation reading generated_task_receipts.py, live_changes' skill2env topic, the 20261103 trigger on skill2env_generations, and content_store_sweep._skill2env_evidence_digests. test_skill2env_routes_removed failed on A and passes on B. The rest of the body, which describes the removed code, was not re-read."
+  details: "Intro says conversion was removed; Removal section covers the API, plugin, live-job migration, the permanent revalidation refusal and what stays until D; deleted-file links now point at main f50570413a."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:15Z"
+  kind: reread
+  status: pass
+  method: "Read the switch paragraph against deployment_switches.py (skill2env.enabled row removed) and config.py (Skill2EnvSettings removed, extra=ignore), and the SCRATCH writers sentence against control_plane_allowlist.toml (sources.py row removed). The rest of the runbook was not re-read."
+  details: "Skill2Env switch paragraph replaced with its removal; the intake scratch folder left the SCRATCH list."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:16Z"
+  kind: reread
+  status: pass
+  method: "Read the two Skill2Env sentences against BuildNetwork's only callers (image_build.py TaskImageBuilder and its crashed-build cleanup) and _approved_hosts. The rest of the note was not re-read."
+  details: "Removed the Skill2Env creator as a network builder."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:17Z"
+  kind: reread
+  status: pass
+  method: "Read the covers list and poll site 10 against the deleted skill2env local_runner, local_runtime and generator files; checked the skill2env topic row and the trigger paragraph against live_changes.py and 20261103_live_changes_notify.py, both unchanged. The rest of the note was not re-read."
+  details: "Poll site 10 records its removal; deleted files left covers."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:18Z"
+  kind: reread
+  status: pass
+  method: "Read the npm lockfile row and the Skill2Env lock paragraph against the deleted _upstream generator-package-lock.json; searched cli and scripts for other readers of that lock and found none. The rest of the runbook was not re-read."
+  details: "The Skill2Env creator lock left the lockfile table and its update steps were removed."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:19Z"
+  kind: reread
+  status: pass
+  method: "Checked only the skill2env-generator source, whose file B deletes; it now points at the file on main f50570413a. The research text was not re-read."
+  details: "Source link pinned to the last commit holding generator.Dockerfile."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:21Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-selected run deletion paragraph against owned_run_deletion.py (pending Skill2EnvShareRequest rows keep runs ineligible) and the removed withdraw route; the router now imports its read models from schemas.py, unchanged in shape. The rest of the note was not re-read."
+  details: "States that a pending Skill2Env sharing request now keeps its runs ineligible until the tables are dropped."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:22Z"
+  kind: reread
+  status: pass
+  method: "Read decision 6 against deps.upload_slot callers after the Skill2Env upload route was removed. The rest of the ADR was not re-read."
+  details: "Skill2Env sources left the list of upload-slot routes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py (owned-run deletion read models moved in unchanged from skill2env_schemas), live-events.md and test_analyze_board_public.py (fixture now from skill2env_support). Searched each for skill2env, OwnedRunDeletion and owned_run_deletion: their mentions are of skill2env_task_origins, Skill2Env origins, unapproved generated tasks and Activity's skill2env count, all of which stay until the tables are dropped. The notes were not read in full."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py (owned-run deletion read models moved in unchanged from skill2env_schemas), live-events.md and test_analyze_board_public.py (fixture now from skill2env_support). Searched each for skill2env, OwnedRunDeletion and owned_run_deletion: their mentions are of skill2env_task_origins, Skill2Env origins, unapproved generated tasks and Activity's skill2env count, all of which stay until the tables are dropped. The notes were not read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py (owned-run deletion read models moved in unchanged from skill2env_schemas), live-events.md and test_analyze_board_public.py (fixture now from skill2env_support). Searched each for skill2env, OwnedRunDeletion and owned_run_deletion: their mentions are of skill2env_task_origins, Skill2Env origins, unapproved generated tasks and Activity's skill2env count, all of which stay until the tables are dropped. The notes were not read in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py (owned-run deletion read models moved in unchanged from skill2env_schemas), live-events.md and test_analyze_board_public.py (fixture now from skill2env_support). Searched each for skill2env, OwnedRunDeletion and owned_run_deletion: their mentions are of skill2env_task_origins, Skill2Env origins, unapproved generated tasks and Activity's skill2env count, all of which stay until the tables are dropped. The notes were not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:24:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named through schemas.py (owned-run deletion read models moved in unchanged from skill2env_schemas), live-events.md and test_analyze_board_public.py (fixture now from skill2env_support). Searched each for skill2env, OwnedRunDeletion and owned_run_deletion: their mentions are of skill2env_task_origins, Skill2Env origins, unapproved generated tasks and Activity's skill2env count, all of which stay until the tables are dropped. The notes were not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:35:14Z"
+  kind: reread
+  status: pass
+  method: "Re-read the source-submission receipt paragraph against sandbox._require_generated_validation and its refusal text after revalidation was removed; test_skill2env_runtime_lane_feedback covers the refusal on every lane. The rest of the note was not re-read."
+  details: "A missing or invalidated generated-task receipt now refuses the run permanently; the refusal no longer asks for revalidation."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T18:36:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed/workbench.json changed (one example in the Harbor checks paragraph now says a generated version without a valid Skill2Env receipt instead of one awaiting revalidation). Searched the note for workbench.json, revalidat and generated: no match, so no text in it describes the changed sentence. The note was not read in full."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T23:20:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Settings > Activity paragraph against services/activity.py: jobs counted by kind while pending or running, skill2env_generations counted as launches with in_flight None. This change edits only the comment above that source."
+  details: "No change: services/activity.py changed a comment only; the paragraph still holds."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T23:20:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retirement-migration paragraph against 20261121_skill2env_retire_live_jobs.py, jobs.py JobSubmission.__table_args__ and c81a9e20f601's NOT VALID then VALIDATE handling."
+  details: "Migration 0fe4b2a49b67 now adds ck_job_submissions_skill2env_retired before failing live conversions; the downgrade drops only that check."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T23:23:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retirement-migration paragraph against the migration's UPDATE (workflow_run_id = NULL) and ge_worker/service.py _owned_session, whose before_commit fence compares only workflow_run_id."
+  details: "The paragraph now says the migration clears workflow_run_id, so an old worker's terminal write raises StaleRun."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-t20-remove-skill2env-api"
+  at: "2026-11-21T23:47:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retirement-migration paragraph against the migration's _exists guard on pg_constraint and its autocommit VALIDATE, and against test_retirement_reruns_after_an_upgrade_stopped_before_its_stamp."
+  details: "The paragraph now says an upgrade that dies during VALIDATE leaves the check committed, and the rerun skips the add and validates it."

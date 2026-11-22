@@ -1111,19 +1111,12 @@ async def test_unapproved_group_origin_delete_asks_group_run(session, users) -> 
 
 
 async def test_unapproved_task_publication_transition_hits_approval_guard(
-    session, users, bundle_dir, bundle_storage
+    session, users
 ) -> None:
     """A minted private draft cannot be published before security approval."""
-    from test_skill2env_portfolio import conversion_fixture
+    from skill2env_support import generated_task
 
-    from ge_api.services.skill2env import complete_generation
-
-    job, _generation, _request, result, _evidence = await conversion_fixture(
-        session, users, bundle_dir, bundle_storage
-    )
-    imported = await complete_generation(session, bundle_storage, job, result)
-    task = await session.get(Task, imported.candidates[0].task_id)
-    assert task is not None
+    task = await generated_task(session)
     assert task.visibility is TaskVisibility.PRIVATE
     assert task.state is ReviewState.DRAFT
     origin = await session.get(Skill2EnvTaskOrigin, task.task_id)

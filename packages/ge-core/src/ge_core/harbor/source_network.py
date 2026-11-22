@@ -185,7 +185,7 @@ class BuildNetwork:
 
     def _approved_hosts(self, hosts: tuple[str, ...]) -> tuple[str, ...]:
         """A task image build adds the shared build hosts and its installers' downloads;
-        other builds, such as Skill2Env generation, add only the companions."""
+        a task whose network policy is `none` adds only the companions."""
         if self.platform_hosts:
             return with_platform_hosts(_with_installer_hosts(hosts))
         return with_companions(hosts)

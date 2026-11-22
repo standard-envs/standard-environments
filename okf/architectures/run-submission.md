@@ -1715,7 +1715,9 @@ owner-bound and consumed once. Pending sharing requests, active regrades, retain
 pending or running trial analyses keep their source runs ineligible; a retained regrade
 selected in the same deletion does not, and confirmation purges each regrade before
 the run it regraded (`_children_first`), so a source whose regrade failed stays. Public
-canonical graded runs and recoverable group results are also excluded. Owner
+canonical graded runs and recoverable group results are also excluded. The pending sharing
+requests are Skill2Env's (`skill2env_share_requests`). Their withdraw route was removed on
+2026-11-21, so a run one of them names stays ineligible until those tables are dropped. Owner
 confirmation has no age cutoff; the admin bulk sweep keeps its minimum age.
 The purge audit's `requested_by` names whoever confirmed: the owner here, or the admin who
 deleted an idle benchmark. Benchmark deletion (below) reuses this path through
@@ -2774,7 +2776,8 @@ runtime receipt for an owned private generated version, plus its stored image
 approvals. A creation receipt permits the first trial and does not claim its
 result. Docker
 and GCP Batch apply this exception to standalone and grouped submissions; a
-missing or invalidated receipt requires revalidation. Execution keeps the task
+missing or invalidated receipt refuses the run on every lane, and since revalidation was
+removed on 2026-11-21 that refusal is permanent. Execution keeps the task
 private and does not grant security approval for sharing.
 A contributed private, shared or collaborative version that passed the server's schema
 check is admitted the same way, with no receipt (`owner_trust.author_scoped_tasks`), for its

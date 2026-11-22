@@ -395,14 +395,14 @@ async def test_a_pending_wake_is_not_counted_as_a_missed_event(
 async def test_the_reconcile_looks_at_each_running_creation_row_once(
     session: AsyncSession, batch: SimpleNamespace
 ) -> None:
-    """skill2env keeps its own handle shape, so the reconcile backs it up by row."""
-    from ge_core.plugins.skill2env.plugin import GENERATION_KIND
-
-    creation = _ungrouped(kind=GENERATION_KIND)
+    """A creation kind keeps its own handle shape, so the reconcile backs it up by row;
+    the kind is the test's own, as no Skill2Env row may run after 2026-11-21."""
+    CREATION_KIND = "creation_probe"
+    creation = _ungrouped(kind=CREATION_KIND)
     session.add(creation)
     await session.flush()
     service = _service(session, {"gcpbatch": batch.runner})
-    service._services.kind_runners = {GENERATION_KIND: object()}
+    service._services.kind_runners = {CREATION_KIND: object()}
     assert creation.job_id not in await service.mark_batch_looks(settled=False)
     assert creation.job_id in await service.mark_batch_looks(settled=True)
 

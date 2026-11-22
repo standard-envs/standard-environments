@@ -6,13 +6,16 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from ge_api.deps import Contributor, CoreServices, DbSession, LiveRelays
-from ge_api.schemas import DeletionConfirm
+from ge_api.schemas import (
+    DeletionConfirm,
+    OwnedRunDeletionPreviewRead,
+    OwnedRunDeletionRead,
+)
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
     delete_owned_runs,
     preview_owned_deletion,
 )
-from ge_api.skill2env_schemas import OwnedRunDeletionPreviewRead, OwnedRunDeletionRead
 
 router = APIRouter(prefix="/runs/delete", tags=["runs"])
 

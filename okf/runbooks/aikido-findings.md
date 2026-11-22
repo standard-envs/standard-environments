@@ -54,7 +54,7 @@ Search every lockfile, not just the one the finding names:
 | --- | --- |
 | Python (uv) | `uv.lock`, `infra/litellm/uv.lock` |
 | pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml`, `motion/pnpm-lock.yaml` |
-| npm | `services/zero/package-lock.json`, `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator-package-lock.json` (the skill2env creator image; its manifest is `generator-package.json`) |
+| npm | `services/zero/package-lock.json` (the skill2env creator image's lock was removed with Skill2Env on 2026-11-21) |
 
 For each copy, record the lockfile, the locked version, its major line and the dependency path that pulls it in (#1439's note tables these).
 Count nested copies too, such as a copy inside another package's own `node_modules`.
@@ -115,7 +115,6 @@ Regenerate each lockfile with its own package manager, never by hand: `uv lock`,
 Zero's lock is written by npm 11 because npm 10 drops each Linux binding's `libc`, and the musl image's `npm ci` then installs the glibc binding as well (PR 1582); `test_npm_locks_keep_the_libc_of_each_linux_binding` fails on such a lock.
 The frozen check runs the image's npm, `npx --yes npm@10.9.9 ci --ignore-scripts`, which `packageManager` names and which honours the field.
 A transitive Python copy moves with `uv lock --upgrade-package '<package>==<version>'` (and `--project infra/litellm` for that lock); a bare `--upgrade-package <package>` takes the newest release the cutoff allows instead, so name the version and read the lock entry back.
-The skill2env lock has no `package.json` beside it, and no fix has touched it yet; `generator.Dockerfile` copies the pair in as `package.json` and `package-lock.json`, so do the same in a scratch folder under `~/.cache/<slug>/`, run `npm install --package-lock-only --ignore-scripts` there inside the `FROM` image of `generator.Dockerfile` (`docker run --rm -v <folder>:/w -w /w <image> npm ...`), so the npm that installs the lock also makes it, and copy the lock back to `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/`.
 Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.
 Lifecycle scripts stay off because a new release is publisher code nobody has reviewed; #1439's frozen installs ran with them disabled.
 For the same reason, pass `--no-build` to every `uv lock`, so no build backend runs while resolving; it works on both projects because the `harbor` git dependencies' metadata comes from the lock.

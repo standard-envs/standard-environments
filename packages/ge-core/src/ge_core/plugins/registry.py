@@ -64,10 +64,8 @@ class TaskCreationPlugin:
 
 
 def task_creation_plugins() -> tuple[TaskCreationPlugin, ...]:
-    """Return built-in registrations without loading conversion engines at startup."""
-    from ge_core.plugins.skill2env.plugin import PLUGIN
-
-    return (PLUGIN,)
+    """Return built-in registrations; none is registered since Skill2Env was removed."""
+    return ()
 
 
 def plugin_for(kind: str) -> TaskCreationPlugin | None:

@@ -14,6 +14,7 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from skill2env_support import add_generation
 from sqlalchemy.orm import undefer
 from test_custom_benchmark_rounds_api import STRANGER
 from test_dataset_reads_api import (
@@ -35,8 +36,6 @@ from ge_api.db.tables import (
     JobSubmission,
     LeaderboardGroup,
     ScoreRefreshQueue,
-    Skill2EnvGeneration,
-    Skill2EnvSource,
     Skill2EnvTaskOrigin,
     Task,
     Trial,
@@ -53,11 +52,6 @@ from ge_api.testing import (
 )
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
-from ge_core.plugins.skill2env.contracts import (
-    GenerationInput,
-    GenerationOptions,
-    SkillSource,
-)
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
@@ -308,43 +302,7 @@ async def test_approving_a_skill2env_tasks_security_review_adds_its_trials(
     approval alone queues its family."""
     dataset, members, families = await _dataset(session)
     group = await _group(session, dataset, members)
-    source_model = SkillSource(
-        source_kind="upload",
-        skill_path="demo",
-        name="demo",
-        manifest_digest="sha256:" + "f" * 64,
-        bundle_digest="a" * 64,
-        file_count=1,
-        size_bytes=10,
-    )
-    source = Skill2EnvSource(
-        owner_id=READER,
-        manifest_digest=source_model.manifest_digest,
-        snapshot=source_model.model_dump(mode="json"),
-    )
-    session.add(source)
-    job = JobSubmission(
-        submitted_by=READER,
-        kind="skill2env_generate",
-        harbor_job_config={},
-        status=RunStatus.SUCCEEDED,
-    )
-    session.add(job)
-    await session.flush()
-    job.harbor_job_config = {
-        "skill2env": GenerationInput(
-            job_id=job.job_id, owner_id=READER, source=source_model
-        ).model_dump(mode="json")
-    }
-    generation = Skill2EnvGeneration(
-        job_id=job.job_id,
-        owner_id=READER,
-        source_id=source.source_id,
-        idempotency_key="public-board",
-        options=GenerationOptions().model_dump(mode="json"),
-    )
-    session.add(generation)
-    await session.flush()
+    generation = await add_generation(session, READER)
     session.add(
         Skill2EnvTaskOrigin(
             task_id=members[0].task_id,

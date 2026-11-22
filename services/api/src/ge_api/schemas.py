@@ -5758,6 +5758,22 @@ class DeletionConfirm(BaseModel):
     preview_token: str = Field(min_length=1, max_length=100)
 
 
+class OwnedRunDeletionPreviewRead(BaseModel):
+    """Confirmation for the terminal runs selected by their owner."""
+
+    preview_token: str
+    job_ids: list[UUID]
+    expires_at: datetime
+
+
+class OwnedRunDeletionRead(BaseModel):
+    """Durable audit identity and per-run outcome of the selected deletion."""
+
+    purge_id: UUID
+    deleted_job_ids: list[UUID]
+    failed_job_ids: list[UUID]
+
+
 class ObservedJobRead(BaseModel):
     """Indexed job fields needed for metrics and frozen configuration identity."""
 

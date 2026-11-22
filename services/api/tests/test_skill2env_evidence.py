@@ -4,7 +4,7 @@ import hashlib
 
 import pytest
 
-from ge_api.services.skill2env import Skill2EnvRefused, _read_evidence
+from ge_api.services.generated_task_receipts import _read_evidence
 from ge_core.storage_stream import CorruptObject
 
 
@@ -46,6 +46,6 @@ async def test_receipt_verifies_content_address():
 async def test_oversized_receipt_is_refused_before_transfer():
     """The one-MiB receipt ceiling rejects the object before fetching bytes."""
     storage = PrefixStorage(b"{}", 1024 * 1024 + 1)
-    with pytest.raises(Skill2EnvRefused, match="one MiB"):
+    with pytest.raises(ValueError, match="one MiB"):
         await _read_evidence(storage, "sha256:" + "a" * 64)
     assert storage.reads == []

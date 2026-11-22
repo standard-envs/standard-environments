@@ -31,10 +31,8 @@ class JobPluginLifecycle:
 
 
 def job_plugin_lifecycles() -> tuple[JobPluginLifecycle, ...]:
-    """Bind built-in plugins to platform services without importing worker code."""
-    from ge_api.plugins.skill2env import LIFECYCLE
-
-    return (LIFECYCLE,)
+    """Bind built-in plugins to platform services; none is bound since Skill2Env."""
+    return ()
 
 
 def lifecycle_for(kind: str) -> JobPluginLifecycle | None:

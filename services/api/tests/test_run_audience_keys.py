@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from skill2env_support import add_generation
 from sqlalchemy.dialects import postgresql
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -27,8 +28,6 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupJob,
     RunGroupTaskRevision,
-    Skill2EnvGeneration,
-    Skill2EnvSource,
     Skill2EnvTaskOrigin,
     Task,
     TaskDraft,
@@ -49,9 +48,7 @@ from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.visibility import job_evidence_allowed, ran_a_draft, returned_fork
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
-from ge_core.plugins.skill2env.contracts import GenerationOptions, SkillSource
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunStatus
 
 
 def _old_job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
@@ -141,37 +138,7 @@ def test_the_rule_sends_the_sql_the_old_predicate_sent(viewer):
 
 async def _origin(session, *tasks: Task, approved: bool) -> None:
     """Mark *tasks* as Skill2Env output, security-approved or not."""
-    source = SkillSource(
-        source_kind="upload",
-        skill_path="demo",
-        name="demo",
-        manifest_digest="sha256:" + "f" * 64,
-        bundle_digest="a" * 64,
-        file_count=1,
-        size_bytes=10,
-    )
-    row = Skill2EnvSource(
-        owner_id=OWNER,
-        manifest_digest=source.manifest_digest,
-        snapshot=source.model_dump(mode="json"),
-    )
-    job = JobSubmission(
-        submitted_by=OWNER,
-        kind="skill2env_generate",
-        harbor_job_config={},
-        status=RunStatus.SUCCEEDED,
-    )
-    session.add_all([row, job])
-    await session.flush()
-    generation = Skill2EnvGeneration(
-        job_id=job.job_id,
-        owner_id=OWNER,
-        source_id=row.source_id,
-        idempotency_key=uuid4().hex,
-        options=GenerationOptions().model_dump(mode="json"),
-    )
-    session.add(generation)
-    await session.flush()
+    generation = await add_generation(session, OWNER)
     session.add_all(
         Skill2EnvTaskOrigin(
             task_id=task.task_id,

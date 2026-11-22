@@ -55,7 +55,7 @@ PLUGIN_USE_SOURCES: tuple[PluginUseSource, ...] = (
         status=TaskQaSession.status,
         in_flight=TaskQaSession.status.in_(("queued", "starting", "running")),
     ),
-    # Skill2env runs as a job, so its in-flight work is counted under jobs.
+    # Skill2env ran as a job; since its 2026-11-21 removal it counts launches only.
     PluginUseSource(
         plugin=sa.literal("skill2env"),
         user=Skill2EnvGeneration.owner_id,

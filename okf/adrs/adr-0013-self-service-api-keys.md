@@ -103,7 +103,8 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    measurement required it. The list shows live keys only; every create and revoke stays in
    `api_key_events`.
 6. **Two uploads at once per user.** `deps.upload_slot` holds one of two slots per user id on
-   every streaming upload route (bundles, skill overlays, analyses, Skill2Env sources),
+   every streaming upload route (bundles, skill overlays and analyses; Skill2Env sources
+   until that route was removed on 2026-11-21),
    whatever key or session the user presents. The web bridge keeps its own per-bearer and
    total counts in front of it. The count lives in the API process, so it is service-wide only
    while the API runs as one process.

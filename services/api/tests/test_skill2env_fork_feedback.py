@@ -1,121 +1,21 @@
 """Approved generated forks retain private, unapproved version lineage."""
 
-import io
-import json
-import zipfile
-from datetime import UTC, datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from skill2env_support import OWNER, accepted_parent
 from sqlalchemy.exc import DBAPIError
 
 from ge_api.db.tables import (
     CustomBenchmarkTask,
-    JobSubmission,
-    Skill2EnvGeneration,
-    Skill2EnvSource,
     Skill2EnvTaskOrigin,
     Task,
     TaskShare,
 )
-from ge_api.services.bundles import ingest_bundle
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import as_user
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.plugins.skill2env.contracts import (
-    GENERATION_KIND,
-    PASSING_VALIDATION_SUMMARY,
-    CandidateResult,
-    GenerationInput,
-)
-from ge_core.plugins.skill2env.sources import preview_upload
-from ge_core.ports.identity import Principal, Role
-from ge_core.ports.runner import RunStatus
-
-OWNER = "dev-contributor"
-
-
-async def _accepted_parent(session, storage, root, name, *, generated):
-    """Store task bytes with complete source, job, generation and origin lineage."""
-    parent = (
-        await ingest_bundle(
-            session,
-            storage,
-            Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
-            write_bundle(root / name, name=f"acme/{name}"),
-            layered=True,
-            provenance=TaskProvenance.CONTRIBUTED
-            if generated
-            else TaskProvenance.BENCHMARK_REFERENCE,
-        )
-    ).task
-    if generated:
-        upload = io.BytesIO()
-        with zipfile.ZipFile(upload, "w") as archive:
-            archive.writestr(
-                "sample/SKILL.md",
-                "---\nname: sample\ndescription: Repair files\n---\n"
-                "Repair the seeded file.\n",
-            )
-        (snapshot,) = await preview_upload(storage, upload.getvalue())
-        source = Skill2EnvSource(
-            owner_id=OWNER,
-            manifest_digest=snapshot.manifest_digest,
-            snapshot=snapshot.model_dump(mode="json"),
-        )
-        session.add(source)
-        await session.flush()
-        request = GenerationInput(job_id=uuid4(), owner_id=OWNER, source=snapshot)
-        job = JobSubmission(
-            job_id=request.job_id,
-            kind=GENERATION_KIND,
-            submitted_by=OWNER,
-            status=RunStatus.SUCCEEDED,
-            environment="docker",
-            max_attempts=1,
-            harbor_job_config={"skill2env": request.model_dump(mode="json")},
-        )
-        session.add(job)
-        await session.flush()
-        evidence = await storage.put_bytes(
-            json.dumps(dict(PASSING_VALIDATION_SUMMARY)).encode()
-        )
-        candidate = CandidateResult(
-            variant=0,
-            task_name=parent.qualified_name,
-            status="retained",
-            task_id=parent.task_id,
-            task_digest=parent.digest,
-            archive_digest=parent.archive_digest,
-            evidence_digest=evidence.digest,
-        )
-        generation = Skill2EnvGeneration(
-            job_id=job.job_id,
-            source_id=source.source_id,
-            owner_id=OWNER,
-            idempotency_key=str(uuid4()),
-            options=request.options.model_dump(mode="json"),
-            stage="completed",
-            candidates=[candidate.model_dump(mode="json")],
-            completed_at=datetime.now(UTC),
-        )
-        session.add(generation)
-        await session.flush()
-        session.add(
-            Skill2EnvTaskOrigin(
-                task_id=parent.task_id,
-                digest=parent.digest,
-                generation_id=generation.generation_id,
-                evidence_digest=evidence.digest,
-                validated_at=datetime.now(UTC),
-                security_approved_at=datetime.now(UTC),
-            )
-        )
-        await session.flush()
-    parent.state = ReviewState.ACCEPTED
-    await session.flush()
-    return parent
 
 
 async def _fork(client, task_ids, **target):
@@ -137,10 +37,10 @@ async def test_mixed_accepted_parent_forks_keep_generated_lineage_draft(
     tmp_path,
 ):
     """Generated drafts and ordinary accepted forks can join a private benchmark."""
-    generated = await _accepted_parent(
+    generated = await accepted_parent(
         session, bundle_storage, tmp_path, "generated", generated=True
     )
-    ordinary = await _accepted_parent(
+    ordinary = await accepted_parent(
         session, bundle_storage, tmp_path, "ordinary", generated=False
     )
     body = await _fork(
@@ -199,7 +99,7 @@ async def test_fresh_generated_fork_still_requires_its_own_approval(
     mutation,
 ):
     """A generated fork refuses acceptance, public visibility and direct shares."""
-    parent = await _accepted_parent(
+    parent = await accepted_parent(
         session, bundle_storage, tmp_path, "generated", generated=True
     )
     if mutation == "public":

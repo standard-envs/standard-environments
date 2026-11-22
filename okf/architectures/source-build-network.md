@@ -79,7 +79,7 @@ image layers to GCP callers from there, so a task listing that registry also giv
 steps every bucket.
 Agent CLI installers that a task image runs itself download from a second host. A
 harness's `installers` field in `REVIEWED_HOSTS` names its install script's host. A task
-image build (`platform_hosts`, never Skill2Env generation) that lists one also reaches that
+image build (`platform_hosts`) that lists one also reaches that
 harness's setup hosts, minus the shared installer hosts and the bucket hosts in
 `SHARED_STORAGE_HOSTS`, today `storage.googleapis.com` (`_with_installer_hosts` in
 `source_network.py`), so a new CLI or bucket host needs only a registry line.
@@ -117,7 +117,8 @@ or installer download, or an official package index's first-party distribution l
 `node-precompiled-binaries.grpc.io`) joins the proxy's matchers for every allowlist-mode
 source build and never an agent's setup hosts; `mode = "none"` builds stay offline. Only
 `TaskImageBuilder` turns on `BuildNetwork(platform_hosts=True)`, and not for `mode = "none"`, so an
-offline daemon reaches registries only and any other network (Skill2Env's creator) its own hosts.
+offline daemon reaches registries only. `TaskImageBuilder` is the only builder of this
+network since Skill2Env's creator was removed on 2026-11-21.
 
 An approved package host is trusted to serve content; this is not TLS interception
 or a guarantee that a third-party package server itself has immutable content.

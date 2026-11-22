@@ -127,9 +127,6 @@ covers:
   - "packages/ge-core/src/ge_core/agy_conversation.py"
   - "packages/ge-core/src/ge_core/agy_mcp_bridge.py"
   - "packages/ge-core/src/ge_core/harbor_process.py"
-  - "packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py"
-  - "packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py"
-  - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py"
   - "packages/ge-core/src/ge_core/harbor/source_network.py"
   - "packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py"
   - "packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py"
@@ -921,14 +918,9 @@ authorization and durable evidence rules.
    under an armed waiter is woken again on every pass, because its status pass sets no
    `due_at`.
    Existing process-group cleanup, receipt authority and macOS process handling remain.
-10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
-    `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
-    runtime state every 200 ms, each runtime probe (record reads, a `killpg` signal-0
-    check, and the leader's start identity from `/proc/<pid>/stat` on Linux or `ps` on
-    macOS) on a worker thread through `asyncio.to_thread`; cancellation writes a marker file. The vendored
-    `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py` checks that
-    marker during retry waits in slices of at most 2 s. Preserve the sandbox boundary
-    when replacing these reads with child-exit and cancellation signals.
+10. Removed on 2026-11-21 with the Skill2Env conversion: its local runner and runtime
+    rechecked child and runtime state every 200 ms, and its vendored generator checked a
+    cancellation marker. All three files are deleted, so this site has no poll to replace.
 11. `services/api/src/ge_api/services/bundle_stream.py` now waits on an
     `asyncio.Event` that the reader thread sets when queue capacity returns. This group
     is already event-driven at this checkout and is not a pending poll site.

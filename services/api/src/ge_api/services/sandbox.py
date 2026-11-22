@@ -384,8 +384,8 @@ async def _require_generated_validation(
     ids = [task.task_id for task in tasks if task.task_id is not None]
     if session is None or not ids:
         return set()
+    from ge_api.services.generated_task_receipts import runnable_generated_tasks
     from ge_api.services.owner_trust import author_scoped_tasks
-    from ge_api.services.skill2env import runnable_generated_tasks
 
     # A draft is admitted as its submitter's own bytes (`_trusted_runtime`), not by
     # a receipt for its slot's committed digest.
@@ -396,8 +396,11 @@ async def _require_generated_validation(
     ]
     receipts = await runnable_generated_tasks(session, storage, versions)
     if not all(receipts.values()):
+        # Final by design: revalidation left with Skill2Env's routes on 2026-11-21, so
+        # no repair path exists until the Skill2Env tables are dropped.
         raise JobSubmissionRefused(
-            "generated task version requires revalidation before it can run"
+            "generated task version has no valid Skill2Env receipt and cannot run; "
+            "revalidation was removed"
         )
     generated = {task_id for task_id, _ in receipts}
     others = [version for version in versions if version[0] not in generated]
