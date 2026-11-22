@@ -333,6 +333,30 @@ jobs:
             ${ZERO_KEPT:+--skip zero} \
             || echo "::warning title=Old images not pruned::the next release retries"
 
+      - name: Resolve the Error Reporting group a merged fix names
+        # The deploy is already the event; a warning never fails a release that went out.
+        if: env.SUPERSEDED != 'true'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          project="$(gcloud config get-value project 2>/dev/null | tail -1)"
+          resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
+          if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
+            echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver"
+            exit 0
+          fi
+          mapfile -t groups < <(gh api "repos/${GITHUB_REPOSITORY}/commits/${COMMIT}/pulls" \
+            --jq '.[].body' | uv run python scripts/resolve_error_groups.py --markers)
+          if [ "${#groups[@]}" -eq 0 ]; then
+            echo "no Error-Group marker in the merged pull requests"
+            exit 0
+          fi
+          args=()
+          for group in "${groups[@]}"; do args+=(--group "$group"); done
+          GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py "${args[@]}"
+
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''
         env:

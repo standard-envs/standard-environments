@@ -1,0 +1,96 @@
+"""Resolve the Error Reporting groups a merged fix names, status-only, after a deploy.
+
+The deploy step reads merged pull request bodies for `Error-Group:` lines, impersonates
+the alert-triage resolver account, and calls this script. A failure is a GitHub warning,
+never a failed deploy.
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import sys
+from collections.abc import Iterable, Sequence
+
+import httpx
+
+BASE = "https://clouderrorreporting.googleapis.com"
+TOKEN_ENV = "GE_ERROR_REPORTING_TOKEN"
+#: A full resource name; the plugin appends it from its code-written evidence.
+MARKER = re.compile(r"^\s*Error-Group:\s*(projects/[^/\s]+/groups/[^/\s]+)\s*$", re.M)
+
+
+def marker_groups(texts: Iterable[str]) -> list[str]:
+    """Every group named by an `Error-Group:` line, once, in first-seen order."""
+    seen: dict[str, None] = {}
+    for text in texts:
+        for name in MARKER.findall(text or ""):
+            seen.setdefault(name, None)
+    return list(seen)
+
+
+def resolve(client: httpx.Client, group: str) -> str:
+    """Read the group, change only `resolutionStatus`, and put it back."""
+    if not MARKER.fullmatch(f"Error-Group: {group}"):
+        raise ValueError(f"not an Error Reporting group: {group}")
+    response = client.get(f"/v1beta1/{group}")
+    if response.is_error:
+        raise RuntimeError(
+            (response.json().get("error") or {}).get("message", response.text)
+        )
+    body = response.json()
+    if not isinstance(body, dict):
+        raise RuntimeError("the group answer is not an object")
+    if body.get("resolutionStatus") == "RESOLVED":
+        return "already resolved"
+    updated = {**body, "resolutionStatus": "RESOLVED"}
+    response = client.put(f"/v1beta1/{group}", json=updated)
+    if response.is_error:
+        raise RuntimeError(
+            (response.json().get("error") or {}).get("message", response.text)
+        )
+    return "resolved"
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Resolve each `--group`; a refusal is a warning and leaves the deploy green."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--markers", action="store_true", help="print the groups in stdin's PR bodies"
+    )
+    parser.add_argument(
+        "--group", action="append", default=[], help="projects/<p>/groups/<id>"
+    )
+    parser.add_argument("--base", default=BASE, help="the Error Reporting API host")
+    args = parser.parse_args(argv)
+    if args.markers:
+        print("\n".join(marker_groups([sys.stdin.read()])))
+        return 0
+    token = os.environ.get(TOKEN_ENV, "")
+    if not token:
+        print(
+            f"::warning title=Error groups not resolved::{TOKEN_ENV} is empty",
+            file=sys.stderr,
+        )
+        return 0
+    groups = list(dict.fromkeys(args.group))
+    if not groups:
+        print("no Error-Group marker in the merged pull requests")
+        return 0
+    with httpx.Client(
+        base_url=args.base, headers={"Authorization": f"Bearer {token}"}, timeout=30.0
+    ) as client:
+        for group in groups:
+            try:
+                print(f"{group}: {resolve(client, group)}")
+            except Exception as error:  # a warning line keeps the deploy green
+                print(
+                    f"::warning title=Error group not resolved::{group}: {error}",
+                    file=sys.stderr,
+                )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

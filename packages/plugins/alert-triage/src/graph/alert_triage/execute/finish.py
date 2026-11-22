@@ -15,6 +15,7 @@ from ..evidence import Printer, emit, run_streamed
 from ..layout import OUTCOME, PASSED_TO_CHILD
 from ..redact import redact
 from ..targets import Target, load_target
+from ..triage.gate import ERROR_GROUPS_FILE
 from .worktree import commit_all, git, start_branch
 
 TAIL_LINES = 20
@@ -59,6 +60,19 @@ def _gh(repo: Path, *args: str, stdin: str | None = None) -> subprocess.Complete
     return subprocess.run(["gh", *args], cwd=repo, env=_child_env(), input=stdin, capture_output=True, text=True)
 
 
+def error_group_marker(out: Path) -> str | None:
+    """The deploy's one `Error-Group:` line, read from the code-written evidence; None for no or many groups.
+    The triage agent cannot write that file, so the marker names a group this run actually read."""
+    path = out / ERROR_GROUPS_FILE
+    if not path.is_file():
+        return None
+    kept = json.loads(path.read_text())
+    if not isinstance(kept, dict):
+        return None
+    names = [name for name in kept if name.startswith("projects/") and name.count("/") == 3]
+    return f"Error-Group: {names[0]}" if len(names) == 1 else None
+
+
 def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body: str) -> str:
     """The branch's open pull request, opened now when it has none; its URL."""
     found = _gh(
@@ -82,6 +96,8 @@ def publish(
     open its pull request. Every later push in the review rounds runs the same hook."""
     # The body quotes the alert email, so both are masked as every outcome text is.
     title, body = redact(title), redact(body)
+    if marker := error_group_marker(out):
+        body = f"{body.rstrip()}\n\n{marker}\n"
     git(repo, "checkout", "-q", "-B", branch)
     # A session may commit its own change (its headless review needs a clean tree), so "no change"
     # means nothing uncommitted and nothing beyond the default branch.

@@ -1,0 +1,35 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:13:19Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver-account paragraph against alert_triage.tf's deployer grant, finish.error_group_marker, scripts/resolve_error_groups.py and the deploy.yml step; the rest was not re-read."
+  details: "T55 #1881 PR 2: Deploy's post-release step resolves the group a merged fix names via the marker, read-modify-write status only, warning on failure."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:13:21Z"
+  kind: reread
+  status: pass
+  method: "Read the Deploy table row against .github/workflows/deploy.yml's new step, scripts/resolve_error_groups.py and the alert_triage.tf deployer grant; the rest of the runbook was not re-read."
+  details: "T55 #1881 PR 2: after the image prune, Deploy resolves the merged fix's Error Reporting group status-only, warning on any failure."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:19:11Z"
+  kind: reread
+  status: pass
+  method: "Read the alert-triage IAM paragraph against alert_triage.tf's reader role set and alert_triage.tftest.hcl; the rest was not re-read."
+  details: "T55 #1881 PR 1: the alert-triage reader gains roles/errorreporting.viewer; the note now names four reader roles and the test pin."
+- note: "okf/architectures/capacity-model.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:20:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for alert-triage, errorreporting, reader and alert_triage; no matching claim. Not re-read."
+  details: "Named only because gcp-control-plane.md changed its alert-triage reader role list; neither note describes that account."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:20:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for alert-triage, errorreporting, reader and alert_triage; no matching claim. Not re-read."
+  details: "Named only because gcp-control-plane.md changed its alert-triage reader role list; neither note describes that account."

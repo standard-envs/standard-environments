@@ -1,0 +1,125 @@
+"""The deploy resolver: markers, GET/PUT and no link changes."""
+
+from __future__ import annotations
+
+import io
+import json
+
+import httpx
+import pytest
+
+from scripts.resolve_error_groups import main, marker_groups, resolve
+
+GROUP = "projects/p/groups/abc123"
+BODY = {
+    "name": GROUP,
+    "groupId": "abc123",
+    "resolutionStatus": "OPEN",
+    "trackingIssues": [{"url": "https://issue.test/1"}],
+}
+
+
+def test_only_full_group_markers_are_read_once_in_order():
+    """Only `Error-Group:` lines count; a repeat is one."""
+    texts = [
+        f"body\n\nError-Group: {GROUP}\nError-Group: projects/p/groups/def456\n",
+        f"Error-Group: {GROUP}\nnot Error-Group: projects/p/groups/nope\n",
+    ]
+    assert marker_groups(texts) == [GROUP, "projects/p/groups/def456"]
+
+
+def test_markers_mode_prints_one_group_per_line(capsys, monkeypatch):
+    """PR bodies on stdin become one group per line, with no token."""
+    monkeypatch.setattr("sys.stdin", io.StringIO(f"body\nError-Group: {GROUP}\n"))
+    assert main(["--markers"]) == 0
+    assert capsys.readouterr().out.strip() == GROUP
+
+
+def test_a_status_update_sends_the_get_object_with_one_field_changed():
+    """Links and tracking issues go back unchanged; only status changes."""
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer the GET, then the PUT, then the resolved GET."""
+        calls.append(request)
+        if request.method == "GET":
+            status = (
+                "RESOLVED" if sum(call.method == "PUT" for call in calls) else "OPEN"
+            )
+            return httpx.Response(200, json={**BODY, "resolutionStatus": status})
+        return httpx.Response(200, json={**BODY, "resolutionStatus": "RESOLVED"})
+
+    with httpx.Client(
+        base_url="https://er.test", transport=httpx.MockTransport(handler)
+    ) as client:
+        assert resolve(client, GROUP) == "resolved"
+        assert resolve(client, GROUP) == "already resolved"
+    put = next(call for call in calls if call.method == "PUT")
+    sent = json.loads(put.content)
+    assert sent == {**BODY, "resolutionStatus": "RESOLVED"}
+    assert [call.method for call in calls] == ["GET", "PUT", "GET"]
+
+
+def test_a_finding_changed_link_or_other_field_is_still_sent_as_read():
+    """A group is never rebuilt: every link the GET returned is put back."""
+    body = {
+        **BODY,
+        "trackingIssues": [
+            {"url": "https://issue.test/1"},
+            {"url": "https://issue.test/2"},
+        ],
+    }
+    sent: list[dict] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record the PUT body."""
+        if request.method == "PUT":
+            sent.append(json.loads(request.content))
+        return httpx.Response(200, json=body)
+
+    with httpx.Client(
+        base_url="https://er.test", transport=httpx.MockTransport(handler)
+    ) as client:
+        resolve(client, GROUP)
+    assert sent == [{**body, "resolutionStatus": "RESOLVED"}]
+
+
+@pytest.mark.parametrize(
+    "group", ["abc123", "projects/p/alerts/abc", "projects/p/groups/a/b"]
+)
+def test_a_value_that_is_not_a_group_name_is_refused_before_a_request(group):
+    """An alert, another path or a nested name is refused."""
+    called = False
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Fail the test if any request is made."""
+        nonlocal called
+        called = True
+        return httpx.Response(200, json=BODY)
+
+    with (
+        httpx.Client(
+            base_url="https://er.test", transport=httpx.MockTransport(handler)
+        ) as client,
+        pytest.raises(ValueError, match="not an Error Reporting group"),
+    ):
+        resolve(client, group)
+    assert called is False
+
+
+def test_a_refused_read_or_write_names_the_api_message():
+    """The API's refusal text is what a warning carries."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Refuse the read."""
+        return httpx.Response(
+            403, json={"error": {"message": "The caller does not have permission"}}
+        )
+
+    with (
+        httpx.Client(
+            base_url="https://er.test", transport=httpx.MockTransport(handler)
+        ) as client,
+        pytest.raises(RuntimeError, match="does not have permission"),
+    ):
+        resolve(client, GROUP)

@@ -143,6 +143,25 @@ def test_nothing_changed_pushes_nothing_and_masks_the_note(repo, run_dir, target
     assert leaked not in (run_dir / "out/outcome.json").read_text()
 
 
+def test_publish_appends_the_error_group_the_run_read(repo, run_dir, target, signed_in, gh):
+    """The deploy resolves only the group code recorded; the actor's body cannot choose it."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {"group": {"id": "abc123"}}}))
+    (repo / "a.txt").write_text("fixed\n")
+
+    publish_in(repo, run_dir, target)
+
+    assert gh.created()[-1].endswith("\n\nError-Group: projects/p/groups/abc123\n")
+
+
+def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
+    """No evidence, or evidence of more than one group, leaves the body alone."""
+    (repo / "a.txt").write_text("fixed\n")
+    publish_in(repo, run_dir, target)
+    assert gh.created()[-1] == "## Summary\n\nbody\n"
+
+
 def test_report_records_how_the_rounds_ended_on_the_published_pull_request(repo, run_dir, target, signed_in, gh):
     """`report` keeps the branch and pull request `publish` wrote, and adds the state and rounds."""
     (repo / "a.txt").write_text("fixed\n")

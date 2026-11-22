@@ -77,6 +77,14 @@ resource "google_project_iam_member" "alert_triage_resolver_resolves" {
 
 # Review (headless, 2026-11-14), not changed: granted before any code mints this token, on the
 # principal's word (issue 1881). Until that code exists the grant is unused.
+# The Deploy workflow's step resolves the group a merged fix names, with this account's token.
+resource "google_service_account_iam_member" "deployer_mints_alert_triage_resolver" {
+  for_each           = google_service_account.deployer
+  service_account_id = google_service_account.alert_triage_resolver.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${each.value.email}"
+}
+
 resource "google_service_account_iam_member" "plugin_run_mints_alert_triage_resolver" {
   service_account_id = google_service_account.alert_triage_resolver.name
   role               = "roles/iam.serviceAccountTokenCreator"
