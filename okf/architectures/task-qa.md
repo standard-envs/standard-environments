@@ -657,6 +657,8 @@ by default. A filter change clears attached reports before the next explicit App
 
 The trial API and QA tools share `services/trial_projection.py` for authorized
 trial detail, including reward authority, redaction and grading-retry eligibility.
+The QA tools' paged trial read passes `rerun_offer=False`, so it omits the trial
+page's one-task rerun offer and its group and benchmark scans.
 On Docker, GKE and GCP Batch, retry grading is refused when the root trial records an
 agent-phase failure; a new agent run is needed even if it retained its output.
 QA and prompt-workspace routes share HTTP error translation in `workspace_errors.py`.

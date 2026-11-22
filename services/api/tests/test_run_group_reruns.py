@@ -775,6 +775,7 @@ async def test_a_trial_gets_no_offer_when_only_another_family_moved(
     await _finish(session, first)
     jobs = await _jobs(first)
     await _fail(session, jobs[forks[0].task_id])
+    await _fail(session, jobs[forks[1].task_id])  # the other family is eligible
     session.add(Job(job_id=jobs[forks[0].task_id], harbor_payload={}, n_total_trials=1))
     trial = _api_trial(jobs[forks[0].task_id], forks[0], 0, void=False)
     session.add(trial)

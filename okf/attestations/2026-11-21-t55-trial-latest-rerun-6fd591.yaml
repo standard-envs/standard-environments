@@ -61,3 +61,24 @@
   status: unknown
   method: "Dependency-only: named by run-submission.md, run-outcome-classification.md, trial_projection.py or the two docs seed files. Searched each for retry grading, Use latest version, newer_task_id, no agent output, trial page, rerun key and 409; campaigns.md names the campaign rerun path, task-qa.md names trial_projection's grading-retry eligibility, and the others have no matching claim. None of the seven was re-read."
   details: "No text in these notes describes the trial page's one-task no-output rerun or the filtered rerun key; the campaign panel's Use latest version path is unchanged and still reads the group's retry state."
+- note: "okf/architectures/task-qa.md"
+  by: "deepseek/lane6-T55-trial-latest-rerun"
+  at: "2026-11-22T00:05:32Z"
+  kind: reread
+  status: pass
+  method: "Read the shared trial-projection paragraph and the QA trials read against services/task_qa_tools.py's load_trial_detail call and trial_projection.load_trial_detail's rerun_offer. The rest of the note was not re-read."
+  details: "T55: the QA tools' paged trial read passes rerun_offer=False and omits the trial page's one-task rerun offer; the note now names that exception."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "deepseek/lane6-T55-trial-latest-rerun"
+  at: "2026-11-22T00:06:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md changed. Searched each for rerun, trial detail, rerun_offer, newer version and grading retry; neither has a matching claim. Not re-read."
+  details: "No text in these notes describes the trial page's one-task rerun offer or the QA tools' omission of it; task-qa.md now names the exception."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "deepseek/lane6-T55-trial-latest-rerun"
+  at: "2026-11-22T00:06:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md changed. Searched each for rerun, trial detail, rerun_offer, newer version and grading retry; neither has a matching claim. Not re-read."
+  details: "No text in these notes describes the trial page's one-task rerun offer or the QA tools' omission of it; task-qa.md now names the exception."
