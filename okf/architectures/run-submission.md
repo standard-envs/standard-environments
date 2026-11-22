@@ -3385,9 +3385,10 @@ before the first write. A price miss checks the task or draft, or the group or
 comparison's runnable selection, before the credential-scoped lookup. Group
 and comparison preparation still checks idempotency and selection under its
 existing locks. All child jobs share the request's snapshot. A rerun reads
-its stored sibling launches and primes before taking the advisory lock, then
-checks the idempotency key under that lock. An existing own-key rerun found
-before priming replays its frozen group and quote. See
+its stored sibling launches before taking the advisory lock. An own-key lookup
+checks Run again's settlement or Use latest version's task eligibility first.
+The advisory lock protects the replay check and final task selection. An
+existing own-key rerun replays its frozen group and quote. See
 [platform gateway](platform-gateway.md) for price freshness and refresh rules.
 
 **Judges on a saved key (2026-11-09).** Any saved API key judges with no CLI, through the

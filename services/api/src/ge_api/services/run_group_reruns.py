@@ -83,7 +83,10 @@ async def rerun_request(
     scope: RunGroupRerunScope = "all",
     newer_task_id: UUID | None = None,
     *,
-    prime: Callable[[list[RunGroupLaunchRequest], bool], Awaitable[None]],
+    prime: Callable[
+        [list[RunGroupLaunchRequest], bool, Callable[[], Awaitable[bool]] | None],
+        Awaitable[None],
+    ],
 ) -> RunGroupSubmitRequest | ComparisonRerun | CampaignRejoin | RerunReplay:
     """*group_id*'s launch again over its source's tasks now, or only its failed tasks
     that moved to newer versions; *newer_task_id* runs that one eligible task alone."""
@@ -131,7 +134,7 @@ async def rerun_request(
     own_key = any(run.gateway == "litellm" and run.credential_id for run in runs)
     if own_key and (replayed := await session.scalar(replay_query)) is not None:
         # Keep public row priming on replays. A replay needs no new own-key quote.
-        await prime([], False)
+        await prime([], False, None)
         return RerunReplay(replayed)
     can_be_held = (
         own_key
@@ -142,9 +145,43 @@ async def rerun_request(
         )
         == "filling"
     )
-    # A public refresh may commit. Prime the immutable launches before taking the
-    # rerun lock, then check idempotency and reject an invalid launch as before.
-    await prime(runs, can_be_held)
+
+    async def checked_selection() -> (
+        RunGroupSubmitRequest
+        | CampaignRejoin
+        | RunGroupAllSelection
+        | RunGroupSubsetSelection
+    ):
+        """Pick the current runnable tasks or give the rerun's existing refusal."""
+        if launch_error is not None:
+            raise launch_error
+        if newer:
+            # Only settled failures qualify, so the rest of the run may still be going.
+            # Review finding shown invalid: Retry failed pressed as well is a second run
+            # the user asked for, on the old version; once it starts, its slot is no
+            # longer failed, so it is not offered here.
+            return await _newer_versions_request(
+                session, group, principal, key, runs[0], newer_task_id
+            )
+        if await unsettled(session, [sibling.group_id for sibling in siblings]):
+            raise RunGroupRefused(
+                "this run is still going, or may yet retry a failed task; run it again "
+                "once every task has finished"
+            )
+        return await _rerun_selection(session, group, principal)
+
+    async def can_price() -> bool:
+        """Check eligibility before I/O and leave a concurrent replay to the lock."""
+        try:
+            await checked_selection()
+        except RunGroupRefused:
+            if await session.scalar(replay_query) is not None:
+                return False
+            raise
+        return True
+
+    # A public refresh may commit. Prime before the lock, then select again under it.
+    await prime(runs, can_be_held, can_price)
     # Every rerun of a source waits here for an earlier one's commit, so Use latest sees
     # any newer task that rerun took as held; two Run again presses both launch.
     # Review finding shown invalid: Run again reruns the whole source whatever a Use
@@ -157,22 +194,9 @@ async def rerun_request(
     replayed = await session.scalar(replay_query)
     if replayed is not None:
         return RerunReplay(replayed)
-    if launch_error is not None:
-        raise launch_error
-    if newer:
-        # Only settled failures qualify, so the rest of the run may still be going.
-        # Review finding shown invalid: Retry failed pressed as well is a second run
-        # the user asked for, on the old version; once it starts, its slot is no
-        # longer failed, so it is not offered here.
-        return await _newer_versions_request(
-            session, group, principal, key, runs[0], newer_task_id
-        )
-    if await unsettled(session, [sibling.group_id for sibling in siblings]):
-        raise RunGroupRefused(
-            "this run is still going, or may yet retry a failed task; run it again "
-            "once every task has finished"
-        )
-    selection = await _rerun_selection(session, group, principal)
+    selection = await checked_selection()
+    if isinstance(selection, (RunGroupSubmitRequest, CampaignRejoin)):
+        return selection
     if group.comparison_id is None:
         return RunGroupSubmitRequest(
             dataset_id=group.dataset_id,

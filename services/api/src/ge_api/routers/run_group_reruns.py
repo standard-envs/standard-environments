@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 from fastapi import APIRouter, status
@@ -58,7 +59,11 @@ async def rerun_run_group(
     sibling reruns the whole comparison, linked again, and answers with its new self."""
     admission = ModelAdmission()
 
-    async def prime(runs: list[RunGroupLaunchRequest], can_be_held: bool) -> None:
+    async def prime(
+        runs: list[RunGroupLaunchRequest],
+        can_be_held: bool,
+        before_own_key_read: Callable[[], Awaitable[bool]] | None,
+    ) -> None:
         """Resolve prices for the stored launches before the rerun takes its lock."""
         await admission.prime(
             session,
@@ -67,6 +72,7 @@ async def rerun_run_group(
             user_id=principal.user_id,
             runs=runs,
             can_be_held=can_be_held,
+            before_own_key_read=before_own_key_read,
         )
 
     with http_refusals():

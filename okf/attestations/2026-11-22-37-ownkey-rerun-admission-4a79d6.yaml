@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey-rerun-admission"
+  at: "2026-11-22T08:09:00Z"
+  kind: reread
+  status: pass
+  method: "Read the borrowed-price and Run again notes against the rerun router, eligibility reads and final locked selection."
+  details: "Own-key reruns check settlement or eligible newer tasks before the credential-scoped lookup and repeat selection under the advisory lock. Replays keep their frozen price."
