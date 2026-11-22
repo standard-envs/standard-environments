@@ -132,26 +132,32 @@ run_g() {
 use POSIX qw(setpgid);
 use Errno qw(EINTR);
 my $deadline = shift @ARGV;
-my $pid = fork();
+my $pid;
+# Ctrl-C signals this group, not the probe group. Kill that group before exiting.
+my $stop = sub {
+    my ($sig) = @_;
+    if ($pid) {
+        kill "TERM", -$pid;
+        kill "KILL", -$pid;
+        kill "KILL", $pid;
+    }
+    exit($sig eq "INT" ? 130 : 143);
+};
+local $SIG{INT} = $stop;
+local $SIG{TERM} = $stop;
+local $SIG{HUP} = $stop;
+$pid = fork();
 die "fork: $!\n" unless defined $pid;
 if ($pid == 0) {
+    $SIG{INT} = "DEFAULT";
+    $SIG{TERM} = "DEFAULT";
+    $SIG{HUP} = "DEFAULT";
     setpgid(0, 0);
     open STDIN, "<", "/dev/null";
     open STDERR, ">", "/dev/null";
     exec @ARGV or die "exec: $!\n";
 }
 setpgid($pid, $pid);
-# Ctrl-C signals this group, not the probe group. Kill that group before exiting.
-my $stop = sub {
-    my ($sig) = @_;
-    kill "TERM", -$pid;
-    kill "KILL", -$pid;
-    kill "KILL", $pid;
-    exit($sig eq "INT" ? 130 : 143);
-};
-local $SIG{INT} = $stop;
-local $SIG{TERM} = $stop;
-local $SIG{HUP} = $stop;
 my $phase = 0;
 local $SIG{ALRM} = sub {
     if ($phase == 0) {
