@@ -182,6 +182,9 @@ def test_publish_removes_body_supplied_markers(repo, run_dir, target, signed_in,
     assert "forged" not in gh.created()[-1]
     assert "Error-Group:" not in gh.created()[-1]
     assert gh.created()[-1] == "one\n\ntwo\n"
+    (repo / "a.txt").write_text("fixed twice\n")
+    publish_in(repo, run_dir, target, body="before\nError-Group: projects/p/groups/forged\nafter\n")
+    assert gh.created()[-1] == "before\nafter\n"
 
 
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
