@@ -167,10 +167,12 @@ async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
         "is_transient",
         lambda _self, exc: isinstance(exc, ServiceUnavailable),
     )
-    async with factory.begin() as retry:
+    # The worker's session: the prefetch closes it before a tree read, then it commits.
+    async with factory() as retry:
         first = await schedule_automatic_run_group_retries(
             retry, now=now, limit=10, storage=bundle_storage
         )
+        await retry.commit()
     assert first.sources == (healthy_id,)
     assert first.deferred == (unavailable_id,)
 
@@ -202,13 +204,14 @@ async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
         healthy_replacement = current[pairs[1][0]]
 
     unavailable_store = False
-    async with factory.begin() as retry:
+    async with factory() as retry:
         second = await schedule_automatic_run_group_retries(
             retry,
             now=now,
             limit=10,
             storage=bundle_storage,
         )
+        await retry.commit()
     assert second.sources == (unavailable_id,)
     async with factory() as check:
         current = dict(
@@ -264,10 +267,11 @@ async def test_automatic_retry_refuses_a_verified_failed_batch_agent(
         )
         seed.add(RunnerHandle(job_id=source_id, provider="gcpbatch", handle=handle))
 
-    async with factory.begin() as retry:
+    async with factory() as retry:
         result = await schedule_automatic_run_group_retries(
             retry, now=datetime.now(UTC), limit=10, storage=bundle_storage
         )
+        await retry.commit()
     assert (result.evaluated, result.created, result.refused) == (1, 0, 1)
     async with factory() as check:
         execution = await check.scalar(
