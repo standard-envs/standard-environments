@@ -1028,6 +1028,12 @@ def test_a_callers_own_group_is_recorded_but_never_signalled(
         assert [group for _pid, group in recorded] == [None], recorded
 
         run_touched_tests.run(
+            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=None
+        )
+
+        assert recorded[-1][1] is None, recorded
+
+        run_touched_tests.run(
             [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=0
         )
 
@@ -1244,6 +1250,9 @@ def test_a_failed_record_stops_the_child_before_the_held_stop(
             run_touched_tests.run([sys.executable, "-c", "import time; time.sleep(30)"])
     finally:
         signal.signal(signal.SIGTERM, previous)
+        for pid in pids:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGKILL)
 
     assert seen == [signal.SIGTERM], seen
     assert gone == [True], "the held stop found the command still running"
@@ -1316,6 +1325,44 @@ def test_a_raising_handler_does_not_stop_the_other_held_stops(tmp_path) -> None:
         signal.signal(signal.SIGHUP, previous_hup)
 
     assert sorted(seen) == [signal.SIGHUP, signal.SIGTERM], seen
+
+
+def test_signal_children_skips_a_pid_only_record(tmp_path, monkeypatch) -> None:
+    """A folder's pid-only record protects it but owns no group: only the child the
+    runner named a group for takes the forwarded stop."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-pid-only"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    first = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
+    )
+    second = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
+    )
+    sent: list[int] = []
+    real = gate_temp.os.killpg
+
+    def watched(pgid: int, number: int) -> None:
+        """Note each group signal, then send it."""
+        sent.append(pgid)
+        real(pgid, number)
+
+    try:
+        with gate_temp_dir("ge-prepush-tree-", root=root):
+            gate_temp.record_child(folder, first.pid)
+            gate_temp.record_child(folder, second.pid, second.pid)
+            gate_temp.os.killpg = watched
+            try:
+                gate_temp._signal_children(signal.SIGTERM)
+            finally:
+                gate_temp.os.killpg = real
+
+            assert sent == [second.pid], sent
+    finally:
+        for child in (first, second):
+            child.kill()
+            child.wait()
 
 
 def test_an_in_memory_child_with_a_stale_identity_reads_dead(tmp_path) -> None:

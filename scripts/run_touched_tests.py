@@ -302,10 +302,12 @@ def run(command: list[str], **options: Any) -> None:
     data = options.pop("input", None)
     # A scope records every command it starts: the group for one the runner named, and
     # only the pid for a group the caller chose, which the runner never signals.
-    explicit = options.get("process_group")
+    passed = "process_group" in options
+    owned = not options.get("start_new_session") and (
+        not passed or options.get("process_group") == 0
+    )
     scope = has_open_scope()
-    owned = explicit is None and not options.get("start_new_session")
-    isolated = (owned or explicit == 0) and scope
+    isolated = owned and scope
     if owned and scope:
         options.setdefault("process_group", 0)
     if data is not None:
