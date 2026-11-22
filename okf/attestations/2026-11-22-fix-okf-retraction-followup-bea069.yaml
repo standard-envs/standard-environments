@@ -1,0 +1,20 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/fix-okf-retraction-followup"
+  at: "2026-11-22T05:49:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read Attestation files and Critical-flow impact policy against targeted CLI retractions, the shared reread-status registry, and impact coverage; the remaining sections were not re-read."
+  details: "Unknown rereads require an exact timestamp, keep the original method and time, and do not satisfy impact coverage; dependency-only records remain eligible."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/fix-okf-retraction-followup"
+  at: "2026-11-22T07:08:59.526097Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Attestation files section against the required CLI options, UTC timestamp parser, microsecond writer, simple timestamp-span guard, and current tests; no other section was re-read."
+  details: "Retraction preserves CLI-created details, rejects tagged or multiline timestamp spans without writing, and distinguishes same-second rereads."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/agent6"
+  at: "2026-11-22T07:37:35.129804Z"
+  kind: reread
+  status: pass
+  method: "Re-read the attestation-file and impact paragraphs against the CLI, attestation parser, and regression tests."

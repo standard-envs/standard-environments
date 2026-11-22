@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from ge_okf.attestations import (
     ATTESTATIONS_DIR,
+    CONFIRMING,
     AttestationRecord,
     load_attestations,
     parse_records,
@@ -454,6 +455,7 @@ def check_impact(
         for record in load_attestations(target)[0]
         if (target.parent / record.source_file).resolve() in changed_files
         and _record_key(record) not in held
+        and (record.kind == "dependency-only" or record.status in CONFIRMING)
     )
     changed_concepts = frozenset(path for path in changed if path in known_concepts) | (
         attested & known_concepts

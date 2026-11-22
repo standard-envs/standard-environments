@@ -3,21 +3,27 @@ Each YAML file under `<okf>/attestations/` lists records, one file per PR."""
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+import subprocess
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import yaml
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 ATTESTATIONS_DIR = "attestations"
 KINDS = ("reread", "dependency-only")
 STATUSES = ("pass", "warning", "unknown", "fail")
 #: Statuses that claim a check passed; the graph's trust tier counts only these.
 CONFIRMING = ("pass", "warning")
+REREAD_STATUSES = (*CONFIRMING, "unknown")
 DEPENDENCY_PREFIX = "Dependency-only:"
 
 
@@ -43,8 +49,8 @@ class AttestationProblem:
     message: str
 
 
-def _when(value: Any) -> datetime | None:
-    """A record's `at` as an aware datetime, or None when it is not a date."""
+def parse_timestamp(value: Any) -> datetime | None:
+    """A record timestamp as an aware datetime, assuming UTC when it has no zone."""
     if isinstance(value, str):
         try:
             value = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -55,6 +61,11 @@ def _when(value: Any) -> datetime | None:
     if isinstance(value, date):
         return datetime.combine(value, datetime.min.time(), tzinfo=UTC)
     return None
+
+
+def format_timestamp(value: datetime) -> str:
+    """An aware timestamp as ISO UTC text, retaining fractional seconds."""
+    return value.astimezone(UTC).isoformat(timespec="auto").replace("+00:00", "Z")
 
 
 def _text(entry: dict[str, Any], key: str) -> str:
@@ -75,7 +86,7 @@ def _faults(entry: dict[str, Any]) -> list[str]:
         _text(entry, "status"),
         _text(entry, "method"),
     )
-    if _when(entry.get("at")) is None:
+    if parse_timestamp(entry.get("at")) is None:
         faults.append("needs `at` as an ISO date or time")
     if kind not in KINDS:
         faults.append(f"`kind` must be one of {', '.join(KINDS)}")
@@ -89,8 +100,9 @@ def _faults(entry: dict[str, Any]) -> list[str]:
         faults.append(
             f"a dependency-only record is `unknown` with a `{DEPENDENCY_PREFIX}` method"
         )
-    if kind == "reread" and status not in (*CONFIRMING, "unknown"):
-        faults.append("a reread record has `status: pass`, `warning`, or `unknown`")
+    if kind == "reread" and status not in REREAD_STATUSES:
+        allowed = ", ".join(f"`{item}`" for item in REREAD_STATUSES)
+        faults.append(f"a reread record has one of: {allowed}")
     if kind == "reread" and method.startswith(DEPENDENCY_PREFIX):
         faults.append(f"a reread record's method does not start `{DEPENDENCY_PREFIX}`")
     return faults
@@ -116,15 +128,16 @@ def parse_records(
             for fault in faults
         )
         if not faults:
+            details = entry.get("details")
             records.append(
                 AttestationRecord(
                     _text(entry, "note"),
                     _text(entry, "by"),
-                    _when(entry["at"]) or datetime.now(UTC),
+                    parse_timestamp(entry["at"]) or datetime.now(UTC),
                     _text(entry, "kind"),
                     _text(entry, "status"),
                     _text(entry, "method"),
-                    _text(entry, "details") or None,
+                    details if isinstance(details, str) and details else None,
                     source,
                 )
             )
@@ -176,7 +189,7 @@ def attestation_path(okf_dir: Path, name: str, today: date | None = None) -> Pat
 
 def render_record(record: AttestationRecord) -> str:
     """One record as YAML list lines, strings double-quoted (JSON strings are YAML)."""
-    at = record.at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    at = format_timestamp(record.at)
     lines = [
         f"- note: {json.dumps(record.note)}",
         f"  by: {json.dumps(record.by)}",
@@ -188,3 +201,121 @@ def render_record(record: AttestationRecord) -> str:
     if record.details:
         lines.append(f"  details: {json.dumps(record.details)}")
     return "\n".join(lines) + "\n"
+
+
+@contextmanager
+def write_lock(workspace: Path) -> Iterator[None]:
+    """Serialize attestation file updates across commands in one repository."""
+    result = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(workspace),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        capture_output=True,
+        check=False,
+        text=True,
+    )
+    lock_root = Path(result.stdout.strip()) if result.returncode == 0 else workspace
+    lock_name = (
+        "ge-okf-attest.lock" if result.returncode == 0 else ".ge-okf-attest.lock"
+    )
+    lock_path = lock_root / lock_name
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("a", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+
+def retract_records(
+    text: str,
+    source: str,
+    note_names: list[str],
+    by: str,
+    at: datetime,
+    selector: str,
+    method: str,
+    details: str | None,
+) -> tuple[str | None, str | None]:
+    """Return canonical text with each exact confirming reread retracted."""
+    records, problems = parse_records(text, source)
+    if problems:
+        return None, f"cannot retract from invalid file {source}."
+
+    document = yaml.compose(text)
+    canonical_source = text
+    canonical_format = False
+    if isinstance(document, SequenceNode) and len(document.value) == len(records):
+        canonical_format = True
+        for entry, record in reversed(list(zip(document.value, records, strict=True))):
+            at_nodes = (
+                [
+                    value
+                    for key, value in entry.value
+                    if isinstance(key, ScalarNode) and key.value == "at"
+                ]
+                if isinstance(entry, MappingNode)
+                else []
+            )
+            at_node = at_nodes[0] if len(at_nodes) == 1 else None
+            if not isinstance(at_node, ScalarNode) or not (
+                entry.start_mark.index
+                <= at_node.start_mark.index
+                < at_node.end_mark.index
+                <= entry.end_mark.index
+            ):
+                canonical_format = False
+                break
+            raw_at = text[at_node.start_mark.index : at_node.end_mark.index]
+            simple_at = (at_node.style is None and raw_at == at_node.value) or (
+                at_node.style in ('"', "'")
+                and at_node.start_mark.line == at_node.end_mark.line
+                and raw_at.startswith(at_node.style)
+                and raw_at.endswith(at_node.style)
+            )
+            if not simple_at:
+                canonical_format = False
+                break
+            rendered_at = json.dumps(format_timestamp(record.at))
+            canonical_source = (
+                canonical_source[: at_node.start_mark.index]
+                + rendered_at
+                + canonical_source[at_node.end_mark.index :]
+            )
+    if not canonical_format or canonical_source != "".join(
+        render_record(record) for record in records
+    ):
+        return (
+            None,
+            f"cannot safely retract from non-canonical attestation file {source}.",
+        )
+
+    updated = list(records)
+    for note_name in dict.fromkeys(note_names):
+        matches = [
+            index
+            for index, record in enumerate(records)
+            if record.note == note_name
+            and record.by == by
+            and record.at == at
+            and record.kind == "reread"
+        ]
+        if len(matches) != 1 or records[matches[0]].status not in CONFIRMING:
+            return None, f"no unique confirming reread for {note_name} at {selector}."
+        index = matches[0]
+        record = records[index]
+        reason = f"Retraction: {method}"
+        if details and details.strip():
+            reason = f"{reason}\n{details.strip()}"
+        updated[index] = replace(
+            record,
+            status="unknown",
+            details="\n".join(part for part in (record.details, reason) if part),
+        )
+    return "".join(render_record(record) for record in updated), None

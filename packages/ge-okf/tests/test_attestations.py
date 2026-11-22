@@ -7,58 +7,23 @@ from datetime import date
 from pathlib import Path
 
 import pytest
-from typer.testing import CliRunner
 
-from ge_okf.attestations import attestation_path, load_attestations
+import ge_okf.attestations as attestations
+from ge_okf.attestations import attestation_path, load_attestations, parse_records
 from ge_okf.cli import app
 from ge_okf.graph import KnowledgeGraphBuilder, build_knowledge_graph
 from ge_okf.impact import check_impact
 from ge_okf.validator import validate_directory
 
-runner = CliRunner()
-NOTE = "okf/architectures/service.md"
-
-PASS = """- note: okf/architectures/service.md
-  by: claude/a
-  at: "2026-10-12T10:00:00Z"
-  kind: reread
-  status: pass
-  method: "Read the passage against service.py."
-"""
-DEPENDENCY = """- note: okf/architectures/service.md
-  by: claude/b
-  at: "2026-10-12T11:00:00Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: searched for upload, not read."
-"""
-
-
-def _bundle(root: Path, front: str = "") -> Path:
-    """A one-note bundle under *root*/okf; returns the okf folder."""
-    note = root / NOTE
-    note.parent.mkdir(parents=True, exist_ok=True)
-    note.write_text(
-        "---\ntype: architecture\ntitle: Service\ndescription: Governs the service.\n"
-        f"status: stable\n{front}---\n# Service\n",
-        encoding="utf-8",
-    )
-    return root / "okf"
-
-
-def _attest(okf: Path, text: str, name: str = "2026-10-12-pr.yaml") -> Path:
-    """Write an attestation file into the bundle."""
-    path = okf / "attestations" / name
-    path.parent.mkdir(exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
-def _tier(okf: Path) -> str:
-    """The graph's trust tier for the bundle's note."""
-    graph = build_knowledge_graph(okf, workspace_root=okf.parent)
-    node = next(n for n in graph.nodes if n.id == NOTE)
-    return str(getattr(node.trust_tier, "value", node.trust_tier))
+from .attestation_test_support import (
+    DEPENDENCY,
+    NOTE,
+    PASS,
+    _attest,
+    _bundle,
+    _tier,
+    runner,
+)
 
 
 def test_a_valid_file_loads_its_records(tmp_path: Path) -> None:
@@ -192,6 +157,22 @@ def test_a_changed_attestation_file_satisfies_impact_for_its_note(
     assert not missing.is_current
     assert covered.is_current
     assert "okf/attestations/2026-10-12-pr.yaml" not in covered.unmapped_paths
+
+
+def test_an_unknown_reread_does_not_satisfy_impact_for_its_note(
+    repository: Path,
+) -> None:
+    """A retraction alone is not a fresh note review for changed source."""
+    base = _commit(repository)
+    (repository / "services/api/src/service.py").write_text("after\n", encoding="utf-8")
+    _attest(
+        repository / "okf",
+        PASS.replace("status: pass", "status: unknown"),
+    )
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
 
 
 def test_an_attestation_naming_another_note_does_not_satisfy_impact(
@@ -422,22 +403,31 @@ def test_attest_refuses_a_status_a_reread_cannot_have(tmp_path: Path) -> None:
     assert not (okf / "attestations").exists()
 
 
-def test_attest_can_retract_a_reread(tmp_path: Path) -> None:
-    """The CLI can mark an earlier reread unknown without confirming the note."""
-    okf = _bundle(tmp_path)
-    note = tmp_path / NOTE
+def test_cli_and_parser_share_the_reread_status_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both validators use the same registry of statuses a reread can carry."""
+    monkeypatch.setattr(
+        attestations, "REREAD_STATUSES", ("pass", "unknown"), raising=False
+    )
+    warning = PASS.replace("status: pass", "status: warning")
 
+    records, problems = parse_records(warning, "2026-10-12-pr.yaml")
+
+    assert records == []
+    assert any("a reread record" in problem.message for problem in problems)
+    okf = _bundle(tmp_path)
     result = runner.invoke(
         app,
         [
             "attest",
-            str(note),
+            str(tmp_path / NOTE),
             "--by",
             "codex/a",
             "--method",
-            "Retracted a prior stamp after checking the implementation.",
+            "Read the service note.",
             "--status",
-            "unknown",
+            "warning",
             "--name",
             "a",
             "--okf",
@@ -445,13 +435,8 @@ def test_attest_can_retract_a_reread(tmp_path: Path) -> None:
         ],
     )
 
-    assert result.exit_code == 0, result.output
-    records, problems = load_attestations(okf)
-    assert problems == []
-    assert [(record.kind, record.status) for record in records] == [
-        ("reread", "unknown")
-    ]
-    assert _tier(okf) == "unverified"
+    assert result.exit_code == 2
+    assert not (okf / "attestations").exists()
 
 
 @pytest.mark.parametrize(
