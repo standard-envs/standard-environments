@@ -40,8 +40,8 @@ ALLOWED = {
         "one builder's gap after a catalog change, so a burst shares one snapshot"
     ),
     "workflows/task_qa.py:TaskQaWorkflow.run": (
-        "one deadline at a credential's stored `expires_at`, armed once per expiry "
-        "after a poll (Code rule 11); the `wake` signal ends every other wait"
+        "one deadline at a credential's stored `expires_at`, fired at most once per "
+        "value (Code rule 11); each poll arms it, and `wake` ends the wait early"
     ),
     "service.py:JobService._sweep_bundle_cache_later": (
         "one deferred cache sweep per worker after a throttled burst"

@@ -402,7 +402,7 @@ costs at most one nudge (30 s): the reconcile loop signals the dispatcher itself
 (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120) is how a dead worker's step moves to
 another process. `services/worker/tests/test_no_per_item_timers.py` lists every timer left in
 the worker with the reason it is allowed, including the one-shot credential-expiry
-deadline in `TaskQaWorkflow.run`, armed once per stored `expires_at`.
+deadline in `TaskQaWorkflow.run`, which fires at most once per stored `expires_at`.
 
 Image-build launch activities use the process's `TaskShareAuthorizationListener`
 connection for committed job cancellation and owner suspension events. The timerless

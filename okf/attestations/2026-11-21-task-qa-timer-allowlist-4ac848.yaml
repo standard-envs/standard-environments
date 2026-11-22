@@ -1,0 +1,13 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/task-qa-timer-allowlist"
+  at: "2026-11-21T21:27:44Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 403-405 and checked them against services/worker/tests/test_no_per_item_timers.py and the loop in services/worker/src/ge_worker/workflows/task_qa.py (lines 42-112: poll, wait_condition, checked_expiry). The guard paragraph and the new sentence match the code. Not re-read: the rest of the note."
+  details: "Added one sentence: the credential-expiry deadline in TaskQaWorkflow.run is listed in the timer guard and fires at most once per stored expires_at."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/task-qa-timer-allowlist"
+  at: "2026-11-21T21:27:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because it depends on temporal-orchestration.md. Searched for timer, expir, wait_condition and the guard test: hits are the front-matter resource (line 24), the dispatcher launch timer (line 137) and a storage sentence (line 160). None describes the expiry deadline this PR touches. Not re-read."
