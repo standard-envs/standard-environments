@@ -141,6 +141,17 @@ if ($pid == 0) {
     exec @ARGV or die "exec: $!\n";
 }
 setpgid($pid, $pid);
+# Ctrl-C signals this group, not the probe group. Kill that group before exiting.
+my $stop = sub {
+    my ($sig) = @_;
+    kill "TERM", -$pid;
+    kill "KILL", -$pid;
+    kill "KILL", $pid;
+    exit($sig eq "INT" ? 130 : 143);
+};
+local $SIG{INT} = $stop;
+local $SIG{TERM} = $stop;
+local $SIG{HUP} = $stop;
 my $phase = 0;
 local $SIG{ALRM} = sub {
     if ($phase == 0) {
@@ -244,22 +255,28 @@ command_interval() {
     sed -n '1s/^[A-Za-z]*[[:space:]=]*//p'
 }
 
+# simple is not probed. Only an interval written in the command counts.
+# Plain ssh -G would ignore a -F file and can pass on the default config.
+take_named() {
+  named=$(command_interval)
+  if [ -n "$named" ]; then
+    require_perl
+    interval=$(ask ssh "$named") || true
+  fi
+}
+
 case ${probe:-0}:$base in
   1: | 1:ssh) ;;
-  0:ssh)
-    # simple is not probed, so a -F file is not read. Default ssh -G would
-    # ignore that file and can pass on the user's own config.
-    named=$(command_interval)
-    if [ -n "$named" ]; then
-      require_perl
-      interval=$(ask ssh "$named") || true
-    fi
-    ;;
+  0:ssh) take_named ;;
   *)
-    [ -n "$interval" ] || {
-      require_perl
-      interval=$(ask ssh "$(command_interval)") || true
-    }
+    if [ "$variant" = simple ]; then
+      take_named
+    else
+      [ -n "$interval" ] || {
+        require_perl
+        interval=$(ask ssh "$(command_interval)") || true
+      }
+    fi
     ;;
 esac
 [ "${interval:-0}" -gt 0 ] && [ "$interval" -lt "$cutoff" ]

@@ -3,6 +3,7 @@ Python and runs the hook with it from the pushed checkout."""
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 
@@ -1009,6 +1011,126 @@ def test_a_simple_ssh_does_not_take_the_default_config_keepalive(tmp_path) -> No
 
     assert done.returncode == 1, done.stderr
     assert not called.exists()
+
+
+def test_a_simple_env_ssh_does_not_take_the_default_config_keepalive(tmp_path) -> None:
+    """A simple command that starts with env is not passed by the default ssh
+    config, so a -F file with no keepalive still refuses the push."""
+    done, called = _ssh_push(
+        tmp_path,
+        "git@github.com:acme/repo.git",
+        env={
+            "GIT_SSH_COMMAND": "env ssh -F no-keepalive.conf",
+            "GIT_SSH_VARIANT": "simple",
+        },
+        keepalive_argv=GITHUB,
+    )
+
+    assert done.returncode == 1, done.stderr
+    assert not called.exists()
+
+
+def test_a_timed_out_ssh_probe_does_not_take_the_default_keepalive(tmp_path) -> None:
+    """A stalled ssh -G stays empty. A later plain ssh -G that reports a keepalive
+    must not pass the push."""
+    _command(
+        tmp_path / "bin",
+        "ssh",
+        "import sys, time\n"
+        "if '-F' in sys.argv:\n"
+        "    time.sleep(30)\n"
+        "print('serveraliveinterval 60')\n",
+    )
+    repo = _hook_repo(tmp_path)
+    called = tmp_path / "mise-called"
+    _command(
+        tmp_path / "bin",
+        "mise",
+        f"open({str(called)!r}, 'w').close()\nraise SystemExit(5)\n",
+    )
+    base = {
+        name: value
+        for name, value in os.environ.items()
+        if name
+        not in {"GE_PRE_PUSH_PYTHON", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
+    }
+    base |= {"PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}", **NO_GIT_CONFIG}
+    subprocess.run(
+        ["git", "remote", "add", "origin", "git@github.com:acme/repo.git"],
+        cwd=repo,
+        env=base,
+        check=True,
+    )
+    done = subprocess.run(
+        [
+            str(repo / ".githooks" / "pre-push"),
+            "origin",
+            "git@github.com:acme/repo.git",
+        ],
+        cwd=repo,
+        env=base | {"GIT_SSH_COMMAND": f"{tmp_path / 'bin' / 'ssh'} -F nowhere"},
+        input=UPDATES,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+
+    assert done.returncode == 1, done.stderr
+    assert not called.exists()
+
+
+def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(tmp_path) -> None:
+    """Ctrl-C is delivered to the supervisor's group, not the probe's, so the
+    supervisor kills that group instead of leaving the stalled ssh running."""
+    pidfile = tmp_path / "ssh.pid"
+    _command(
+        tmp_path / "bin",
+        "ssh",
+        "import os, time\n"
+        f"open({str(pidfile)!r}, 'w').write(str(os.getpid()))\n"
+        "time.sleep(60)\n",
+    )
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in {"GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT"}
+    }
+    env |= {
+        "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+        "GIT_SSH_COMMAND": "ssh",
+        **NO_GIT_CONFIG,
+    }
+    proc = subprocess.Popen(
+        ["sh", str(ROOT / "scripts/ssh_keepalive.sh"), "git@github.com:acme/repo.git"],
+        env=env,
+        start_new_session=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    pid = 0
+    try:
+        deadline = time.monotonic() + 5
+        while not pidfile.exists():
+            assert time.monotonic() < deadline and proc.poll() is None
+            time.sleep(0.05)
+        pid = int(pidfile.read_text())
+        os.killpg(proc.pid, signal.SIGINT)
+        proc.wait(timeout=5)
+        gone = time.monotonic() + 2
+        while time.monotonic() < gone:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return
+            time.sleep(0.05)
+        raise AssertionError(f"probe {pid} still running after SIGINT")
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=5)
+        if pid:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
 
 
 def test_a_locking_wrapper_reaches_the_gate_on_the_named_interval(tmp_path) -> None:

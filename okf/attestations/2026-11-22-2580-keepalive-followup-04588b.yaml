@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2580-keepalive-followup"
+  at: "2026-11-22T03:09:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive section against scripts/ssh_keepalive.sh after the follow-up. Did not re-read the rest of the runbook."
+  details: "SIGINT, SIGTERM and SIGHUP kill the probe group, and a simple command is not passed by the default ssh config."

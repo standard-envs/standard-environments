@@ -108,7 +108,7 @@ lane starts, when `scripts/ssh_keepalive.sh` finds no keepalive. For the ssh com
 runs (`GIT_SSH_COMMAND`, else `core.sshCommand`, else `GIT_SSH` when it is set, else `ssh`),
 the check follows `GIT_SSH_VARIANT` or, when that is unset, `ssh.variant`. `auto` and an
 unset variant keep basename detection. `ssh`, and any other value, is asked for `-G` as
-OpenSSH. `simple`, `plink`, `putty` and `tortoiseplink` are not asked. A URL-form host
+OpenSSH. `simple`, `plink`, `putty` and `tortoiseplink` are not asked. A simple command is not passed by the default ssh config, including when its first word is not `ssh` (`env ssh -F <file>`): only a `ServerAliveInterval` written in that command counts. A URL-form host
 (`ssh://`, `git+ssh://` or `ssh+git://`) is percent-decoded before the host and port are
 split, as git decodes it (`github%2ecom` is `github.com`, `%3a` is the port colon, `%00`
 stays because git leaves it, a decoded newline is kept, including one at the end of
@@ -125,10 +125,10 @@ running (locking-wrapper stall, #2516, 2026-11-21: `ssh -G` took 0.008-0.010 s, 
 wrapper holding its lock never returned), so a program that ignores TERM cannot hold the
 push. The deadline stays armed after the leader exits, including when it exits before
 TERM, so a grandchild that still holds the probe's output is killed too. An empty group
-is not signalled, because its id can be reused. The deadline is a perl process; when perl is not on PATH the script says so and
+is not signalled, because its id can be reused. SIGINT, SIGTERM or SIGHUP to the supervisor kills that group before the supervisor exits, so cancelling the push does not leave the probe running. The deadline is a perl process; when perl is not on PATH the script says so and
 exits 2, and the hook and `make install-hooks` stop on that instead of treating it as a
 missing keepalive. A probed `ssh` keeps that answer, including an empty one when the
-deadline kills it. An empty answer from a command whose first word is not `ssh`
+deadline kills it. When the variant is not simple, an empty answer from a command whose first word is not `ssh`
 is read by plain `ssh -G` with the first `ServerAliveInterval` the command's text
 names and `-F /dev/null`, so OpenSSH reads its units (`10m` is 600 s and is refused). With
 no interval in the text, OpenSSH's own config decides: on a host whose ssh reports 0,
