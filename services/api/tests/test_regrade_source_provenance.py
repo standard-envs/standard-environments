@@ -250,15 +250,15 @@ async def test_regrade_prefetch_reads_only_sources_the_slot_budget_keeps(
         sources.append(source)
     await session.flush()
     first = min(sources, key=lambda source: source.task_id)
-    original = run_group_retries.source_agent_provenance
+    original = run_group_retries.retained_agent_provenance
     reads = []
 
-    async def record_read(db, job, storage):
+    async def record_read(job_id, *args):
         """Count provenance reads and return the real outcome."""
-        reads.append(job.job_id)
-        return await original(db, job, storage)
+        reads.append(job_id)
+        return await original(job_id, *args)
 
-    monkeypatch.setattr(run_group_retries, "source_agent_provenance", record_read)
+    monkeypatch.setattr(run_group_retries, "retained_agent_provenance", record_read)
     response = await client.post(
         f"/run-groups/{group_id}/retry",
         json={
@@ -386,15 +386,15 @@ async def test_regrade_prefetch_keeps_the_later_source_the_reason_filter_matches
     decided.automatic_retry_decision = "retry_count_exhausted"
     decided.automatic_retry_evaluated_at = datetime.now(UTC)
     await session.flush()
-    original = run_group_retries.source_agent_provenance
+    original = run_group_retries.retained_agent_provenance
     reads = []
 
-    async def record_read(db, job, storage):
+    async def record_read(job_id, *args):
         """Count provenance reads and return the real outcome."""
-        reads.append(job.job_id)
-        return await original(db, job, storage)
+        reads.append(job_id)
+        return await original(job_id, *args)
 
-    monkeypatch.setattr(run_group_retries, "source_agent_provenance", record_read)
+    monkeypatch.setattr(run_group_retries, "retained_agent_provenance", record_read)
     response = await client.post(
         f"/run-groups/{group_id}/retry",
         json={
@@ -449,17 +449,17 @@ async def test_a_refused_batch_source_does_not_read_the_next_tree(
     await session.flush()
     first = min(sources, key=lambda source: source.task_id)
     later = max(sources, key=lambda source: source.task_id)
-    original = run_group_retries.source_agent_provenance
+    original = run_group_retries.retained_agent_provenance
     reads = []
 
-    async def fail_the_first(db, job, storage):
+    async def fail_the_first(job_id, *args):
         """The first source's evidence reports an agent failure; others stay real."""
-        reads.append(job.job_id)
-        if job.job_id == first.job_id:
+        reads.append(job_id)
+        if job_id == first.job_id:
             return {"outcome": "failed", "trial_id": str(uuid4())}
-        return await original(db, job, storage)
+        return await original(job_id, *args)
 
-    monkeypatch.setattr(run_group_retries, "source_agent_provenance", fail_the_first)
+    monkeypatch.setattr(run_group_retries, "retained_agent_provenance", fail_the_first)
     response = await client.post(
         f"/run-groups/{group_id}/retry",
         json={

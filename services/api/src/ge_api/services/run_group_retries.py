@@ -3143,7 +3143,7 @@ async def retry_run_group_failures(
 ) -> OperatorRetryResult:
     """`_retry_run_group_failures` under the account ceiling: a rerun is new spend, put
     to it as a first submit is (Codex, PR 441), and a refusal leaves no replacement."""
-    source_snapshots = await _operator_source_snapshots(
+    source_snapshots, budgeted_source_ids = await _operator_source_snapshots(
         session,
         group_id,
         principal,
@@ -3169,6 +3169,7 @@ async def retry_run_group_failures(
             regrade=regrade,
             job_ids=job_ids,
             source_snapshots=source_snapshots,
+            budgeted_source_ids=budgeted_source_ids,
         )
         if not result.replayed and result.replacement_job_ids:
             for submitted_by, estimated_usd in await replacement_estimates(
@@ -3191,9 +3192,9 @@ async def _operator_source_snapshots(
     may_spend_owner_keys: bool,
     regrade: GradingRegrade | None,
     job_ids: frozenset[UUID] | None,
-) -> dict[UUID, _SourceProvenanceSnapshot]:
+) -> tuple[dict[UUID, _SourceProvenanceSnapshot], set[UUID] | None]:
     """Refuse malformed arguments, then read the regrade candidates' Batch evidence
-    before the retry's savepoint, so its tree reads hold no transaction."""
+    before the retry's savepoint, and return that evidence with the budgeted ids."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if reason_codes is not None and (
@@ -3245,7 +3246,7 @@ async def _operator_source_snapshots(
             source_snapshots = await _prefetch_source_provenance(
                 session, source_ids, regrade.storage, reason_codes=reason_codes
             )
-    return source_snapshots
+    return source_snapshots, budgeted_source_ids
 
 
 async def _retry_run_group_failures(
@@ -3263,6 +3264,7 @@ async def _retry_run_group_failures(
     regrade: GradingRegrade | None = None,
     job_ids: frozenset[UUID] | None = None,
     source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot],
+    budgeted_source_ids: set[UUID] | None = None,
 ) -> OperatorRetryResult:
     """Replace failed current slots and void trials of succeeded jobs (only those of
     *job_ids* when given), or regrade with *regrade*; a repeated key replays."""
