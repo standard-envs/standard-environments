@@ -45,6 +45,11 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import RunGroupSubmitRequest
 from ge_api.services import run_groups as run_groups_service
+from ge_api.services.group_trial_outcomes import (
+    regraded_no_answers,
+    regraded_unrecorded,
+    void_trials_by_job,
+)
 from ge_api.services.jobs import JobSubmissionRefused, PlatformGatewayIntent
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.run_group_retries import (
@@ -54,6 +59,7 @@ from ge_api.services.run_groups import (
     RunGroupRefused,
     canonical_run_group_digest,
 )
+from ge_api.services.runs import retained_trial_cost_totals
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.config import Settings
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
@@ -2516,6 +2522,40 @@ async def test_run_group_uses_complete_retained_trial_cost(
     )
     assert response.status_code == 200, response.text
     assert response.json()["cost_usd"] == expected
+
+
+async def test_run_group_totals_read_more_jobs_than_asyncpg_binds(
+    client, session, users
+):
+    """The group totals' per-job and per-trial reads bind their ids as one array, so
+    more than asyncpg's 32767 parameters still find the stored job's cost and void."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    body = _request(dataset_id, tasks, key="totals-binds")
+    body["run"]["n_attempts"] = 1
+    created = await client.post("/run-groups", json=body, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    job_id = UUID(created.json()["children"][0]["job_id"])
+    session.add(Job(job_id=job_id, n_total_trials=1, harbor_payload={}))
+    trial = _void_grading_trial(job_id, tasks[0])
+    trial.cost_usd = 0.7
+    trial.cost_measurement_source = "atif_final_metrics"
+    trial.harbor_payload = {
+        RETAINED_METRICS_KEY: {
+            "total_trajectories": 1,
+            "known_cost_usd": 0.7,
+            "cost_usd_covered_trajectories": 1,
+        }
+    }
+    session.add(trial)
+    await session.flush()
+    others = [uuid4() for _ in range(32767)]
+
+    assert await retained_trial_cost_totals(session, [job_id, *others]) == {job_id: 0.7}
+    voids = await void_trials_by_job(session, [job_id, *others])
+    assert [void.trial_id for void in voids[job_id]] == [trial.trial_id]
+    # No regrade replaced the trial, so both regrade reads find nothing past the limit.
+    assert await regraded_no_answers(session, [trial.trial_id, *others]) == set()
+    assert await regraded_unrecorded(session, [trial.trial_id, *others]) == {}
 
 
 async def test_operator_can_stop_private_group_without_reading_child_ids(

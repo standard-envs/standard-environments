@@ -76,6 +76,7 @@ from ge_api.services.jobs import (
     GRADING_OUTPUTS_UNAVAILABLE,
     GRADING_REPLACEMENT_ACTIVE,
     RETAINED_AGENT_RESULT_MISSING,
+    VERSION_NEEDS_ADMISSION,
     JobSubmissionRefused,
     grading_evidence_refusal,
     grading_replacement_is_active,
@@ -811,11 +812,35 @@ class _RegradeEvidence:
         """The task version a press grades for *candidate*: its trial's own, or for a
         trial with no task id the one `latest_regrade_choice` takes for its root."""
         trial, graded = candidate.trial, self.graded(candidate)
-        if trial is None or trial.task_id is not None:
+        if trial is None:
             return candidate.task
         if graded is None or graded.task_id is None:
-            return None
-        return self.chosen.get((candidate.owner, graded.task_id))
+            return None  # `regrade_task_choices` lists no version of a taskless root
+        if trial.task_id is None:
+            return self.chosen.get((candidate.owner, graded.task_id))
+        return candidate.task
+
+    def source(self, candidate: _RegradeCandidate) -> JobSubmission | None:
+        """The job holding the agent run whose record a press grades for *candidate*."""
+        root, trial = candidate.root_id, candidate.trial
+        record = self.root_trials.get(root) if root is not None else trial
+        key = candidate.source_id or (record.job_id if record is not None else None)
+        return self.sources.get(key) if key is not None else None
+
+    def reads_toml(self, candidate: _RegradeCandidate) -> bool:
+        """Whether the press's task.toml rule can refuse *candidate*: its record's run
+        graded in place, or it grades another version than the one that run ran."""
+        task, graded, source = (
+            self.version(candidate),
+            self.graded(candidate),
+            self.source(candidate),
+        )
+        if candidate.trial is None or task is None or graded is None:
+            return False
+        in_place = candidate.graded_in_place or (
+            source is not None and source.sandbox_graded_in_place
+        )
+        return in_place or task.task_id != graded.task_id
 
     def regrades_of(self, candidate: _RegradeCandidate) -> list[Trial]:
         """The refused regrades of the record a press would grade for *candidate*."""
@@ -855,8 +880,7 @@ class _RegradeEvidence:
             return _REGRADE_ALREADY_ACTIVE  # `_trial_regrade_job` checks it next
         if root is not None or trial is not None:
             source_trial = self.root_trials.get(root) if root is not None else trial
-            source_key = source_id or (source_trial.job_id if source_trial else None)
-            source = self.sources.get(source_key) if source_key is not None else None
+            source = self.source(candidate)
             if source_trial is None or source is None or source.purged_at is not None:
                 return GRADING_OUTPUTS_UNAVAILABLE
             if not agent_outputs_recorded(source_trial.harbor_payload):
@@ -889,12 +913,14 @@ class _RegradeEvidence:
             if refusal := grading_evidence_refusal(source, source_trial):
                 return refusal
         task = self.version(candidate)
-        if trial is None or task is None:
+        if trial is None or task is None or graded is None:
             return None  # A retained CAS tree can be regraded without a trial row.
-        # A slot regrades the version above; one not graded in place ran that version's
-        # steps, so only Harbor's recorded verdict can refuse it (no read).
+        if self.reads_toml(candidate):
+            return None  # `_withheld_regrades` applies the press's task.toml rule
+        # Its record's run ran this version's steps, so only Harbor's recorded verdict
+        # on that record can refuse it (no read).
         refusal = recorded_version_refusal(
-            task.task_id, trial, self.regrades_of(candidate)
+            task.task_id, graded, self.regrades_of(candidate)
         )
         # The press names it among the task's reasons (`regrade_task_choices`).
         return task_regrade_refusal_reason([refusal]) if refusal else None
@@ -947,15 +973,15 @@ async def _withheld_regrades(
     found = [_RegradeCandidate(*row) for row in rows.tuples()]
     evidence = await _RegradeEvidence.read(session, found)
     withheld: Counter[str] = Counter()
-    in_place: list[tuple[Trial, Task, list[Trial]]] = []
+    to_read: list[tuple[Trial, Task, list[Trial]]] = []
     for candidate in found:
-        trial, task = candidate.trial, evidence.version(candidate)
+        graded, task = evidence.graded(candidate), evidence.version(candidate)
         if (reason := evidence.withheld(candidate)) is not None:
             withheld[reason] += 1
-        elif candidate.graded_in_place and trial is not None and task is not None:
-            in_place.append((trial, task, evidence.regrades_of(candidate)))
+        elif evidence.reads_toml(candidate) and graded is not None and task is not None:
+            to_read.append((graded, task, evidence.regrades_of(candidate)))
     # One concurrent read per distinct bundle, never one serial read per slot.
-    tasks = {task.archive_digest: task for _, task, _ in in_place}
+    tasks = {task.archive_digest: task for _, task, _ in to_read}
     texts = dict(
         zip(
             tasks,
@@ -966,14 +992,17 @@ async def _withheld_regrades(
             strict=True,
         )
     )
-    for trial, task, regrades in in_place:
+    for graded, task, regrades in to_read:
         text = texts[task.archive_digest]
         if isinstance(text, (RegradeEligibilityUnavailable, TaskStorageUnreachable)):
             continue  # unreadable now: offered, and the press names the reason
         if isinstance(text, BaseException):
             raise text
-        reasons = await task_toml_regrade_reasons(task, text, trial, regrades)
-        if (refusal := task_regrade_refusal_reason(reasons)) is not None:
+        reasons = await task_toml_regrade_reasons(task, text, graded, regrades)
+        refusal = task_regrade_refusal_reason(reasons)
+        if refusal is None and task.task_id != graded.task_id:
+            refusal = VERSION_NEEDS_ADMISSION  # the group press passes no admission
+        if refusal is not None:
             withheld[refusal] += 1
     return withheld
 

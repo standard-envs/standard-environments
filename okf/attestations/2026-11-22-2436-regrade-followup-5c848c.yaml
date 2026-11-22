@@ -82,3 +82,31 @@
   status: pass
   method: "Read the Regrade preview's no-task sentences against _RegradeEvidence.read, version and withheld in run_group_retries.py, latest_runnable_versions and latest_regrade_choice in regrade.py, and retry_grading_job in jobs.py (lines 2085-2123)."
   details: "The preview paragraph now says a failed regrade whose own trial has no task id is read against the newest version of its lineage root's task the owner may run, the version retry_grading_job grades, and is named no task <root's task id> when there is none; before, it was offered whenever the root had a task id."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T16:27:34.885275Z"
+  kind: reread
+  status: pass
+  method: "Read the run totals sentence against _run_group_reads in run_groups.py (the cost, void-trial and regrade reads after retained_jobs and retained_outcomes) and every read in group_trial_outcomes.py."
+  details: "Run totals now also read their jobs' void trials (void_trials_by_job) and the regrades that replaced them (regraded_no_answers, regraded_unrecorded) with one array parameter, as the cost read already did, so the sentence names those reads."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T16:27:36.531607Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for test_run_groups_api.py; it names the module only for its two request-digest emulations (lines 215 and 240), which this change does not touch. The rest of the ADR was not re-read."
+  details: "test_run_groups_api.py gained one test that calls the run totals reads with 32768 ids; explicit-credential retry is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T16:27:38.087252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_run_groups_api.py, cost totals, void trials and asyncpg; it lists the module only as a source. The note's body was not re-read."
+  details: "test_run_groups_api.py gained one test of the run totals reads past asyncpg's bind limit; skill2env authoring is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T16:40:54.094031Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview sentences against _RegradeEvidence.version, source, reads_toml and withheld and _withheld_regrades in run_group_retries.py, and retry_grading_job in jobs.py (the lineage swap, latest_regrade_choice, the runnable check and the VERSION_NEEDS_ADMISSION refusal for a version other than the root's)."
+  details: "The preview now reads Harbor's task.toml rule and recorded verdicts on the lineage root's record, reads the task.toml when the root's run graded in place or the slot grades another version, names VERSION_NEEDS_ADMISSION for a version other than the root's, and names no task <own id> for a taskless root; the paragraph says so and no longer says a taskless trial is always graded at the newest version."

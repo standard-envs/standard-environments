@@ -14,6 +14,7 @@ from harbor.trial.container_state import write_record
 from run_groups_api_support import (
     USER,
     _benchmark,
+    _digest,
     _request,
     _request_with_retry,
     _retry_policy,
@@ -28,6 +29,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
+    Task,
     Trial,
 )
 from ge_api.services.bundles import ingest_bundle
@@ -2191,12 +2193,12 @@ async def test_regrade_withholds_a_taskless_regrade_whose_root_task_is_hidden(
     assert response.json()["skipped_details"] == withheld
 
 
-async def test_regrade_reads_a_taskless_in_place_regrade_against_its_chosen_version(
+async def test_regrade_reads_an_in_place_root_record_against_its_chosen_version(
     client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:
-    """A taskless regrade graded in place is read against the task.toml of the version
-    the press picks for its root, so a step that file lacks withholds it in both."""
-    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+    """A taskless regrade whose root's run graded in place is read as the press reads
+    it: the root's record against the version picked for it, a step that file lacks."""
+    group_id, tasks, jobs, roots, regrades = await _two_regraded_slots(
         client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-toml"
     )
     kept = []
@@ -2204,14 +2206,11 @@ async def test_regrade_reads_a_taskless_in_place_regrade_against_its_chosen_vers
         _fail(job, stage="grader", reason="grader_transport")
         kept.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
     kept[0].task_id = None
-    regrades[0].sandbox_graded_in_place = True
-    # Both records name a step the stored task.toml lacks, so that file refuses them.
-    for trial in (roots[0], kept[0]):
-        trial.harbor_payload = {
-            "step_results": [
-                {"step_name": "solve", "agent_result": {"completed": True}}
-            ]
-        }
+    jobs[0].sandbox_graded_in_place = True  # the agent job's lane graded in place
+    # Only the root's record names a step the stored task.toml lacks.
+    roots[0].harbor_payload = {
+        "step_results": [{"step_name": "solve", "agent_result": {"completed": True}}]
+    }
     await session.flush()
 
     state = await _state(client, group_id)
@@ -2221,3 +2220,55 @@ async def test_regrade_reads_a_taskless_in_place_regrade_against_its_chosen_vers
     assert response.json()["created_count"] == 1, response.text
     assert state["regradable_count"] == 1
     assert state["regrade_skipped_details"] == response.json()["skipped_details"] != {}
+
+
+@pytest.mark.parametrize("own", ["taskless", "newer", "taskless root"])
+async def test_regrade_withholds_another_version_than_its_root_as_the_press_does(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, own
+) -> None:
+    """The group press admits no other version than its root's and finds none for a
+    taskless root, so a regrade the newer version would grade is withheld in both."""
+    key = f"regrade-other-{own.replace(' ', '-')}"
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, key
+    )
+    kept = []
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        kept.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    first = tasks[0]
+    newer = Task(
+        org=first.org,
+        name=first.name,
+        version=first.version + 1,
+        digest=_digest(key),
+        archive_digest=first.archive_digest,
+        contributor_id=first.contributor_id,
+        title=first.title,
+        domain=first.domain,
+        state=first.state,
+        provenance=first.provenance,
+        visibility=first.visibility,
+    )
+    session.add(newer)
+    await session.flush()
+    withheld = {
+        "a regrade against another task version or lane needs lane admission": 1
+    }
+    if own == "taskless":
+        kept[0].task_id = None
+    elif own == "newer":
+        kept[0].task_id = newer.task_id
+    else:
+        roots[0].task_id = None
+        withheld = {f"no task {first.task_id}": 1}
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, f"{key}-again")
+
+    assert state["regrade_skipped_details"] == withheld
+    assert state["regradable_count"] == 1
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
