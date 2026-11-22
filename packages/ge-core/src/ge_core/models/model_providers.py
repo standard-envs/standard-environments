@@ -1,7 +1,6 @@
 """The provider table: one row per model provider, every surface derives.
 
-Adding a provider is one row here, plus its catalog adapter unless shape-admitted
-(ticket 138.A); every registry below reads these rows rather than restating them.
+Adding a provider is one row here, plus its catalog adapter unless shape-admitted.
 """
 
 from __future__ import annotations
@@ -612,9 +611,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 #: Run only: no RewardKit judge drives muse-code yet.
                 surfaces=_RUN_ONLY,
                 judge_selector=JudgeSelector.CLI_NAME,
-                # Review finding shown invalid: by the owner's decision Muse Code
-                # launches stay unpinned until Meta publishes versioned installers,
-                # and the product never calls them pinned.
+                # Unpinned by the owner's decision (2026-11-21) until Meta publishes
+                # versioned installers; the product never calls Muse Code pinned.
                 harbor_model_prefix="meta",
                 harness="muse-code",
                 admits=is_muse_model_id,

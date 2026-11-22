@@ -452,8 +452,8 @@ def build_model_catalog_service(
     catalog_keys: Mapping[CredentialProvider, str] | None = None,
     stored: Callable[[ModelProvider], StoredCatalog] | None = None,
 ) -> ModelCatalogService:
-    """One adapter per row (provider-key fetch, gateway, frozen enumeration); none
-    for a `USER_LISTED` row or an `http_adapters` row with no `secret_store`."""
+    """One adapter per row (provider-key fetch, gateway, frozen enumeration); none for a
+    `USER_LISTED` or `SHAPE_ADMITTED` row. No `secret_store`: no provider-key fetch."""
     keys = catalog_keys or {}
     sources: dict[str, ModelCatalogSource] = {}
     for provider in providers.values():

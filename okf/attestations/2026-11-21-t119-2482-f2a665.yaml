@@ -1,0 +1,21 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/t119-2482"
+  at: "2026-11-21T19:16:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Muse Code installer paragraph (the 'Muse Code's installer is not pinned' paragraph, incl. the added owner-acceptance sentence) against: Harbor agents/installed/muse_code.py (install runs curl -fsSL https://dev.meta.ai/install.sh | bash with no version; a version pin is refused); harbor/harness_releases.py (no muse-code row); harbor/reviewed_hosts.py muse-code row (setup dev.meta.ai, inference api.meta.ai); models/model_providers.py muse row comment; services/api/src/ge_api/docs_seed/settings-credentials.json ('no page calls Muse Code's install pinned'). Not read: the rest of this note."
+  details: "Added one sentence recording the owner's 2026-11-21 acceptance of the unpinned Muse Code installer, pointing to the row comments. The paragraph's claims match the code; no other text changed."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/t119-2482"
+  at: "2026-11-21T19:16:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for services/api/tests/test_credentials.py, not re-read. Searched both notes for muse, reasoning_effort, agent_kwargs and kwargs: oidc-byok-vaulting.md:117 is the only Muse mention (env_for sets META_API_KEY), and this PR does not change that path. Neither note was read in full."
+  details: "The PR changes one test: it asserts reasoning_effort reaches the stored agent kwargs for a muse-code launch."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/t119-2482"
+  at: "2026-11-21T19:16:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check for services/api/tests/test_credentials.py, not re-read. Searched both notes for muse, reasoning_effort, agent_kwargs and kwargs: oidc-byok-vaulting.md:117 is the only Muse mention (env_for sets META_API_KEY), and this PR does not change that path. Neither note was read in full."
+  details: "The PR changes one test: it asserts reasoning_effort reaches the stored agent kwargs for a muse-code launch."
