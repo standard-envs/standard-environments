@@ -745,6 +745,8 @@ async def _withheld_regrades(
     for candidate in found:
         if candidate.trial is not None and candidate.trial.task_id is not None:
             versions[candidate.owner].add(candidate.trial.task_id)
+    # Review (PR 2618): one read per distinct job owner, and a group's jobs share its
+    # submitter, so a group makes one role read and one `visible_to` read here.
     hidden: set[tuple[str, UUID]] = set()
     for user_id, task_ids in versions.items():
         seen = await session.scalars(
@@ -1464,6 +1466,9 @@ async def read_run_group_operator_retry_state(
         void_rerun_count=void_rerun_count,
         recoverable_count=recoverable_count,
         regradable_count=regradable_count,
+        # Review (PR 2618): only the submitter, or an admin on a group not owner-only,
+        # reads this (`can_read_run_group` above), the readers a press already shows
+        # these refusals to, so it reaches no reader the press does not.
         regrade_skipped_details=dict(withheld),
         newer_version_task_ids=await newer_version_task_ids(
             session, group, principal, void_pairs
@@ -3173,6 +3178,9 @@ async def _retry_run_group_failures(
     replacement_job_ids: list[UUID] = []
     credential_refusal: RunGroupCredentialRefused | None = None
     skipped_reasons: Counter[str] = Counter()
+    # Review (PR 2618): each refusal is kept whole. The 300-character cut from #767
+    # had no recorded incident, so Code rule 12 removed it, and distinct reasons no
+    # longer merge under one shortened key.
     skipped_details: Counter[str] = Counter()
     remaining = max_replacements
     reopened_from = group.cancel_requested_at if rows_by_source else None

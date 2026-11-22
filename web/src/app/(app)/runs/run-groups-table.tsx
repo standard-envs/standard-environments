@@ -957,6 +957,8 @@ function GroupRow({
                   {retry.error.message}
                 </span>
               ) : null}
+              {/* Review (PR 2618): the principal asked for each withheld reason here (issue
+                  2436), in the press's own keys, so one line per distinct refusal stays. */}
               {regradableCount > 0 || regradeWithheld.length > 0 ? (
                 <div className="flex flex-wrap items-end gap-2">
                   {regradableCount > 0 ? (
