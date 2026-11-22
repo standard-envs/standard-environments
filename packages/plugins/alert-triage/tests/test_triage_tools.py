@@ -437,3 +437,4 @@ def test_safe_text_keeps_times_and_masks_real_ipv6():
     assert _safe_text("failed at 19:01:18 in app.js:123:45") == "failed at 19:01:18 in app.js:123:45"
     assert _safe_text("from 2001:db8:0:0:0:0:0:1") == "from [redacted:ip]"
     assert _safe_text("from 2001:db8::1") == "from [redacted:ip]"
+    assert _safe_text("from ::ffff:c000:201") == "from [redacted:ip]"
