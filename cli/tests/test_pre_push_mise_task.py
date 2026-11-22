@@ -770,16 +770,20 @@ def _signalled_task(
     start_seconds: float = 120,
     under_nohup: bool = False,
 ) -> subprocess.Popen[str]:
-    """Start the real task on a command that names the stop signal it is sent and exits
-    7, and return mise's process once that command has said it is ready."""
+    """Start the real task, under `nohup` when asked, on a command that names the stop
+    signal it is sent and exits 7; return mise's process once that command is ready."""
     task = _real_task(tmp_path, monkeypatch)
     if under_nohup:
+        # A missing `nohup` fails this case instead of skipping it, because a skip
+        # would hide the regression.
         task = ["nohup", *task]
-    # Blocked before "started" and read with sigwait, so an early signal is kept; SIGHUP
-    # is reset first, because a signal `nohup` left ignored is dropped, not held.
+    # Blocked before "started" and read with sigwait, so an early signal is kept.
     waits = (
         "import signal\n"
         "stops = {signal.SIGTERM, signal.SIGHUP, signal.SIGINT}\n"
+        # This test checks that mise forwards SIGHUP, so the child resets SIGHUP to the
+        # default action, whatever it inherited. `nohup` ignores SIGHUP, and an ignored
+        # signal is dropped even while blocked, so sigwait would never return.
         "signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
         "signal.pthread_sigmask(signal.SIG_BLOCK, stops)\n"
         "print('started', flush=True)\n"
