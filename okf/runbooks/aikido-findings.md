@@ -75,7 +75,7 @@ Then search the whole repository for the package name outside the lockfiles: ima
   - pnpm: an exact `<package>@<version>` entry under `minimumReleaseAgeExclude` in that root's `pnpm-workspace.yaml`, with the same comment.
     Exclude every package the fixed release needs that is also younger than 14 days, not just the advisory's package (#1124 excluded `next`, `@next/env`, the `@next/swc-*` builds, `@next/eslint-plugin-next` and `eslint-config-next` at 16.4.1).
     `minimumReleaseAge` stays `20160`.
-  - npm (`services/zero` and the skill2env lock): nothing enforces the cooldown for either, so diff each changed npm lock and check the publish date of every package it adds or updates, not only the advisory's, and record them in the research note.
+  - npm (`services/zero`): nothing enforces the cooldown, so diff each changed npm lock and check the publish date of every package it adds or updates, not only the advisory's, and record them in the research note.
   - Node.js itself is pinned by version and digest, not resolved, so it needs no exception.
 - When the finding is in Node.js, first raise `NODE_FLOOR` in the floor test to the fixed release, so the old runtime fails `test_nvmrc_is_at_the_node_floor`.
   Then move `.nvmrc` and every image and task pin with it (Dependencies rule 4); `test_every_node_pin_follows_nvmrc` fails when a pin differs from `.nvmrc`.
@@ -102,7 +102,7 @@ Before touching the lockfiles, add or raise the package's rows in `cli/tests/tes
 - Python copies: a `(lockfile, package, floor)` row in `test_aikido_security_floor`.
 - Node copies: a `(lockfile, package, floor, pinned)` row in `test_node_security_floor`; `pinned` says whether the manifest must carry a pin or override.
   `_node_manifest_pins` reads `dependencies`, `devDependencies` and both override sections; no tracked `package.json` declares `optionalDependencies`.
-  It matches only the bare package key and reads the `package.json` beside the lock, so a package with major-scoped overrides (`pkg@^7`) gets no row here, and a row for the skill2env lock first needs the helper to read `generator-package.json`.
+  It matches only the bare package key and reads the `package.json` beside the lock, so a package with major-scoped overrides (`pkg@^7`) gets no row here.
 - A package locked on several major lines gets a floor per major, so an affected copy on one line cannot pass on another line's minimum (`UNDICI_FLOORS` and `test_undici_security_floor` are the pattern, with `test_undici_floor_checks_nested_copies` for nested copies).
   Those helpers name undici alone; the next package that needs per-major floors turns them into one table keyed by package (Code rule 3) instead of copying them.
 
@@ -121,7 +121,7 @@ For the same reason, pass `--no-build` to every `uv lock`, so no build backend r
 `uv sync` cannot take `--no-build`, since `harbor` has no wheel, so pass it `--no-build-package` for every package the lock diff adds or updates, not only the fixed one; no registry package in either `uv.lock` is sdist-only today.
 Run the floor test again; it passes against the new lockfiles.
 Then run the build or tests of every app whose dependency or parent changed, whether or not its major moved: #1439 ran Zero's web tests, landing's Astro diagnostics and its build tests.
-The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers `landing`, `services/zero` and `motion`, so `ramp-up` needs its checks run by hand, and the skill2env lock needs `packages/ge-core/tests/plugins/skill2env/`.
+The pre-push hook's Node table (`NODE_PACKAGES` in `scripts/run_touched_tests.py`) covers `landing`, `services/zero` and `motion`, so `ramp-up` needs its checks run by hand.
 These checks run in the session's own checkout, as #1439's did, with no sandbox: the 14-day cooldown and the disabled install and build hooks above guard against a compromised release.
 A review on 2026-11-05 asked for a credential-free sandbox; it was declined under the principal's direction to default to the less strict design.
 
