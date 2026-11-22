@@ -103,3 +103,10 @@
   status: pass
   method: "Read the Plugins guide's post-deploy resolution sentence against deploy.yml's author/editor check and retry paths; the rest was not re-read."
   details: "T55 #1881 PR 2: the guide explains trusted author/editors and retry."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T10:10:35.079566Z"
+  kind: reread
+  status: pass
+  method: "Read the Deploy table row against deploy.yml's recurrence cutoff and the resolver's lastSeen read; the rest was not re-read."
+  details: "T55 #1881 PR 2: a retry skips a group last seen after the fixing deploy."

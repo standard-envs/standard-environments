@@ -63,6 +63,7 @@ resource "google_project_iam_custom_role" "alert_triage_resolver" {
   # What Google's IAM table for Error Reporting names for `groups.get` and `groups.update`.
   permissions = [
     "errorreporting.applications.list",
+    "errorreporting.groups.list",
     "errorreporting.groupMetadata.get",
     "errorreporting.groupMetadata.update",
   ]

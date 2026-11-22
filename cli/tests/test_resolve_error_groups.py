@@ -256,6 +256,7 @@ def test_a_retry_skips_a_group_seen_after_the_fixing_deploy():
     calls = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Answer the stats read and record every request."""
         calls.append((request.method, request.url.path))
         if request.url.path.endswith("/groupStats"):
             return httpx.Response(

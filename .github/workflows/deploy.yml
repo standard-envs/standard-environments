@@ -448,7 +448,7 @@ jobs:
             echo "no Error-Group marker in the merged pull requests"
             exit 0
           fi
-          fix_time="$(git show -s --format=%ct "$COMMIT")"
+          fix_time="$(date +%s)"
           : > "${PWD}/.ge-error-group-pending"
           for group in "${marker_lines[@]}"; do
             printf '%s\t%s\t0\n' "$group" "$fix_time" >> "${PWD}/.ge-error-group-pending"
@@ -460,6 +460,8 @@ jobs:
           project="$(gcloud config get-value project 2>/dev/null | tail -1)"
           resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
           if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
+            awk -F'\t' 'BEGIN{OFS="\t"} {print $1,$2,"1"}' "${PWD}/.ge-error-group-pending" > "${PWD}/.ge-error-group-pending-retry"
+            cp "${PWD}/.ge-error-group-pending-retry" "${PWD}/.ge-error-group-pending"
             if [ "$state_read_failed" != "true" ]; then
               gcloud storage cp "${PWD}/.ge-error-group-pending" "$state_uri" 2>/dev/null || true
             elif [ "$new_state_read_failed" != "true" ]; then
