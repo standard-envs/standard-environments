@@ -973,7 +973,7 @@ async def test_a_writer_after_the_locked_reread_waits_for_the_refusal(
     real = backfill_module.fail_stored_attempt
     raced: list[str] = []
 
-    async def racing(session, locked, failure):
+    async def racing(session, locked, failure, **collectors):
         """Ingest tries to fail the attempt once the refusal pass has re-read it."""
         async with factory() as other:
             try:
@@ -996,7 +996,7 @@ async def test_a_writer_after_the_locked_reread_waits_for_the_refusal(
                 )
                 await other.commit()
                 raced.append("wrote")
-        return await real(session, locked, failure)
+        return await real(session, locked, failure, **collectors)
 
     monkeypatch.setattr(backfill_module, "fail_stored_attempt", racing)
 

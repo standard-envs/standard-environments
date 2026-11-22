@@ -9,10 +9,13 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy import event
 from test_attempt_outcome_backfill import _trial
-from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
+from test_attempt_outcome_backfill_replacements import UNNAMED, _batch_job, _scored_in
 
 from ge_api.db.tables import JobSubmission, Trial
-from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+from ge_api.services.attempt_outcome_backfill import (
+    backfill_attempt_outcomes,
+    fail_stored_attempt,
+)
 from ge_api.services.job_demotion import demote_failed_jobs
 from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
@@ -113,11 +116,13 @@ async def test_many_jobs_are_demoted_in_the_same_reads_as_one(session, users) ->
     """The rule's reads do not grow with the jobs handed to it."""
 
     async def selects_for(count: int) -> int:
+        """The SELECTs one demotion of *count* failed jobs executes."""
         trials = [(await _job_with(session, 1))[1][0] for _ in range(count)]
         jobs = set().union(*[await _fail(session, trial) for trial in trials])
         seen: list[str] = []
 
         def record(_conn, _cursor, statement, *_rest) -> None:
+            """Remember each statement the engine runs."""
             seen.append(statement)
 
         engine = session.bind.sync_engine
@@ -153,10 +158,6 @@ async def test_a_backfill_names_each_job_it_failed_a_trial_in_and_its_replacemen
 ) -> None:
     """The jobs of a failed trial and of the replacement failed with it are reported,
     so the caller can demote them after its commit."""
-    from test_attempt_outcome_backfill_replacements import UNNAMED
-
-    from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
-
     source = await _batch_job(session, kind="harbor_run")
     await _scored_in(session, _trial(0), source)
     replacement = await _batch_job(

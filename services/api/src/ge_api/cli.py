@@ -4569,7 +4569,8 @@ async def _demote_failed_jobs(job_ids: list[UUID]) -> None:
         return
     async with session_scope() as session:
         demoted = await demote_failed_jobs(session, job_ids)
-    print(f"jobs failed with their attempts: {len(demoted)}")
+    if demoted:
+        print(f"jobs failed with their attempts: {len(demoted)}")
     for identifier in demoted:
         print(f"  demoted_job: {identifier}")
 

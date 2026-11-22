@@ -127,6 +127,8 @@ async def demote_failed_jobs(
             .order_by(JobSubmission.job_id)
         )
     )
+    if not jobs:
+        return []
     rows = await session.execute(
         sa.select(
             Trial.job_id,
