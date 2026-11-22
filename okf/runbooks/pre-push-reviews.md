@@ -111,7 +111,8 @@ unset variant keep basename detection. `ssh`, and any other value, is asked for 
 OpenSSH. `simple`, `plink`, `putty` and `tortoiseplink` are not asked. A URL-form host
 (`ssh://`, `git+ssh://` or `ssh+git://`) is percent-decoded before the host and port are
 split, as git decodes it (`github%2ecom` is `github.com`, `%3a` is the port colon, `%00`
-stays because git leaves it, a decoded newline is kept, and an encoded slash ends the
+stays because git leaves it, a decoded newline is kept, including one at the end of
+the host, and an encoded slash ends the
 host: `localhost%2facme` is `localhost`, measured 2026-11-21); an scp-form host is not. Only the answer to `ssh -G [-p <port>] -- <host>` counts. That answer
 reads the command's own `-F` and `-o` and the URL's port, and OpenSSH keeps the first
 `ServerAliveInterval` it is given, so `-o ServerAliveInterval=0 -o ServerAliveInterval=60`

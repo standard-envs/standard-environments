@@ -700,6 +700,7 @@ def test_install_hooks_leaves_the_clones_own_ssh_alone(
         ("git@github%2ecom:acme/repo.git", ["-G", "--", "git@github%2ecom"]),
         ("ssh://git@github.com%00/acme/repo.git", ["-G", "--", "git@github.com%00"]),
         ("ssh://git@ex%0aample.com/acme/repo.git", ["-G", "--", "git@ex\nample.com"]),
+        ("ssh://git@example.com%0a/acme/repo.git", ["-G", "--", "git@example.com\n"]),
         ("ssh://git@localhost%2facme/repo.git", ["-G", "--", "git@localhost"]),
     ],
     ids=[
@@ -709,6 +710,7 @@ def test_install_hooks_leaves_the_clones_own_ssh_alone(
         "scp-stays-encoded",
         "nul-stays",
         "newline-kept",
+        "trailing-newline",
         "encoded-slash",
     ],
 )
@@ -819,9 +821,12 @@ def test_install_hooks_keeps_the_git_ssh_binary_it_measured(tmp_path) -> None:
     assert kept.stdout.strip() == f"{chosen} -o ServerAliveInterval=60"
 
 
-def test_install_hooks_quotes_a_git_ssh_path_that_contains_a_space(tmp_path) -> None:
-    """core.sshCommand is a shell command, so a GIT_SSH path with a space
-    stays one program."""
+@pytest.mark.parametrize("folder", ["with space", "o'reilly"])
+def test_install_hooks_quotes_a_git_ssh_path_the_shell_would_split(
+    tmp_path, folder
+) -> None:
+    """core.sshCommand is a shell command, so a space or apostrophe in GIT_SSH
+    stays inside one program."""
     if shutil.which("make") is None:
         pytest.skip("make is not installed")
     repo = tmp_path / "repo"
@@ -840,9 +845,7 @@ def test_install_hooks_quotes_a_git_ssh_path_that_contains_a_space(tmp_path) -> 
         check=True,
     )
     _command(tmp_path / "bin", "ssh", "print('serveraliveinterval 60')\n")
-    chosen = _command(
-        tmp_path / "with space", "ssh", "print('serveraliveinterval 0')\n"
-    )
+    chosen = _command(tmp_path / folder, "ssh", "print('serveraliveinterval 0')\n")
 
     subprocess.run(
         ["make", "-f", str(ROOT / "Makefile"), "install-hooks"],

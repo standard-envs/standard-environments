@@ -53,7 +53,9 @@ case ${1-} in
   ssh://* | git+ssh://* | ssh+git://*)
     host=${1#*://}
     # Decode before the path split: git treats %2F as the slash that ends the host.
-    host=$(percent_decode "$host")
+    # A trailing x keeps a newline at the end of the decode, which $(...) strips.
+    host=$(percent_decode "$host"; printf x)
+    host=${host%x}
     host=${host%%/*}
     case $host in
       *\]:* | [!\[]*:*)
@@ -68,7 +70,9 @@ case ${1-} in
   *:*) case ${1%%:*} in */*) ;; *) host=${1%%:*} ;; esac ;;
 esac
 [ -n "$host" ] || exit 0
-host=$(printf '%s' "$host" | tr -d '[]')
+# The same sentinel keeps a newline the path split left at the end of the host.
+host=$(printf '%s' "$host" | tr -d '[]'; printf x)
+host=${host%x}
 
 configured=$(git config --get core.sshCommand || true)
 command=${GIT_SSH_COMMAND-$configured}

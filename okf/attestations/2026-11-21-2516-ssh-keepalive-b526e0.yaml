@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the core.sshCommand sentence against the Makefile install-hooks target; the rest of the runbook was not re-read"
   details: "When GIT_SSH is the OpenSSH that was measured, its path is shell-quoted in core.sshCommand when the path would split, because git reads that value as a shell command."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-22T01:38:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the percent-decode sentence against scripts/ssh_keepalive.sh and a git ls-remote of a host ending in %0a; the rest of the runbook was not re-read"
+  details: "A decoded newline at the end of the host is kept. git ls-remote passed that host with the newline, and both command substitutions now keep it."
