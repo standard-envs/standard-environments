@@ -1,0 +1,28 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T05:46:49Z"
+  kind: reread
+  status: pass
+  method: "Read the ingest paragraph (replacement grades, source failure) and the whole Backfill section's replacement and stored-failure paragraphs against _regrade_source_failure, ingest_trial_result's new ask, fail_stored_attempt, recheck_replacements and the db/session.py listeners. Did not re-read the rest of the note."
+  details: "Replacement recheck (#2534): the Backfill paragraph's deferred-to-#2534 sentence now says each side asks for a recheck after its own commit, names the code and the t1/t2/r1/r2 argument, and names the crash repair; the ingest paragraph gains one sentence; replacement_recheck.py and db/session.py join the sources."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T05:46:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Ingest bullet against ingest_trial_result's ask_recheck; searched the note for results.py, ingest_trial_result, regrade and replacement, and the other hits are about retained evidence and image replacement, not this path. Did not re-read the rest."
+  details: "The Ingest bullet gains one sentence: a grading replacement's score asks for a source-failure recheck after its commit (#2534)."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T05:46:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for ingest_trial_result, ingest_job_result, results.py, after_commit, db/session, fail_stored, recheck, replacement and attempt_outcome_backfill. temporal-orchestration.md's after_commit passage (line 393) is the dispatcher wake only, and the survey has no hit. Neither was re-read in full."
+  details: "Named by the impact check because dataset-loading-pipeline.md and run-outcome-classification.md changed."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T05:46:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both for ingest_trial_result, ingest_job_result, results.py, after_commit, db/session, fail_stored, recheck, replacement and attempt_outcome_backfill. temporal-orchestration.md's after_commit passage (line 393) is the dispatcher wake only, and the survey has no hit. Neither was re-read in full."
+  details: "Named by the impact check because dataset-loading-pipeline.md and run-outcome-classification.md changed."

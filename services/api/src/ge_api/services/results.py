@@ -49,9 +49,10 @@ import hmac
 import json
 import logging
 import math
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -79,6 +80,7 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
+from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
 from ge_api.services.bundles import harbor_content_digest_from_entries
 from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
@@ -111,6 +113,7 @@ from ge_api.services.regrade import (
     source_agent_trial_payloads,
     unknown_source_agent_failure,
 )
+from ge_api.services.replacement_recheck import ask_recheck
 from ge_api.services.retained_agent_metadata import (
     _MAX_ATIF_BYTES as _MAX_ATIF_BYTES,
 )
@@ -1776,6 +1779,29 @@ async def _regrade_source_failure(
     )
 
 
+async def _recheck_replacement(
+    session: AsyncSession,
+    *,
+    trial_id: UUID,
+    retry_of_trial_id: UUID | None,
+    read: Callable[..., Awaitable[AttemptFailure | None]],
+) -> None:
+    """Fail the scored replacement *trial_id* if *read* now finds a failure on its
+    source that ingest's own read missed."""
+    trial = await session.get(Trial, trial_id)
+    if trial is None or ATTEMPT_OUTCOME_KEY in (trial.harbor_payload or {}):
+        return
+    source_payload = (
+        await session.scalar(
+            sa.select(Trial.harbor_payload).where(Trial.trial_id == retry_of_trial_id)
+        )
+        if retry_of_trial_id is not None
+        else None
+    )
+    if failure := await read(session, source_payload=source_payload):
+        await fail_stored_attempt(session, trial, failure)
+
+
 async def ingest_trial_result(
     session: AsyncSession,
     trial_result: dict[str, Any],
@@ -2852,6 +2878,28 @@ async def ingest_trial_result(
             )
         )
         costed = True
+
+    if grading_only and lineage is not None and attempt_failure is None:
+        # The source's failure may commit after the read above, so read it again once
+        # this score has committed (#2534).
+        ask_recheck(
+            session,
+            partial(
+                _recheck_replacement,
+                trial_id=trial_id,
+                retry_of_trial_id=lineage.retry_of_trial_id,
+                read=partial(
+                    _regrade_source_failure,
+                    retry_of_trial_id=lineage.retry_of_trial_id,
+                    source_agent_job_id=lineage.source_agent_job_id,
+                    provenance=lineage.source_agent_provenance,
+                    agent=evidence.source_agent,
+                    trial_result=scrubbed_trial,
+                    reward_errors=reward_errors,
+                    scored_error=scored_error,
+                ),
+            ),
+        )
 
     return n_rewards, costed
 

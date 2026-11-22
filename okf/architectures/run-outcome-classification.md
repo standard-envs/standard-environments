@@ -31,6 +31,8 @@ sources:
   - resource: "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
   - resource: "services/api/src/ge_api/services/run_groups.py"
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
+  - resource: "services/api/src/ge_api/services/replacement_recheck.py"
+  - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/services/verifier_details_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/api/src/ge_api/services/analyses.py"
@@ -302,6 +304,8 @@ and legacy rows without provenance use the same source-evidence path; no rows ar
 backfilled. That path can accept an unattested source trial, tracked in #2472.
 An ordinary source trial reclassified as an agent failure also errors a later
 replacement grade, even if the replacement recorded an earlier successful outcome.
+Once a replacement's score commits, ingest asks for the same source read again on the
+committed rows and fails the score if the source failed meanwhile (see Backfill).
 A source-only CAS replacement also errors when its verified source or a stored grader
 trial linked to it has an agent failure; an absent source trial does not undo proof.
 An agent-phase exception whose reward Harbor may count is recorded as unknown; the
@@ -1253,9 +1257,17 @@ passes before #2539 failed no replacement, and #2539's walk stopped at a replace
 with no score. Those trials are not classified again and never reach the graded-timeout
 pass. `--include-graded-timeouts`' rescore of failed graded agent errors still selects
 failed trials by job, with or without this flag, and a trial it rescores (or would, in
-a dry run) is not walked, since its stored failure is gone after apply. A replacement whose ingest
-read its source before that write committed, and stored its score after, stays scored;
-a recheck after ingest's write, with no lock, is #2534. Pages are keyed on `trial_id`: a bounded run
+a dry run) is not walked, since its stored failure is gone after apply. Under READ COMMITTED a replacement
+whose ingest read its source before that write committed, and stored its score after,
+would stay scored, so each side asks for a recheck once its own commit lands (#2534;
+`replacement_recheck.py`, started by a `db/session.py` listener after the outermost
+commit). Ingest rereads its source's failure with the same read (`_recheck_replacement`),
+and `fail_stored_attempt` re-searches for replacements scored since (`recheck_replacements`),
+each failed through `_fail_one_attempt`. With t1, t2 the two commits and r1 > t1, r2 > t2
+their rechecks, both missing needs r1 < t2 and r2 < t1, which no order allows, so no lock
+is taken. A recheck that fails a replacement asks again for the walk below it. A process
+that stops between a commit and its recheck leaves the replacement scored until
+`--include-stored-failures` is rerun; no timer repairs it. Pages are keyed on `trial_id`: a bounded run
 prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.
 It was run once for the d29caaad group that motivated the ticket.

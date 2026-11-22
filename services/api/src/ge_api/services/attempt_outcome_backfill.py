@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from uuid import UUID
 
@@ -24,6 +25,7 @@ from ge_api.services.regrade import (
     proven_source_identity,
     recorded_source_failures,
 )
+from ge_api.services.replacement_recheck import ask_recheck
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.trial_artifacts import (
     Resolve,
@@ -272,9 +274,28 @@ async def fail_stored_attempt(
     """Mark a stored trial failed as live ingest does, return how many scored rewards
     it errored, and add each replacement it failed with it to *replaced*."""
     rewritten = await _fail_one_attempt(session, trial, failure)
+    # A replacement scored after the walk's search but before this commit is missed.
+    ask_recheck(session, partial(recheck_replacements, trial_id=trial.trial_id))
     return rewritten + await _fail_replacements(
         session, trial, failure, replaced=replaced
     )
+
+
+async def recheck_replacements(session: AsyncSession, *, trial_id: UUID) -> None:
+    """Fail each replacement scored since *trial_id*'s stored agent failure committed,
+    and ask again after a pass that failed one (#2534)."""
+    trial = await session.get(Trial, trial_id)
+    failure = (
+        recorded_agent_failure(trial.harbor_payload or {})
+        if trial is not None
+        else None
+    )
+    if trial is None or failure is None:
+        return
+    replaced: list[UUID] = []
+    await _fail_replacements(session, trial, failure, replaced=replaced)
+    if replaced:
+        ask_recheck(session, partial(recheck_replacements, trial_id=trial_id))
 
 
 async def _fail_replacements(

@@ -1,0 +1,49 @@
+"""Rechecks a replacement against its source's failure after the commit that may have
+missed it (#2534); okf/architectures/run-outcome-classification.md says why."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Awaitable, Callable
+from functools import partial
+
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from ge_api.db.background import run_beside
+from ge_api.db.session import SESSION_AUTOFLUSH
+
+logger = logging.getLogger(__name__)
+
+#: The session.info key holding the rechecks a transaction asks for once it commits.
+RECHECK_KEY = "ge_replacement_rechecks"
+Recheck = Callable[[AsyncSession], Awaitable[None]]
+
+
+def ask_recheck(session: AsyncSession, recheck: Recheck) -> None:
+    """Ask for *recheck* once this session's outermost commit succeeds; it runs in a
+    new session on the same engine, so it reads what other transactions committed."""
+    bind = session.bind
+    engine = bind if isinstance(bind, AsyncEngine) else bind.engine
+    _, rechecks = session.sync_session.info.setdefault(RECHECK_KEY, (engine, []))
+    rechecks.append(recheck)
+
+
+def start_rechecks(asked: tuple[AsyncEngine, list[Recheck]]) -> None:
+    """Run the asked rechecks in the background; a failure is logged, never raised."""
+    engine, rechecks = asked
+    run_beside(partial(_run, engine, rechecks), "replacement source recheck")
+
+
+async def _run(engine: AsyncEngine, rechecks: list[Recheck]) -> None:
+    """Run each recheck in its own committed session, so one failing leaves the rest."""
+    for recheck in rechecks:
+        try:
+            async with AsyncSession(
+                engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+            ) as session:
+                await recheck(session)
+                await session.commit()
+        except Exception as exc:  # noqa: BLE001 -- the stored-failures rerun repairs it
+            logger.warning(
+                "replacement source recheck failed: %s: %s", type(exc).__name__, exc
+            )

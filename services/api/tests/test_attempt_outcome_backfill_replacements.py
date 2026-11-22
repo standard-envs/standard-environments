@@ -603,6 +603,9 @@ async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_li
     class Session:
         """Stands in for the database: each update errors one scored reward."""
 
+        sync_session = SimpleNamespace(info={})
+        bind = SimpleNamespace(engine=None)
+
         async def execute(self, _statement):
             """One row for each update or delete."""
             return SimpleNamespace(rowcount=1)
