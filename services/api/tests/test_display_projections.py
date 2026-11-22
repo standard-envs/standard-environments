@@ -159,11 +159,11 @@ async def test_prepared_trial_hot_pages_auth_revision_and_purge(
     )
 
 
-async def test_a_display_prepared_under_the_earlier_scrub_rules_is_prepared_again(
-    client, session, users, tmp_path, monkeypatch
+@pytest.mark.parametrize("field", ["scrub_version", "projector_version"])
+async def test_a_display_prepared_under_earlier_rules_is_prepared_again(
+    client, session, users, tmp_path, monkeypatch, field
 ):
-    """A projection stamped with the scrub rules from before exact matching learned a
-    key's encoded forms is withheld, as a record copy of that age is."""
+    """A projection stamped with an earlier scrub or projector rule is withheld."""
     task = await _task(session, name="old-scrub", visibility=TaskVisibility.PRIVATE)
     trial = await _run(session, tmp_path, task=task)
     trial.finished_at = datetime.now(UTC)
@@ -188,7 +188,7 @@ async def test_a_display_prepared_under_the_earlier_scrub_rules_is_prepared_agai
         )
     )
     for row in rows:
-        row.scrub_version = 1
+        setattr(row, field, 1)
     await session.flush()
     stale = await client.get(url, headers=as_user(RUNNER))
     assert stale.json()["state"] == "pending" and stale.json()["metadata"] is None

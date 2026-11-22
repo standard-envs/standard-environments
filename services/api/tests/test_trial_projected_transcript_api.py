@@ -1055,6 +1055,18 @@ async def test_a_projection_with_no_recognized_steps_is_not_eligible(
     )
 
     assert response.status_code == 404, response.text
+    from ge_api.db.tables import TrialTranscriptProjection
+    from ge_api.services.transcript_projection import TRANSCRIPT_PROJECTION_VERSION
+
+    row = await session.get(TrialTranscriptProjection, trial.trial_id)
+    assert row is not None and row.document is None
+    assert row.version == TRANSCRIPT_PROJECTION_VERSION
+    assert (
+        await client.get(
+            f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+            headers=as_user(RUNNER),
+        )
+    ).status_code == 404
 
 
 async def test_projected_agent_metadata_is_scrubbed(

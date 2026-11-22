@@ -962,7 +962,7 @@ row (SN-U7b, migration `3b8d5f2a6c1e`): the live stream parses the transcript as
 goes, and its close stores the row; a trial nobody watched is projected once on its first
 view under `PROJECTION_SLOTS` (two per process) and stored. The row carries
 `TRANSCRIPT_PROJECTION_VERSION` (2, migration `7c2d4e8a1b6f`); a row from an older fold is a
-cache miss, so the next view recomputes and replaces it. The fold feeds every physical line,
+cache miss, so the next view recomputes and replaces it when the source artifacts still resolve and the current fold produces a document; otherwise the stale document is served. The fold feeds every physical line,
 including blank ones, because the projector treats an empty line as a paragraph break; the
 live tail and the stored fold therefore agree on Cline's warning paragraphs. Ingest never
 folds a transcript. Every fold is masked with the run's exact credential scrubber
