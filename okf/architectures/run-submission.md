@@ -1500,7 +1500,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   neither route returns job/group metadata or grants evidence access. Ordinary owner
   cancellation retains its existing drain behavior and response.
 - **Exhausted result processing names itself.** `_finalize_terminalization_failure`
-  stamps `terminal_result_processing_failed` (stage from `_retry_failure_stage`,
+  stamps `terminal_result_processing_failed` (stage from `job_demotion.retry_failure_stage`,
   `failure_retryable` false) when nothing classified the job, so a failed run never
   reads "classification pending" for ever.
 - **A rerun is held to the account ceiling.** The retry route puts the summed estimate
