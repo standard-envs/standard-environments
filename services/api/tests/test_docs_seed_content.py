@@ -180,11 +180,19 @@ def test_trace_guide_distinguishes_dependency_arrays_from_draft3_strings():
         " keep their list shape regardless of `$schema`"
     ) in traces
     assert "each entry is subject to ordinary credential scrubbing" in traces
-    assert "Explicit JSON Schema Draft 3 tool schemas" in traces
-    assert "preserve dependency strings as property names" in traces
     assert (
-        "without a unique Draft 3 declaration, dependency strings receive strict"
-        " scalar scrubbing"
+        "With saved composite-credential context, an unambiguous Draft 3 declaration"
+        in traces
+    )
+    assert (
+        "either URI spelling preserves dependency strings as property names" in traces
+    )
+    assert (
+        "missing, ambiguous or other dialects use strict scalar scrubbing"
+    ) in traces
+    assert (
+        "Without saved composite-credential context, dependency strings receive"
+        " ordinary scalar scrubbing"
     ) in traces
 
 
