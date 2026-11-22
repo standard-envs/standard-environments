@@ -9996,3 +9996,73 @@ async def test_settle_keeps_serving_providers_when_success_has_no_result_file(
     assert [
         (row.provider, row.calls, row.prompt_tokens, row.cached_tokens) for row in rows
     ] == [("Wafer", 2, 10000, 9600)]
+
+
+async def test_finish_fails_a_job_whose_every_attempt_failed_after_it_succeeded(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A job acked succeeded whose trials all hold a stored failure is failed with the
+    first one's stage and reason, as the terminal pass does."""
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "late-demote", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [JUDGE_FAILURE, JUDGE_FAILURE]
+    )
+    job.status = RunStatus.SUCCEEDED
+    job.workflow_run_id = "test-run-fixture"
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    await session.refresh(job)
+    assert job.status == RunStatus.FAILED
+    assert (job.failure_stage, job.failure_reason) == (
+        "grader",
+        "judge_credential_unusable",
+    )
+
+
+async def test_a_backfill_commit_between_the_workers_read_and_its_ack_is_not_lost(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """The backfill's own demotion finds the job still running and leaves it; the
+    worker then acks it succeeded, and `finish` fails it from the committed trial."""
+    from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+    from ge_api.services.job_demotion import demote_failed_jobs
+    from ge_core.harbor.attempt_outcome import AttemptFailure
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "racing-demote",
+        storage=bundle_storage,
+    )
+    job = await _harbor_job_with_trials(
+        session, ingested_task, service, [{"agent_result": {"n_input_tokens": 9}}]
+    )
+    job.status = RunStatus.RUNNING
+    job.workflow_run_id = "test-run-fixture"
+    await session.commit()
+    failure = AttemptFailure("agent", "agent_no_model_calls", "no model calls", False)
+
+    async with service._sessionmaker() as backfill:
+        trial = await backfill.scalar(
+            sa.select(Trial).where(Trial.job_id == job.job_id)
+        )
+        jobs: set = set()
+        await fail_stored_attempt(backfill, trial, failure, jobs=jobs)
+        await backfill.commit()
+    async with service._sessionmaker() as fresh:
+        assert await demote_failed_jobs(fresh, jobs) == []
+        await fresh.commit()
+    await session.refresh(job)
+    assert job.status == RunStatus.RUNNING
+    job.status = RunStatus.SUCCEEDED
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    await session.refresh(job)
+    assert job.status == RunStatus.FAILED
+    assert job.failure_reason == "agent_no_model_calls"

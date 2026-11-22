@@ -688,6 +688,17 @@ Rules that keep it honest:
   but never widen it. A job demoted by its own attempts keeps Harbor's
   attempt-level `retryable` bit verbatim -- a different vocabulary and trust
   boundary than a runner's infrastructure-failure reason.
+- **A succeeded job can move to failed after a backfill.** A later failure path
+  (`fail_stored_attempt`: the attempt-outcome backfill and the grader-refusal pass)
+  can fail the last counted
+  trial of a job the terminal pass already acked `succeeded`. Each path then runs
+  `job_demotion.demote_failed_jobs` for the jobs it hit, in a fresh transaction after
+  its own commit, and the worker runs it again in `finish` after the ack committed, so
+  whichever side commits second reads the other's trials and no lock is taken. It
+  fails a still-`succeeded` `harbor_run` job whose trials all failed with the terminal
+  pass's own classification (`attempts_failure`, else `stored_trials_failure`), and
+  writes `status`, `terminal_status`, the error columns and `failure_*`, all watched by
+  the `job_submissions` live-change trigger (live-events.md), so open pages update.
   A GCP Batch phase whose job ends FAILED reports `batch_job_failed` under its own
   phase (not in the registry, so never automatic); the runs table labels it
   (`FAILURE_REASON_LABEL`); an operator's Retry failed reruns the agent and an

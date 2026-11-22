@@ -123,6 +123,7 @@ from ge_api.services.identity_sync import sync_identities
 from ge_api.services.job_demotion import (
     all_attempts_failed,
     attempts_failure,
+    demote_failed_jobs,
     retry_failure_stage,
     stored_trials_failure,
 )
@@ -6657,6 +6658,9 @@ class JobService:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
             if row is None or row.workflow_run_id != run_id:
                 return
+            # After the ack committed: a backfill that failed the last counted trial
+            # first saw a job still running and left it, so this catches it up.
+            await demote_failed_jobs(session, [job_id])
             await self._release_gateway_route(row)
             # Flush first: the sweep locks a job's route row before its judge's, so this
             # transaction takes them in that order too.

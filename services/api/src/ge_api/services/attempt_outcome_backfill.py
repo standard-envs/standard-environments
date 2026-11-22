@@ -82,6 +82,8 @@ class AttemptOutcomeBackfillReport:
     refusal_trial_ids: list[UUID] = field(default_factory=list)
     reclassified_trial_ids: list[UUID] = field(default_factory=list)
     replacement_trial_ids: list[UUID] = field(default_factory=list)
+    #: Each job a failed trial or replacement belongs to, for `demote_failed_jobs`.
+    failed_job_ids: list[UUID] = field(default_factory=list)
     last_trial_id: UUID | None = None
     page_exhausted: bool = True
 
@@ -188,6 +190,7 @@ async def backfill_attempt_outcomes(
     no_answers: list[UUID] = []
     refusals: list[UUID] = []
     replaced: list[UUID] = []
+    failed_jobs: set[UUID] = set()
     # The trials a dry run would fail, with the failure each would store, shared rather
     # than copied per failure.
     failed: dict[UUID, AttemptFailure] = {}
@@ -208,7 +211,7 @@ async def backfill_attempt_outcomes(
                 )
             else:
                 rewards_errored += await _fail_replacements(
-                    session, trial, stored_failure, replaced=replaced
+                    session, trial, stored_failure, replaced=replaced, jobs=failed_jobs
                 )
             continue
         if ATTEMPT_OUTCOME_KEY in (trial.harbor_payload or {}) or (
@@ -248,7 +251,7 @@ async def backfill_attempt_outcomes(
             )
             continue
         rewards_errored += await fail_stored_attempt(
-            session, trial, failure, replaced=replaced
+            session, trial, failure, replaced=replaced, jobs=failed_jobs
         )
     if not dry_run:
         await session.flush()
@@ -264,6 +267,7 @@ async def backfill_attempt_outcomes(
         refusal_trial_ids=refusals,
         reclassified_trial_ids=reclassified,
         replacement_trial_ids=replaced,
+        failed_job_ids=sorted(failed_jobs),
         # The selected page, since a rescored trial is dropped from `trials`.
         last_trial_id=page[-1][0] if page else None,
         page_exhausted=limit is None or len(page) < limit,
@@ -276,16 +280,19 @@ async def fail_stored_attempt(
     failure: AttemptFailure,
     *,
     replaced: list[UUID] | None = None,
+    jobs: set[UUID] | None = None,
 ) -> int:
     """Mark a stored trial failed as live ingest does, return how many scored rewards
-    it errored, and add each replacement it failed with it to *replaced*."""
+    it errored, and add each replacement it failed, and every job hit, to the lists."""
+    if jobs is not None and trial.job_id is not None:
+        jobs.add(trial.job_id)
     rewritten = await _fail_one_attempt(session, trial, failure)
     # A replacement scored after the walk's search but before this commit is missed.
     # Review finding shown invalid: skipping trials with no replacement drops that very
     # case; the search runs after the commit, off the write path, with no measured cost.
     ask_recheck(session, partial(recheck_replacements, trial_id=trial.trial_id))
     return rewritten + await _fail_replacements(
-        session, trial, failure, replaced=replaced
+        session, trial, failure, replaced=replaced, jobs=jobs
     )
 
 
@@ -312,13 +319,16 @@ async def _fail_replacements(
     failure: AttemptFailure,
     *,
     replaced: list[UUID] | None = None,
+    jobs: set[UUID] | None = None,
 ) -> int:
     """Fail each replacement that *trial*'s agent *failure* passes to, add it to
-    *replaced*, and return how many scored rewards were errored."""
+    *replaced* and its job to *jobs*, and return how many rewards were errored."""
     rewritten = 0
     async for replacement, inherited in _walk_replacements(session, trial, failure):
         if replaced is not None:
             replaced.append(replacement.trial_id)
+        if jobs is not None and replacement.job_id is not None:
+            jobs.add(replacement.job_id)
         rewritten += await _fail_one_attempt(session, replacement, inherited)
     return rewritten
 
