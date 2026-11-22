@@ -729,6 +729,8 @@ async def _select_custom_tasks(
     benchmark_id: UUID,
     selected_ids: set[UUID] | None,
     pinned_to: UUID | None = None,
+    *,
+    for_share: bool = True,
 ) -> TaskSelection:
     """Retain the full membership digest and snapshot while checking selected tasks.
     Refuse any selected non-member or task without current execution authority."""
@@ -736,14 +738,14 @@ async def _select_custom_tasks(
         # Review finding shown invalid: `load_launchable(campaign=...)` refuses a pinned
         # launch on an unpublished benchmark, even an admin's, as
         # `test_an_unpublish_during_a_start_leaves_no_live_campaign[admin-owner]` holds.
-        # Held to commit: every membership writer locks this row FOR UPDATE, so
-        # comparison siblings prepared in one transaction all see one membership.
+        # Authoritative preparation holds this row to commit. All membership writers
+        # lock it FOR UPDATE, so the comparison's siblings see one membership.
         await load_launchable(
             session,
             principal,
             benchmark_id,
             campaign=pinned_to is not None,
-            for_share=True,
+            for_share=for_share,
         )
     except CustomBenchmarkNotFound as exc:
         raise RunGroupNotFound(str(exc)) from exc
@@ -897,9 +899,10 @@ async def select_tasks(
     body: RunGroupSubmitRequest,
     *,
     campaign_id: UUID | None = None,
+    for_share: bool = True,
 ) -> TaskSelection:
-    """The source digest, selected tasks, total and private membership snapshot; a
-    campaign's join on a custom benchmark selects from the campaign's pinned members."""
+    """Read runnable tasks and snapshot their source, including a campaign's pin.
+    A pricing preview uses `for_share=False` before authoritative preparation."""
     selected_ids = (
         set(body.selection.task_ids)
         if isinstance(body.selection, RunGroupSubsetSelection)
@@ -907,7 +910,12 @@ async def select_tasks(
     )
     if body.custom_benchmark_id is not None:
         return await _select_custom_tasks(
-            session, principal, body.custom_benchmark_id, selected_ids, campaign_id
+            session,
+            principal,
+            body.custom_benchmark_id,
+            selected_ids,
+            campaign_id,
+            for_share=for_share,
         )
     found = await session.execute(
         sa.select(CanonicalDatasetPublication, Dataset)
@@ -1115,6 +1123,21 @@ async def prepare_run_group(
         total_task_count=selection.total_task_count,
         benchmark_snapshot=selection.benchmark_snapshot,
     )
+
+
+async def can_price_run_groups(
+    session: AsyncSession, principal: Principal, bodies: Sequence[RunGroupSubmitRequest]
+) -> bool:
+    """Preview source admission before provider I/O and leave replay to its lock."""
+    existing = sa.exists().where(
+        RunGroup.submitted_by == principal.user_id,
+        RunGroup.idempotency_key.in_([body.idempotency_key for body in bodies]),
+    )
+    if await session.scalar(sa.select(existing)):
+        return False
+    # Comparison arms share the source and selection. Preparation rechecks both.
+    await select_tasks(session, principal, bodies[0], for_share=False)
+    return True
 
 
 async def finalize_run_group(

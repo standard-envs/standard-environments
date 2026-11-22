@@ -1,0 +1,147 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T21:57:51Z"
+  kind: reread
+  status: pass
+  method: "Read the changed price, admission order, campaign reservation and guide passages against ModelAdmission.prime, refresh_stored_catalog, the submit routers and the run setup guide."
+  details: "Reuse one stored public price snapshot across own-key task launches. Refresh a specific missing or expired price before submit writes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T21:57:51Z"
+  kind: reread
+  status: pass
+  method: "Read the changed price, admission order, campaign reservation and guide passages against ModelAdmission.prime, refresh_stored_catalog, the submit routers and the run setup guide."
+  details: "Reuse one stored public price snapshot across own-key task launches. Refresh a specific missing or expired price before submit writes."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T21:57:51Z"
+  kind: reread
+  status: pass
+  method: "Read the changed price, admission order, campaign reservation and guide passages against ModelAdmission.prime, refresh_stored_catalog, the submit routers and the run setup guide."
+  details: "Reuse one stored public price snapshot across own-key task launches. Refresh a specific missing or expired price before submit writes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T21:57:51Z"
+  kind: reread
+  status: pass
+  method: "Read the changed price, admission order, campaign reservation and guide passages against ModelAdmission.prime, refresh_stored_catalog, the submit routers and the run setup guide."
+  details: "Reuse one stored public price snapshot across own-key task launches. Refresh a specific missing or expired price before submit writes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T21:57:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the credential and launch sections for ModelAdmission, OpenRouter and own-key pricing, and checked their separate launch paths. Did not re-read the full Task QA or Skill2Env flows."
+  details: "The changed task-submit admission is outside conversation and Skill2Env pricing."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T21:57:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the credential and launch sections for ModelAdmission, OpenRouter and own-key pricing, and checked their separate launch paths. Did not re-read the full Task QA or Skill2Env flows."
+  details: "The changed task-submit admission is outside conversation and Skill2Env pricing."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T22:49:26Z"
+  kind: reread
+  status: pass
+  method: "Read the new held-pledge and committed-replay rules against the shared price primer, campaign join, rerun entry point and Run setup guide."
+  details: "A reservable pledge borrows a current pre-write quote through the shared refresh. A known rerun replay keeps its frozen quote."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T22:49:26Z"
+  kind: reread
+  status: pass
+  method: "Read the new held-pledge and committed-replay rules against the shared price primer, campaign join, rerun entry point and Run setup guide."
+  details: "A reservable pledge borrows a current pre-write quote through the shared refresh. A known rerun replay keeps its frozen quote."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T22:49:26Z"
+  kind: reread
+  status: pass
+  method: "Read the new held-pledge and committed-replay rules against the shared price primer, campaign join, rerun entry point and Run setup guide."
+  details: "A reservable pledge borrows a current pre-write quote through the shared refresh. A known rerun replay keeps its frozen quote."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-21T22:49:26Z"
+  kind: reread
+  status: pass
+  method: "Read the new held-pledge and committed-replay rules against the shared price primer, campaign join, rerun entry point and Run setup guide."
+  details: "A reservable pledge borrows a current pre-write quote through the shared refresh. A known rerun replay keeps its frozen quote."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T04:59:34Z"
+  kind: reread
+  status: pass
+  method: "Read the admission and pledge passages against the job, group, campaign and rerun entry points, the read-only account preflight, the public refresh and the Run Setup guide."
+  details: "The price-miss preflight ends its request transaction before the credential listing. Clarify pricing for the pledge that fills a campaign."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T04:59:34Z"
+  kind: reread
+  status: pass
+  method: "Read the admission and pledge passages against the job, group, campaign and rerun entry points, the read-only account preflight, the public refresh and the Run Setup guide."
+  details: "The price-miss preflight ends its request transaction before the credential listing. Clarify pricing for the pledge that fills a campaign."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T04:59:34Z"
+  kind: reread
+  status: pass
+  method: "Read the admission and pledge passages against the job, group, campaign and rerun entry points, the read-only account preflight, the public refresh and the Run Setup guide."
+  details: "The price-miss preflight ends its request transaction before the credential listing. Clarify pricing for the pledge that fills a campaign."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T04:59:34Z"
+  kind: reread
+  status: pass
+  method: "Read the admission and pledge passages against the job, group, campaign and rerun entry points, the read-only account preflight, the public refresh and the Run Setup guide."
+  details: "The price-miss preflight ends its request transaction before the credential listing. Clarify pricing for the pledge that fills a campaign."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T05:31:58Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign eligibility, reservation and pricing passages against the start route, its shared holder lookup, the reservation indexes and the Run Setup guide."
+  details: "A held setup answers a duplicate start before price preparation. The unique reservation still decides concurrent starts. The Run Setup guide scopes fresh pledge quotes to borrowed OpenRouter prices."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T05:31:58Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign eligibility, reservation and pricing passages against the start route, its shared holder lookup, the reservation indexes and the Run Setup guide."
+  details: "A held setup answers a duplicate start before price preparation. The unique reservation still decides concurrent starts. The Run Setup guide scopes fresh pledge quotes to borrowed OpenRouter prices."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T05:31:58Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign eligibility, reservation and pricing passages against the start route, its shared holder lookup, the reservation indexes and the Run Setup guide."
+  details: "A held setup answers a duplicate start before price preparation. The unique reservation still decides concurrent starts. The Run Setup guide scopes fresh pledge quotes to borrowed OpenRouter prices."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T06:15:19Z"
+  kind: reread
+  status: pass
+  method: "Read the price admission, launch ordering and conversion passages against the task and group guards, locked preparation and campaign reservation flow."
+  details: "Fresh-row own-key lookups follow resource checks. Existing group keys use locked replay admission. A conversion rereads the round before reservation when pricing ended its earlier transaction."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T06:15:19Z"
+  kind: reread
+  status: pass
+  method: "Read the price admission, launch ordering and conversion passages against the task and group guards, locked preparation and campaign reservation flow."
+  details: "Fresh-row own-key lookups follow resource checks. Existing group keys use locked replay admission. A conversion rereads the round before reservation when pricing ended its earlier transaction."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T06:15:19Z"
+  kind: reread
+  status: pass
+  method: "Read the price admission, launch ordering and conversion passages against the task and group guards, locked preparation and campaign reservation flow."
+  details: "Fresh-row own-key lookups follow resource checks. Existing group keys use locked replay admission. A conversion rereads the round before reservation when pricing ended its earlier transaction."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T07:01:04Z"
+  kind: reread
+  status: pass
+  method: "Read Campaigns pricing, conversion and claims rules against the start router, round reader and the shared claim predicate."
+  details: "A Library conversion keeps its round number and stored configuration. A refused held join with an occupied range avoids the added own-key lookups, with same-key provisional claims still eligible."

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any, Protocol
 
@@ -28,6 +28,7 @@ from ge_core.models.model_providers import (
     litellm_byok_provider,
 )
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_core.models.provider_upstreams import ProviderUpstream
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -37,6 +38,7 @@ from ge_core.ports.model_gateway import (
     ModelCatalogSource,
     ModelCredentialRef,
     ModelGateway,
+    ModelPrice,
 )
 from ge_core.ports.secrets import SecretStore
 
@@ -333,47 +335,42 @@ class ModelCatalogService:
         *,
         credential: ModelCredentialRef | None,
         freshness: FreshnessRequirement,
+        read_public: Callable[[], Awaitable[ModelCatalog]] | None = None,
+        listed: ModelCatalog | None = None,
     ) -> ModelCatalog:
         """An own-key route's listing: a model the listing leaves unpriced takes
         OpenRouter's price for the same model, the last resort (2026-10-22)."""
-        # A public catalog ignores the key; the route lists that key's own account.
-        source = self._sources.get(provider_id)
-        if credential is not None and hasattr(source, "list_account_models"):
-            listed = await self.account_catalog(
-                provider_id, credential=credential, freshness=freshness
-            )
-        else:
-            listed = await self.catalog(
+        if listed is None:
+            listed = await self.own_key_listing(
                 provider_id, credential=credential, freshness=freshness
             )
         provider = self._providers[provider_id]
         upstream = provider.upstream
         if (
             upstream is None
-            or upstream.openrouter_namespace is None
-            or litellm_byok_provider(
-                provider.credential_provider, self._providers.values()
-            )
-            is not provider
+            or not self._can_borrow_openrouter_price(provider_id)
             or not any(_needs_price(model) for model in listed.models)
-            or OPENROUTER_PROVIDER_ID not in self._sources
         ):
             return listed
-        openrouter = await self.catalog(OPENROUTER_PROVIDER_ID, freshness=freshness)
+        openrouter = (
+            await read_public()
+            if read_public is not None
+            else await self.catalog(OPENROUTER_PROVIDER_ID, freshness=freshness)
+        )
         if openrouter.freshness is not CatalogFreshness.FRESH:
             return listed
-        priced = {
-            model.provider_model_id: model.price
-            for model in openrouter.models
-            if model.price is not None
-        }
+        priced = _openrouter_prices(openrouter)
         ids = frozenset(priced)
         models = tuple(
             model
             if not _needs_price(model)
-            or (match := upstream.openrouter_match(model.provider_model_id, ids))
+            or (
+                price := _openrouter_price_from_prices(
+                    upstream, model.provider_model_id, priced, ids
+                )
+            )
             is None
-            else replace(model, price=priced[match], availability_reason=None)
+            else replace(model, price=price, availability_reason=None)
             for model in listed.models
         )
         if (
@@ -386,6 +383,64 @@ class ModelCatalogService:
                 listed, models=models, freshness=CatalogFreshness.FRESH, reason=None
             )
         return replace(listed, models=models)
+
+    async def own_key_listing(
+        self,
+        provider_id: str,
+        *,
+        credential: ModelCredentialRef | None,
+        freshness: FreshnessRequirement,
+    ) -> ModelCatalog:
+        """Read the account listing a public catalog cannot provide for this key."""
+        source = self._sources.get(provider_id)
+        if credential is not None and hasattr(source, "list_account_models"):
+            return await self.account_catalog(
+                provider_id, credential=credential, freshness=freshness
+            )
+        return await self.catalog(
+            provider_id, credential=credential, freshness=freshness
+        )
+
+    def own_key_price_needs_openrouter(
+        self, provider_id: str, listed: ModelCatalog, model_id: str
+    ) -> bool:
+        """Whether this listed model can take a borrowed OpenRouter price."""
+        return self._can_borrow_openrouter_price(provider_id) and any(
+            model.provider_model_id == model_id and _needs_price(model)
+            for model in listed.models
+        )
+
+    def openrouter_price_for(
+        self, provider_id: str, model_id: str, public: ModelCatalog
+    ) -> ModelPrice | None:
+        """Find an own-key price match in a fresh public OpenRouter catalog."""
+        if (
+            not self._can_borrow_openrouter_price(provider_id)
+            or public.freshness is not CatalogFreshness.FRESH
+        ):
+            return None
+        provider = self._providers[provider_id]
+        upstream = provider.upstream
+        if upstream is None:
+            return None
+        prices = _openrouter_prices(public)
+        return _openrouter_price_from_prices(
+            upstream, model_id, prices, frozenset(prices)
+        )
+
+    def _can_borrow_openrouter_price(self, provider_id: str) -> bool:
+        """Whether this registered own-key row has an eligible public price source."""
+        provider = self._providers.get(provider_id)
+        return bool(
+            provider is not None
+            and provider.upstream is not None
+            and provider.upstream.openrouter_namespace is not None
+            and litellm_byok_provider(
+                provider.credential_provider, self._providers.values()
+            )
+            is provider
+            and OPENROUTER_PROVIDER_ID in self._sources
+        )
 
     async def account_catalog(
         self,
@@ -494,3 +549,23 @@ def _needs_price(model: CatalogModel) -> bool:
     return model.price is None or not cheaperinference_price_is_fresh(
         model.price.observed_at
     )
+
+
+def _openrouter_prices(public: ModelCatalog) -> dict[str, ModelPrice]:
+    """Index priced public models once, retaining the catalog's last duplicate."""
+    return {
+        model.provider_model_id: model.price
+        for model in public.models
+        if model.price is not None
+    }
+
+
+def _openrouter_price_from_prices(
+    upstream: ProviderUpstream,
+    model_id: str,
+    prices: Mapping[str, ModelPrice],
+    ids: frozenset[str],
+) -> ModelPrice | None:
+    """Return the sole namespace and normalized-id match, if it is priced."""
+    match = upstream.openrouter_match(model_id, ids)
+    return prices.get(match) if match is not None else None

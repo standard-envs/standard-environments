@@ -480,6 +480,23 @@ async def _hold_open(session: AsyncSession, join: _Join) -> None:
         raise CampaignRefused(f"this campaign is {status}")
 
 
+def _claimable(join: _Join, members: sa.Subquery) -> sa.ColumnElement[bool]:
+    """Select open tasks within the range or the explicit set a join may claim."""
+    taken = sa.exists().where(
+        CampaignTask.campaign_id == join.campaign_id,
+        CampaignTask.task_id == members.c.task_id,
+        CampaignTask.state != "open",
+    )
+    # A saved comparison's round can have fewer tasks than the benchmark, so a
+    # converted start claims the round's tasks by id.
+    wanted_here = (
+        members.c.task_id == sa.any_(uuid_array(join.only))
+        if join.only is not None
+        else members.c.ordinal.between(join.from_ordinal, join.to_ordinal)
+    )
+    return sa.and_(wanted_here, ~taken)
+
+
 async def _claim(
     session: AsyncSession, join: _Join, principal: Principal
 ) -> list[tuple[UUID, int]]:
@@ -491,11 +508,6 @@ async def _claim(
     )
     now = datetime.now(UTC)
     members = join.source.members(join.campaign_id)
-    taken = sa.exists().where(
-        CampaignTask.campaign_id == join.campaign_id,
-        CampaignTask.task_id == members.c.task_id,
-        CampaignTask.state != "open",
-    )
     fields = {
         "campaign_id": sa.literal(join.campaign_id, sa.Uuid),
         "task_id": members.c.task_id,
@@ -512,20 +524,13 @@ async def _claim(
         "join_key": sa.literal(join.key),
         "claimed_at": sa.literal(now, sa.DateTime(timezone=True)),
     }
-    # A saved comparison's round may hold fewer tasks than the benchmark, so ordinals
-    # cannot name its open ones; a converted start claims the round's tasks by id.
-    wanted_here = (
-        members.c.task_id == sa.any_(uuid_array(join.only))
-        if join.only is not None
-        else members.c.ordinal.between(join.from_ordinal, join.to_ordinal)
-    )
     gap_first = sa.case(
         (members.c.task_id == sa.any_(uuid_array(join.first)), 0), else_=1
     )
     open_tasks = (
         sa.select(*fields.values())
         .select_from(members)
-        .where(wanted_here, ~taken)
+        .where(_claimable(join, members))
         .order_by(gap_first, members.c.ordinal)
     )
     wanted = min(RUN_GROUP_SUBSET_LIMIT, join.max_tasks or RUN_GROUP_SUBSET_LIMIT)
@@ -570,6 +575,13 @@ async def _open_count(session: AsyncSession, join: _Join) -> int:
         )
     )
     return join.task_total - (held or 0)
+
+
+async def _empty_range(session: AsyncSession, join: _Join) -> CampaignRefused:
+    """Build the range refusal with the campaign-wide count."""
+    return CampaignRefused(
+        f"no open task in this range; {await _open_count(session, join)} still open"
+    )
 
 
 async def _release(session: AsyncSession, join: _Join, principal: Principal) -> None:
@@ -643,9 +655,7 @@ async def _claim_launch_bind(
         session, join, principal
     )
     if not tasks:
-        raise CampaignRefused(
-            f"no open task in this range; {await _open_count(session, join)} still open"
-        )
+        raise await _empty_range(session, join)
     await session.commit()
     try:
         group = await launch(
@@ -709,9 +719,40 @@ async def _reserve(
     version: str,
     effort: str | None,
     task_total: int,
+    prime: Callable[[], Awaitable[None]] | None = None,
 ) -> UUID:
     """Write the campaign as `starting` so the unique index decides who holds the setup;
     a loser lands on a live holder, with what its pick changes, or else retries."""
+    retry = "this setup's campaign is starting or just closed; try again"
+
+    async def existing_conflict() -> CampaignDuplicate | CampaignRefused | None:
+        """Read the holder for this setup and build its existing refusal."""
+        holder = (
+            await session.execute(
+                sa.select(Campaign.campaign_id, Campaign.status, Campaign.setup).where(
+                    source.matches(),
+                    Campaign.harness == harness,
+                    Campaign.harness_version == version,
+                    Campaign.provider == provider,
+                    Campaign.model == model,
+                    Campaign.status.in_(PINNED_STATUSES),
+                )
+            )
+        ).one_or_none()
+        if holder is None:
+            return None
+        if holder.status == "starting":
+            return CampaignRefused(retry)
+        return CampaignDuplicate(
+            holder.campaign_id, _differences(holder.setup, _picked_setup(body.run))
+        )
+
+    if prime is not None:
+        if (conflict := await existing_conflict()) is not None:
+            raise conflict
+        # The price primer may commit its reads. The unique insert follows it.
+        await prime()
+
     campaign = Campaign(
         dataset_id=source.dataset_id,
         custom_benchmark_id=source.custom_benchmark_id,
@@ -732,25 +773,7 @@ async def _reserve(
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        holder = (
-            await session.execute(
-                sa.select(Campaign.campaign_id, Campaign.status, Campaign.setup).where(
-                    source.matches(),
-                    Campaign.harness == harness,
-                    Campaign.harness_version == version,
-                    Campaign.provider == provider,
-                    Campaign.model == model,
-                    Campaign.status.in_(PINNED_STATUSES),
-                )
-            )
-        ).one_or_none()
-        if holder is None or holder.status == "starting":
-            raise CampaignRefused(
-                "this setup's campaign is starting or just closed; try again"
-            ) from exc
-        raise CampaignDuplicate(
-            holder.campaign_id, _differences(holder.setup, _picked_setup(body.run))
-        ) from exc
+        raise (await existing_conflict() or CampaignRefused(retry)) from exc
     return campaign_id
 
 
@@ -1126,6 +1149,7 @@ async def start_campaign(
     *,
     harness_versions_enabled: bool,
     launch: Launch,
+    prime: Callable[[], Awaitable[RoundGap | None]],
     converting: RoundGap | None = None,
 ) -> CampaignJoinRead:
     """Create the campaign and pledge the starter's range as one action, its setup
@@ -1147,28 +1171,43 @@ async def start_campaign(
     if version is None:
         raise CampaignRefused(f"{harness} has no versioned release to lock")
     effort = _picked_setup(body.run)["reasoning_effort"]
-    if converting is not None and not converting.fills(
-        converting.progress.configuration,
-        harness=harness,
-        version=version,
-        provider=provider,
-        model=model,
-        effort=effort,
-    ):
-        shown = converting.progress.configuration
-        raise CampaignRefused(
-            f"this round ran {shown.model_name} on {shown.harness}"
-            f" {shown.harness_version} at {shown.effective_reasoning_effort};"
-            " its campaign runs the same setup"
-        )
     launched = body.run.model_dump(mode="json", exclude_none=True)
-    if converting is not None and not converting.launches(launched):
-        options = converting.progress.configuration.agent_options
-        shown_options = ", ".join(f"{k}={v}" for k, v in sorted(options.items()))
-        raise CampaignRefused(
-            f"this round ran with options {shown_options or 'default'}; its campaign"
-            " runs the same options, skill overlay included"
-        )
+
+    def validate_conversion(gap: RoundGap) -> None:
+        """Require the chosen run to fill the round whose scores it carries."""
+        shown = gap.progress.configuration
+        if not gap.fills(
+            shown,
+            harness=harness,
+            version=version,
+            provider=provider,
+            model=model,
+            effort=effort,
+        ):
+            raise CampaignRefused(
+                f"this round ran {shown.model_name} on {shown.harness}"
+                f" {shown.harness_version} at {shown.effective_reasoning_effort};"
+                " its campaign runs the same setup"
+            )
+        if not gap.launches(launched):
+            options = ", ".join(
+                f"{k}={v}" for k, v in sorted(shown.agent_options.items())
+            )
+            raise CampaignRefused(
+                f"this round ran with options {options or 'default'}; its campaign"
+                " runs the same options, skill overlay included"
+            )
+
+    if converting is not None:
+        validate_conversion(converting)
+
+    async def prepare() -> None:
+        """Prepare prices and use the round read after any provider wait."""
+        nonlocal converting
+        if (refreshed := await prime()) is not None:
+            validate_conversion(refreshed)
+            converting = refreshed
+
     campaign_id = await _reserve(
         session,
         principal,
@@ -1180,6 +1219,7 @@ async def start_campaign(
         version=version,
         effort=effort,
         task_total=task_total,
+        prime=prepare,
     )
     join = _Join(
         campaign_id=campaign_id,
@@ -1283,6 +1323,11 @@ async def join_campaign(
     *,
     launch: Launch,
     only: frozenset[UUID] | None = None,
+    prime: Callable[
+        [RunGroupLaunchRequest | None, bool, Callable[[], Awaitable[bool]] | None],
+        Awaitable[None],
+    ]
+    | None = None,
 ) -> CampaignJoinRead:
     """Claim what is open in a range, or among *only*'s tasks, and launch it on the
     caller's credential; anything that would not fill the same round is refused."""
@@ -1309,6 +1354,8 @@ async def join_campaign(
         only=only,
     )
     if (replayed := await _replay(session, join, principal)) is not None:
+        if prime is not None:
+            await prime(None, False, None)
         return replayed
     if campaign.status not in LIVE_STATUSES:
         raise CampaignRefused(f"this campaign is {campaign.status}")
@@ -1322,6 +1369,22 @@ async def join_campaign(
     picked = body.run.harness_versions.get(harness, join.version)
     if picked != join.version:
         raise CampaignRefused(f"this campaign is locked to {harness} {join.version}")
+
+    async def can_price() -> bool:
+        """Refuse an empty range before I/O without reserving or locking its tasks."""
+        members = join.source.members(join.campaign_id)
+        claimable = sa.select(members.c.task_id).where(_claimable(join, members))
+        already_claimed = sa.exists().where(
+            *_join_claims(join.campaign_id, join.key, principal.user_id)
+        )
+        if not await session.scalar(
+            sa.select(sa.or_(claimable.exists(), already_claimed))
+        ):
+            raise await _empty_range(session, join)
+        return True
+
+    if prime is not None:
+        await prime(join.run, campaign.status == "filling", can_price)
     # A task scored outside the campaign since the last sweep is not claimed again.
     if await adopt_scored(session, {campaign_id}):
         await recount_campaigns(session, {campaign_id})

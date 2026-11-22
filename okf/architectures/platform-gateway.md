@@ -479,9 +479,22 @@ once per check, so a plugin run fetches once per role. They are not primed, beca
 their callers lock rows before the check (a Harbor check its task or draft, a watched
 board's launch its group and watch). A prime would have to run before that lock in both
 Harbor check routes and all four plugin-run callers. On a miss their fetch holds the transaction their earlier reads
-opened, as it did before ticket 37. Own-key pricing does not read
-the row: `own_key_catalog` asks OpenRouter live once per job, primed or not, as before
-this change, so an own-key run group of 4 tasks asks 4 times. A model OpenRouter retires
+opened, as it did before ticket 37. Own-key task and run-group
+pricing borrows from the same stored snapshot when the credential's listing has no
+launch-fresh price for the exact model. A price keeps its own observation time and
+must be under 24 hours old both at admission and at launch. If the row is fresh and
+missing that price, a job checks its task or draft and a group or comparison
+checks its runnable selection before admission asks the credential's provider.
+An existing group launch key skips that price preflight and goes to the locked
+idempotency checks. Admission closes its read transaction before the account
+lookup. If the credential needs a borrowed price,
+admission fetches the public list once before writing any job, group or campaign.
+An unsuccessful public fetch keeps the current row and the launch refuses
+when the selected key still has no fresh price. A new pledge that can wait in a
+filling campaign uses that same lookup even with a valid stored price, so its
+borrowed quote starts at pledge time. An immediate campaign launch can borrow
+the stored price. A fresh public membership lookup
+uses its original snapshot for that request. A model OpenRouter retires
 stays admissible until the row is replaced or turns a day old. A stored model
 that no longer validates makes both `StoredPlatformCatalog` and `stored_gateway_models`
 return no list and log an error. A credential's own list still fetches live, and the gateway holds nothing

@@ -4,6 +4,7 @@ Every signed-in user may read a campaign; a write goes through the ordinary laun
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
@@ -27,12 +28,14 @@ from ge_api.routers.round_completion_http import (
 from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
     CampaignComparisonRead,
+    CampaignDatasetRound,
     CampaignJoinRead,
     CampaignJoinRequest,
     CampaignRead,
     CampaignStartRequest,
     CampaignTaskRead,
     Page,
+    RunGroupLaunchRequest,
     RunGroupRead,
     RunGroupSubmitRequest,
 )
@@ -49,6 +52,7 @@ from ge_api.services.campaigns import (
 )
 from ge_api.services.jobs import ModelAdmission
 from ge_api.services.round_completion import (
+    ROUNDS_CHANGED,
     RoundGap,
     TaskSource,
     convertible_round,
@@ -131,22 +135,47 @@ async def start_campaign_route(
 ) -> CampaignJoinRead:
     """A duplicate answers with the campaign to land on and how its setup differs; a
     round to convert is read first, and a round no longer offered answers 409."""
-    # Review (pre-push, 0297b35e67): priming before `start_campaign` stands. Priming
-    # later would let a day-old row's refresh commit the campaign row that `_reserve`
-    # flushes before the duplicate check answers or the launch runs.
-    admission = await ModelAdmission().prime(session, catalogs)
-    converting: RoundGap | None = None
-    # Review finding shown not to hold here: a completion slipping between this read and
-    # the claim needs the caller to launch both at once, a completion's own plan and
-    # launch sit further apart, and a task both run lands in the row's next round.
-    if (round_ref := body.round) is not None:
+    admission = ModelAdmission()
+
+    async def read_conversion() -> RoundGap | None:
+        """Read the round named in this start, before reserving its tasks."""
+        if (round_ref := body.round) is None:
+            return None
         source = TaskSource(body.dataset_id, body.custom_benchmark_id)
-        converting = await admitted_round_read(
+        return await admitted_round_read(
             principal,
             lambda: convertible_round(
                 session, principal, source, round_ref, page_size=settings.max_page_size
             ),
         )
+
+    converting = await read_conversion()
+
+    async def prime() -> RoundGap | None:
+        """Prepare prices and reread a round when the provider wait ended its read."""
+        transaction = session.get_transaction()
+        await admission.prime(
+            session,
+            catalogs,
+            services=services,
+            user_id=principal.user_id,
+            runs=[body.run],
+            # Pricing happens before the claims that can fire a filling campaign.
+            can_be_held=not body.run_immediately,
+        )
+        if converting is not None and session.get_transaction() is not transaction:
+            refreshed = await read_conversion()
+            assert refreshed is not None
+            if isinstance(body.round, CampaignDatasetRound) and (
+                refreshed.progress.round_number != converting.progress.round_number
+                or refreshed.digests != converting.digests
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT, detail=ROUNDS_CHANGED
+                )
+            return refreshed
+        return None
+
     launch = campaign_launcher(
         principal,
         session,
@@ -167,6 +196,7 @@ async def start_campaign_route(
                 harness_versions_enabled=services.settings.harness_versions_enabled,
                 launch=launch,
                 converting=converting,
+                prime=prime,
             )
     except CampaignDuplicate as exc:
         raise HTTPException(
@@ -245,7 +275,24 @@ async def join_campaign_route(
 ) -> CampaignJoinRead:
     """Claim what is open in the range and launch it on the caller's credential, held
     while the campaign fills."""
-    admission = await ModelAdmission().prime(session, catalogs)
+    admission = ModelAdmission()
+
+    async def prime(
+        run: RunGroupLaunchRequest | None,
+        can_be_held: bool,
+        before_own_key_read: Callable[[], Awaitable[bool]] | None,
+    ) -> None:
+        """Prepare pricing for the join before it claims any tasks."""
+        await admission.prime(
+            session,
+            catalogs,
+            services=services,
+            user_id=principal.user_id,
+            runs=[run] if run is not None else [],
+            can_be_held=can_be_held,
+            before_own_key_read=before_own_key_read,
+        )
+
     launch = campaign_launcher(
         principal,
         session,
@@ -258,7 +305,9 @@ async def join_campaign_route(
         admission,
     )
     with http_refusals():
-        return await join_campaign(session, principal, campaign_id, body, launch=launch)
+        return await join_campaign(
+            session, principal, campaign_id, body, launch=launch, prime=prime
+        )
 
 
 @router.post(

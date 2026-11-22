@@ -240,31 +240,15 @@ async def _read(
     )
 
 
-@router.post(
-    "",
-    response_model=JobSubmissionRead,
-    status_code=status.HTTP_202_ACCEPTED,
-    summary="Submit a Harbor run against a stored task",
-)
-async def create_job(
-    principal: CurrentUser,
-    session: DbSession,
-    services: CoreServices,
-    settings: ApiConfig,
-    catalogs: ModelCatalogs,
-    harness_registry: HarnessRegistry,
-    body: JobSubmitRequest,
-    image_publisher: ImagePublisher,
-    image_liveness: ImageLivenessDep,
-) -> JobSubmissionRead:
-    """Queue a task executable by the caller, or their own pinned draft revision."""
-    # Review (pre-push, c1eed801bb: a request refused with 404 or 403 still primes)
-    # stands: a signed-in caller's refused submit costs one fetch only while the row
-    # is expired, as any submit does, and a stored answer ends that for every caller.
-    admission = await ModelAdmission().prime(session, catalogs)
+async def _submitted_subject(
+    session: DbSession, principal: Principal, body: JobSubmitRequest
+) -> Task | DraftRunSubject:
+    """Read the runnable task or the caller's pinned draft revision."""
     if body.task_id is not None:
         subject: Task | DraftRunSubject | None = await session.scalar(
-            sa.select(Task).where(Task.task_id == body.task_id, runnable_to(principal))
+            sa.select(Task)
+            .where(Task.task_id == body.task_id, runnable_to(principal))
+            .execution_options(populate_existing=True)
         )
         if subject is None:
             raise HTTPException(
@@ -274,10 +258,12 @@ async def create_job(
     else:
         assert body.draft_id is not None and body.expected_revision_id is not None
         draft = await session.scalar(
-            sa.select(TaskDraft).where(
+            sa.select(TaskDraft)
+            .where(
                 TaskDraft.draft_id == body.draft_id,
                 TaskDraft.contributor_id == principal.user_id,
             )
+            .execution_options(populate_existing=True)
         )
         if draft is None:
             raise HTTPException(
@@ -303,6 +289,42 @@ async def create_job(
             digest=revision.harbor_digest,
             org=draft.org,
         )
+    return subject
+
+
+@router.post(
+    "",
+    response_model=JobSubmissionRead,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Submit a Harbor run against a stored task",
+)
+async def create_job(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    settings: ApiConfig,
+    catalogs: ModelCatalogs,
+    harness_registry: HarnessRegistry,
+    body: JobSubmitRequest,
+    image_publisher: ImagePublisher,
+    image_liveness: ImageLivenessDep,
+) -> JobSubmissionRead:
+    """Queue a task executable by the caller, or their own pinned draft revision."""
+
+    async def authorize_price() -> bool:
+        """Check the subject before looking up a credential-scoped price."""
+        await _submitted_subject(session, principal, body)
+        return True
+
+    admission = await ModelAdmission().prime(
+        session,
+        catalogs,
+        services=services,
+        user_id=principal.user_id,
+        runs=[body],
+        before_own_key_read=authorize_price,
+    )
+    subject = await _submitted_subject(session, principal, body)
 
     try:
         if body.gateway == "litellm" and services.gateway_route_lifecycle is None:

@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
-from run_groups_api_support import USER
+from run_groups_api_support import USER, _children
 from test_campaign_cells import _grading, _land
 from test_campaigns_api import _cells, _range
 from test_campaigns_custom_api import _publish
@@ -53,6 +53,7 @@ from ge_api.services.campaign_reconcile import (
 )
 from ge_api.services.dataset_leaderboard import contributor_label
 from ge_api.services.effective_effort import record_observed_efforts
+from ge_api.services.jobs import ModelAdmission
 from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
@@ -126,6 +127,84 @@ async def test_a_converted_round_carries_its_scored_task_and_pledges_the_rest(
     assert campaign.config_digest == ROUND_DIGEST
     # The carried tile counts as held, so the pledge of the last open task fires it.
     assert (campaign.status, campaign.fired_at is not None) == ("open", True)
+
+
+async def test_a_round_conversion_carries_a_score_landed_during_pricing(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A score saved during price preparation is carried into the campaign."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    scored_task, missing_task = children[1].task_id, children[2].task_id
+    await _own_api_key(client, session, OTHER)
+    run = await _plan_run(client, _completion_url(dataset_id))
+    prime = ModelAdmission.prime
+
+    async def score_during_prime(self, *args, **kwargs):
+        """Complete one task at the price-preparation boundary."""
+        result = await prime(self, *args, **kwargs)
+        await _score(session, children[1], harness_version="0.155.0")
+        return result
+
+    monkeypatch.setattr(ModelAdmission, "prime", score_during_prime)
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            run, 0, 2, "convert", dataset_id=str(dataset_id), round=LIBRARY_ROUND
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert converted.status_code == 202, converted.text
+    tiles = {
+        tile.task_id: tile
+        for tile in await _cells(session, converted.json()["campaign_id"])
+    }
+    assert tiles[scored_task].state == "finished"
+    assert tiles[missing_task].state == "claimed"
+    assert converted.json()["claimed"] == 1
+
+
+async def test_a_conversion_cannot_switch_library_rounds_during_pricing(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Completing the selected round during pricing requires a fresh user choice."""
+    dataset_id, children, request = await _round_source(client, session, fake_catalogs)
+    next_round = await client.post(
+        "/run-groups",
+        json=request(
+            "next-library-round",
+            selection={"mode": "subset", "task_ids": [str(children[0].task_id)]},
+            run={"harness_versions": {"codex": "0.155.0"}},
+        ),
+        headers=as_user(USER),
+    )
+    assert next_round.status_code == 202, next_round.text
+    [next_job] = await _children(session, next_round)
+    await _score(session, next_job, harness_version="0.155.0")
+    await _own_api_key(client, session, OTHER)
+    run = await _plan_run(client, _completion_url(dataset_id))
+    prime = ModelAdmission.prime
+
+    async def finish_round_during_prime(self, *args, **kwargs):
+        """Make the visible first round complete before the second read."""
+        result = await prime(self, *args, **kwargs)
+        await _score(session, children[1], harness_version="0.155.0")
+        return result
+
+    monkeypatch.setattr(ModelAdmission, "prime", finish_round_during_prime)
+    refused = await client.post(
+        "/campaigns",
+        json=_range(
+            run, 0, 1, "convert", dataset_id=str(dataset_id), round=LIBRARY_ROUND
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "refresh" in refused.json()["detail"]
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
 
 
 async def test_a_convert_on_another_setup_is_refused(

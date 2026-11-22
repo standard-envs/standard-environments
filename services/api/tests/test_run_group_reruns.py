@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
@@ -11,11 +12,15 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_group_void_rerun import _api_trial
+from test_jobs_api import _with_anthropic_byok, _with_gateway_registry
+from test_platform_catalogs import _catalog, _Gateway
 from test_run_groups_custom_source import OWNER, STRANGER, _custom_benchmark, _request
 
+from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     CustomBenchmarkTask,
     Job,
+    JobGatewayRoute,
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
@@ -25,8 +30,15 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.harness_releases import HarnessReleaseRow
 from ge_api.deps import get_session
-from ge_api.testing import as_user
+from ge_api.services.platform_catalogs import (
+    StoredPlatformCatalog,
+    store_platform_catalog,
+)
+from ge_api.testing import as_user, worker_sessions
+from ge_core.adapters.model_catalogs import GatewayCatalogSource
+from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Role
@@ -369,6 +381,187 @@ async def test_a_retried_rerun_replays_before_members_are_read(
 
     assert retried.status_code == 202, retried.text
     assert retried.json()["group_id"] == again.json()["group_id"]
+
+
+async def test_an_own_key_rerun_replays_before_refreshing_a_missing_borrowed_price(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Replaying an accepted own-key rerun returns its group without pricing again,
+    even when the fresh public row no longer prices its model."""
+    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    now = await database_now(session)
+    public = _catalog(now, "anthropic/claude-haiku-5.5")
+    await store_platform_catalog(session, "openrouter", public)
+    gateway = _Gateway(public)
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    body = _request(benchmark_id, {"mode": "all"}, "own-key-rerun-source")
+    body["run"] = {
+        "targets": [
+            {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+        "sandbox": {"provider": "docker"},
+    }
+    launched = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+    assert launched.status_code == 202, launched.text
+    source = launched.json()
+    await _finish(session, source)
+    again = await _rerun(client, source, "own-key-rerun-replay")
+    assert again.status_code == 202, again.text
+    rerun = again.json()
+    assert rerun["group_id"] != source["group_id"]
+    route = await session.get(JobGatewayRoute, UUID(rerun["children"][0]["job_id"]))
+    assert route is not None and route.credential_id == credential.credential_id
+    assert route.model == "anthropic/claude-haiku-5-5"
+    assert gateway.asked == []
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), "acme/alpha")
+    )
+    await session.commit()
+
+    replayed = await _rerun(client, source, "own-key-rerun-replay")
+
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json()["group_id"] == rerun["group_id"]
+    assert gateway.asked == []
+
+
+async def test_a_comparison_rerun_primes_a_later_own_key_sibling_before_locking(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A later paid sibling refreshes once before the rerun lock and writes; both
+    siblings land together and a repeat key returns them without more work."""
+    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    services = api_app.state.services
+    api_app.state.services = replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"harness_versions_enabled": True}
+        ),
+    )
+    now = await database_now(session)
+    session.add(
+        HarnessReleaseRow(
+            harness="codex",
+            version="0.156.1",
+            published_at=now,
+            source="npm",
+            first_seen_at=now,
+            last_seen_at=now,
+        )
+    )
+    public = _catalog(now, "anthropic/claude-haiku-5.5", price="0.000007")
+    await store_platform_catalog(session, "openrouter", public)
+    events: list[str] = []
+    held: list[bool] = []
+
+    class _Watching(_Gateway):
+        """Record the public refresh among the real rerun's SQL boundaries."""
+
+        async def list_models(self, credential, freshness):
+            """Record the request's transaction state before returning its quote."""
+            events.append("public")
+            held.append(session.in_transaction())
+            return await super().list_models(credential, freshness)
+
+    gateway = _Watching(public)
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups/comparisons",
+        json={
+            "custom_benchmark_id": str(benchmark_id),
+            "selection": {"mode": "all"},
+            "idempotency_key": "own-key-compared-source",
+            "runs": [
+                {"agents": ["nop"], "sandbox": {"provider": "docker"}},
+                {
+                    "targets": [
+                        {
+                            "harness": "codex",
+                            "provider_model_id": "anthropic/claude-haiku-5-5",
+                        }
+                    ],
+                    "credential_id": str(credential.credential_id),
+                    "gateway": "litellm",
+                    "harness_versions": {"codex": "0.156.1"},
+                    "sandbox": {"provider": "docker"},
+                },
+            ],
+        },
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 202, created.text
+    source = created.json()
+    for sibling in source["groups"]:
+        await _finish(session, sibling)
+    assert gateway.asked == []
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), "acme/alpha")
+    )
+    await session.commit()
+
+    def boundary(connection, cursor, statement, parameters, context, many) -> None:
+        """Record the actual rerun advisory lock and group/job insert boundaries."""
+        if "pg_advisory_xact_lock" in statement and "run-group-rerun" in str(
+            parameters
+        ):
+            events.append("lock")
+        if statement.startswith(
+            ("INSERT INTO run_groups", "INSERT INTO job_submissions")
+        ):
+            events.append("write")
+
+    bind = session.sync_session.get_bind()
+    sa.event.listen(bind, "before_cursor_execute", boundary)
+    try:
+        again = await _rerun(client, source["groups"][1], "own-key-compared-again")
+    finally:
+        sa.event.remove(bind, "before_cursor_execute", boundary)
+
+    assert again.status_code == 202, again.text
+    comparison_id = UUID(again.json()["comparison_id"])
+    siblings = list(
+        await session.scalars(
+            sa.select(RunGroup).where(RunGroup.comparison_id == comparison_id)
+        )
+    )
+    assert len(siblings) == 2
+    assert {str(group.group_id) for group in siblings}.isdisjoint(
+        group["group_id"] for group in source["groups"]
+    )
+    assert all(
+        group.launch_request["rerun_of"] == source["comparison_id"]
+        for group in siblings
+    )
+    route = await session.get(
+        JobGatewayRoute, UUID(again.json()["children"][0]["job_id"])
+    )
+    assert route is not None and route.credential_id == credential.credential_id
+    assert route.input_cost_per_token == 0.000007
+    assert len(gateway.asked) == 1 and held == [False]
+    assert events.index("public") < events.index("lock") < events.index("write")
+    before = await session.scalar(sa.select(sa.func.count()).select_from(RunGroup))
+
+    replayed = await _rerun(client, source["groups"][1], "own-key-compared-again")
+
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json()["group_id"] == again.json()["group_id"]
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(RunGroup)) == before
+    )
+    assert len(gateway.asked) == 1
 
 
 async def test_run_again_waits_for_every_task_to_finish(client, session, users) -> None:

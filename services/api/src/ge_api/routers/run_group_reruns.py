@@ -21,7 +21,7 @@ from ge_api.deps import (
 # (rounds.py, forks.py, tasks.py do); a rerun must submit exactly as a launch does.
 from ge_api.routers.campaigns import campaign_launcher
 from ge_api.routers.run_groups import http_refusals, submit_comparison, submit_group
-from ge_api.schemas import RunGroupRead, RunGroupRerunRequest
+from ge_api.schemas import RunGroupLaunchRequest, RunGroupRead, RunGroupRerunRequest
 from ge_api.services.campaigns import join_campaign
 from ge_api.services.jobs import ModelAdmission
 from ge_api.services.run_group_reruns import (
@@ -56,10 +56,19 @@ async def rerun_run_group(
 ) -> RunGroupRead:
     """A new group from the stored launch over its source's current tasks; a comparison
     sibling reruns the whole comparison, linked again, and answers with its new self."""
-    # Review (pre-push, 0297b35e67): priming before `rerun_request` stands. Priming
-    # after it would let a day-old row's refresh commit this session and release its
-    # lock.
-    admission = await ModelAdmission().prime(session, catalogs)
+    admission = ModelAdmission()
+
+    async def prime(runs: list[RunGroupLaunchRequest], can_be_held: bool) -> None:
+        """Resolve prices for the stored launches before the rerun takes its lock."""
+        await admission.prime(
+            session,
+            catalogs,
+            services=services,
+            user_id=principal.user_id,
+            runs=runs,
+            can_be_held=can_be_held,
+        )
+
     with http_refusals():
         submit = await rerun_request(
             session,
@@ -68,6 +77,7 @@ async def rerun_run_group(
             body.idempotency_key,
             body.scope,
             body.newer_task_id,
+            prime=prime,
         )
         if isinstance(submit, RerunReplay):
             return await read_run_group(session, submit.group_id, principal)
