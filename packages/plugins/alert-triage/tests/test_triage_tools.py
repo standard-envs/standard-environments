@@ -43,6 +43,7 @@ def _tools(
     repo_dir: Path = ROOT,
     error_transport: httpx.BaseTransport | None = None,
     alert_group: str | None = "abc123",
+    window: tuple[datetime, datetime] = WINDOW,
 ) -> dict:
     """The read tools by name, built over clients that answer from the recorded `routes`."""
     transport = _serve(routes)
@@ -61,7 +62,7 @@ def _tools(
         repo_dir=repo_dir,
         run_dir=run_dir,
         record_start=GE_RECORD_START,
-        window=WINDOW,
+        window=window,
     )
     return {t.name: t for t in tools}
 
@@ -115,9 +116,25 @@ def test_error_group_opens_the_group_the_mail_links_and_keeps_evidence(tmp_path)
     assert out["group"]["id"] == "abc123"
     assert out["group"]["resolution_status"] == "OPEN"
     assert out["stats"]["count"] == 3
+    assert out["window_uncovered"] is False
     assert [event["message"] for event in out["events"]] == ["upstream refused"]
     kept = json.loads((tmp_path / "evidence" / "error-groups.json").read_text())
     assert kept["projects/p/groups/abc123"]["events"][0]["service"] == "ge-litellm-poc"
+
+
+def test_error_group_marks_a_window_older_than_the_api_retention(tmp_path):
+    """An old alert still gets the last 30 days, marked as not covering its start."""
+    tools = _tools(
+        {
+            "/groupStats": "errorreporting/group-stats.json",
+            "/events": "errorreporting/events.json",
+            "/groups/abc123": "errorreporting/group.json",
+        },
+        run_dir=tmp_path,
+        window=(datetime(2026, 9, 1, tzinfo=UTC), datetime(2026, 10, 1, tzinfo=UTC)),
+    )
+    out = json.loads(tools["error_group"].invoke({"group": "abc123"}))
+    assert out["window_uncovered"] is True
 
 
 def test_error_group_refuses_a_group_this_alert_does_not_name():
