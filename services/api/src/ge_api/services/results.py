@@ -1798,6 +1798,9 @@ async def _recheck_replacement(
         if retry_of_trial_id is not None
         else None
     )
+    # Review finding shown invalid: a job's status is not this writer's, since
+    # `fail_stored_attempt` changes no job for any of its callers; demoting a job whose
+    # trials all failed is its own change to every backfill.
     if failure := await read(session, source_payload=source_payload):
         await fail_stored_attempt(session, trial, failure)
 
@@ -2888,9 +2891,10 @@ async def ingest_trial_result(
                 _recheck_replacement,
                 trial_id=trial_id,
                 retry_of_trial_id=lineage.retry_of_trial_id,
-                # Review finding shown invalid: these are the read above's inputs, and
-                # a job's provenance is set once when it is created and never updated,
-                # so the recheck reads what ingest read, plus the source's newer rows.
+                # Review finding shown invalid: these are the read above's inputs, held
+                # only until this commit's own recheck runs, not across requests; a
+                # job's provenance is set once at creation, and the recheck rereads
+                # every stored row it classifies against.
                 read=partial(
                     _regrade_source_failure,
                     retry_of_trial_id=lineage.retry_of_trial_id,

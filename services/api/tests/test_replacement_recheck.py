@@ -3,6 +3,7 @@ transactions that cannot see each other, still meet (#2534)."""
 
 from __future__ import annotations
 
+from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
@@ -14,11 +15,13 @@ from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
 from ge_api.db.tables import Trial, User
 from ge_api.services import attempt_outcome_backfill, results
 from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
-from ge_api.services.replacement_recheck import ask_recheck
+from ge_api.services.replacement_recheck import ask_recheck, start_rechecks
 from ge_api.services.results import _TrialEvidence, ingest_trial_result
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
+    AGENT_NO_MODEL_CALLS,
     AttemptFailure,
+    recorded_agent_failure,
 )
 from ge_core.ports.identity import Role
 
@@ -250,6 +253,57 @@ async def test_a_rolled_back_transaction_starts_nothing(isolated_engine, held) -
         await session.commit()
 
     assert held == []
+
+
+async def test_a_failing_recheck_leaves_the_rechecks_asked_after_it(
+    isolated_engine, held, monkeypatch, caplog
+) -> None:
+    """One recheck raising is logged, and the one asked after it still runs and
+    commits its repair."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, job_id = await _world(factory, "retry")
+    replacement_id, _ = await _ingest_while_the_source_fails(
+        factory, held, monkeypatch, source_id, job_id
+    )
+
+    async def breaks(session) -> None:
+        """A recheck whose database connection drops."""
+        raise ConnectionError("database restarting")
+
+    before = len(held)
+    repair = partial(attempt_outcome_backfill.recheck_replacements, trial_id=source_id)
+    start_rechecks((isolated_engine, [breaks, repair]))
+
+    await _run(held[before:])
+
+    assert await _statuses(factory, replacement_id) == {"errored"}
+    assert "database restarting" in caplog.text
+
+
+async def test_a_replacement_that_failed_on_its_own_keeps_that_failure(
+    isolated_engine, held, monkeypatch
+) -> None:
+    """A replacement fails its own attempt after its source recheck was asked; the late
+    recheck leaves that failure on it, not the source's."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, job_id = await _world(factory, "retry")
+    replacement_id, asked = await _ingest_while_the_source_fails(
+        factory, held, monkeypatch, source_id, job_id
+    )
+    own = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
+    async with factory() as session:
+        replacement = await session.get(Trial, replacement_id)
+        assert replacement is not None
+        await fail_stored_attempt(session, replacement, own)
+        await session.commit()
+
+    await _run(asked)
+
+    async with factory() as session:
+        replacement = await session.get(Trial, replacement_id)
+        assert replacement is not None
+        stored = recorded_agent_failure(replacement.harbor_payload or {})
+    assert stored is not None and stored.code == AGENT_NO_MODEL_CALLS
 
 
 @pytest.mark.parametrize("shape", SHAPES)

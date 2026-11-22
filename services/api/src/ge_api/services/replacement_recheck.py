@@ -4,6 +4,7 @@ missed it (#2534); okf/architectures/run-outcome-classification.md says why."""
 from __future__ import annotations
 
 import logging
+from collections import deque
 from collections.abc import Awaitable, Callable
 from functools import partial
 
@@ -39,9 +40,12 @@ def start_rechecks(asked: tuple[AsyncEngine, list[Recheck]]) -> None:
 async def _run(engine: AsyncEngine, rechecks: list[Recheck]) -> None:
     """Run each recheck in its own committed session, then the ones it asked for, all in
     this task so a drain waits for the chain; one failing leaves the rest."""
-    queue = list(rechecks)
+    queue = deque(rechecks)
     while queue:
-        recheck = queue.pop(0)
+        recheck = queue.popleft()
+        # Review finding shown invalid: like every `run_beside` start, a failed recheck
+        # is logged and never raised, so a command's exit status stays its own work's;
+        # rerunning `--include-stored-failures` repairs the replacement.
         try:
             async with AsyncSession(
                 engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
