@@ -53,8 +53,8 @@ Search every lockfile, not just the one the finding names:
 | Ecosystem | Lockfiles |
 | --- | --- |
 | Python (uv) | `uv.lock`, `infra/litellm/uv.lock` |
-| pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml`, `motion/pnpm-lock.yaml` |
-| npm | `services/zero/package-lock.json` (the skill2env creator image's lock was removed with Skill2Env on 2026-11-21) |
+| pnpm | `web/pnpm-lock.yaml`, `landing/pnpm-lock.yaml`, `ramp-up/pnpm-lock.yaml`, `motion/pnpm-lock.yaml`, `scripts/polling_guard/parser/pnpm-lock.yaml` |
+| npm | `services/zero/package-lock.json` |
 
 For each copy, record the lockfile, the locked version, its major line and the dependency path that pulls it in (#1439's note tables these).
 Count nested copies too, such as a copy inside another package's own `node_modules`.

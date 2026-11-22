@@ -5,3 +5,10 @@
   status: pass
   method: "Read the lockfile table and the npm, floor-helper and Node-hook passages against git ls-files, test_aikido_dependency_floors.py and NODE_PACKAGES in scripts/run_touched_tests.py; only those passages were re-read."
   details: "Removed stale Skill2Env-lock references from the npm cooldown, floor-helper and Node test guidance; kept the current services/zero lock and Node package mapping."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent6"
+  at: "2026-11-22T10:29:25.081804Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 2 and the npm, floor-helper, and Node-hook guidance; compared the complete uv/pnpm/npm lockfile inventory from git ls-files with the polling-parser root in okf/runbooks/pre-push-reviews.md and PARSER_PACKAGE in scripts/run_touched_tests.py. Did not reread advisory examples or unrelated sections."
+  details: "Removed the stale Skill2Env date parenthetical and added the tracked polling-parser pnpm lock; retained the services/zero npm lock."
