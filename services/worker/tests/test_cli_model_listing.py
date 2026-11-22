@@ -1182,6 +1182,156 @@ async def test_provider_failure_retries_without_a_refresh_click(
         assert entry["models"] == []
 
 
+async def test_provider_retry_success_reaches_the_listing_stream(
+    isolated_engine, sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A retry commits models and sends its viewer a PostgreSQL-to-SSE wake."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from fastapi import Request
+    from test_cli_listing_events import HANG_GUARD
+
+    from ge_api.routers import live as live_router
+    from ge_api.services.identity import DatabasePrincipalRepository
+    from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes
+    from ge_api.services.model_catalogs import user_listed_catalog
+    from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+    from ge_api.services.worker_wakes import WorkerWakes
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_worker import cli_model_listing as listing
+
+    credential_id = await _seed(
+        sessions,
+        store,
+        harness="google",
+        version="*",
+        provider=CredentialProvider.GOOGLE,
+        kind=CredentialKind.API_KEY,
+        secret="google-test-key-for-live-retry",
+        request=False,
+    )
+    retry_started, release = asyncio.Event(), asyncio.Event()
+    stop = asyncio.Event()
+    calls = 0
+
+    async def respond(_request: httpx.Request) -> httpx.Response:
+        """Hold the claimed retry so only its result write remains ahead."""
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise httpx.ReadTimeout("simulated timeout")
+        assert calls == 2
+        retry_started.set()
+        await release.wait()
+        return httpx.Response(
+            200,
+            json={
+                "models": [
+                    {
+                        "name": "models/gemini-3.1-pro",
+                        "supportedGenerationMethods": ["generateContent"],
+                    }
+                ]
+            },
+        )
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(listing, "worker_wakes", wakes)
+    original_wait = listing._wait_for_listing_change
+
+    async def wait_until_idle(changed, stop_event, delay):
+        """Use real retry deadlines and stop once the successful request drains."""
+        if delay is None:
+            stop.set()
+            return
+        await original_wait(changed, stop_event, delay)
+
+    monkeypatch.setattr(listing, "_wait_for_listing_change", wait_until_idle)
+    live = LiveWakes()
+    monkeypatch.setattr(live_router, "live_wakes", live)
+    listener = TaskShareAuthorizationListener(
+        isolated_engine.url.render_as_string(hide_password=False),
+        channels={LIVE_CHANNEL: live.receive},
+    )
+    frames = None
+    cli = FakeCli(tmp_path, "exit 99", "never")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as api:
+        deps = _deps(isolated_engine, store, tmp_path, cli, api)
+
+        async def drain():
+            """Run the durable production sweep, including its failure-only retry."""
+            return await run_listing_sweep(deps, limit=1)
+
+        consumer = asyncio.create_task(
+            listing.run_listing_consumer(sessions, drain, stop)
+        )
+        try:
+            await asyncio.wait_for(retry_started.wait(), HANG_GUARD)
+            async with sessions() as session:
+                credential = await session.get(UserCredential, credential_id)
+                failed = await user_listed_catalog(
+                    session, MODEL_PROVIDERS["google"], credential, version=None
+                )
+                viewer = await DatabasePrincipalRepository.read_principal(
+                    session, "lister"
+                )
+            assert failed.freshness == "unavailable"
+            assert failed.reason == "provider_timeout"
+            assert failed.observed_at is None
+            assert viewer is not None
+            # LISTEN starts after the retry claim: earlier queue or failure writes
+            # cannot satisfy the success assertion.
+            await listener.start()
+            assert listener.connected
+            request = Request(
+                {
+                    "type": "http",
+                    "method": "GET",
+                    "path": "/live/stream",
+                    "headers": [],
+                    "app": SimpleNamespace(
+                        state=SimpleNamespace(sessionmaker=sessions)
+                    ),
+                },
+                receive=AsyncMock(return_value={"type": "http.request", "body": b""}),
+            )
+            response = await live_router.stream_changes(
+                request, viewer, s=["listings:lister", "listings:other"]
+            )
+            frames = aiter(response.body_iterator)
+            assert await asyncio.wait_for(anext(frames), HANG_GUARD) == (
+                'event: ready\ndata: ["listings:lister"]\n\n'
+            )
+            release.set()
+            frame = await asyncio.wait_for(anext(frames), HANG_GUARD)
+            assert frame == 'data: ["listings:lister"]\n\n'
+            await asyncio.wait_for(consumer, HANG_GUARD)
+            async with sessions() as session:
+                credential = await session.get(UserCredential, credential_id)
+                recovered = await user_listed_catalog(
+                    session, MODEL_PROVIDERS["google"], credential, version=None
+                )
+                row = await read_listing(session, user_id="lister", harness="google")
+            assert calls == 2
+            assert recovered.freshness == "fresh" and recovered.reason is None
+            assert [model.provider_model_id for model in recovered.models] == [
+                "gemini-3.1-pro"
+            ]
+            assert row.requested == []
+            print("RETRY_SUCCESS_SSE=" + json.dumps({"calls": calls, "frame": frame}))
+        finally:
+            release.set()
+            stop.set()
+            try:
+                await asyncio.wait_for(consumer, HANG_GUARD)
+            finally:
+                if frames is not None:
+                    await frames.aclose()
+                await listener.close()
+
+
 async def test_a_crashed_retry_is_not_mistaken_for_a_returned_provider_failure(
     isolated_engine, sessions, store, tmp_path
 ) -> None:

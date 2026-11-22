@@ -155,10 +155,11 @@ keeps no state on its host and Harbor already installs the picked release per tr
    no ceiling, until it passes once; a baked CLI that reports no version fails it
    after the other CLIs' groups are queued (2026-11-18). It queues every group in
    one transaction, so an API write to a row it holds waits for that commit: 3,000
-   users with a live key took 3.6 to 5.6 s on local Postgres (2026-11-18). A failed
-   entry counts as a try, as does a kept list whose `checked_version` names that
-   baked release. A group refusal counts only if its `unusable` set covers every
-   live sign-in, so the same start pass can list a group with an untried sign-in
+   users with a live key took 3.6 to 5.6 s on local Postgres (2026-11-18). A
+   non-retryable failure counts as a try, as does a kept list whose `checked_version`
+   names that baked release. The newest try for that release decides; a newer check
+   for another release does not change it. A group refusal counts only if its
+   `unusable` set covers every live sign-in, so the start pass can list an untried sign-in
    after migration. The sweep
    tries a direct-provider key only for its own per-key group; for a shared CLI it
    tries the asked sign-ins first, then `listed_with`, then the group's other live

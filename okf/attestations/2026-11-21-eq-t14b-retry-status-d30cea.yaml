@@ -173,3 +173,10 @@
   status: pass
   method: "Read the retry and crash-exhaustion passages against claim_listings and the existing no-saved-list crash test; other sections were not reread."
   details: "A final crashed attempt with no saved list shows listing_timed_out under the current attempt limit."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-22T01:27:40Z"
+  kind: reread
+  status: pass
+  method: "Read the start-pass version and refusal paragraphs against _tried and the new real-Postgres startup tests; other sections were not reread."
+  details: "The newest applicable attempt for the baked release determines retry and refusal coverage."

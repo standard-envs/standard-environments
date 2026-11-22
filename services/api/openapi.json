@@ -5533,7 +5533,7 @@
         "type": "object"
       },
       "CatalogUnavailableReason": {
-        "description": "Why a catalog is unavailable and whether the failure is transient.",
+        "description": "Why a catalog is unavailable and whether it is transient or retryable.",
         "enum": [
           "credential_unusable",
           "harbor_unavailable",
