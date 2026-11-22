@@ -1059,8 +1059,21 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
     )
     assert standalone.status_code == 202, standalone.text
+    queued = await session.get(JobSubmission, UUID(standalone.json()["job_id"]))
+    session.expunge(queued)
+    loaded: list[UUID] = []
 
-    state = await _state(client, group_id)
+    def record(job: JobSubmission, _context: object) -> None:
+        """Note each job the panel builds from a row."""
+        loaded.append(job.job_id)
+
+    # The panel reads only the regrade's root, never the job and its relations.
+    sa.event.listen(JobSubmission, "load", record)
+    try:
+        state = await _state(client, group_id)
+    finally:
+        sa.event.remove(JobSubmission, "load", record)
+    assert queued.job_id not in loaded
     response = await _regrade(client, group_id, "regrade-taken-1")
 
     assert response.status_code == 202, response.text

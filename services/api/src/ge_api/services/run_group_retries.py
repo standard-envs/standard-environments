@@ -73,6 +73,7 @@ from ge_api.services.group_trial_outcomes import read_job_trial_outcomes
 from ge_api.services.jobs import (
     GRADING_LINEAGE_CYCLIC,
     GRADING_OUTPUTS_UNAVAILABLE,
+    GRADING_REPLACEMENT_ACTIVE,
     RETAINED_AGENT_RESULT_MISSING,
     JobSubmissionRefused,
     grading_evidence_refusal,
@@ -798,12 +799,13 @@ async def _withheld_regrades(
         if candidate.trial is not None
     }
     # `_trial_regrade_job` refuses a root whose regrade is already queued or running.
+    in_flight = (
+        replacement_gradings(*roots)
+        .with_only_columns(JobSubmission.retry_of_trial_id)
+        .where(JobSubmission.status.in_(GRADING_REPLACEMENT_ACTIVE))
+    )
     active = frozenset(
-        job.retry_of_trial_id
-        for job in (
-            await session.scalars(replacement_gradings(*roots)) if roots else ()
-        )
-        if job.retry_of_trial_id is not None and grading_replacement_is_active(job)
+        root for root in (await session.scalars(in_flight) if roots else ()) if root
     )
     evidence = _RegradeEvidence(
         resolved=resolved_roots,

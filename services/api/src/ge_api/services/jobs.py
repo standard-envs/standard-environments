@@ -2637,11 +2637,15 @@ async def judge_selectors_for_jobs(
     }
 
 
+#: A replacement in these statuses blocks another regrade.
+GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+
+
 def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
     """The active replacement first; otherwise the most recently finished,
     whatever its outcome (Codex PR 394 r1: a new failure outranks an old success)."""
     priority = sa.case(
-        (JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)), 0),
+        (JobSubmission.status.in_(GRADING_REPLACEMENT_ACTIVE), 0),
         else_=1,
     )
     return (
@@ -2655,7 +2659,7 @@ def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
 def grading_replacement_is_active(job: JobSubmission) -> bool:
     """Only a queued or running replacement blocks another regrade; a finished
     one, however it ended, is history (principal, 2026-09-15)."""
-    return job.status in (RunStatus.PENDING, RunStatus.RUNNING)
+    return job.status in GRADING_REPLACEMENT_ACTIVE
 
 
 def replacement_gradings(*trial_ids: UUID) -> sa.Select[tuple[JobSubmission]]:
