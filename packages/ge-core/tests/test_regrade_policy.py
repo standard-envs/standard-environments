@@ -661,3 +661,56 @@ def test_a_step_whose_agent_never_finished_is_refused() -> None:
     assert (
         source_agent_refusal(payload) == "retained source agent outcome is unavailable"
     )
+
+
+def test_a_skipped_agent_steps_timeout_does_not_block_a_grading_retry() -> None:
+    """A step Harbor skipped started no agent, so its verifier timeout is grading-only
+    even for a zero-call source (the step ran no agent to prove)."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        step_results=[
+            {
+                "agent_skipped": True,
+                "agent_result": {"n_input_tokens": 0},
+                "agent_execution": {},
+                "exception_info": {"exception_type": "VerifierTimeoutError"},
+            }
+        ]
+    )
+    assert source_agent_refusal(payload) is None
+
+
+def test_a_steps_grader_timeout_with_job_proof_is_grading_only() -> None:
+    """The step-local branch admits a verifier timeout when the job's calls prove the
+    source ran, without requiring usage from that step."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 0},
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "exception_info": {"exception_type": "VerifierTimeoutError"},
+            }
+        ]
+    )
+    assert source_agent_refusal(payload, 2) is None
+
+
+def test_a_malformed_step_exception_type_is_refused_not_raised() -> None:
+    """A step exception whose type is not a string is unclassified, never a crash."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 0},
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "exception_info": {"exception_type": ["not", "a", "string"]},
+            }
+        ]
+    )
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
