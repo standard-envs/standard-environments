@@ -13,7 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables.gateway_routes import JobGatewayRoute
-from ge_api.db.tables.harbor import Trial
+from ge_api.db.tables.harbor import Job, Trial
 from ge_api.db.tables.jobs import JobSubmission, RunnerHandle
 from ge_api.db.tables.tasks import Task
 from ge_api.services.task_runtime import verifier_environment_mode
@@ -313,6 +313,15 @@ async def source_job_trial_counts(
         .group_by(Trial.job_id)
     )
     counts = {job_id: int(count) for job_id, count in rows if job_id is not None}
+    planned = {
+        job_id: int(total)
+        for job_id, total in await session.execute(
+            sa.select(Job.job_id, Job.n_total_trials).where(
+                Job.job_id.in_(list(job_ids))
+            )
+        )
+        if job_id is not None
+    }
     routes = await session.execute(
         sa.select(JobGatewayRoute.job_id, JobGatewayRoute.judge_model).where(
             JobGatewayRoute.job_id.in_(list(job_ids))
@@ -327,7 +336,11 @@ async def source_job_trial_counts(
             or is_cheaperinference_judge_route(judge_model)
         )
     }
-    return {job_id: count for job_id, count in counts.items() if job_id not in shared}
+    return {
+        job_id: count
+        for job_id, count in counts.items()
+        if job_id not in shared and planned.get(job_id) in (None, 1)
+    }
 
 
 def source_agent_requests(

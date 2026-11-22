@@ -107,6 +107,7 @@ def source_agent_refusal(
             if not _unclassified_exception(info):
                 continue
             kind = info.get("exception_type") if isinstance(info, Mapping) else None
+            kind = kind if isinstance(kind, str) else None
             if kind in GRADER_EXCEPTION_TYPES:
                 step_blocks = (
                     step_blocks
