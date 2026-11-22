@@ -111,20 +111,23 @@ def source_agent_refusal(
                 return None
             info = payload.get("exception_info")
             kind = info.get("exception_type") if isinstance(info, Mapping) else None
-            # A grader exception with the agent proven to have run is grading-only.
-            if proof is not None and kind in GRADER_EXCEPTION_TYPES:
-                return None
             steps = payload.get("step_results")
+            step_unclassified = isinstance(steps, list) and any(
+                isinstance(step, Mapping)
+                and _unclassified_exception(step.get("exception_info"))
+                for step in steps
+            )
+            # A grader exception with the agent proven to have run is grading-only,
+            # unless a step recorded its own unclassified failure.
+            if (
+                proof is not None
+                and kind in GRADER_EXCEPTION_TYPES
+                and not step_unclassified
+            ):
+                return None
             if (
                 _unclassified_exception(info)
-                or (
-                    isinstance(steps, list)
-                    and any(
-                        isinstance(step, Mapping)
-                        and _unclassified_exception(step.get("exception_info"))
-                        for step in steps
-                    )
-                )
+                or step_unclassified
                 # Stored usage alone cannot prove a zero-counter agent ran; the
                 # source-scoped calls above are the proof (#2436).
                 or classify_agent_phase(

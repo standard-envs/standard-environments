@@ -104,6 +104,7 @@ from ge_api.services.evaluation_config_lineage import (
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.regrade import (
+    _job_gateway_requests,
     has_provenance_decision,
     proven_source_identity,
     provenance_failure,
@@ -341,7 +342,6 @@ _GRADER_WINDOW = "_ge_grader_window"
 #: 445: the agent VM streams under ITS trial's name; the ingested row is the grader's.
 AGENT_TRIAL_NAME_KEY = "_ge_agent_trial_name"
 _EVIDENCE_REASON = "_ge_evidence_reason"
-#: What the gateway logged against the job's virtual key (166); job-scoped.
 _EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
 _INVALID_EVIDENCE_REASONS = frozenset(
     {
@@ -1763,8 +1763,11 @@ async def _regrade_source_failure(
     # grading version than the agent's lock, so requiring a match refuses valid ones.
     if retry_of_trial_id is None and source_agent_job_id is not None:
         rows = await source_agent_trial_payloads(session, {source_agent_job_id})
+        source_payloads = rows.get(source_agent_job_id, [])
         failure = source_agent_trial_failure(
-            rows.get(source_agent_job_id, []), agent_record=agent.record
+            source_payloads,
+            gateway_requests=_job_gateway_requests(source_payloads),
+            agent_record=agent.record,
         )
         if failure is None and agent.batch_tree:
             # As admission does, a Batch answer must be read and its lock must name the

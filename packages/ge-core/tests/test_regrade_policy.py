@@ -531,3 +531,24 @@ def test_answered_calls_do_not_admit_a_recorded_agent_failure() -> None:
         _ge_attempt_failure={"phase": "agent", "code": "agent_error"}
     )
     assert source_agent_refusal(payload, 2) == "source agent failed; rerun the agent"
+
+
+def test_a_step_agent_failure_still_refuses_a_graded_grader_exception() -> None:
+    """A top-level grader exception with answered calls does not hide a step's own
+    agent failure."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        exception_info={"exception_type": "VerifierTimeoutError"},
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 0},
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            }
+        ],
+    )
+    assert (
+        source_agent_refusal(payload, 2)
+        == "retained source agent outcome is unavailable"
+    )

@@ -195,7 +195,9 @@ async def source_agent_provenance(
         # Review: platform Docker cannot write host-attestation files (#2472);
         # its trials use the unknown path. Batch in-place tests cover this branch.
         if payload.get("_ge_evidence_authority") in {"host_attested", "batch_attested"}:
-            failure = source_agent_trial_failure([payload])
+            failure = source_agent_trial_failure(
+                [payload], gateway_requests=_job_gateway_requests([payload])
+            )
             outcome = (
                 "succeeded"
                 if failure is None
@@ -293,15 +295,14 @@ async def source_agent_trial_payloads(
 
 
 async def source_job_trial_counts(
-    session: AsyncSession, job_ids: Collection[str]
-) -> dict[str, int]:
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> dict[UUID, int]:
     """How many trials each of *job_ids* has, in one batched query."""
-    ids = {job_id for job_id in job_ids if job_id is not None}
-    if not ids:
+    if not job_ids:
         return {}
     rows = await session.execute(
         sa.select(Trial.job_id, sa.func.count())
-        .where(Trial.job_id.in_(list(ids)))
+        .where(Trial.job_id.in_(list(job_ids)))
         .group_by(Trial.job_id)
     )
     return {job_id: int(count) for job_id, count in rows if job_id is not None}
@@ -316,23 +317,40 @@ def source_agent_requests(
 
 
 def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | None:
-    """Refuse an unknown, ambiguous or failed source agent before regrading."""
-    return source_agent_failure_refusal(source_agent_trial_failure(payloads))
+    """Refuse an unknown, ambiguous or failed source agent before regrading; *payloads*
+    is the source job's whole set, so one of them is a one-trial job's own usage."""
+    return source_agent_failure_refusal(
+        source_agent_trial_failure(
+            payloads, gateway_requests=_job_gateway_requests(payloads)
+        )
+    )
+
+
+def _job_gateway_requests(
+    payloads: Sequence[Mapping[str, Any]],
+) -> int | None:
+    """The job's answered calls when *payloads* is all of a one-trial job's trials."""
+    return (
+        source_agent_requests(payloads[0], len(payloads))
+        if len(payloads) == 1
+        else None
+    )
 
 
 def source_agent_trial_failure(
     payloads: Sequence[Mapping[str, Any]],
     *,
+    gateway_requests: int | None = None,
     agent_record: Mapping[str, Any] | None = None,
     require_output: bool = True,
 ) -> AttemptFailure | None:
-    """Resolve a source failure, allowing ingest's retained record as fallback; a single
-    payload is a one-trial source, so its stored job usage is that trial's own."""
+    """Resolve a source failure, allowing ingest's retained record as fallback; the
+    caller supplies *gateway_requests* only when the source job ran one trial."""
     if len(payloads) == 1:
         payload = payloads[0]
         if failure := recorded_agent_failure(payload):
             return failure
-        if not source_agent_refusal(payload, source_gateway_requests(payload)) and (
+        if not source_agent_refusal(payload, gateway_requests) and (
             not require_output or agent_outputs_recorded(payload)
         ):
             return None
@@ -489,8 +507,11 @@ async def resolve_regrade_roots(
                 record = (
                     agent_records.get(start_id) if agent_records is not None else None
                 )
+                source_payloads = payloads.get(root.source_agent_job_id, [])
                 failure = source_agent_trial_failure(
-                    payloads.get(root.source_agent_job_id, []), agent_record=record
+                    source_payloads,
+                    gateway_requests=_job_gateway_requests(source_payloads),
+                    agent_record=record,
                 )
                 # This runs only after the source passes, so it can add a failure
                 # from the retained trial but cannot clear a source failure.
