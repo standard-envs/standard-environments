@@ -375,7 +375,7 @@ jobs:
           pulls_file="$(mktemp)"
           while read -r sha; do
             [ -n "$sha" ] || continue
-            if ! pulls="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" --jq '.[] | {number: .number, author: .user.login, body: .body}' -c)"; then
+            if ! pulls="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" | jq -c '.[] | {number: .number, author: .user.login, body: .body}')"; then
               echo "::warning title=Error group not resolved::the pull request lookup for $sha failed"
               exit 0
             fi
@@ -383,13 +383,17 @@ jobs:
               [ -n "$pull" ] || continue
               number="$(jq -r .number <<<"$pull")"
               if ! edits="$(gh api graphql \
-                -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { userContentEdits(first: 100) { nodes { editor { login } } } } } }' \
+                -f query='query($owner: String!, $name: String!, $number: Int!) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { userContentEdits(first: 100) { nodes { editor { login } } pageInfo { hasNextPage } } } } }' \
                 -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" \
-                --jq '[.data.repository.pullRequest.userContentEdits.nodes[].editor.login]')"; then
+                --jq '{editors: [.data.repository.pullRequest.userContentEdits.nodes[].editor.login], more: .data.repository.pullRequest.userContentEdits.pageInfo.hasNextPage}')"; then
                 echo "::warning title=Error group not resolved::the edit history for #$number cannot be read"
                 exit 0
               fi
-              jq -c --argjson edit "$edits" '. + {editors: $edit}' <<<"$pull" >> "$pulls_file"
+              if [ "$(jq -r .more <<<"$edits")" = "true" ]; then
+                echo "::warning title=Error group not resolved::the edit history for #$number is truncated"
+                exit 0
+              fi
+              jq -c --argjson edit "$(jq -c .editors <<<"$edits")" '. + {editors: $edit}' <<<"$pull" >> "$pulls_file"
             done <<< "$pulls"
           done <<< "$commits"
           if ! markers="$(uv run python scripts/resolve_error_groups.py --trusted-pulls "$plugin_login" < "$pulls_file")"; then
