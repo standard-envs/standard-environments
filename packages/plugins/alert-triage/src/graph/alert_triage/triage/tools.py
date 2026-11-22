@@ -102,7 +102,8 @@ SIGNED_URL = re.compile(
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 IP = re.compile(
     r"\b(?:\d{1,3}\.){3}\d{1,3}\b|"
-    r"(?<![\w:])(?:::[0-9a-f]{0,4}(?::[0-9a-f]{1,4}){0,6}|"
+    r"(?<![\w:])(?:::ffff:(?:\d{1,3}\.){3}\d{1,3}|"
+    r"::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|"
     r"(?::[0-9a-f]{1,4}){2,7})(?![\w:])|"
     r"(?<![\w:])(?:[0-9a-f]{1,4}:){1,7}:?[0-9a-f]{0,4}(?![\w:])",
     re.I,
@@ -111,6 +112,8 @@ IP = re.compile(
 
 def _mask_ip(match: re.Match[str]) -> str:
     """Mask a token only when it parses as an IP address, never a clock time or stack address."""
+    if match[0] == "::":
+        return match[0]
     try:
         ipaddress.ip_address(match[0])
     except ValueError:
