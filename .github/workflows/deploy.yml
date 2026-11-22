@@ -402,7 +402,7 @@ jobs:
               jq -c --argjson edit "$edits" '. + {editors: $edit}' <<<"$pull" >> "$pulls_file"
             done <<< "$pulls"
           done <<< "$commits"
-          if ! markers="$(uv run python scripts/resolve_error_groups.py --trusted-pulls "$plugin_login" < "$pulls_file")"; then
+          if ! markers="$(jq -s . "$pulls_file" | uv run python scripts/resolve_error_groups.py --trusted-pulls "$plugin_login")"; then
             echo "::warning title=Error group not resolved::the marker lookup failed"
             exit 0
           fi

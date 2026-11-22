@@ -177,7 +177,7 @@ def test_a_refused_read_or_write_names_the_api_message():
 
 
 def test_trusted_markers_accept_the_plugin_author_and_its_own_edits():
-    """A PR the plugin opened and edited is the only place its marker is trusted."""
+    """A PR the plugin opened and edited is where its trailing marker is trusted."""
     pulls = [
         {
             "author": "plugin",
@@ -187,7 +187,7 @@ def test_trusted_markers_accept_the_plugin_author_and_its_own_edits():
         {
             "author": "plugin",
             "editors": [],
-            "body": "Error-Group: projects/p/groups/b\n",
+            "body": "body\n\nError-Group: projects/p/groups/b\n",
         },
     ]
     assert trusted_markers(pulls, "plugin") == [
@@ -202,22 +202,37 @@ def test_trusted_markers_skip_another_author_or_another_editor():
         {
             "author": "someone",
             "editors": [],
-            "body": "Error-Group: projects/p/groups/a\n",
+            "body": "body\n\nError-Group: projects/p/groups/a\n",
         },
         {
             "author": "plugin",
             "editors": ["someone"],
-            "body": "Error-Group: projects/p/groups/b\n",
+            "body": "body\n\nError-Group: projects/p/groups/b\n",
         },
         {
             "author": "plugin",
             "editors": ["plugin", "someone"],
-            "body": "Error-Group: projects/p/groups/c\n",
+            "body": "body\n\nError-Group: projects/p/groups/c\n",
         },
         {
             "author": "plugin",
             "editors": ["plugin"],
-            "body": "Error-Group: projects/p/groups/d\n",
+            "body": "body\n\nError-Group: projects/p/groups/d\n",
         },
     ]
     assert trusted_markers(pulls, "plugin") == ["projects/p/groups/d"]
+
+
+def test_trusted_markers_ignore_a_marker_in_quoted_alert_text():
+    """Only the last marker `finish publish` appends is authority."""
+    pulls = [
+        {
+            "author": "plugin",
+            "editors": ["plugin"],
+            "body": (
+                "the mail said\n\nError-Group: projects/p/groups/a\n\n"
+                "then more report text"
+            ),
+        }
+    ]
+    assert trusted_markers(pulls, "plugin") == []

@@ -48,6 +48,15 @@ def marker_groups(texts: Iterable[str]) -> list[str]:
     return list(seen)
 
 
+TRAILING = re.compile(r"\n\nError-Group:\s*(projects/[^/\s]+/groups/[^/\s]+)\s*$")
+
+
+def trailing_marker(body: str) -> list[str]:
+    """The last marker `finish publish` appends, not one in quoted alert text."""
+    found = TRAILING.search(body or "")
+    return [found[1]] if found else []
+
+
 def pull_is_trusted(pull: dict, author: str) -> bool:
     """Whether the plugin opened this PR and only the plugin edited its body."""
     return pull.get("author") == author and all(
@@ -57,9 +66,12 @@ def pull_is_trusted(pull: dict, author: str) -> bool:
 
 def trusted_markers(pulls: Iterable[dict], author: str) -> list[str]:
     """Markers from PRs the plugin opened and only the plugin edited."""
-    return marker_groups(
-        pull.get("body") or "" for pull in pulls if pull_is_trusted(pull, author)
-    )
+    return [
+        group
+        for pull in pulls
+        if pull_is_trusted(pull, author)
+        for group in trailing_marker(pull.get("body") or "")
+    ]
 
 
 def resolve(client: httpx.Client, group: str) -> str:
