@@ -175,6 +175,8 @@ async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
         await retry.commit()
     assert first.sources == (healthy_id,)
     assert first.deferred == (unavailable_id,)
+    # A deferred source stays due but is not held, so the drain backs off first.
+    assert first.held == ()
 
     async with factory() as check:
         current = dict(
