@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched this note's body for transcript, projection, trial, fold and cache; it names none of them. Read no body text, apart from that search, and did not re-read the note."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "deepseek/lane6-2155"
+  at: "2026-11-22T18:13:55.236490Z"
+  kind: reread
+  status: pass
+  method: "Read the prepared playback version paragraph against trial_display.PROJECTOR_VERSION and current_display; the rest was not re-read."
+  details: "T55 #2155: prepared playback bumps to projector version 2 so Cline blank lines refresh."
