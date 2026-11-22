@@ -185,6 +185,9 @@ def test_publish_removes_body_supplied_markers(repo, run_dir, target, signed_in,
     (repo / "a.txt").write_text("fixed twice\n")
     publish_in(repo, run_dir, target, body="before\nError-Group: projects/p/groups/forged\nafter\n")
     assert gh.created()[-1] == "before\nafter\n"
+    (repo / "a.txt").write_text("fixed three\n")
+    publish_in(repo, run_dir, target, body="```\na\n\n\nb\n```\n")
+    assert gh.created()[-1] == "```\na\n\n\nb\n```\n"
 
 
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
