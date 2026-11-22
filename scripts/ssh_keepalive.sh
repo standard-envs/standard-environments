@@ -129,18 +129,42 @@ run_g() {
   # The probe is its own process group. TERM at the deadline, then KILL, so a
   # program that ignores TERM cannot hold the push (#2516).
   perl -MPOSIX -e '
-use POSIX qw(setpgid);
+use POSIX qw(setpgid sigprocmask SIG_BLOCK SIG_UNBLOCK);
 use Errno qw(EINTR);
 my $deadline = shift @ARGV;
-my $pid = fork();
+my $pid;
+# Ctrl-C signals this group, not the probe group. Kill that group before exiting.
+my $stop = sub {
+    my ($sig) = @_;
+    # An empty group is not signalled: its id can be reused.
+    if ($pid && kill(0, -$pid)) {
+        kill "TERM", -$pid;
+        kill "KILL", -$pid;
+        waitpid($pid, 0);
+    }
+    exit($sig eq "INT" ? 130 : 143);
+};
+local $SIG{INT} = $stop;
+local $SIG{TERM} = $stop;
+local $SIG{HUP} = $stop;
+my $blocked = POSIX::SigSet->new(&POSIX::SIGINT, &POSIX::SIGTERM, &POSIX::SIGHUP);
+sigprocmask(SIG_BLOCK, $blocked) or die "sigprocmask: $!\n";
+$pid = fork();
 die "fork: $!\n" unless defined $pid;
 if ($pid == 0) {
+    $SIG{INT} = "DEFAULT";
+    $SIG{TERM} = "DEFAULT";
+    $SIG{HUP} = "DEFAULT";
+    sigprocmask(SIG_UNBLOCK, $blocked) or die "sigprocmask: $!\n";
     setpgid(0, 0);
     open STDIN, "<", "/dev/null";
     open STDERR, ">", "/dev/null";
     exec @ARGV or die "exec: $!\n";
 }
 setpgid($pid, $pid);
+# Review (PR 2615), shown invalid: these stay blocked until the pid is stored
+# and the group is set, so this handler cannot run with an empty pid.
+sigprocmask(SIG_UNBLOCK, $blocked) or die "sigprocmask: $!\n";
 my $phase = 0;
 local $SIG{ALRM} = sub {
     if ($phase == 0) {
@@ -167,12 +191,21 @@ alarm 0;
 ' "$probe_deadline" "$@"
 }
 
-# Print ServerAliveInterval from that ssh -G output. Arguments are run_g's,
-# including the optional interval and --exec for one program path.
-# Review (pre-push), shown invalid: no pipefail. An ssh that fails prints no interval,
-# which already refuses, and `sed` reads to the end, so no writer stops on SIGPIPE.
+# Print ServerAliveInterval from ssh -G. A signal exit is above 128.
+# take leaves this script; any other failure is an empty interval and refuses.
 ask() {
-  run_g "$@" | sed -n 's/^serveraliveinterval //p'
+  code=0
+  raw=$(run_g "$@") || code=$?
+  if [ "$code" -gt 128 ]; then
+    exit "$code"
+  fi
+  printf '%s\n' "$raw" | sed -n 's/^serveraliveinterval //p'
+}
+
+take() {
+  code=0
+  interval=$(ask "$@") || code=$?
+  [ "$code" -le 128 ] || exit "$code"
 }
 
 # Warn when ControlMaster is on and a ControlPath is set. A running master
@@ -181,11 +214,13 @@ warn_control() {
   # The warning reads ssh -G, so a variant the keepalive check does not probe is not asked.
   [ -n "$probe" ] || return 0
   require_perl
+  code=0
   if [ -n "$exec_one" ]; then
-    raw=$(run_g --exec "$command") || true
+    raw=$(run_g --exec "$command") || code=$?
   else
-    raw=$(run_g "${command:-ssh}") || true
+    raw=$(run_g "${command:-ssh}") || code=$?
   fi
+  [ "$code" -le 128 ] || exit "$code"
   # sed reads the saved ssh -G text to the end. A here-doc would expand `$` in it.
   master=$(printf '%s\n' "$raw" | sed -n 's/^controlmaster //p' | sed -n '1p')
   cpath=$(printf '%s\n' "$raw" | sed -n 's/^controlpath //p' | sed -n '1p')
@@ -224,9 +259,9 @@ interval=
 if [ -n "$probe" ]; then
   require_perl
   if [ -n "$exec_one" ]; then
-    interval=$(ask --exec "$command") || true
+    take --exec "$command"
   else
-    interval=$(ask "${command:-ssh}") || true
+    take "${command:-ssh}"
   fi
 fi
 # Review (#2506), shown invalid: plink, putty and a wrapper failing `-G` are judged by
@@ -244,22 +279,28 @@ command_interval() {
     sed -n '1s/^[A-Za-z]*[[:space:]=]*//p'
 }
 
+# An explicit simple command is not probed. Only an interval written in it
+# counts. No command set is the default ssh, and that config still counts.
+take_named() {
+  named=$(command_interval)
+  if [ -n "$named" ]; then
+    require_perl
+    take ssh "$named"
+  fi
+}
+
 case ${probe:-0}:$base in
   1: | 1:ssh) ;;
-  0:ssh)
-    # simple is not probed, so a -F file is not read. Default ssh -G would
-    # ignore that file and can pass on the user's own config.
-    named=$(command_interval)
-    if [ -n "$named" ]; then
-      require_perl
-      interval=$(ask ssh "$named") || true
-    fi
-    ;;
+  0:ssh) take_named ;;
   *)
-    [ -n "$interval" ] || {
-      require_perl
-      interval=$(ask ssh "$(command_interval)") || true
-    }
+    if [ "$variant" = simple ] && [ -n "$command" ]; then
+      take_named
+    else
+      [ -n "$interval" ] || {
+        require_perl
+        take ssh "$(command_interval)"
+      }
+    fi
     ;;
 esac
 [ "${interval:-0}" -gt 0 ] && [ "$interval" -lt "$cutoff" ]

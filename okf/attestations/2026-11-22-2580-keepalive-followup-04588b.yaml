@@ -1,0 +1,35 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2580-keepalive-followup"
+  at: "2026-11-22T03:09:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the SSH keepalive section against scripts/ssh_keepalive.sh. Did not read the rest of the runbook."
+  details: "Corrected 2026-11-22: this stamp had been a pass reread of a section. SIGINT, SIGTERM and SIGHUP kill the probe group, and a simple command is not passed by the default ssh config."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2580-keepalive-followup"
+  at: "2026-11-22T03:37:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the SSH keepalive section against scripts/ssh_keepalive.sh after the round-1 follow-up. Did not read the rest of the runbook."
+  details: "Corrected 2026-11-22: this stamp had been a pass reread of a section. An unset SSH command with variant simple still uses the default ssh config."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2580-keepalive-followup"
+  at: "2026-11-22T03:50:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the cancel sentences in the SSH keepalive section against scripts/ssh_keepalive.sh. Did not read the rest of the runbook."
+  details: "Corrected 2026-11-22: this stamp had been a pass reread of a section. A signal exit from the probe supervisor stops the keepalive check."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2580-keepalive-followup"
+  at: "2026-11-22T04:14:03Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/pre-push-reviews.md through against scripts/ssh_keepalive.sh, the pre-push hook, and the install-hooks target. The sections after the SSH keepalive paragraph do not describe that check."
+  details: "The SSH keepalive section matches ssh_keepalive.sh, including simple default ssh, the empty process group, and a signal status that stops the check. The review, polling, surface, merge-check and watcher sections were read and do not state the keepalive behavior."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2580-keepalive-followup"
+  at: "2026-11-22T04:44:31Z"
+  kind: reread
+  status: pass
+  method: "Read okf/runbooks/pre-push-reviews.md through against scripts/ssh_keepalive.sh, the pre-push hook, and the install-hooks target, including the signal status that now stops that target."
+  details: "install-hooks exits on a probe signal status before it writes core.sshCommand. The rest of the note was read against the keepalive script, the hook, and the install-hooks target."

@@ -936,12 +936,6 @@ def _linked_test(source: str) -> str:
     )
 
 
-def _stage_ge_core(repo: Path) -> None:
-    """Copy ge-core's source beside a copied hook so gate_temp can import it."""
-    source = Path(__file__).parents[2] / "packages" / "ge-core" / "src"
-    shutil.copytree(source, repo / "packages" / "ge-core" / "src")
-
-
 def _restore_aliased_checkout(real: Path, fixture: Path, original: bytes) -> None:
     """Write the checkout back only when the fixture path is that same file."""
     if (
@@ -969,26 +963,27 @@ def test_a_checkout_edit_stays_when_the_fixture_is_a_copy(tmp_path: Path) -> Non
 
 
 def test_a_ge_core_fixture_does_not_write_into_the_checkout(tmp_path: Path) -> None:
-    """A fixture path under packages/ge-core is written in the temporary repo."""
-    real = Path(__file__).parents[2] / "packages/ge-core/src/ge_core/models/task.py"
-    original = real.read_bytes()
+    """The hook fixture copies ge-core, so a write there stays out of the checkout."""
     repo = tmp_path / "repo"
     repo.mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
-    target = repo / "packages/ge-core/src/ge_core/models/task.py"
-    try:
-        _stage_ge_core(repo)
-        target.write_text("VALUE = 1\n", encoding="utf-8")
-        subprocess.run(["git", "add", "packages"], cwd=repo, check=True)
-        staged = subprocess.check_output(
-            ["git", "show", ":packages/ge-core/src/ge_core/models/task.py"],
-            cwd=repo,
-        )
-        assert real.read_bytes() == original
-        assert staged == b"VALUE = 1\n"
-        assert not (repo / "packages" / "ge-core").is_symlink()
-    finally:
-        _restore_aliased_checkout(real, target, original)
+    _copy_ge_core(repo)
+    # Review (PR 2615), shown invalid: a directory symlink fails here, before the
+    # write, so the checkout this fixture protects is not overwritten.
+    assert not (repo / "packages/ge-core").is_symlink()
+    copied = next((repo / "packages/ge-core/src").rglob("*.py"))
+    real = GE_CORE_SRC / copied.relative_to(repo / "packages/ge-core/src")
+    original = real.read_bytes()
+    copied_stat = copied.stat()
+    real_stat = real.stat()
+    assert not copied.is_symlink()
+    assert (copied_stat.st_dev, copied_stat.st_ino) != (
+        real_stat.st_dev,
+        real_stat.st_ino,
+    )
+
+    copied.write_bytes(b"VALUE = 1\n")
+
+    assert real.read_bytes() == original
 
 
 def _hook_make_calls_for_change(
