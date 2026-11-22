@@ -91,7 +91,7 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
         existing = current.stdout
         cleaned = re.sub(r"(?m)^[ \t]*Error-Group:[^\n]*(?:\n|$)", "", existing).rstrip()
         wanted = f"{cleaned}\n\n{marker.group(0)}\n" if marker else f"{cleaned}\n"
-        if wanted != existing:
+        if wanted.rstrip("\n") != existing.rstrip("\n"):
             edited = _gh(
                 repo, "pr", "edit", branch, "--repo", target.repo, "--body-file", "-",
                 stdin=wanted,
