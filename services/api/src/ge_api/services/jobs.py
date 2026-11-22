@@ -1996,7 +1996,8 @@ async def retry_grading_job(
     grading = await session.get(JobSubmission, trial.job_id, populate_existing=True)
     if grading is None:
         raise JobSubmissionRefused("retained trial has no source job")
-    # A caller that walked *source_trial_id* with the source check passes that walk.
+    # *checked_root* must be the caller's `regrade_root(check_source=True)` walk of
+    # *source_trial_id*; any other walk would skip the source refusals below.
     root = (
         checked_root.trial
         if checked_root is not None
@@ -2042,6 +2043,10 @@ async def retry_grading_job(
     grading = locked_jobs.get(trial.job_id)
     if grading is None:
         raise JobSubmissionRefused("the source job is no longer recorded")
+    # Review note: reusing the caller's walk drops no lock guarantee. Provenance is
+    # set at insert, and trial ingest takes only FOR KEY SHARE on the job and writes
+    # trial rows. The FOR SHARE job lock above blocks neither, so a second walk here
+    # would only read rows committed later, with no lock holding them.
     root_resolution = (
         checked_root or (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
     )
