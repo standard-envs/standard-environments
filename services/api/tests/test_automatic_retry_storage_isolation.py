@@ -27,6 +27,9 @@ from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
 
 
+# Review finding shown invalid: this builder returns a handle and can stamp
+# an agent failure. The regrade fixture inserts the runner row and fails the
+# source itself, so one shared helper would be a mode flag neither caller uses.
 async def _retained_batch_phase(
     source, task, storage, root: Path, *, agent_failed: bool = False
 ) -> tuple[str, UUID]:
@@ -73,6 +76,10 @@ async def _retained_batch_phase(
     state = phase / "evidence" / (".harbor-state-" + "a" * 32)
     state.mkdir(parents=True)
     (state / "hmac.key").write_bytes(b"k")
+    # Review finding shown invalid: this matches the retained Batch phase the
+    # regrade fixture stores, including an empty child-exit file. The production
+    # writer needs a runtime record this tree does not carry, and this test
+    # does not read the exit proof.
     (state / "child-exit.json").write_text("{}")
     digest = (await storage.put_dir_layered(phase)).digest
     source.environment = "gcpbatch"

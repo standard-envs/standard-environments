@@ -230,9 +230,10 @@ async def _drain_automatic_retries(
             failed_wait += delay
             failed_attempt += 1
             if waiting:
-                # After a failed waiting call a batch decides the sources whose locks
-                # freed, so one stuck lock does not hold back the rest.
+                # After a failed waiting call the next batch decides sources whose
+                # locks freed, and deferred sources return with them.
                 held_sources.clear()
+                deferred_sources.clear()
                 waiting = False
             continue
         batches += 1

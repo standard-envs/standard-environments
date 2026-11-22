@@ -202,6 +202,53 @@ async def test_a_timed_out_waiting_call_backs_off_then_a_batch_decides_a_freed_s
     )
 
 
+async def test_a_lock_timeout_returns_a_deferred_source_on_the_same_backoff() -> None:
+    """A stuck lock's timeout backs off, then the deferred source is eligible again.
+    One stuck lock does not keep a recovered source out of the next batch."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    deferred, stuck = uuid4(), uuid4()
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    calls: list[dict[str, set]] = []
+
+    async def batch(**kwargs: object) -> AutomaticRetryBatchResult:
+        """Record each batch and finish on both the old and the fixed call order."""
+        calls.append({key: set(ids) for key, ids in kwargs.items()})
+        step = len(calls)
+        if step == 1:
+            return AutomaticRetryBatchResult(
+                0, 0, 0, 0, held=(stuck,), deferred=(deferred,)
+            )
+        if step == 3:
+            raise lock_timeout()
+        if step == 4:
+            return AutomaticRetryBatchResult(
+                1, 1, 0, 0, sources=(deferred,), held=(stuck,)
+            )
+        if step == 6:
+            return AutomaticRetryBatchResult(1, 0, 1, 0, sources=(stuck,))
+        return empty
+
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+
+    await main._drain_automatic_retries(service, sleep=sleep)
+
+    sleep.assert_awaited_once_with(5)
+    assert calls == [
+        {"exclude_source_job_ids": set()},
+        {"exclude_source_job_ids": {deferred, stuck}},
+        {"source_job_ids": {stuck}},
+        {"exclude_source_job_ids": set()},
+        {"exclude_source_job_ids": {stuck}},
+        {"source_job_ids": {stuck}},
+        {"exclude_source_job_ids": set()},
+    ]
+
+
 async def test_a_lock_stuck_through_every_waiting_call_backs_off_further_and_escalates(
     caplog,
 ) -> None:

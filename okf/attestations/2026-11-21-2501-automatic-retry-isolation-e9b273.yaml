@@ -10,5 +10,12 @@
   at: "2026-11-21T05:10:01Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Impact names the runbook through its test_durability.py resource; the added finish test does not change either poll-order fixture."
+  method: "Dependency-only: searched okf/runbooks/worker-poll-order-test.md for automatic retry, deferred, storage and drain. It documents the poll-order fixture, which the added finish test does not change. The rest of that runbook was not read."
   details: "Dependency-only: no change to poll-order tests."
+- note: "okf/runbooks/worker-loop.md"
+  by: "lane7/2501-automatic-retry-isolation"
+  at: "2026-11-22T04:05:47Z"
+  kind: reread
+  status: pass
+  method: "Read the startup drain sentences against the lock-timeout path in ge_worker/main.py. A timed-out lock wait now returns deferred sources to the next batch. The rest of the runbook was not re-read."
+  details: "A stuck lock's backoff no longer keeps a recovered source excluded."
