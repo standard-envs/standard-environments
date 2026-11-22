@@ -1297,6 +1297,7 @@
     "okf/architectures/security-threat-model.md",
     "okf/architectures/ui-lab-consoles.md",
     "okf/architectures/code-review-plugin.md",
-    "okf/architectures/alert-triage.md"
+    "okf/architectures/alert-triage.md",
+    "okf/architectures/docs-authoring.md"
   ]
 }

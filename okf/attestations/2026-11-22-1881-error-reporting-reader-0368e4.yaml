@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Searched each for alert-triage, errorreporting, reader and alert_triage; no matching claim. Not re-read."
   details: "Named only because gcp-control-plane.md changed its alert-triage reader role list; neither note describes that account."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/lane6-1881-reader"
+  at: "2026-11-22T08:01:46Z"
+  kind: reread
+  status: pass
+  method: "Read the in-app docs rule and the Plugins guide's new Error Reporting paragraph against services/api/src/ge_api/docs_seed/settings-plugins.json, docs_seed.json and test_docs_seed.py; the rest was not re-read."
+  details: "T55 #1881 PR 1: the Plugins guide now explains Error Reporting triage and links okf/architectures/alert-triage.md."
