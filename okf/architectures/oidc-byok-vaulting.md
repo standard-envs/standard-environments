@@ -99,9 +99,6 @@ that blob. A plugin run's released route is the exception and is kept
 (`_SECRET_OWNER_REVIVABLE`): a resumed conversation rewrites its key at the same ref
 and clears `released_at` only at its later commit, so a sweep in between would read the
 row as retired and reap the new key.
-`test_the_sweep_reaps_material_only_a_revoked_model_endpoint_names` pins this rule by
-checking that the leftover revoked-endpoint ref is deleted while a distinct live
-endpoint ref remains readable.
 `--limit` (zero or more; a negative one is refused) bounds one pass, since the registry lock it holds blocks credentialed launch captures. Only a missing
 object is a missing secret: a key wrapped for another reference, a tampered body,
 a KMS fault or a response failing Google's CRC32C checks raises, so a masking

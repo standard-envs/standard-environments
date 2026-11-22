@@ -9,6 +9,13 @@
   by: "codex/agent6-t18-fu"
   at: "2026-11-22T08:44:05.098269Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the orphan-sweep passage about retired refs and the resumable PluginRunGatewayRoute exception against _SECRET_REFERENCE_COLUMNS, _SECRET_OWNER_RETIRED, _SECRET_OWNER_REVIVABLE, _referenced_secret_refs and collect_orphaned_secrets; the new test checks a revoked endpoint ref is deleted while a live endpoint ref remains readable."
-  details: "Added regression coverage for revoked ModelEndpoint secret sweeping; runtime behavior is unchanged."
+  details: "Added regression coverage for revoked ModelEndpoint secret sweeping; runtime behavior is unchanged.\nRetraction: Orchestrator clarified the test-only change does not alter behavior described by this note; reclassifying the prior stamp as dependency-only.\nRetracted the pass stamp; no sentence in the note became false."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/agent6-t18-fu"
+  at: "2026-11-22T09:02:08.558192Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names this note because its covers includes test_credentials.py. Searched the current impact report and diff for runtime source changes; none are present, and no note passage was re-read against this test-only change."
+  details: "Added only a revoked ModelEndpoint sweep regression; the note's existing behavior claims remain unchanged."
