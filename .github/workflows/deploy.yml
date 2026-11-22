@@ -21,6 +21,7 @@ permissions:
   contents: read
   deployments: write
   id-token: write
+  pull-requests: read
 
 jobs:
   pending:
@@ -347,8 +348,18 @@ jobs:
             echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver"
             exit 0
           fi
-          mapfile -t groups < <(gh api "repos/${GITHUB_REPOSITORY}/commits/${COMMIT}/pulls" \
-            --jq '.[].body' | uv run python scripts/resolve_error_groups.py --markers)
+          if ! bodies="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${COMMIT}/pulls" --jq '.[].body')"; then
+            echo "::warning title=Error group not resolved::the merged pull request lookup failed"
+            exit 0
+          fi
+          if ! markers="$(printf '%s' "$bodies" | uv run python scripts/resolve_error_groups.py --markers)"; then
+            echo "::warning title=Error group not resolved::the marker lookup failed"
+            exit 0
+          fi
+          groups=()
+          while IFS= read -r group; do
+            [ -n "$group" ] && groups+=("$group")
+          done <<< "$markers"
           if [ "${#groups[@]}" -eq 0 ]; then
             echo "no Error-Group marker in the merged pull requests"
             exit 0
