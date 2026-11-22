@@ -2,23 +2,23 @@
   by: "codex/agent6"
   at: "2026-11-21T21:49:25Z"
   kind: reread
-  status: pass
-  method: "Read the changed trajectory-download sections against trial_artifacts.py and read-a-trial.json; verified one source pass, staged direct parameter schemas, both Draft 3 URI spellings, and strict handling of missing, ambiguous, and other dialects."
-  details: "Trajectory JSON downloads now discover schema dialects during the source pass; the guides document the one-pass stream and exact Draft 3 exception."
+  status: unknown
+  method: "Retracted: this read incorrectly claimed one source pass; composite spans trigger a schema pre-scan before output streaming."
+  details: "This original record does not verify a one-pass stream or staged schemas; the corrected reread and pass record follows."
 - note: "okf/architectures/docs-authoring.md"
   by: "codex/agent6"
   at: "2026-11-21T21:49:25Z"
   kind: reread
-  status: pass
-  method: "Read the changed trajectory-download sections against trial_artifacts.py and read-a-trial.json; verified one source pass, staged direct parameter schemas, both Draft 3 URI spellings, and strict handling of missing, ambiguous, and other dialects."
-  details: "Trajectory JSON downloads now discover schema dialects during the source pass; the guides document the one-pass stream and exact Draft 3 exception."
+  status: unknown
+  method: "Retracted: this read incorrectly claimed one source pass; composite spans trigger a schema pre-scan before output streaming."
+  details: "This original record does not verify a one-pass stream or staged schemas; the corrected reread and pass record follows."
 - note: "okf/architectures/ui-lab-consoles.md"
   by: "codex/agent6"
   at: "2026-11-21T21:49:25Z"
   kind: reread
-  status: pass
-  method: "Read the changed trajectory-download sections against trial_artifacts.py and read-a-trial.json; verified one source pass, staged direct parameter schemas, both Draft 3 URI spellings, and strict handling of missing, ambiguous, and other dialects."
-  details: "Trajectory JSON downloads now discover schema dialects during the source pass; the guides document the one-pass stream and exact Draft 3 exception."
+  status: unknown
+  method: "Retracted: this read incorrectly claimed one source pass; composite spans trigger a schema pre-scan before output streaming."
+  details: "This original record does not verify a one-pass stream or staged schemas; the corrected reread and pass record follows."
 - note: "okf/architectures/temporal-orchestration.md"
   by: "codex/agent6"
   at: "2026-11-21T21:49:33Z"
