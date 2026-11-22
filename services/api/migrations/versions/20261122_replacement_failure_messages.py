@@ -9,6 +9,8 @@ from uuid import UUID
 import sqlalchemy as sa
 from alembic import op
 
+from ge_core.harbor.attempt_outcome import GRADED_AGENT_ERROR_TYPES
+
 revision: str = "5d2c8e1a7b94"
 down_revision: str | None = "0fe4b2a49b67"
 branch_labels: str | Sequence[str] | None = None
@@ -17,6 +19,10 @@ depends_on: str | Sequence[str] | None = None
 #: Trials per UPDATE (2026-11-12: one bulk `trials` update held its row locks until the
 #: job's 60-minute timeout, okf/runbooks/approved-database-migrations.md).
 BATCH = 500
+
+#: The exception types whose reward Harbor counts: the graded repair reads each back from
+#: a stored message, so a replacement keeps that type name and none of the text after it.
+GRADED = sorted(GRADED_AGENT_ERROR_TYPES)
 
 #: The next `BATCH` replacement trials after `:after` that store agent failure text, and
 #: who submitted the agent run each grades: its retry chain's root, else its source job.
@@ -63,13 +69,22 @@ WITH RECURSIVE batch AS (
 )
 """
 
-#: One batch: remove the text from each trial whose submitter did not submit its agent
-#: run (or has no submitter), and report the batch's last key and the rows it changed.
+#: One batch: cut the text from each trial whose submitter did not submit its agent run
+#: (or has none), keeping a counted exception's type, and report its last key and count.
 _CLEAR = (
     _ORIGINS
     + """, changed AS (
     UPDATE trials t
-    SET harbor_payload = t.harbor_payload #- '{_ge_attempt_failure,message}'
+    SET harbor_payload = CASE
+        WHEN split_part(t.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
+             = ANY(CAST(:graded AS text[]))
+        THEN jsonb_set(
+            t.harbor_payload, '{_ge_attempt_failure,message}',
+            to_jsonb(split_part(
+                t.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1))
+        )
+        ELSE t.harbor_payload #- '{_ge_attempt_failure,message}'
+    END
     FROM origin o
     WHERE t.trial_id = o.start_id
       AND NOT COALESCE(t.submitted_by = o.submitter, false)
@@ -97,9 +112,9 @@ def upgrade() -> None:
     after = UUID(int=0)
     with op.get_context().autocommit_block():
         while True:
-            last = bind.execute(sa.text(_CLEAR), {"after": after, "size": BATCH}).one()[
-                0
-            ]
+            last = bind.execute(
+                sa.text(_CLEAR), {"after": after, "size": BATCH, "graded": GRADED}
+            ).one()[0]
             if last is None:
                 return
             after = last

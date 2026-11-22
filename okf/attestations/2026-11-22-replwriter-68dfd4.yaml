@@ -124,3 +124,10 @@
   status: pass
   method: "Read the merged live-ingest, recheck and demotion paragraph after merging origin/main (#2642 reworded the demotion sentence), against replacement_failure.py (ask_demotion, _demote_jobs, fail_stored_attempt, recheck_replacements, _fail_replacements), main's reworded sentence and test_a_demotion_asked_for_no_jobs_starts_nothing. Did not re-read the unrelated sections."
   details: "Merged main's demotion wording (a job whose every other attempt had failed ends failed; an attempt with no failure record keeps it succeeded) into the live-ingest paragraph, and kept ask_demotion's empty-ask guard in its new module."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T21:01:01.554209Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-rule, walk and migration paragraphs again after round 7, against inherited_by and the walk's pending/yield lines in replacement_failure.py, GRADED in migration 5d2c8e1a7b94, and _repeats_failure and _rescore_failed_graded_agent_errors in attempt_outcome_backfill.py; the read path (trial_read, _attempt_failure) was not re-read, only its existing blanking of non-owners' messages restated."
+  details: "Another user's replacement keeps a counted exception's type name alone; the walk carries the whole failure and cuts only each stored copy; the migration cuts to that type name for those rows; job promotion accepts an error opening with it."

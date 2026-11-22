@@ -522,6 +522,15 @@ async def _stored_failure_texts(
     return texts
 
 
+def _repeats_failure(error: str | None, own: set[str]) -> bool:
+    """Whether a job's *error* is empty or repeats an attempt's failure: its message, or
+    the counted exception type that opens it, which a replacement keeps alone."""
+    if not error or error in own:
+        return True
+    kind = error.partition(":")[0]
+    return kind in own and kind in GRADED_AGENT_ERROR_TYPES
+
+
 async def _promote_graded_jobs(
     session: AsyncSession,
     submissions: dict[UUID, JobSubmission],
@@ -541,8 +550,8 @@ async def _promote_graded_jobs(
             or submission.status != RunStatus.FAILED
             # Review: any other stored error names a runner failure, so it is kept; a
             # job that failed only on a timeout 0 stores none.
-            or (submission.last_error and submission.last_error not in own)
-            or (submission.terminal_error and submission.terminal_error not in own)
+            or not _repeats_failure(submission.last_error, own)
+            or not _repeats_failure(submission.terminal_error, own)
         ):
             continue
         eligible.append(identifier)

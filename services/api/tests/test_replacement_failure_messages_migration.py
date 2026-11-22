@@ -3,17 +3,21 @@ user ran, by the rule ingest now applies, and leaves every other payload as it w
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID
 
 import sqlalchemy as sa
 from alembic import command
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.orm import Session
 from test_attempt_outcome_backfill import _trial
 from test_migrations import _alembic_config
 
-from ge_api.db.tables import Job, JobSubmission, Trial, User
+from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward, User
+from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.testing import temporary_migrated_database
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.ports.identity import Role
@@ -21,6 +25,8 @@ from ge_core.ports.runner import RunStatus
 
 BEFORE = "0fe4b2a49b67"
 TEXT = "RuntimeError: refused by 10.0.0.5"
+#: How ingest stored a refusal, whose reward Harbor counts (trial 804d2bd2, trimmed).
+REFUSAL = "AgentSafetyRefusalError: Command failed (exit 1): claude --print"
 _PATH = (
     Path(__file__).parents[1]
     / "migrations"
@@ -127,6 +133,13 @@ def _seed(engine) -> tuple[dict[str, UUID], set[str]]:
             "b",
             code="source_agent_outcome_unknown",
         )
+        # The graded repair reads a refusal's type back, so B's replacement keeps it.
+        ids["graded"] = _stored(
+            session,
+            _job(session, "b", retry_of_trial_id=ids["source"]),
+            "b",
+            text=REFUSAL,
+        )
         loop = _job(session, "b")
         ids["loop"] = _stored(session, loop, "b")
         session.execute(
@@ -135,7 +148,7 @@ def _seed(engine) -> tuple[dict[str, UUID], set[str]]:
             .values(retry_of_trial_id=ids["loop"])
         )
         session.commit()
-    return ids, {"other", "nobody", "job_other", "chain", "loop"}
+    return ids, {"other", "nobody", "job_other", "chain", "loop", "graded"}
 
 
 def _messages(engine, ids: dict[str, UUID]) -> dict[str, object]:
@@ -154,11 +167,13 @@ def _messages(engine, ids: dict[str, UUID]) -> dict[str, object]:
 
 
 def _expected(cleared: set[str], ids: dict[str, UUID]) -> dict[str, object]:
-    """What each trial's text is once *cleared* lost it: the seeded text, or none."""
-    return {
-        name: "<absent>" if name in cleared else (None if name == "quiet" else TEXT)
-        for name in ids
-    }
+    """What each trial's text is once *cleared* lost it: the seeded text, or none, or
+    for a refusal its type name alone."""
+    seeded = {name: TEXT for name in ids} | {"quiet": None, "graded": REFUSAL}
+    cut = {name: "<absent>" for name in cleared}
+    if "graded" in cleared:
+        cut["graded"] = "AgentSafetyRefusalError"
+    return {name: cut.get(name, seeded[name]) for name in ids}
 
 
 def test_the_upgrade_clears_the_text_another_submitters_replacements_stored(
@@ -218,7 +233,8 @@ def test_a_batch_boundary_inside_the_matches_changes_each_row_once(
             ) as conn:
                 while True:
                     last, count = conn.execute(
-                        sa.text(migration._CLEAR), {"after": after, "size": 2}
+                        sa.text(migration._CLEAR),
+                        {"after": after, "size": 2, "graded": migration.GRADED},
                     ).one()
                     if last is None:
                         break
@@ -227,5 +243,111 @@ def test_a_batch_boundary_inside_the_matches_changes_each_row_once(
             assert rounds > 2
             assert changed == len(cleared)
             assert _messages(engine, ids) == _expected(cleared, ids)
+        finally:
+            engine.dispose()
+
+
+def _failed_refusal(session: Session) -> tuple[UUID, UUID]:
+    """B's failed run that retried A's source: its grader trial stores the refusal as
+    ingest wrote it, its job repeats it, and its rewards are errored."""
+    for name in ("a", "b"):
+        session.add(User(user_id=name, role=Role.CONTRIBUTOR, display_name=name))
+    session.flush()
+    source = _stored(session, _job(session, "a"), "a", text=REFUSAL)
+    finished = datetime(2026, 11, 2, 14, 35, tzinfo=UTC)
+    job = JobSubmission(
+        kind="harbor_run",
+        status=RunStatus.FAILED,
+        terminal_status=RunStatus.FAILED,
+        submitted_by="b",
+        environment="gcpbatch",
+        harbor_job_config={"jobs": []},
+        retry_of_trial_id=source,
+        finished_at=finished,
+        failure_stage="agent",
+        failure_reason="agent_environment_error",
+        failure_retryable=True,
+        last_error=REFUSAL,
+        terminal_error=REFUSAL,
+    )
+    session.add(job)
+    session.flush()
+    session.add(Job(job_id=job.job_id, n_total_trials=1, n_errored_trials=0))
+    trial = _trial(
+        1291,
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": None,
+            "verifier": {"started_at": "2026-11-02T14:38:35Z"},
+            "verifier_result": {"rewards": {"reward": 0.0, "l1_pass_rate": 0.375}},
+            "_ge_evidence_authority": "batch_attested",
+            ATTEMPT_OUTCOME_KEY: "failed",
+            ATTEMPT_FAILURE_KEY: {
+                "code": "agent_environment_error",
+                "phase": "agent",
+                "message": REFUSAL,
+                "retryable": False,
+            },
+        },
+    )
+    trial.job_id, trial.finished_at, trial.submitted_by = job.job_id, finished, "b"
+    session.add(trial)
+    session.flush()
+    for dimension in ("reward", "l1_pass_rate"):
+        session.add(
+            TrialReward(
+                trial_id=trial.trial_id,
+                dimension=dimension,
+                value=None,
+                status="errored",
+                error="agent_environment_error",
+                kind="agent_failed",
+            )
+        )
+    session.commit()
+    return job.job_id, trial.trial_id
+
+
+async def _repair(url: str, job_id: UUID):
+    """Run the graded-timeout repair over *job_id* and commit what it did."""
+    engine = create_async_engine(url)
+    try:
+        async with async_sessionmaker(engine, expire_on_commit=False)() as session:
+            report = await backfill_attempt_outcomes(
+                session, job_id=job_id, include_graded_timeouts=True
+            )
+            await session.commit()
+            return report
+    finally:
+        await engine.dispose()
+
+
+def test_a_refusal_the_upgrade_trimmed_is_still_repaired(database_url) -> None:
+    """After the upgrade another submitter's failed refusal keeps only its type name,
+    and `--include-graded-timeouts` still gives the attempt its grade back."""
+    with temporary_migrated_database(database_url, purpose="replacement-repair") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            with Session(engine) as session:
+                job_id, trial_id = _failed_refusal(session)
+
+            command.upgrade(config, "head")
+            report = asyncio.run(_repair(url, job_id))
+
+            assert report.rescored_agent_exit_trial_ids == [trial_id]
+            assert report.repaired_job_ids == [job_id]
+            with Session(engine) as session:
+                rows = session.execute(
+                    sa.select(TrialReward.dimension, TrialReward.status).where(
+                        TrialReward.trial_id == trial_id
+                    )
+                ).all()
+                payload = session.scalar(
+                    sa.select(Trial.harbor_payload).where(Trial.trial_id == trial_id)
+                )
+            assert sorted(rows) == [("l1_pass_rate", "scored"), ("reward", "scored")]
+            assert payload is not None and ATTEMPT_FAILURE_KEY not in payload
         finally:
             engine.dispose()

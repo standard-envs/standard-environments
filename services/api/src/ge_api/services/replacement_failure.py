@@ -28,6 +28,7 @@ from ge_api.services.replacement_recheck import ask_recheck
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    GRADED_AGENT_ERROR_TYPES,
     AttemptFailure,
     recorded_agent_failure,
 )
@@ -273,10 +274,10 @@ async def _walk_replacements(
                             )
                         )
             if passed is not None and rewritable:
-                # The text stays with the submitter of the agent run, down the chain.
-                passed = inherited_by(passed, replacement.submitted_by, whose)
+                # The text stays with the submitter of the agent run, down the chain:
+                # the worklist keeps the whole failure and only the stored copy is cut.
                 pending.append((replacement, passed, whose))
-                yield replacement, passed
+                yield replacement, inherited_by(passed, replacement.submitted_by, whose)
             else:
                 # One already failed keeps its failure, and ingest of its own retries
                 # reads that stored agent failure before the root's (#2563).
@@ -293,13 +294,15 @@ async def _walk_replacements(
 def inherited_by(
     failure: AttemptFailure, owner: str | None, origin: str | None
 ) -> AttemptFailure:
-    """*failure* as a replacement submitted by *owner* stores it: the agent run's
-    submitter *origin* keeps its text, anyone else keeps the code and phase."""
+    """*failure* as *owner*'s replacement stores it: the agent run's submitter *origin*
+    keeps the text, anyone else the code, phase and a counted exception's type."""
     if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN or (
         owner is not None and owner == origin
     ):
         return failure
-    return failure._replace(message=None)
+    # The graded repair reads that type back from the message (`stored_failure`).
+    kind = (failure.message or "").partition(":")[0]
+    return failure._replace(message=kind if kind in GRADED_AGENT_ERROR_TYPES else None)
 
 
 async def inherited_from_source(

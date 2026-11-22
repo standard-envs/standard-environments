@@ -682,6 +682,47 @@ async def test_the_sources_own_submitter_keeps_the_message_on_each_path(
         assert shown["message"] == SOURCE_FAILURE.message
 
 
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_a_returning_submitter_keeps_the_message_past_anothers_replacement(
+    isolated_engine, held, shape
+) -> None:
+    """A's replacement of B's replacement of A's source shows A the text, though B's
+    replacement between them does not carry it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id, last_id) = await _world(
+        factory, shape, retries=2, owner=OTHER
+    )
+    async with factory() as seed:
+        job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert job is not None
+        await _hand_to(seed, "dev-admin", job, last_id)
+        await seed.commit()
+
+    await _fail_the_source(factory, source_id)
+
+    assert (await _shown_to(factory, middle_id, OTHER)).get("message") is None
+    shown = await _shown_to(factory, last_id, "dev-admin")
+    assert shown["message"] == SOURCE_FAILURE.message
+
+
+def test_a_reward_counted_exceptions_type_is_kept_for_every_submitter() -> None:
+    """Another submitter's replacement keeps the type name of an exception whose reward
+    Harbor counts, which the graded repair reads back, and none of its text."""
+    refusal = AttemptFailure(
+        "agent",
+        AGENT_ENVIRONMENT_ERROR,
+        "AgentSafetyRefusalError: ran claude --print",
+        False,
+    )
+
+    shown = inherited_by(refusal, OTHER, "dev-admin")
+
+    assert shown.message == "AgentSafetyRefusalError"
+    assert inherited_by(refusal, "dev-admin", "dev-admin") == refusal
+
+
 def test_the_platforms_withheld_grade_text_is_kept_for_every_submitter() -> None:
     """The withheld-grade text is the platform's, not a source's exception, so another
     submitter's replacement keeps it; a source's own text it does not."""

@@ -1352,23 +1352,31 @@ It was run once for the d29caaad group that motivated the ticket.
 
 A replacement keeps its source's agent failure text only for the user who submitted the
 agent run. Anyone else's replacement of it, such as a judge another user added to a
-visible run group, stores the code and phase and no message, on every lane (`docker`,
-`gke`, `gcpbatch`). The message is Harbor's exception text, which can name the
+visible run group, stores the code and phase and no message (bar a counted exception's
+type name, below), on every lane (`docker`, `gke`, `gcpbatch`). The message is Harbor's exception text, which can name the
 submitter's paths or a command's output, and the source's own trial page and stream
 already blank it for a non-owner (`trial_read`, `_attempt_failure`), so the replacement's
 owner no longer reads on their own trial what a read of the source hides from them.
 `inherited_by` in `replacement_failure.py` is the one rule. The walk (live ingest of the
 source's failure, the backfills and `recheck_replacements`) compares each replacement's
-submitter with the submitter of the agent run its failure came from, down the chain. A
+submitter with the submitter of the agent run its failure came from, down the chain. It
+carries the whole failure and cuts only the copy each replacement stores, so a replacement
+of the submitter's own below another user's still shows the text. A
 replacement's own ingest and its own recheck (`_recheck_replacement`) call
 `inherited_from_source`, which compares its submitter with the one who submitted the
 agent run it grades: its retry chain's root, else its source job's. The rule leaves the
 platform's own `source_agent_outcome_unknown` text ("grade withheld") alone: it is no
-exception text, and the errored reward's `error` column holds it.
+exception text, and the errored reward's `error` column holds it. Another user's
+replacement of an exception whose reward Harbor counts (`GRADED_AGENT_ERROR_TYPES`, a
+refusal before issue 1863) keeps the exception's type name alone, with none of the text
+after it: `--include-graded-timeouts` selects a failed attempt by that type
+(`_rescore_failed_graded_agent_errors`, `_graded_failure_record`), and
+`_promote_graded_jobs` accepts a job error that opens with it (`_repeats_failure`).
 A job's `last_error` is unchanged and public as above, so a replacement job already
-failed keeps the text it stored. Migration `5d2c8e1a7b94` removes the message from stored
-grading-only agent failures whose submitter did not submit the agent run, except the
-`source_agent_outcome_unknown` code, one UPDATE per key-ordered batch.
+failed keeps the text it stored. Migration `5d2c8e1a7b94` cuts the message from stored
+grading-only agent failures whose submitter did not submit the agent run to that type
+name when it is a counted one, else removes it, except the `source_agent_outcome_unknown`
+code, one UPDATE per key-ordered batch; a test runs the repair over a migrated row.
 
 `--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
 no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,
