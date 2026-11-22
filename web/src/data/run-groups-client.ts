@@ -332,6 +332,7 @@ const operatorRetryStateWireSchema = z.object({
   // 445: optional so an API one release behind still parses.
   recoverable_count: z.number().int().nonnegative().optional().default(0),
   regradable_count: z.number().int().nonnegative().optional().default(0),
+  regrade_skipped_details: z.record(z.string(), z.number().int().nonnegative()).optional().default({}),
   void_rerun_count: z.number().int().nonnegative().optional().default(0),
   newer_version_task_ids: newerVersionTaskIdsWireSchema,
   retryable_estimated_usd: z.string().optional().default("0"),
@@ -650,6 +651,8 @@ export interface RunGroupOperatorRetryState {
   readonly retryableEstimatedUsd: string;
   /** The retryable runs a regrade would grade again without running the agent. */
   readonly regradableCount: number;
+  /** The runs Regrade withholds from that count, by the refusal a press would name. */
+  readonly regradeSkippedDetails: Readonly<Record<string, number>>;
   /** The void or failed trials of succeeded jobs a rerun replaces; in `retryableCount`. */
   readonly voidRerunCount: number;
   /** The newer task ids Use latest version would run, in benchmark member order. */
@@ -1070,6 +1073,7 @@ export async function fetchRunGroupRetryState(
     recoverableCount: wire.recoverable_count,
     retryableEstimatedUsd: wire.retryable_estimated_usd,
     regradableCount: wire.regradable_count,
+    regradeSkippedDetails: wire.regrade_skipped_details,
     voidRerunCount: wire.void_rerun_count,
     newerVersionTaskIds: wire.newer_version_task_ids,
   };

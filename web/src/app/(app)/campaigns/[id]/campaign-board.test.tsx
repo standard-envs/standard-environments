@@ -151,6 +151,7 @@ function retryState(moved: readonly string[]): runGroupsApi.RunGroupOperatorRetr
     recoverableCount: 0,
     retryableEstimatedUsd: "0",
     regradableCount: 0,
+    regradeSkippedDetails: {},
     voidRerunCount: 0,
     newerVersionTaskIds: [...moved],
   };

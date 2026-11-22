@@ -71,6 +71,9 @@ from ge_api.services.custom_benchmarks import (
 from ge_api.services.endpoints import self_hosted_route_refusal
 from ge_api.services.group_trial_outcomes import read_job_trial_outcomes
 from ge_api.services.jobs import (
+    GRADING_LINEAGE_CYCLIC,
+    GRADING_OUTPUTS_UNAVAILABLE,
+    RETAINED_AGENT_RESULT_MISSING,
     JobSubmissionRefused,
     grading_evidence_refusal,
     regrade_root_trial,
@@ -85,6 +88,7 @@ from ge_api.services.owner_key_spend import (
 )
 from ge_api.services.regrade import (
     RegradeEligibilityUnavailable,
+    RegradeRoot,
     has_provenance_decision,
     proven_source_identity,
     provenance_failure,
@@ -120,6 +124,7 @@ from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
 from ge_api.services.visibility import campaign_readable, runnable_to
 from ge_core.config import retired_lane_refusal
+from ge_core.harbor.attempt_outcome import AttemptFailure
 from ge_core.harbor.batch_evidence import attested_handle_key
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.regrade_policy import (
@@ -609,15 +614,81 @@ class _RegradeCandidate:
     provenance: dict[str, Any] | None
 
 
-async def _refused_regrades(
+@dataclass(frozen=True, slots=True)
+class _RegradeEvidence:
+    """The batched reads that decide each Regrade candidate's withheld reason."""
+
+    resolved: Mapping[UUID, RegradeRoot]
+    root_trials: Mapping[UUID, Trial]
+    sources: Mapping[UUID, JobSubmission]
+    source_only_trials: Mapping[UUID, list[Mapping[str, Any]]]
+    proven_failures: Mapping[tuple[UUID, UUID], AttemptFailure]
+    refusals: Mapping[UUID, list[Trial]]
+
+    def regrades_of(self, candidate: _RegradeCandidate) -> list[Trial]:
+        """The refused regrades of the record a press would grade for *candidate*."""
+        root = self.root_trials.get(candidate.root_id) if candidate.root_id else None
+        graded = root or candidate.trial
+        return self.refusals.get(graded.trial_id, []) if graded is not None else []
+
+    def withheld(self, candidate: _RegradeCandidate) -> str | None:
+        """The refusal a press would skip *candidate* for, read before any task.toml,
+        or None when a press would grade it."""
+        trial, root, source_id = candidate.trial, candidate.root_id, candidate.source_id
+        provenance = candidate.provenance
+        resolution_id = root or (
+            trial.trial_id if trial is not None and source_id is not None else None
+        )
+        resolution = self.resolved.get(resolution_id) if resolution_id else None
+        if resolution is not None and resolution.cyclic:
+            return GRADING_LINEAGE_CYCLIC
+        if resolution is not None and resolution.source_failure is not None:
+            return source_agent_failure_refusal(resolution.source_failure)
+        if root is None and source_id is not None and trial is None:
+            if not has_provenance_decision(provenance):
+                trials = self.source_only_trials.get(source_id, [])
+                return source_agent_trial_refusal(trials)
+            identity = proven_source_identity(source_id, provenance)
+            return source_agent_failure_refusal(
+                provenance_failure(provenance)
+                or (self.proven_failures.get(identity) if identity else None)
+            )
+        if root is not None or (trial is not None and candidate.task is not None):
+            source_trial = self.root_trials.get(root) if root is not None else trial
+            source_key = source_id or (source_trial.job_id if source_trial else None)
+            source = self.sources.get(source_key) if source_key is not None else None
+            if source_trial is None or source is None or source.purged_at is not None:
+                return GRADING_OUTPUTS_UNAVAILABLE
+            if not agent_outputs_recorded(source_trial.harbor_payload):
+                return RETAINED_AGENT_RESULT_MISSING
+            proven = (
+                has_provenance_decision(provenance)
+                and provenance_failure(provenance) is None
+            )
+            if not proven and (
+                refusal := source_agent_refusal(source_trial.harbor_payload)
+            ):
+                return refusal
+            if refusal := grading_evidence_refusal(source, source_trial):
+                return refusal
+        if trial is None or candidate.task is None:
+            return None  # A retained CAS tree can be regraded without a trial row.
+        # A slot regrades its trial's own version; one not graded in place ran that
+        # version's steps, so only Harbor's recorded verdict can refuse it (no read).
+        return recorded_version_refusal(
+            trial.task_id, trial, self.regrades_of(candidate)
+        )
+
+
+async def _withheld_regrades(
     session: AsyncSession,
     group: RunGroup,
     group_id: UUID,
     current_join: sa.ColumnElement[bool],
     storage: ObjectStorage,
-) -> int:
-    """How many slots the Regrade count holds whose trial, the one a press grades,
-    Harbor refuses, so the panel offers none of them."""
+) -> Counter[str]:
+    """The slots the Regrade count holds that a press would skip, by the refusal it
+    would name, so the panel offers none of them and names each reason (#2436)."""
     kept = aliased(Trial)  # the candidate clause has its own EXISTS over Trial
     own = kept.job_id == JobSubmission.job_id
     rows = await session.execute(
@@ -723,68 +794,22 @@ async def _refused_regrades(
         for candidate in found
         if candidate.trial is not None
     }
-    refusals = await regrade_refusals(session, roots)
-    refused = 0
+    evidence = _RegradeEvidence(
+        resolved=resolved_roots,
+        root_trials=root_trials,
+        sources=sources,
+        source_only_trials=source_only_trials,
+        proven_failures=proven_source_failures,
+        refusals=await regrade_refusals(session, roots),
+    )
+    withheld: Counter[str] = Counter()
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
     for candidate in found:
         trial, task = candidate.trial, candidate.task
-        root, source_id, provenance = (
-            candidate.root_id,
-            candidate.source_id,
-            candidate.provenance,
-        )
-        identity = proven_source_identity(source_id, provenance)
-        proven = (
-            has_provenance_decision(provenance)
-            and provenance_failure(provenance) is None
-        )
-        resolution_id = root or (
-            trial.trial_id if trial is not None and source_id is not None else None
-        )
-        resolution = resolved_roots.get(resolution_id) if resolution_id else None
-        if resolution is not None and (resolution.cyclic or resolution.source_failure):
-            refused += 1
-            continue
-        if (
-            root is None
-            and source_id is not None
-            and trial is None
-            and (
-                provenance_failure(provenance)
-                or (proven_source_failures.get(identity) if identity else None)
-                if has_provenance_decision(provenance)
-                else source_agent_trial_refusal(source_only_trials.get(source_id, []))
-            )
-        ):
-            refused += 1
-            continue
-        if root is not None or (trial is not None and task is not None):
-            source_trial = root_trials.get(root) if root is not None else trial
-            source_key = source_id or (source_trial.job_id if source_trial else None)
-            source = sources.get(source_key) if source_key is not None else None
-            if (
-                source_trial is None
-                or source is None
-                or source.purged_at is not None
-                or not agent_outputs_recorded(source_trial.harbor_payload)
-                or (
-                    not proven
-                    and source_agent_refusal(source_trial.harbor_payload) is not None
-                )
-                or grading_evidence_refusal(source, source_trial) is not None
-            ):
-                refused += 1
-                continue
-        if trial is None or task is None:
-            continue  # A retained CAS tree can be regraded without a trial row.
-        root_id = root_trials[root].trial_id if root in root_trials else trial.trial_id
-        regrades = refusals.get(root_id, [])
-        # A slot regrades its trial's own version; one not graded in place ran that
-        # version's steps, so only Harbor's recorded verdict can refuse it (no read).
-        if recorded_version_refusal(trial.task_id, trial, regrades) is not None:
-            refused += 1
-        elif candidate.graded_in_place:
-            in_place.append((trial, task, regrades))
+        if (reason := evidence.withheld(candidate)) is not None:
+            withheld[reason] += 1
+        elif candidate.graded_in_place and trial is not None and task is not None:
+            in_place.append((trial, task, evidence.regrades_of(candidate)))
     # One concurrent read per distinct bundle, never one serial read per slot.
     tasks = {task.archive_digest: task for _, task, _ in in_place}
     texts = dict(
@@ -804,9 +829,9 @@ async def _refused_regrades(
         if isinstance(text, BaseException):
             raise text
         reasons = await task_toml_regrade_reasons(task, text, trial, regrades)
-        if task_regrade_refusal_reason(reasons) is not None:
-            refused += 1
-    return refused
+        if (refusal := task_regrade_refusal_reason(reasons)) is not None:
+            withheld[refusal] += 1
+    return withheld
 
 
 @dataclass(frozen=True, slots=True)
@@ -877,6 +902,8 @@ class GroupOperatorRetryStateRead:
     retryable_estimated_usd: Decimal = Decimal(0)
     #: The retryable slots a Regrade would grade again without running the agent.
     regradable_count: int = 0
+    #: The slots Regrade withholds from that count, by the refusal a press would name.
+    regrade_skipped_details: dict[str, int] = field(default_factory=dict)
     #: The slots a void rerun replaces: void or failed trials of succeeded jobs.
     void_rerun_count: int = 0
     #: The newer task ids Use latest version would run, once each, in member order.
@@ -1349,9 +1376,8 @@ async def read_run_group_operator_retry_state(
         regradable_count,
         void_rerun_count,
     ) = (int(value) for value in row)
-    regradable_count -= await _refused_regrades(
-        session, group, group_id, current_join, storage
-    )
+    withheld = await _withheld_regrades(session, group, group_id, current_join, storage)
+    regradable_count -= sum(withheld.values())
     # Grouped by source job: a 500-task group polls hundreds of rows, not its slots.
     slots = {
         job_id: count
@@ -1389,6 +1415,7 @@ async def read_run_group_operator_retry_state(
         void_rerun_count=void_rerun_count,
         recoverable_count=recoverable_count,
         regradable_count=regradable_count,
+        regrade_skipped_details=dict(withheld),
         newer_version_task_ids=await newer_version_task_ids(
             session, group, principal, void_pairs
         ),

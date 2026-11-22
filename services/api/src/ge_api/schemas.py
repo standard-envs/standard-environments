@@ -2055,6 +2055,8 @@ class RunGroupOperatorRetryStateRead(BaseModel):
     retryable_estimated_usd: Decimal = Field(default=Decimal(0), ge=0)
     #: The retryable runs a regrade would grade again without running the agent.
     regradable_count: int = Field(default=0, ge=0)
+    #: The runs Regrade withholds from that count, by the refusal a press would name.
+    regrade_skipped_details: dict[str, int] = Field(default_factory=dict)
     #: The void or failed trials of succeeded jobs a rerun would replace; counted in
     #: `retryable_count` and priced in `retryable_estimated_usd`.
     void_rerun_count: int = Field(default=0, ge=0)

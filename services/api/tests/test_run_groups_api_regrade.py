@@ -179,12 +179,17 @@ async def test_regrade_refuses_a_source_whose_agent_failed(
         },
     }
     await session.flush()
-    assert (await _state(client, group_id))["regradable_count"] == 1
+    state = await _state(client, group_id)
+    assert state["regradable_count"] == 1
+    # The withheld run is named beside the offered one, as the press skips it (#2436).
+    withheld = {"source agent failed; rerun the agent": 1}
+    assert state["regrade_skipped_details"] == withheld
     response = await _regrade(
         client, group_id, f"failed-source-again-{replacement}-{code}"
     )
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
     queued = await session.get(
         JobSubmission, UUID(response.json()["replacement_job_ids"][0])
     )
@@ -259,6 +264,7 @@ async def test_regrade_is_not_offered_for_a_cancelled_group_and_leaves_it_cancel
     response = await _regrade(client, group_id, "regrade-cancelled-1")
 
     assert state["regradable_count"] == 0
+    assert state["regrade_skipped_details"] == {}
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 0
     group = await session.get(RunGroup, UUID(group_id))
@@ -508,7 +514,10 @@ async def test_a_regrade_harbor_refused_binds_the_record_it_graded(
 
     assert again.status_code == 409, again.text
     assert "Harbor already refused" in again.text
-    assert (await _state(client, group_id))["regradable_count"] == 0
+    state = await _state(client, group_id)
+    assert state["regradable_count"] == 0
+    [(reason, count)] = state["regrade_skipped_details"].items()
+    assert count == 1 and reason.startswith("Harbor already refused this record: ")
 
 
 async def test_a_legacy_in_place_shared_trial_is_offered_regrade(
@@ -1609,8 +1618,15 @@ async def test_cas_regrade_withholds_an_unverified_source_agent(
                 )
             )
     await session.flush()
+    expected = (
+        "source agent failed; rerun the agent"
+        if source_case == "failed"
+        else "retained source agent outcome is unavailable"
+    )
 
-    assert (await _state(client, group_id))["regradable_count"] == 0
+    state = await _state(client, group_id)
+    assert state["regradable_count"] == 0
+    assert state["regrade_skipped_details"] == {expected: 1}
     if replacement_trial is not None:
         detail = await client.get(
             f"/trials/{replacement_trial.trial_id}", headers=as_user(USER)
@@ -1621,11 +1637,6 @@ async def test_cas_regrade_withholds_an_unverified_source_agent(
         )
     refused = await _regrade(client, group_id, f"cas-source-{source_case}-again")
     assert refused.status_code == 202 and refused.json()["created_count"] == 0
-    expected = (
-        "source agent failed; rerun the agent"
-        if source_case == "failed"
-        else "retained source agent outcome is unavailable"
-    )
     assert refused.json()["skipped_details"] == {expected: 1}
 
 
@@ -1677,7 +1688,11 @@ async def test_verifier_failure_does_not_regrade_a_zero_call_source(
         sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
     )
     assert reward is not None and reward.status == "errored"
-    assert (await _state(client, group_id))["regradable_count"] == offered
+    state = await _state(client, group_id)
+    assert state["regradable_count"] == offered
+    assert state["regrade_skipped_details"] == (
+        {} if offered else {"retained source agent outcome is unavailable": 1}
+    )
     if offered:
         return
     response = await client.post(

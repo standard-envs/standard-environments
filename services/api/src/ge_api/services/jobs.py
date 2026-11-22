@@ -279,6 +279,7 @@ OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )
 GRADING_OUTPUTS_UNAVAILABLE = "retained agent outputs are unavailable"
+RETAINED_AGENT_RESULT_MISSING = "retained trial has no successful agent result"
 GRADING_OUTPUTS_TOO_LARGE = "retained agent outputs exceed the regrade evidence bound"
 #: Most bytes a worker-local regrade will digest in the API process; matches
 #: the trial artifact snapshot default (Codex PR 397 security review).
@@ -2040,7 +2041,7 @@ async def retry_grading_job(
         if replacement is not None and grading_replacement_is_active(replacement):
             return replacement
     if not agent_outputs_recorded(trial.harbor_payload):
-        raise JobSubmissionRefused("retained trial has no successful agent result")
+        raise JobSubmissionRefused(RETAINED_AGENT_RESULT_MISSING)
     # A CAS-only replacement's agent marker can be a legacy grader error or a genuine
     # source failure; without provenance it stays refused.
     proven = (

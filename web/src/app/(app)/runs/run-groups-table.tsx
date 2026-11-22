@@ -373,6 +373,7 @@ function GroupRow({
   );
   const retryableCount = retryState.data?.retryableCount ?? 0;
   const regradableCount = retryState.data?.regradableCount ?? 0;
+  const regradeWithheld = Object.entries(retryState.data?.regradeSkippedDetails ?? {});
   // A rerun and a regrade both replace slots, so both refresh the same reads.
   const refreshAfterRetry = () =>
     Promise.all([
@@ -948,19 +949,28 @@ function GroupRow({
                   {retry.error.message}
                 </span>
               ) : null}
-              {regradableCount > 0 ? (
+              {regradableCount > 0 || regradeWithheld.length > 0 ? (
                 <div className="flex flex-wrap items-end gap-2">
-                  {mayControl ? <button
-                    type="button"
-                    disabled={regrade.isPending}
-                    onClick={() => { if (mayControl) regrade.mutate(); }}
-                    className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
-                  >
-                    {regrade.isPending ? "Regrading…" : "Regrade"}
-                  </button> : null}
-                  <span className="text-muted">
-                    {regradableCount} failed at grading; grades them again without running the agent
-                  </span>
+                  {regradableCount > 0 ? (
+                    <>
+                      {mayControl ? <button
+                        type="button"
+                        disabled={regrade.isPending}
+                        onClick={() => { if (mayControl) regrade.mutate(); }}
+                        className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                      >
+                        {regrade.isPending ? "Regrading…" : "Regrade"}
+                      </button> : null}
+                      <span className="text-muted">
+                        {regradableCount} failed at grading; grades them again without running the agent
+                      </span>
+                    </>
+                  ) : null}
+                  {regradeWithheld.map(([reason, count]) => (
+                    <span key={reason} role="status" className="text-warn">
+                      {count} × {reason}
+                    </span>
+                  ))}
                 </div>
               ) : null}
               {regrade.data ? <OperatorRetryResult result={regrade.data} /> : null}

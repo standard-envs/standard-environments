@@ -1609,6 +1609,46 @@ it("prices the retry from the retry-state and shows each refusal in its own word
   expect(JSON.parse(retryBodies[0] ?? "{}")).not.toHaveProperty("spend_ceiling_usd");
 });
 
+it("names each run Regrade withholds, also when none is left to regrade", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/retry-state")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              active_count: 0,
+              pending_count: 0,
+              retryable_count: 2,
+              unavailable_count: 0,
+              recoverable_count: 0,
+              retryable_estimated_usd: "0.66",
+              regradable_count: 0,
+              regrade_skipped_details: { "retained source agent outcome is unavailable": 2 },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("/lineage?")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(pageResponse(groupWire()));
+    }),
+  );
+  renderTable(undefined, GROUP_ID);
+
+  const withheld = await screen.findByText("2 × retained source agent outcome is unavailable");
+  expect(withheld).toHaveAttribute("role", "status");
+  expect(screen.queryByRole("button", { name: "Regrade" })).not.toBeInTheDocument();
+});
+
 it("offers Regrade beside Retry failed with its own count, request and result", async () => {
   const retryBodies: Record<string, unknown>[] = [];
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
