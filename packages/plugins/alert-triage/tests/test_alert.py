@@ -24,6 +24,21 @@ def test_a_source_with_no_link_reference_keeps_every_link() -> None:
     assert SEARCH_CONSOLE["links"][0] in alert.text
 
 
+def test_a_google_alert_keeps_its_error_reporting_link() -> None:
+    """A Monitoring alert may link both its incident and the Error Reporting group."""
+    event = {
+        **SEARCH_CONSOLE,
+        "source_ref": "0.oex726qkyyoz",
+        "links": [
+            "https://console.cloud.google.com/monitoring/alerting/alerts/0.oex726qkyyoz",
+            "https://console.cloud.google.com/errors/abc123",
+            "https://example.test/unrelated",
+        ],
+    }
+    text = alert_for(event).text
+    assert "errors/abc123" in text and "unrelated" not in text
+
+
 def test_a_link_reference_keeps_only_the_links_naming_it() -> None:
     """Aikido's own issue link survives and its other links do not."""
     event = {

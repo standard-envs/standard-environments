@@ -107,6 +107,23 @@ def test_error_group_opens_the_group_the_mail_links_and_keeps_evidence(tmp_path)
     assert kept["projects/p/groups/abc123"]["events"][0]["service"] == "ge-litellm-poc"
 
 
+def test_error_group_masks_a_credential_before_the_agent_or_evidence_sees_it(tmp_path):
+    """An event message is arbitrary error text; a token in it is masked in the reply and file."""
+    secret = "Authorization: Bearer " + "abcdEFGH1234" * 3
+    tools = _tools(
+        {
+            "/groupStats": "errorreporting/group-stats.json",
+            "/events": "errorreporting/events-secret.json",
+            "/groups/abc123": "errorreporting/group.json",
+        },
+        run_dir=tmp_path,
+    )
+    result = tools["error_group"].invoke({"group": "abc123"})
+    evidence = (tmp_path / "evidence" / "error-groups.json").read_text()
+    assert secret not in result and secret not in evidence
+    assert "upstream refused" in result
+
+
 def test_metric_summary_reports_counts_extremes_and_false_samples():
     """Metric summary reports counts extremes and false samples."""
     tools = _tools({"timeSeries": "monitoring/uptime-check-passed-2026-11-03-outage.json"})

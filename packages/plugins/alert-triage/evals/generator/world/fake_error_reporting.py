@@ -28,7 +28,9 @@ def _stats(group: dict[str, Any], events: Sequence[dict[str, Any]]) -> dict[str,
             "trackingIssues": group.get("trackingIssues", []),
         },
         "count": str(len(events)),
-        "affectedUsersCount": str(len({event.get("serviceContext", {}).get("service") for event in events})),
+        "affectedUsersCount": str(
+            len({user for event in events if (user := (event.get("context") or {}).get("user"))})
+        ),
         "firstSeenTime": min(times) if times else None,
         "lastSeenTime": max(times) if times else None,
     }
@@ -58,11 +60,13 @@ class ErrorReporting:
         authorized: Callable[[str], bool],
         groups: Sequence[dict[str, Any]],
         events: dict[str, Sequence[dict[str, Any]]] | None = None,
+        update_authorized: Callable[[str], bool] = lambda token: False,
     ) -> None:
-        """Hold the project's groups and events, and the check of a read token."""
+        """Hold the groups and events, the read check and the resolver's write check."""
         self._log = log
         self._project = project
         self._authorized = authorized
+        self._update_authorized = update_authorized
         self._groups = {group["name"]: copy.deepcopy(group) for group in groups}
         self._events = {
             name: copy.deepcopy(list(rows)) for name, rows in (events or {}).items() if name in self._groups
@@ -81,7 +85,8 @@ class ErrorReporting:
         scheme, _, bearer = call.headers.get("authorization", "").partition(" ")
         found = PATH.fullmatch(call.path)
         with self._lock:
-            authorized = scheme == "Bearer" and self._authorized(bearer)
+            can_update = scheme == "Bearer" and self._update_authorized(bearer)
+            authorized = can_update or (scheme == "Bearer" and self._authorized(bearer))
             if call.host not in self.HOSTS:
                 entry: dict[str, Any] = {"method": "unknown_host", "host": call.host, "path": call.path}
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
@@ -93,11 +98,18 @@ class ErrorReporting:
                 answer = google_refusal(404, "NOT_FOUND", "Requested entity was not found.")
             else:
                 project, group_stats, group = found.groups()
-                entry, answer = self._route(call, project, group_stats, group)
+                entry, answer = self._route(call, project, group_stats, group, can_update)
             self._log.add("error-reporting", {**entry, "status": answer.status})
             return answer
 
-    def _route(self, call: Call, project: str, kind: str | None, group: str | None) -> tuple[dict[str, Any], Answer]:
+    def _route(
+        self,
+        call: Call,
+        project: str,
+        kind: str | None,
+        group: str | None,
+        can_update: bool,
+    ) -> tuple[dict[str, Any], Answer]:
         """Dispatch a matched path, refusing another project like the API does."""
         if kind is not None and project != self._project:
             return {"method": f"{kind}.list", "project": project}, google_refusal(
@@ -138,6 +150,10 @@ class ErrorReporting:
         if call.method == "GET":
             return {"method": "group", "group": group}, Answer(200, _group_body(value))
         if call.method == "PUT":
+            if not can_update:
+                return {"method": "group.update", "group": group}, google_refusal(
+                    403, "PERMISSION_DENIED", "The caller does not have permission"
+                )
             body = call.json()
             if not isinstance(body, dict) or set(body) != {"name", "groupId", "resolutionStatus", "trackingIssues"}:
                 return {"method": "group.update", "group": group}, google_refusal(
@@ -145,12 +161,19 @@ class ErrorReporting:
                 )
             expected = _group_body(value)
             expected["resolutionStatus"] = RESOLVED
-            if {**body, "resolutionStatus": RESOLVED} != expected:
-                return {"method": "group.update", "group": group}, google_refusal(
-                    400, "INVALID_ARGUMENT", "A status update may change only the resolution status."
-                )
+            if body.get("resolutionStatus") != RESOLVED or body != expected:
+                return {
+                    "method": "group.update",
+                    "group": group,
+                    "body": body,
+                }, google_refusal(400, "INVALID_ARGUMENT", "A status update may change only the resolution status.")
             value["resolutionStatus"] = RESOLVED
-            return {"method": "group.update", "group": group, "status": RESOLVED}, Answer(200, _group_body(value))
+            return {
+                "method": "group.update",
+                "group": group,
+                "status": RESOLVED,
+                "body": body,
+            }, Answer(200, _group_body(value))
         return {"method": "unknown", "verb": call.method, "path": call.path}, google_refusal(
             404, "NOT_FOUND", "Requested entity was not found."
         )

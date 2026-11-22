@@ -57,7 +57,12 @@ def _client(handler) -> ErrorReportingClient:
 
 @pytest.mark.parametrize(
     "value",
-    ["abc123", GROUP, f"https://console.cloud.google.com/errors/abc123?project={PROJECT}"],
+    [
+        "abc123",
+        GROUP,
+        f"https://console.cloud.google.com/errors/abc123?project={PROJECT}",
+        f"https://console.cloud.google.com/errors/detail/abc123?project={PROJECT}",
+    ],
 )
 def test_a_group_id_resource_name_or_console_link_names_the_group(value):
     """The mail's console link, a bare id and a resource name all name the same group."""

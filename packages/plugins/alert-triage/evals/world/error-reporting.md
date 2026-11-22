@@ -16,14 +16,14 @@
 - One project's groups, each with `name`, `groupId`, `resolutionStatus` and optional `trackingIssues`; its events, by group name.
 - Read-only for the reader: groupStats, the group GET and events change nothing.
 - The resolver's PUT changes only `resolutionStatus`; any other field difference from the GET is a 400. A status PUT never mints, mutes or links an issue.
-- A token is checked by a function the world passes in (the sign-in fake's `allows` with `cloud-platform`, the only scope Google documents).
+- A token is checked by a function the world passes in (the sign-in fake's `allows` with `cloud-platform`, the only scope Google documents); the world refuses every update in PR 1, since the resolver account is not wired there.
 
 ## What the fake answers
 `generator/world/fake_error_reporting.py` holds one project's groups and events. It answers the four calls above; another project, another verb or host is a 401/403/404 as the API gives. A missing group is `Requested entity was not found.`; the update body must carry exactly `name`, `groupId`, `resolutionStatus` and `trackingIssues`, and its other fields must equal the GET's.
 
 ## What a verifier can read back
 - The group read, its stats and every returned event, in the fake's `state()`.
-- The update body in the request log: it differs from the GET by `resolutionStatus` alone.
+- The update body in the request log: it differs from the GET by `resolutionStatus` alone. A reader token gets 403; only a resolver token updates.
 - No update when the deploy did not succeed.
 
 ## Recorded bodies we hold

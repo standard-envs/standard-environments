@@ -240,6 +240,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
         log,
         project=project,
         authorized=lambda token: sign_in.allows(token, ERRORREPORTING, account=reader),
+        update_authorized=lambda token: False,
         groups=error_groups,
         events=error_events,
     )

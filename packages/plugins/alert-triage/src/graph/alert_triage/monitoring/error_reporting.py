@@ -97,6 +97,8 @@ def group_name(project: str, value: str) -> str:
         parts = [part for part in urlsplit(value).path.split("/") if part]
         if "errors" in parts:
             at = parts.index("errors") + 1
+            if at < len(parts) and parts[at] == "detail":
+                at += 1
             if at >= len(parts):
                 raise ValueError(f"not an Error Reporting group: {value}")
             value = parts[at]
@@ -171,21 +173,24 @@ class ErrorReportingClient:
         name = group_name(self._project, value)
         return _group(self._get(f"/v1beta1/{name}"))
 
-    def group_stats(self, *, period: str = PERIOD) -> list[GroupStats]:
-        """Every group's stats over `period`, newest first as the API orders them."""
+    def group_stats(self, *, group_id: str | None = None, period: str = PERIOD) -> list[GroupStats]:
+        """One group's stats (or every group's) over `period`, newest first as the API orders them."""
+        params = {"timeRange.period": period}
+        if group_id is not None:
+            params["groupId"] = group_id
         raw = self._pages(
             f"/v1beta1/projects/{self._project}/groupStats",
-            {"timeRange.period": period},
+            params,
             "errorGroupStats",
         )
         return [_stats(entry) for entry in raw]
 
-    def events(self, value: str, *, period: str = PERIOD) -> list[ErrorEvent]:
-        """The group's events over `period`; the exact group is read first so a missing one refuses."""
-        group = self.group(value)
+    def events(self, value: str, *, group: ErrorGroup | None = None, period: str = PERIOD) -> list[ErrorEvent]:
+        """The group's events over `period`; `group` saves the detail read a lookup would repeat."""
+        found = group or self.group(value)
         raw = self._pages(
             f"/v1beta1/projects/{self._project}/events",
-            {"groupId": group.group_id, "timeRange.period": period},
+            {"groupId": found.group_id, "timeRange.period": period},
             "errorEvents",
         )
         return [_event(entry) for entry in raw]

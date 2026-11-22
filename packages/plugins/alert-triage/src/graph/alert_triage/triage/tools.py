@@ -6,7 +6,7 @@ import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
 
@@ -18,6 +18,7 @@ from ..monitoring import MonitoringClient, MonitoringError, Series
 from ..monitoring.error_reporting import ErrorReportingClient, ErrorReportingError
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
+from ..redact import redact_json
 from ..web import WebClient, WebError
 from .gate import (
     AFTER_WINDOW,
@@ -78,6 +79,16 @@ def _inside(window: tuple[datetime, datetime], start: str, end: str | None = Non
     if last < first:
         raise ValueError(f"the read ends at {last.isoformat()}, before it starts at {first.isoformat()}")
     return first, last
+
+
+def _error_period(window: tuple[datetime, datetime]) -> str:
+    """The broadest Error Reporting period the API offers that reaches this alert's window."""
+    age = datetime.now(UTC) - window[0]
+    if age <= timedelta(days=1):
+        return "PERIOD_1_DAY"
+    if age <= timedelta(days=7):
+        return "PERIOD_1_WEEK"
+    return "PERIOD_30_DAYS"
 
 
 def _summary(series: Series) -> dict[str, object]:
@@ -191,30 +202,42 @@ def read_tools(
         """Read an Error Reporting group by its id or console link: status, counts and recent events.
         Never changes the group; the link in a Cloud Run alert mail names it."""
         found = error_reports.group(group)
+        period = _error_period(window)
         stats = next(
-            (row for row in error_reports.group_stats() if row.group.name == found.name),
+            (
+                row
+                for row in error_reports.group_stats(group_id=found.group_id, period=period)
+                if row.group.name == found.name
+            ),
             None,
         )
-        events = error_reports.events(found.name)
-        payload = {
-            "group": {
-                "id": found.group_id,
-                "name": found.name,
-                "resolution_status": found.resolution_status,
-            },
-            "count": stats.count if stats else None,
-            "affected_users": stats.affected_users if stats else None,
-            "first_seen": stats.first_seen.isoformat() if stats and stats.first_seen else None,
-            "last_seen": stats.last_seen.isoformat() if stats and stats.last_seen else None,
-            "events": [
-                {
-                    "time": event.event_time.isoformat() if event.event_time else None,
-                    "service": event.service,
-                    "message": event.message,
-                }
-                for event in events
-            ],
-        }
+        events = [
+            event
+            for event in error_reports.events(found.name, group=found, period=period)
+            if event.event_time is not None and window[0] <= event.event_time <= window[1]
+        ]
+        payload = redact_json(
+            {
+                "group": {
+                    "id": found.group_id,
+                    "name": found.name,
+                    "resolution_status": found.resolution_status,
+                },
+                "count": stats.count if stats else None,
+                "affected_users": stats.affected_users if stats else None,
+                "first_seen": stats.first_seen.isoformat() if stats and stats.first_seen else None,
+                "last_seen": stats.last_seen.isoformat() if stats and stats.last_seen else None,
+                "events": [
+                    {
+                        "time": event.event_time.isoformat() if event.event_time else None,
+                        "service": event.service,
+                        "message": event.message,
+                    }
+                    for event in events
+                ],
+                "stats_period": period,
+            }
+        )
         with evidence_lock:
             evidence = run_dir / ERROR_GROUPS_FILE
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}

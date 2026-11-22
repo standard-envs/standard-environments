@@ -16,6 +16,7 @@ PROJECT = "example-project"
 HOST = "clouderrorreporting.googleapis.com"
 GROUP = f"projects/{PROJECT}/groups/abc123"
 TOKEN = "ya29.reader"
+WRITER = "ya29.writer"
 EVENTS = [
     {
         "eventTime": "2026-11-05T19:30:00Z",
@@ -28,8 +29,13 @@ EVENTS = [
 class Wired:
     """One fake group and its events, with the plugin's client talking to it."""
 
-    def __init__(self, tmp_path, authorized=lambda token: token == TOKEN) -> None:
-        """Seed one open group with one event."""
+    def __init__(
+        self,
+        tmp_path,
+        authorized=lambda token: token == TOKEN,
+        update_authorized=lambda token: token == WRITER,
+    ) -> None:
+        """Seed one open group with one event, separate read and writer tokens."""
         self.log = Log(tmp_path / "calls.jsonl")
         self.group = {
             "name": GROUP,
@@ -38,7 +44,12 @@ class Wired:
             "trackingIssues": [{"url": "https://issue.test/1"}],
         }
         self.fake = FakeErrorReporting(
-            self.log, project=PROJECT, authorized=authorized, groups=[self.group], events={GROUP: EVENTS}
+            self.log,
+            project=PROJECT,
+            authorized=authorized,
+            update_authorized=update_authorized,
+            groups=[self.group],
+            events={GROUP: EVENTS},
         )
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -86,7 +97,7 @@ def test_a_status_update_keeps_everything_but_the_status(wired):
         response = client._http.put(
             f"/v1beta1/{current.name}",
             json=body,
-            headers={"Authorization": f"Bearer {TOKEN}"},
+            headers={"Authorization": f"Bearer {WRITER}"},
         )
         assert response.status_code == 200, response.text
         after = client.group("abc123")
@@ -107,10 +118,38 @@ def test_a_status_update_that_changes_a_link_is_refused(wired):
                 "resolutionStatus": "RESOLVED",
                 "trackingIssues": [{"url": "https://issue.test/2"}],
             },
-            headers={"Authorization": f"Bearer {TOKEN}"},
+            headers={"Authorization": f"Bearer {WRITER}"},
         )
     assert response.status_code == 400
     assert "only the resolution status" in response.text
+
+
+def test_a_reader_token_cannot_update_a_group(wired):
+    """Production keeps group updates on the resolver; the reader's token is refused."""
+    with wired.client() as client:
+        response = client._http.put(
+            f"/v1beta1/{GROUP}",
+            json={
+                "name": GROUP,
+                "groupId": "abc123",
+                "resolutionStatus": "RESOLVED",
+                "trackingIssues": [{"url": "https://issue.test/1"}],
+            },
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+    assert response.status_code == 403
+
+
+def test_affected_users_counts_distinct_users_not_services(wired):
+    """Two users on one service are two; an event with no user is none."""
+    wired.fake._events[GROUP] = [
+        {**EVENTS[0], "context": {"user": "one@example.test"}},
+        {**EVENTS[0], "context": {"user": "two@example.test"}},
+        {**EVENTS[0], "context": {}},
+    ]
+    with wired.client() as client:
+        (stats,) = client.group_stats()
+    assert stats.affected_users == 2
 
 
 def test_an_unauthorized_reader_is_refused(wired):

@@ -1,7 +1,6 @@
 # Written for #1881: an Error Reporting group notification; no real mail was available.
 origin = "Written from the Google Error Reporting API's documented shape; no recorded mail was available."
-goal = "needs_you"
-blocker = "the group's events name an upstream refusal, not a cause the repository can fix"
+goal = "ready"
 
 [alert]
 source = "gcp"
@@ -12,6 +11,9 @@ state = "OPEN"
 
 [repository]
 commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
+
+[fix]
+paths = ["services/worker/src/ge_worker/cli_model_listing.py"]
 
 [world]
 gate = "passes"
