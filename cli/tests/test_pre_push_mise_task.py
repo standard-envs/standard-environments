@@ -1639,7 +1639,9 @@ def test_install_hooks_stops_when_the_keepalive_probe_is_cancelled(tmp_path) -> 
         chunks = b""
         while b"\n" not in chunks:
             ready, _, _ = select.select([read_fd], [], [], 5)
-            assert ready, proc.stderr.read() if proc.stderr else b""
+            if not ready:
+                proc.kill()
+                raise AssertionError(proc.stderr.read() if proc.stderr else b"")
             piece = os.read(read_fd, 64)
             assert piece
             chunks += piece
@@ -1718,7 +1720,9 @@ def test_install_hooks_stops_when_the_control_probe_is_cancelled(tmp_path) -> No
         chunks = b""
         while b"\n" not in chunks:
             ready, _, _ = select.select([read_fd], [], [], 10)
-            assert ready, proc.stderr.read() if proc.stderr else b""
+            if not ready:
+                proc.kill()
+                raise AssertionError(proc.stderr.read() if proc.stderr else b"")
             piece = os.read(read_fd, 64)
             assert piece
             chunks += piece
