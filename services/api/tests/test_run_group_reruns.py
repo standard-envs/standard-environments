@@ -36,7 +36,7 @@ from ge_api.services.platform_catalogs import (
     StoredPlatformCatalog,
     store_platform_catalog,
 )
-from ge_api.testing import as_user, worker_sessions
+from ge_api.testing import as_user, statement_log, worker_sessions
 from ge_core.adapters.model_catalogs import GatewayCatalogSource
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.review import ReviewState
@@ -383,12 +383,14 @@ async def test_a_retried_rerun_replays_before_members_are_read(
     assert retried.json()["group_id"] == again.json()["group_id"]
 
 
-async def test_an_own_key_rerun_replays_before_refreshing_a_missing_borrowed_price(
-    client, api_app, session, users, tmp_path
-) -> None:
-    """Replaying an accepted own-key rerun returns its group without pricing again,
-    even when the fresh public row no longer prices its model."""
-    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+async def _own_key_rerun_source(
+    client, api_app, session, tmp_path, *, shared_task: bool = False
+) -> tuple:
+    """Start a one-task benchmark run whose key borrows a stored public quote."""
+    account_requests = []
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
     now = await database_now(session)
     public = _catalog(now, "anthropic/claude-haiku-5.5")
     await store_platform_catalog(session, "openrouter", public)
@@ -398,7 +400,16 @@ async def test_an_own_key_rerun_replays_before_refreshing_a_missing_borrowed_pri
         gateway,
         stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
     )
-    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    benchmark_id, [task] = await _custom_benchmark(session, count=1)
+    if shared_task:
+        task.contributor_id = STRANGER
+        task.visibility = TaskVisibility.SHARED
+        session.add(
+            TaskShare(
+                task_id=task.task_id, user_id=OWNER, granted_by=STRANGER, can_edit=False
+            )
+        )
+        await session.commit()
     body = _request(benchmark_id, {"mode": "all"}, "own-key-rerun-source")
     body["run"] = {
         "targets": [
@@ -410,7 +421,55 @@ async def test_an_own_key_rerun_replays_before_refreshing_a_missing_borrowed_pri
     }
     launched = await client.post("/run-groups", json=body, headers=as_user(OWNER))
     assert launched.status_code == 202, launched.text
-    source = launched.json()
+    assert account_requests and not gateway.asked
+    return launched.json(), task, credential, gateway, account_requests
+
+
+@pytest.mark.parametrize("refusal", ["unsettled", "wrong_version", "revoked_share"])
+async def test_a_refused_own_key_rerun_does_not_prepare_pricing(
+    client, api_app, session, users, tmp_path, refusal: str
+) -> None:
+    """A rerun keeps its eligibility refusal without provider I/O."""
+    source, task, _, gateway, account_requests = await _own_key_rerun_source(
+        client, api_app, session, tmp_path, shared_task=refusal == "revoked_share"
+    )
+    body = {"idempotency_key": "refused-own-key-rerun", "scope": "all"}
+    reason = "this run is still going"
+    if refusal == "wrong_version":
+        await _fail(session, (await _jobs(source))[task.task_id])
+        await _repoint(session, task)
+        body["scope"] = "newer_versions"
+        body["newer_task_id"] = str(task.task_id)
+        reason = "that task's newer version is not offered by this run"
+    if refusal == "revoked_share":
+        await _finish(session, source)
+        await session.execute(
+            sa.delete(TaskShare).where(TaskShare.task_id == task.task_id)
+        )
+        reason = "the exact task selection is not runnable"
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), "acme/alpha")
+    )
+    await session.commit()
+    before = len(account_requests)
+
+    refused = await client.post(
+        f"/run-groups/{source['group_id']}/rerun", json=body, headers=as_user(OWNER)
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert reason in refused.json()["detail"]
+    assert (len(account_requests), len(gateway.asked)) == (before, 0)
+    assert await session.scalar(sa.select(sa.func.count(RunGroup.group_id))) == 1
+
+
+async def test_an_own_key_rerun_replays_before_refreshing_a_missing_borrowed_price(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Replaying an accepted own-key rerun keeps its group and quote."""
+    source, _, credential, gateway, _ = await _own_key_rerun_source(
+        client, api_app, session, tmp_path
+    )
     await _finish(session, source)
     again = await _rerun(client, source, "own-key-rerun-replay")
     assert again.status_code == 202, again.text
@@ -430,6 +489,95 @@ async def test_an_own_key_rerun_replays_before_refreshing_a_missing_borrowed_pri
     assert replayed.status_code == 202, replayed.text
     assert replayed.json()["group_id"] == rerun["group_id"]
     assert gateway.asked == []
+
+
+async def test_a_filling_own_key_campaign_rerun_prices_before_claiming(
+    client, api_app, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A newer campaign tile gets a fresh quote while its rerun is still held."""
+    from test_campaigns_api import _campaign_row
+    from test_campaigns_custom_api import _community, _newer_ids, _push_fix, _start
+
+    from ge_api.services.campaign_reconcile import reconcile_campaigns
+    from ge_worker.store import fail_pending, held_from_admission
+
+    account_requests = []
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
+    benchmark_id, _, tasks = await _community(client, session, fake_catalogs, count=3)
+    _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
+    public = _catalog(await database_now(session), "anthropic/claude-haiku-5.5")
+    await store_platform_catalog(session, "openrouter", public)
+    await session.commit()
+    gateway = _Gateway(public)
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    run = {
+        "targets": [
+            {"harness": "codex", "provider_model_id": "anthropic/claude-haiku-5-5"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+        "sandbox": {"provider": "docker"},
+    }
+    started = await _start(client, benchmark_id, run, last=0)
+    job = await session.scalar(
+        sa.select(JobSubmission)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+        )
+        .where(
+            RunGroupAttemptExecution.group_id == UUID(started["group_id"]),
+            held_from_admission(),
+        )
+    )
+    assert job is not None and job.status is RunStatus.PENDING
+    await fail_pending(
+        session,
+        job,
+        error="runner image preparation failed",
+        failure_reason="runner_image_preparation_failed",
+        failure_retryable=False,
+    )
+    await session.commit()
+    await reconcile_campaigns(session)
+    fixed = await _push_fix(client, session, tmp_path, tasks[0])
+    assert (await _campaign_row(session, started)).status == "filling"
+    assert await _newer_ids(client, started["group_id"]) == [str(fixed)]
+    gateway.catalog = _catalog(
+        await database_now(session), "anthropic/claude-haiku-5.5", price="0.000011"
+    )
+    before = len(gateway.asked), len(account_requests)
+    url = f"/run-groups/{started['group_id']}/rerun"
+    body = {"idempotency_key": "held-own-key-rerun", "scope": "newer_versions"}
+
+    with statement_log(session) as statements:
+        rerun = await client.post(url, json=body, headers=as_user(OWNER))
+    replay = await client.post(url, json=body, headers=as_user(OWNER))
+
+    assert rerun.status_code == replay.status_code == 202, (rerun.text, replay.text)
+    assert rerun.json()["group_id"] == replay.json()["group_id"]
+    assert (len(gateway.asked), len(account_requests)) == (before[0] + 1, before[1] + 1)
+    sql = [statement.lower().lstrip() for statement in statements]
+    refresh = next(
+        i
+        for i, s in enumerate(sql)
+        if s.startswith(("insert into platform_catalogs", "update platform_catalogs"))
+    )
+    claim = next(
+        i for i, s in enumerate(sql) if s.startswith("insert into campaign_tasks")
+    )
+    assert refresh < claim
+    [child] = rerun.json()["children"]
+    assert child["task_id"] == str(fixed)
+    route = await session.get(JobGatewayRoute, UUID(child["job_id"]))
+    assert route is not None and route.input_cost_per_token == 0.000011
+    assert (await _campaign_row(session, started)).status == "filling"
 
 
 async def test_a_comparison_rerun_primes_a_later_own_key_sibling_before_locking(
@@ -1559,9 +1707,8 @@ async def test_use_latest_version_reruns_a_void_trial_whose_task_moved(
     ]
 
 
-async def _committed_source(client, api_app, isolated_engine, monkeypatch, key: str):
-    """A run on committed sessions whose one failed task moved, so two requests run in
-    two transactions; the session factory, the run and the newer task."""
+async def _committed_api(api_app, isolated_engine, monkeypatch):
+    """Give overlapping requests separate committed sessions with seeded identities."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
@@ -1574,7 +1721,14 @@ async def _committed_source(client, api_app, isolated_engine, monkeypatch, key: 
                 User(user_id=ADMIN, role=Role.ADMIN, display_name="Admin"),
             ]
         )
-        await seed.flush()
+        await seed.commit()
+    return factory
+
+
+async def _committed_source(client, api_app, isolated_engine, monkeypatch, key: str):
+    """A run on separate sessions whose one failed task moved, and its newer task."""
+    factory = await _committed_api(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
         benchmark_id, forks = await _custom_benchmark(seed, count=1)
         await seed.commit()
         first = await _launch(client, benchmark_id, {"mode": "all"}, key)
@@ -1582,6 +1736,51 @@ async def _committed_source(client, api_app, isolated_engine, monkeypatch, key: 
         await _fail(seed, (await _jobs(first))[forks[0].task_id])
         fixed = await _repoint(seed, forks[0])
     return factory, first, fixed
+
+
+async def test_an_own_key_latest_rerun_replays_a_group_created_during_preflight(
+    client, api_app, isolated_engine, monkeypatch, tmp_path
+) -> None:
+    """A same-key replay sees the winner during preflight and skips provider I/O."""
+    from ge_api.services import run_group_reruns
+
+    factory = await _committed_api(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
+        source, task, _, gateway, account_requests = await _own_key_rerun_source(
+            client, api_app, seed, tmp_path
+        )
+        await _fail(seed, (await _jobs(source))[task.task_id])
+        fixed = await _repoint(seed, task)
+        await store_platform_catalog(
+            seed, "openrouter", _catalog(await database_now(seed), "acme/alpha")
+        )
+        await seed.commit()
+    at_preview, winner_finished = asyncio.Event(), asyncio.Event()
+    select_newer = run_group_reruns._newer_versions_request
+
+    async def pause_first_preview(*args, **kwargs):
+        """Let the second request commit after the first misses its replay lookup."""
+        if not at_preview.is_set():
+            at_preview.set()
+            await winner_finished.wait()
+        return await select_newer(*args, **kwargs)
+
+    monkeypatch.setattr(
+        run_group_reruns, "_newer_versions_request", pause_first_preview
+    )
+    async with asyncio.timeout(60):
+        async with asyncio.TaskGroup() as requests:
+            waiting = requests.create_task(_use_latest(client, source, "shared-key"))
+            await at_preview.wait()
+            winner = await _use_latest(client, source, "shared-key")
+            after_winner = len(account_requests), len(gateway.asked)
+            winner_finished.set()
+    replay = waiting.result()
+
+    assert winner.status_code == replay.status_code == 202, (winner.text, replay.text)
+    assert winner.json()["group_id"] == replay.json()["group_id"]
+    assert (len(account_requests), len(gateway.asked)) == after_winner
+    assert await _reruns_holding(factory, source, fixed) == 1
 
 
 async def _overlapping(isolated_engine, monkeypatch, held: str, first, second):

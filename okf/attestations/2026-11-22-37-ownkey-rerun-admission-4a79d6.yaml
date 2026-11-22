@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey-rerun-admission"
+  at: "2026-11-22T08:09:00Z"
+  kind: reread
+  status: pass
+  method: "Read the borrowed-price and Run again notes against the rerun router, eligibility reads and final locked selection."
+  details: "Own-key reruns check settlement or eligible newer tasks before the credential-scoped lookup and repeat selection under the advisory lock. Replays keep their frozen price."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey-rerun-admission"
+  at: "2026-11-22T08:15:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependent notes for rerun eligibility, pricing, held campaigns and worker activation. Checked the matched campaign quote paragraph and the rerun API diff; did not reread the full dependent notes."
+  details: "The change moves API eligibility ahead of an own-key lookup. The campaign quote, runner admission, Temporal workflows and artifact rules in these notes apply as written."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/37-ownkey-rerun-admission"
+  at: "2026-11-22T08:15:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependent notes for rerun eligibility, pricing, held campaigns and worker activation. Checked the matched campaign quote paragraph and the rerun API diff; did not reread the full dependent notes."
+  details: "The change moves API eligibility ahead of an own-key lookup. The campaign quote, runner admission, Temporal workflows and artifact rules in these notes apply as written."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/37-ownkey-rerun-admission"
+  at: "2026-11-22T08:15:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependent notes for rerun eligibility, pricing, held campaigns and worker activation. Checked the matched campaign quote paragraph and the rerun API diff; did not reread the full dependent notes."
+  details: "The change moves API eligibility ahead of an own-key lookup. The campaign quote, runner admission, Temporal workflows and artifact rules in these notes apply as written."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/37-ownkey-rerun-admission"
+  at: "2026-11-22T08:15:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependent notes for rerun eligibility, pricing, held campaigns and worker activation. Checked the matched campaign quote paragraph and the rerun API diff; did not reread the full dependent notes."
+  details: "The change moves API eligibility ahead of an own-key lookup. The campaign quote, runner admission, Temporal workflows and artifact rules in these notes apply as written."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/37-ownkey-rerun-admission"
+  at: "2026-11-22T08:15:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched dependent notes for rerun eligibility, pricing, held campaigns and worker activation. Checked the matched campaign quote paragraph and the rerun API diff; did not reread the full dependent notes."
+  details: "The change moves API eligibility ahead of an own-key lookup. The campaign quote, runner admission, Temporal workflows and artifact rules in these notes apply as written."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey-rerun-admission"
+  at: "2026-11-22T08:39:30Z"
+  kind: reread
+  status: pass
+  method: "Read the borrowed-price paragraph against the rerun request and the shared task selector with the benchmark lock disabled during preview."
+  details: "Run again checks current task access before own-key pricing, and authoritative selection still runs under its existing locks."
