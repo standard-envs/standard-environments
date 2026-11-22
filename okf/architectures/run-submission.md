@@ -1417,7 +1417,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   once for every record, a plain run's included, and keeps it on
   `RegradeRoot.trial_count`, so neither the preview nor the press (`retry_grading_job`)
   reads a record count of its own. The preview's one other count read covers only the
-  jobs the walk did not count, such as a source-only regrade's source job. One
+  jobs the walk did not count, such as a source-only regrade's source job. The press
+  walks each slot's trial once, with the source check (`regrade_root`), and passes that
+  walk to `retry_grading_job` as `checked_root`, which then skips its own two walks. One
   `visible_to` read per owner decides this before any task.toml is read, so no viewer
   sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
   its lineage walk included, binds its ids as one array, so the preview still loads for a

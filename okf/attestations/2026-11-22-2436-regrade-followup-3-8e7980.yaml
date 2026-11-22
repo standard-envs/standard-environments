@@ -1,0 +1,37 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-3"
+  at: "2026-11-22T23:41:17.499499Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade trial-count paragraph against run_group_retries._trial_regrade_job (regrade_root with check_source, checked_root=root) and jobs.retry_grading_job (checked_root replaces its lineage-only walk and its source-checked walk); the rest of the note was not reread."
+  details: "The run-group press walks a slot's trial once with the source check and passes that walk to retry_grading_job as checked_root, which then skips its own two walks."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2436-regrade-followup-3"
+  at: "2026-11-22T23:41:19.251608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on the run-group Regrade press passing its source-checked walk to retry_grading_job. Searched each for retry_grading_job, regrade_root, checked_root, _trial_regrade_job, lineage walk, trial_count and source_job_trial_counts: task-qa matched retry_grading_job only about slot and draft pins, worker-loop only in its attestation history; not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2436-regrade-followup-3"
+  at: "2026-11-22T23:41:19.251608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on the run-group Regrade press passing its source-checked walk to retry_grading_job. Searched each for retry_grading_job, regrade_root, checked_root, _trial_regrade_job, lineage walk, trial_count and source_job_trial_counts: task-qa matched retry_grading_job only about slot and draft pins, worker-loop only in its attestation history; not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2436-regrade-followup-3"
+  at: "2026-11-22T23:41:19.251608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on the run-group Regrade press passing its source-checked walk to retry_grading_job. Searched each for retry_grading_job, regrade_root, checked_root, _trial_regrade_job, lineage walk, trial_count and source_job_trial_counts: task-qa matched retry_grading_job only about slot and draft pins, worker-loop only in its attestation history; not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2436-regrade-followup-3"
+  at: "2026-11-22T23:41:19.251608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on the run-group Regrade press passing its source-checked walk to retry_grading_job. Searched each for retry_grading_job, regrade_root, checked_root, _trial_regrade_job, lineage walk, trial_count and source_job_trial_counts: task-qa matched retry_grading_job only about slot and draft pins, worker-loop only in its attestation history; not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2436-regrade-followup-3"
+  at: "2026-11-22T23:41:19.251608Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on the run-group Regrade press passing its source-checked walk to retry_grading_job. Searched each for retry_grading_job, regrade_root, checked_root, _trial_regrade_job, lineage walk, trial_count and source_job_trial_counts: task-qa matched retry_grading_job only about slot and draft pins, worker-loop only in its attestation history; not reread."

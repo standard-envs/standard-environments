@@ -2415,28 +2415,36 @@ def _answered_zero_counter(payload: dict) -> dict:
     }
 
 
+@pytest.mark.parametrize("planned", [1, 2])
 async def test_regrade_reads_a_roots_answered_calls_as_the_press_does(
-    client, session, users, tmp_path, stored_bundle, bundle_storage
+    client, session, users, tmp_path, stored_bundle, bundle_storage, planned
 ) -> None:
-    """A root whose one-trial job's gateway answered calls proves its agent ran, as the
-    press reads it from the job's trial count, so the panel offers both slots."""
+    """A root's answered gateway calls prove its agent ran only when its job planned
+    one trial; the panel reads the job's trial count as the press does."""
+    key = f"regrade-root-calls-{planned}"
     group_id, tasks, _, roots, regrades = await _two_regraded_slots(
-        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-calls"
+        client, session, tmp_path, stored_bundle, bundle_storage, key
     )
     for job, task in zip(regrades, tasks, strict=True):
         _fail(job, stage="grader", reason="grader_transport")
         await _keep_trial(session, job, task, tmp_path, bundle_storage)
     roots[0].harbor_payload = _answered_zero_counter(roots[0].harbor_payload)
+    # When the job planned two trials, its calls may belong to a sibling that kept none.
+    (await session.get(Job, roots[0].job_id)).n_total_trials = planned
     await session.flush()
+    offered = 2 if planned == 1 else 1
+    withheld = (
+        {} if planned == 1 else {"retained source agent outcome is unavailable": 1}
+    )
 
     state = await _state(client, group_id)
-    response = await _regrade(client, group_id, "regrade-root-calls-again")
+    response = await _regrade(client, group_id, f"{key}-again")
 
     assert response.status_code == 202, response.text
-    assert response.json()["skipped_details"] == {}, response.text
-    assert response.json()["created_count"] == 2, response.text
-    assert state["regrade_skipped_details"] == {}
-    assert state["regradable_count"] == 2
+    assert response.json()["skipped_details"] == withheld, response.text
+    assert response.json()["created_count"] == offered, response.text
+    assert state["regrade_skipped_details"] == withheld
+    assert state["regradable_count"] == offered
 
 
 async def test_regrade_withholds_a_root_whose_judge_shares_its_gateway_as_pressed(
@@ -2508,3 +2516,31 @@ async def test_a_regrade_counts_its_roots_trials_once(
 
     assert queued.retry_of_trial_id == roots[0].trial_id
     assert counted == [{roots[0].job_id}]
+
+
+async def test_a_slot_regrade_counts_its_roots_trials_once(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, monkeypatch
+) -> None:
+    """The Regrade button passes its walk of a slot's trial to `retry_grading_job`, so
+    one press counts the root's job once."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-press-count", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    counted: list[set[UUID]] = []
+    real = regrade_policy.source_job_trial_counts
+
+    async def count(read_on, job_ids):
+        """Record the jobs each count read names, then read them."""
+        counted.append(set(job_ids))
+        return await real(read_on, job_ids)
+
+    monkeypatch.setattr(regrade_policy, "source_job_trial_counts", count)
+
+    response = await _regrade(client, group_id, "regrade-press-count-1")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert counted == [{jobs[0].job_id}]

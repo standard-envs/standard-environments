@@ -117,6 +117,7 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL, spends_owner_keys
 from ge_api.services.regrade import (
+    RegradeRoot,
     latest_regrade_choice,
     provenance_failure,
     regrade_task_choices,
@@ -1974,6 +1975,7 @@ async def retry_grading_job(
     may_spend_owner_keys: bool,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     purpose: str = REPLACE_GRADING,
+    checked_root: RegradeRoot | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
     pick another reviewed judge, *task_id* pin a version, *environment* pick a lane;
@@ -1994,7 +1996,12 @@ async def retry_grading_job(
     grading = await session.get(JobSubmission, trial.job_id, populate_existing=True)
     if grading is None:
         raise JobSubmissionRefused("retained trial has no source job")
-    root = await regrade_root_trial(session, trial)
+    # A caller that walked *source_trial_id* with the source check passes that walk.
+    root = (
+        checked_root.trial
+        if checked_root is not None
+        else await regrade_root_trial(session, trial)
+    )
     # Authorize the run the grading stands for, not only the trial asked for: a judge
     # someone added is their trial, but a replace of it would replace the owner's grade.
     if not await may_grade(session, root, principal, purpose):
@@ -2035,7 +2042,9 @@ async def retry_grading_job(
     grading = locked_jobs.get(trial.job_id)
     if grading is None:
         raise JobSubmissionRefused("the source job is no longer recorded")
-    root_resolution = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
+    root_resolution = (
+        checked_root or (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
+    )
     if root_resolution.cyclic:
         raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)
     root = root_resolution.trial
@@ -2635,10 +2644,11 @@ def _judge_credential_refusal(
 GRADING_LINEAGE_CYCLIC = "regrade lineage is cyclic; this trial cannot be regraded"
 
 
-async def regrade_root_trial(
+async def regrade_root(
     session: AsyncSession, trial: Trial, *, check_source: bool = False
-) -> Trial:
-    """Follow a trial's regrade lineage and optionally refuse an unknown source."""
+) -> RegradeRoot:
+    """Walk a trial's regrade lineage, refusing a cycle and, with *check_source*, a
+    failed source."""
     root = (await resolve_regrade_roots(session, [trial], check_source=check_source))[
         trial.trial_id
     ]
@@ -2646,7 +2656,14 @@ async def regrade_root_trial(
         raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)
     if refusal := source_agent_failure_refusal(root.source_failure):
         raise JobSubmissionRefused(refusal)
-    return root.trial
+    return root
+
+
+async def regrade_root_trial(
+    session: AsyncSession, trial: Trial, *, check_source: bool = False
+) -> Trial:
+    """Follow a trial's regrade lineage and optionally refuse an unknown source."""
+    return (await regrade_root(session, trial, check_source=check_source)).trial
 
 
 async def grading_source_judge(
