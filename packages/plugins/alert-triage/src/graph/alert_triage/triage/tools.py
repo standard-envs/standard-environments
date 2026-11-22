@@ -1,27 +1,45 @@
 """The triage agent's read-only tools over Monitoring, Logging, IAM, OSV.dev and the repository."""
 
 import functools
+import ipaddress
 import json
 import re
 import subprocess
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
 from langchain_core.tools import BaseTool, ToolException, tool
 
 from .._time import utc
 from ..advisories import OSVClient, OSVError, lowest_clear_version
 from ..monitoring import MonitoringClient, MonitoringError, Series
+from ..monitoring.error_reporting import ErrorReportingClient, ErrorReportingError, group_name
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
+from ..redact import redact_json
 from ..web import WebClient, WebError
-from .gate import AFTER_WINDOW, GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
+from .gate import (
+    AFTER_WINDOW,
+    ERROR_GROUPS_FILE,
+    GCP_ALERTS_FILE,
+    LOCKED_COPIES_FILE,
+    URL_CHECKS_FILE,
+)
 from .locked import locked_copies as find_locked_copies
 
-_REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError, WebError)
+_REPORTED = (
+    ValueError,
+    MonitoringError,
+    LoggingError,
+    IamError,
+    ErrorReportingError,
+    OSVError,
+    WebError,
+)
 
 
 def _reported(body: Callable[..., str]) -> Callable[..., str]:
@@ -65,6 +83,67 @@ def _inside(window: tuple[datetime, datetime], start: str, end: str | None = Non
     return first, last
 
 
+def _error_period(window: tuple[datetime, datetime]) -> str:
+    """The broadest Error Reporting period the API offers that reaches this alert's window."""
+    age = datetime.now(UTC) - window[0]
+    if age <= timedelta(days=1):
+        return "PERIOD_1_DAY"
+    if age <= timedelta(days=7):
+        return "PERIOD_1_WEEK"
+    return "PERIOD_30_DAYS"
+
+
+SIGNED_URL = re.compile(
+    r"https?://[^\s\"'<>]+(?:X-Goog-Signature|X-Amz-Signature|Signature=|sig=)[^\s\"'<>]*",
+    re.I,
+)
+
+
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+IP = re.compile(
+    r"\b(?:\d{1,3}\.){3}\d{1,3}\b|"
+    r"(?<![\w:])(?:::ffff:(?:\d{1,3}\.){3}\d{1,3}|"
+    r"::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|"
+    r"(?::[0-9a-f]{1,4}){2,7})(?![\w:])|"
+    r"(?<![\w:])(?:[0-9a-f]{1,4}:){1,7}:?[0-9a-f]{0,4}(?![\w:])",
+    re.I,
+)
+
+
+def _mask_ip(match: re.Match[str]) -> str:
+    """Mask a token only when it parses as an IP address, never a clock time or stack address."""
+    if match[0] == "::":
+        return match[0]
+    try:
+        ipaddress.ip_address(match[0])
+    except ValueError:
+        return match[0]
+    return "[redacted:ip]"
+
+
+def _safe_text(text: str) -> str:
+    """A string without signed URLs, emails or IP addresses before the agent or evidence sees it."""
+    return IP.sub(
+        _mask_ip,
+        EMAIL.sub("[redacted:email]", SIGNED_URL.sub("[redacted:signed-url]", text)),
+    )
+
+
+def _safe_context(value: Any) -> Any:
+    """Event context with request and user identifiers and every signed URL removed."""
+    if isinstance(value, str):
+        return _safe_text(value)
+    if isinstance(value, list):
+        return [_safe_context(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    request = dict(value.get("httpRequest") or {})
+    request.pop("url", None)
+    request.pop("remoteIp", None)
+    kept = {name: _safe_context(item) for name, item in value.items() if name not in {"httpRequest", "user"}}
+    return {**kept, **({"httpRequest": _safe_context(request)} if request else {})}
+
+
 def _summary(series: Series) -> dict[str, object]:
     """Reduce a time series to what triage reads: labels, extent, extremes and false samples."""
     points = series.points
@@ -87,6 +166,8 @@ def read_tools(
     *,
     monitoring: MonitoringClient,
     logs: LoggingClient,
+    error_reports: ErrorReportingClient,
+    alert_group: str | None = None,
     iam: IamClient,
     osv: OSVClient,
     repo_dir: Path,
@@ -171,6 +252,70 @@ def read_tools(
 
     @tool
     @_reported
+    def error_group(group: str) -> str:
+        """Read an Error Reporting group by its id or console link: status, counts and recent events.
+        Never changes the group; the link in a Cloud Run alert mail names it."""
+        if alert_group is None:
+            raise ValueError("this alert names no Error Reporting group")
+        wanted = group_name(error_reports.project, alert_group)
+        if group_name(error_reports.project, group) != wanted:
+            raise ValueError("this alert names a different Error Reporting group")
+        found = error_reports.group(wanted)
+        period = _error_period(window)
+        uncovered = window[0] < datetime.now(UTC) - timedelta(days=30)
+        stats = next(
+            (
+                row
+                for row in error_reports.group_stats(
+                    group_id=found.group_id,
+                    parent=found.name.rsplit("/groups/", 1)[0],
+                    period=period,
+                )
+                if row.group.name == found.name
+            ),
+            None,
+        )
+        events = [
+            event
+            for event in error_reports.events(found.name, group=found, period=period)
+            if event.event_time is not None and window[0] <= event.event_time <= window[1]
+        ]
+        payload = redact_json(
+            {
+                "group": {
+                    "id": found.group_id,
+                    "name": found.name,
+                    "resolution_status": found.resolution_status,
+                },
+                "window_uncovered": uncovered,
+                "stats": {
+                    "period": period,
+                    "count": stats.count if stats else None,
+                    "affected_users": stats.affected_users if stats else None,
+                    "first_seen": stats.first_seen.isoformat() if stats and stats.first_seen else None,
+                    "last_seen": stats.last_seen.isoformat() if stats and stats.last_seen else None,
+                },
+                "events": [
+                    {
+                        "time": event.event_time.isoformat() if event.event_time else None,
+                        "service": event.service,
+                        "message": _safe_text(event.message),
+                        "context": _safe_context(event.context),
+                    }
+                    for event in events
+                ],
+            }
+        )
+        with evidence_lock:
+            evidence = run_dir / ERROR_GROUPS_FILE
+            kept = json.loads(evidence.read_text()) if evidence.exists() else {}
+            kept[found.name] = payload
+            evidence.parent.mkdir(parents=True, exist_ok=True)
+            evidence.write_text(json.dumps(kept, indent=1))
+        return json.dumps(payload)
+
+    @tool
+    @_reported
     def iam_policy(member: str) -> str:
         """List the live project IAM bindings (role, members, condition) whose members contain `member`, e.g.
         `alert-triage-reader@` or `serviceAccount:ge-batch-worker@`; an empty `member` lists every binding."""
@@ -234,6 +379,7 @@ def read_tools(
         gcp_alerts,
         metric_summary,
         log_records,
+        error_group,
         iam_policy,
         locked_copies,
         git_history,

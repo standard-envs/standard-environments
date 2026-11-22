@@ -7,8 +7,8 @@ from step_world import step_module
 module = step_module("step.reader_token")
 
 
-def test_the_token_is_the_reader_accounts_with_read_scopes_alone(monkeypatch):
-    """The token is the reader accounts with read scopes alone."""
+def test_the_token_is_the_reader_accounts_with_the_documented_scopes(monkeypatch):
+    """The token is the reader accounts with the documented scopes; IAM bounds what it can read."""
     seen = {}
 
     class Source:
@@ -36,5 +36,6 @@ def test_the_token_is_the_reader_accounts_with_read_scopes_alone(monkeypatch):
     assert seen["target_scopes"] == [
         "https://www.googleapis.com/auth/monitoring.read",
         "https://www.googleapis.com/auth/logging.read",
+        "https://www.googleapis.com/auth/cloud-platform",
     ]
     assert seen["lifetime"] == 3600 and seen["refreshed"] is True

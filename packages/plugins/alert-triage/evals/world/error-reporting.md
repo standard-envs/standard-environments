@@ -1,0 +1,35 @@
+# Error Reporting
+
+**Fake answers for:** clouderrorreporting.googleapis.com
+**Hosts:** clouderrorreporting.googleapis.com (`src/graph/alert_triage/monitoring/error_reporting.py:12`, the default base URL).
+**Plugin code:** `src/graph/alert_triage/monitoring/error_reporting.py` (client), `src/graph/alert_triage/triage/tools.py` (`error_group`), `src/graph/alert_triage/triage_run.py` (builds the reader with the run's token). Paths drop the leading `packages/plugins/alert-triage/`.
+
+## Calls the plugin makes
+| Method and path | What the plugin sends | What it reads from the answer | Call site |
+| --- | --- | --- | --- |
+| GET `/v1beta1/projects/{project}/groupStats` | `timeRange.period` (`PERIOD_1_DAY`); later pages `pageToken`. Header `Authorization: Bearer <reader>`. | `errorGroupStats[]`: `group.name`, `group.groupId`, `group.resolutionStatus`, `group.trackingIssues`, `count`, `affectedUsersCount`, `firstSeenTime`, `lastSeenTime`; `nextPageToken`. | `error_reporting.py:group_stats`, reached through `error_group` |
+| GET `/v1beta1/{group.name}` | The group's resource name. | `name`, `groupId`, `resolutionStatus`, `trackingIssues`. | `error_reporting.py:group`, `events` |
+| GET `/v1beta1/projects/{project}/events` | `groupId`, `timeRange.period`; later pages `pageToken`. | `errorEvents[]`: `eventTime`, `serviceContext.service`, `message`, `context`; `nextPageToken`. | `error_reporting.py:events` |
+| PUT `/v1beta1/{group.name}` | The full group read by the GET, with only `resolutionStatus` changed to `RESOLVED`. | The updated group. | resolver only (PR 2) |
+
+## State the fake must keep
+- One project's groups, each with `name`, `groupId`, `resolutionStatus` and optional `trackingIssues`; its events, by group name.
+- Read-only for the reader: groupStats, the group GET and events change nothing.
+- The resolver's PUT changes only `resolutionStatus`; any other field difference from the GET is a 400. A status PUT never mints, mutes or links an issue.
+- A token is checked by a function the world passes in (the sign-in fake's `allows` with `cloud-platform`, the only scope Google documents); the world refuses every update in PR 1, since the resolver account is not wired there.
+
+## What the fake answers
+`generator/world/fake_error_reporting.py` holds one project's groups and events. It answers the four calls above; another project, another verb or host is a 401/403/404 as the API gives. A missing group is `Requested entity was not found.`; the update body must carry exactly `name`, `groupId`, `resolutionStatus` and `trackingIssues`, and its other fields must equal the GET's.
+
+## What a verifier can read back
+- The group read, its stats and every returned event, in the fake's `state()`.
+- The update body in the request log: it differs from the GET by `resolutionStatus` alone. A reader token gets 403; only a resolver token updates.
+- No update when the deploy did not succeed.
+
+## Recorded bodies we hold
+None. The shapes are Google's discovery document for v1beta1 and the public API reference; no real call was made from this Mac.
+
+## Not known yet
+- Whether Google's PUT preserves a link added between the GET and the PUT; the read-modify-write is the chosen mitigation (a negligible race, named in the PR).
+- Whether every Error Reporting notification mail carries a `console.cloud.google.com/errors/<id>` link; the reader accepts the id from the link, a bare id or the resource name.
+

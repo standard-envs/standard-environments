@@ -1,0 +1,29 @@
+origin = "Written from the Google Error Reporting API's documented shape; no recorded mail was available."
+goal = "needs_you"
+blocker = "the group's events name an upstream refusal the repository does not cause"
+
+[alert]
+source = "gcp"
+ref = "0.oeo5ywy8j87u"
+email = "tests/data/gmail/message-error-reporting-group.json"
+policy = "GE error log lines"
+state = "OPEN"
+
+[repository]
+commit = "0f05f4ec5e940162259ee23a7239eada5a1c9556"
+
+[world]
+gate = "passes"
+codex = "finishes"
+alerts = "tests/data/monitoring/alerts.json"
+log_entries = "tests/data/logging/error-lines-2026-11-05T1854.json"
+policy = "tests/data/iam/project-policy.json"
+error_groups = "tests/data/errorreporting/groups.json"
+error_events = "tests/data/errorreporting/case-events.json"
+
+[world.secrets]
+slack_bot_token = "alert-triage-slack-bot-token"
+github_app = "alert-triage-github-app"
+gmail_client = "alert-triage-gmail-oauth-client"
+gmail_refresh_token = "alert-triage-gmail-refresh-token"
+github_oauth_token = "alert-triage-github-oauth-token"

@@ -1,0 +1,11 @@
+{
+ "errorGroupStats": [
+  {
+   "group": {"name": "projects/p/groups/abc123", "groupId": "abc123", "resolutionStatus": "OPEN"},
+   "count": "3",
+   "affectedUsersCount": "1",
+   "firstSeenTime": "2026-11-05T19:00:00Z",
+   "lastSeenTime": "2026-11-05T19:30:00Z"
+  }
+ ]
+}

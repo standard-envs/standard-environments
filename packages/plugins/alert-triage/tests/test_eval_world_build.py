@@ -27,6 +27,7 @@ from step_world import step_module
 from ge_core.plugin_step import StepContext
 
 world_builder = world_module("world")
+Call = world_module("exchange").Call
 world_server = world_module("server")
 serve = world_server.serve
 
@@ -199,6 +200,7 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
         "gmail",
         "monitoring",
         "logging",
+        "error-reporting",
         "resource_manager",
         "github-rest",
         "github-git",
@@ -412,6 +414,44 @@ def test_a_commit_the_source_does_not_hold_is_refused_with_what_the_fetch_said(t
     folder.mkdir()
     with pytest.raises(ValueError, match="cannot be fetched from .*: .+"):
         world_builder.build(_case(tmp_path, COMMIT, "0" * 39 + "1"), folder, REPO_ROOT)
+
+
+def test_the_error_reporting_case_serves_its_group(tmp_path):
+    """The Error Reporting case builds a world whose fake opens the group its mail links."""
+    world = world_builder.build(CASE.parent / "error-reporting-group", tmp_path, REPO_ROOT)
+
+    reporting = world.state()["error-reporting"]
+    groups = reporting["groups"]
+    name = next(iter(groups))
+    assert list(groups) == ["projects/general-envs-poc-20260824/groups/abc123"]
+    assert groups[name]["resolutionStatus"] == "OPEN"
+    assert reporting["events"][name][0]["message"] == "upstream refused the request"
+
+    # The built world's own sign-in issues the reader's cloud-platform token; the fake must accept it for
+    # this project and refuse another, so a wrong scope or account binding cannot pass the suite.
+    sign_in = world.fakes["google_sign_in"]
+    token = sign_in.issue(
+        f"{SETTINGS.reader_account}@{world.project}.iam.gserviceaccount.com",
+        [world_builder.ERRORREPORTING],
+    )
+    call = Call(
+        "GET",
+        "clouderrorreporting.googleapis.com",
+        f"/v1beta1/projects/{world.project}/groupStats",
+        {"authorization": f"Bearer {token}"},
+        b"",
+        "groupId=abc123",
+    )
+    assert world.router.answer(call).status == 200
+    foreign = Call(
+        "GET",
+        "clouderrorreporting.googleapis.com",
+        "/v1beta1/projects/other/groupStats",
+        {"authorization": f"Bearer {token}"},
+        b"",
+        "groupId=abc123",
+    )
+    assert world.router.answer(foreign).status == 403
 
 
 def test_the_jobs_key_file_is_the_owners_alone(tmp_path):

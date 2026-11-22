@@ -1,0 +1,7 @@
+{
+ "events": {
+  "projects/general-envs-poc-20260824/groups/abc123": [
+   {"eventTime": "2026-11-05T19:30:00Z", "serviceContext": {"service": "ge-litellm-poc"}, "message": "upstream refused the request"}
+  ]
+ }
+}

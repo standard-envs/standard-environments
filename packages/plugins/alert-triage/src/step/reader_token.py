@@ -4,10 +4,12 @@ from google.auth import default
 from google.auth.impersonated_credentials import Credentials
 from google.auth.transport.requests import Request
 
-#: Read-only scopes, so the token cannot do more than the account's roles allow.
+#: The documented scopes; IAM roles, not the scope, bound what this token may read. Error Reporting
+#: publishes only cloud-platform, so the reader account keeps its narrow roles for Monitoring/Logging.
 SCOPES = [
     "https://www.googleapis.com/auth/monitoring.read",
     "https://www.googleapis.com/auth/logging.read",
+    "https://www.googleapis.com/auth/cloud-platform",
 ]
 LIFETIME_SECONDS = 3600
 

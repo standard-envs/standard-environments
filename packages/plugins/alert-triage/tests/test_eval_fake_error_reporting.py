@@ -1,0 +1,174 @@
+"""The eval's fake Error Reporting, driven by the plugin's own client and a status-only update."""
+
+from __future__ import annotations
+
+import json
+
+import httpx
+import pytest
+from alert_triage.monitoring import ErrorReportingClient, ErrorReportingError
+from at_support import world_module
+
+Call, Log = world_module("exchange").Call, world_module("exchange").Log
+FakeErrorReporting = world_module("fake_error_reporting").ErrorReporting
+
+PROJECT = "example-project"
+HOST = "clouderrorreporting.googleapis.com"
+GROUP = f"projects/{PROJECT}/groups/abc123"
+TOKEN = "ya29.reader"
+WRITER = "ya29.writer"
+EVENTS = [
+    {
+        "eventTime": "2026-11-05T19:30:00Z",
+        "serviceContext": {"service": "ge-litellm-poc"},
+        "message": "upstream refused",
+    }
+]
+
+
+class Wired:
+    """One fake group and its events, with the plugin's client talking to it."""
+
+    def __init__(
+        self,
+        tmp_path,
+        authorized=lambda token: token == TOKEN,
+        update_authorized=lambda token: token == WRITER,
+    ) -> None:
+        """Seed one open group with one event, separate read and writer tokens."""
+        self.log = Log(tmp_path / "calls.jsonl")
+        self.group = {
+            "name": GROUP,
+            "groupId": "abc123",
+            "resolutionStatus": "OPEN",
+            "trackingIssues": [{"url": "https://issue.test/1"}],
+        }
+        self.fake = FakeErrorReporting(
+            self.log,
+            project=PROJECT,
+            authorized=authorized,
+            update_authorized=update_authorized,
+            groups=[self.group],
+            events={GROUP: EVENTS},
+        )
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        """Hand the request to the fake as the sidecar's server will."""
+        url = request.url
+        call = Call(request.method, url.host, url.path, dict(request.headers), request.content, url.query.decode())
+        answer = self.fake.answer(call)
+        return httpx.Response(answer.status, json=answer.body)
+
+    def client(self, token: str = TOKEN) -> ErrorReportingClient:
+        """The plugin's client on the real host, its requests answered by the fake."""
+        return ErrorReportingClient(PROJECT, token=lambda: token, transport=httpx.MockTransport(self.handler))
+
+    def logged(self) -> list[dict]:
+        """Every line of the request log, in order."""
+        return [json.loads(line) for line in self.log.path.read_text().splitlines()]
+
+
+@pytest.fixture
+def wired(tmp_path) -> Wired:
+    """One fake per test."""
+    return Wired(tmp_path)
+
+
+def test_group_stats_and_events_come_from_the_named_group(wired):
+    """The reader's two calls open the group the mail names and return its event."""
+    with wired.client() as client:
+        stats = client.group_stats()
+        events = client.events(GROUP)
+    assert stats[0].group.group_id == "abc123"
+    assert stats[0].count == 1
+    assert [event.message for event in events] == ["upstream refused"]
+
+
+def test_a_status_update_keeps_everything_but_the_status(wired):
+    """A read-modify-write may change resolutionStatus and no other field."""
+    with wired.client() as client:
+        current = client.group("abc123")
+        body = {
+            "name": current.name,
+            "groupId": current.group_id,
+            "resolutionStatus": "RESOLVED",
+            "trackingIssues": [dict(issue) for issue in current.tracking_issues],
+        }
+        response = client._http.put(
+            f"/v1beta1/{current.name}",
+            json=body,
+            headers={"Authorization": f"Bearer {WRITER}"},
+        )
+        assert response.status_code == 200, response.text
+        after = client.group("abc123")
+    assert after.resolution_status == "RESOLVED"
+    assert after.tracking_issues == current.tracking_issues
+    assert wired.logged()[-2]["method"] == "group.update"
+    assert wired.fake.state()["groups"][GROUP]["trackingIssues"] == [{"url": "https://issue.test/1"}]
+
+
+def test_a_status_update_that_changes_a_link_is_refused(wired):
+    """The fake holds the resolver to the GET's other bytes, so a lost link cannot pass silently."""
+    with wired.client() as client:
+        response = client._http.put(
+            f"/v1beta1/{GROUP}",
+            json={
+                "name": GROUP,
+                "groupId": "abc123",
+                "resolutionStatus": "RESOLVED",
+                "trackingIssues": [{"url": "https://issue.test/2"}],
+            },
+            headers={"Authorization": f"Bearer {WRITER}"},
+        )
+    assert response.status_code == 400
+    assert "only the resolution status" in response.text
+
+
+def test_a_reader_token_cannot_update_a_group(wired):
+    """Production keeps group updates on the resolver; the reader's token is refused."""
+    with wired.client() as client:
+        response = client._http.put(
+            f"/v1beta1/{GROUP}",
+            json={
+                "name": GROUP,
+                "groupId": "abc123",
+                "resolutionStatus": "RESOLVED",
+                "trackingIssues": [{"url": "https://issue.test/1"}],
+            },
+            headers={"Authorization": f"Bearer {TOKEN}"},
+        )
+    assert response.status_code == 403
+
+
+def test_affected_users_counts_distinct_users_not_services(wired):
+    """Two users on one service are two; an event with no user is none."""
+    wired.fake._events[GROUP] = [
+        {**EVENTS[0], "context": {"user": "one@example.test"}},
+        {**EVENTS[0], "context": {"user": "two@example.test"}},
+        {**EVENTS[0], "context": {}},
+    ]
+    with wired.client() as client:
+        (stats,) = client.group_stats()
+    assert stats.affected_users == 2
+
+
+def test_an_unauthorized_reader_is_refused(wired):
+    """Another token reads nothing."""
+    with wired.client("other") as client, pytest.raises(ErrorReportingError, match="authentication"):
+        client.group_stats()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v1beta1/projects/other/groupStats?groupId=abc123",
+        "/v1beta1/projects/other/events?groupId=abc123",
+        "/v1beta1/projects/other/groups/abc123",
+    ],
+)
+def test_a_reader_token_cannot_cross_into_another_project(wired, path):
+    """The reader is project-scoped in production; the fake refuses another project too."""
+    with httpx.Client(transport=httpx.MockTransport(wired.handler)) as client:
+        response = client.get(f"https://{HOST}{path}", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 403
+    assert "PERMISSION_DENIED" in response.text

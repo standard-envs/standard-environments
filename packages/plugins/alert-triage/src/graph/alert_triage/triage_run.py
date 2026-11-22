@@ -16,7 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.memory import InMemorySaver
 
 from .advisories import OSVClient
-from .alert import alert_for
+from .alert import alert_for, error_group_ref
 from .evidence import emit
 from .execute.finish import Outcome, publish, review
 from .execute.fixer import (
@@ -33,7 +33,7 @@ from .execute.prompt import executor_prompt
 from .execute.worktree import create_worktree
 from .github import github_server, github_tools
 from .layout import EVENT, EXECUTOR_PROMPT, GRADES, OUTCOME, REPO, RUN_FILE, TRIAGE
-from .monitoring import MonitoringClient
+from .monitoring import ErrorReportingClient, MonitoringClient
 from .monitoring.iam import IamClient
 from .monitoring.logs import LoggingClient
 from .redact import redact_json, remember
@@ -97,9 +97,12 @@ class TriageRun:
         repo = home / REPO
         out.mkdir(parents=True, exist_ok=True)
         branch = branch_name(target, event["source"], alert.ref)
+        error_reports = ErrorReportingClient(run["project"], token=lambda: run["google"])
         tools = read_tools(
             monitoring=MonitoringClient(run["project"], token=lambda: run["google"]),
             logs=LoggingClient(run["project"], token=lambda: run["google"]),
+            error_reports=error_reports,
+            alert_group=error_group_ref(alert.text),
             iam=IamClient(run["project"], token=lambda: run["google"]),
             osv=OSVClient(),
             repo_dir=repo,
@@ -109,21 +112,24 @@ class TriageRun:
             web=WebClient(sites=event.get("sites", [])),
         )
         grades: list[Any] = []
-        async with github_tools(github_server(token=run["github"])) as hub:
-            agent = build_triage_agent(
-                model=self.model,
-                grader=self.model,
-                tools=[*tools, *hub],
-                repo_dir=repo,
-                agent_dir=AGENT_DIR,
-                run_dir=out,
-                target=target,
-                checkpointer=InMemorySaver(),
-                on_grade=grades.append,
-            )
-            limits = {**(config or {}), "recursion_limit": 200}
-            state = await agent.ainvoke(triage_input(alert.text, AGENT_DIR), config=limits)
-            decision = await settle(read_decision(out), out, hub, target.repo, alert.ref, alert.text)
+        try:
+            async with github_tools(github_server(token=run["github"])) as hub:
+                agent = build_triage_agent(
+                    model=self.model,
+                    grader=self.model,
+                    tools=[*tools, *hub],
+                    repo_dir=repo,
+                    agent_dir=AGENT_DIR,
+                    run_dir=out,
+                    target=target,
+                    checkpointer=InMemorySaver(),
+                    on_grade=grades.append,
+                )
+                limits = {**(config or {}), "recursion_limit": 200}
+                state = await agent.ainvoke(triage_input(alert.text, AGENT_DIR), config=limits)
+                decision = await settle(read_decision(out), out, hub, target.repo, alert.ref, alert.text)
+        finally:
+            error_reports.close()
         messages = list(state["messages"])
         chosen = route(decision, load_policy(AGENT_DIR / "policy" / "complexity.toml")) if decision else None
         report = out / TRIAGE
