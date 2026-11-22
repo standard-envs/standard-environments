@@ -26199,6 +26199,13 @@
             "title": "Regradable Count",
             "type": "integer"
           },
+          "regrade_skipped_details": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Regrade Skipped Details",
+            "type": "object"
+          },
           "retryable_count": {
             "minimum": 0.0,
             "title": "Retryable Count",
