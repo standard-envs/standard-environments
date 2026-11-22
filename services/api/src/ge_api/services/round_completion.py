@@ -98,6 +98,8 @@ from ge_api.services.regrade import (
     provenance_failure,
     regrade_refusals,
     resolve_regrade_roots,
+    source_agent_requests,
+    source_job_trial_counts,
     stored_task_toml,
     task_regrade_refusal_reason,
     task_toml_regrade_reasons,
@@ -593,9 +595,13 @@ async def _regradable(
         )
         .order_by(Trial.task_id, Trial.finished_at.desc().nulls_last())
     )
+    matched = list(rows.tuples())
+    counts = await source_job_trial_counts(
+        session, {job.job_id for _trial, job, _stored in matched}
+    )
     found = [
         (trial, job, stored)
-        for trial, job, stored in rows.tuples()
+        for trial, job, stored in matched
         if trial.task_id is not None
         and agent_outputs_recorded(trial.harbor_payload)
         and (
@@ -603,7 +609,11 @@ async def _regradable(
                 job.source_agent_provenance is not None
                 and provenance_failure(job.source_agent_provenance) is None
             )
-            or source_agent_refusal(trial.harbor_payload) is None
+            or source_agent_refusal(
+                trial.harbor_payload,
+                source_agent_requests(trial.harbor_payload, counts.get(trial.job_id)),
+            )
+            is None
         )
     ]
     roots = await resolve_regrade_roots(session, [trial for trial, _, _ in found])

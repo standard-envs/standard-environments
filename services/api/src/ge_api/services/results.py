@@ -109,8 +109,10 @@ from ge_api.services.regrade import (
     provenance_failure,
     recorded_source_failures,
     resolve_regrade_roots,
+    source_agent_requests,
     source_agent_trial_failure,
     source_agent_trial_payloads,
+    source_job_trial_counts,
     unknown_source_agent_failure,
 )
 from ge_api.services.replacement_recheck import ask_recheck
@@ -202,6 +204,7 @@ from ge_core.bundle import DIGEST_FILES, open_bundle, task_reference_digest
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    GATEWAY_USAGE_KEY,
     REFUSAL,
     SCORE_REASON_KEY,
     TIMEOUT_ZERO_KEY,
@@ -339,7 +342,6 @@ _GRADER_WINDOW = "_ge_grader_window"
 AGENT_TRIAL_NAME_KEY = "_ge_agent_trial_name"
 _EVIDENCE_REASON = "_ge_evidence_reason"
 #: What the gateway logged against the job's virtual key (166); job-scoped.
-GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 _EVIDENCE_JOB_HMAC = "_ge_evidence_job_hmac_sha256"
 _INVALID_EVIDENCE_REASONS = frozenset(
     {
@@ -1718,12 +1720,19 @@ async def _regrade_source_failure(
         )
         return failure if failure is not None and failure.phase == "agent" else None
     failure = recorded_agent_failure(source_payload or {})
-    if (
-        failure is None
-        and source_payload is not None
-        and source_agent_refusal(source_payload)
-    ):
-        failure = unknown_source_agent_failure()
+    if failure is None and source_payload is not None:
+        counts = await source_job_trial_counts(
+            session,
+            [source_agent_job_id] if source_agent_job_id is not None else [],
+        )
+        if source_agent_refusal(
+            source_payload,
+            source_agent_requests(
+                source_payload,
+                counts.get(source_agent_job_id) if source_agent_job_id else None,
+            ),
+        ):
+            failure = unknown_source_agent_failure()
     if retry_of_trial_id is not None:
         source_trial = await session.get(Trial, retry_of_trial_id)
         if source_trial is None:
@@ -1740,8 +1749,16 @@ async def _regrade_source_failure(
             failure = root.source_failure or recorded_agent_failure(
                 root.trial.harbor_payload
             )
-            if failure is None and source_agent_refusal(root.trial.harbor_payload):
-                failure = unknown_source_agent_failure()
+            if failure is None:
+                counts = await source_job_trial_counts(session, [root.trial.job_id])
+                if source_agent_refusal(
+                    root.trial.harbor_payload,
+                    source_agent_requests(
+                        root.trial.harbor_payload,
+                        counts.get(root.trial.job_id) if root.trial.job_id else None,
+                    ),
+                ):
+                    failure = unknown_source_agent_failure()
     # A stored-trial regrade gets no task check: its source Trial's task can be a later
     # grading version than the agent's lock, so requiring a match refuses valid ones.
     if retry_of_trial_id is None and source_agent_job_id is not None:

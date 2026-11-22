@@ -80,6 +80,8 @@ from ge_api.services.regrade import (
     latest_regrade_choice,
     provenance_failure,
     regrade_task_choices,
+    source_agent_requests,
+    source_job_trial_counts,
 )
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
 from ge_api.services.run_group_retries import newer_version_task_ids
@@ -414,7 +416,22 @@ async def load_trial_detail(
             if not agent_outputs_recorded(root.harbor_payload):
                 detail.grading_retry_reason = "agent execution did not complete"
             elif refusal := (
-                None if proven else source_agent_refusal(root.harbor_payload)
+                None
+                if proven
+                else source_agent_refusal(
+                    root.harbor_payload,
+                    source_agent_requests(
+                        root.harbor_payload,
+                        (
+                            await source_job_trial_counts(
+                                session,
+                                [root.job_id] if root.job_id is not None else [],
+                            )
+                        ).get(root.job_id)
+                        if root.job_id is not None
+                        else None,
+                    ),
+                )
             ) or grading_evidence_refusal(root_job, root):
                 detail.grading_retry_reason = refusal
             else:

@@ -443,3 +443,91 @@ def test_a_refusal_binds_only_while_the_harbor_that_recorded_it_runs() -> None:
     assert recorded_regrade_refusal(old, fixed) is None
     assert recorded_regrade_refusal({"exception_info": info}, fixed) is None
     assert recorded_regrade_refusal({**old, HARBOR_COMMIT_KEY: fixed}, None) is None
+
+
+def _one_trial_source(**extra: object) -> dict[str, object]:
+    """A source trial's stored shape: zero counters, a finished agent and job usage."""
+    return {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {
+            "requests": 3,
+            "failed_requests": 1,
+            "scope": "job",
+        },
+        **extra,
+    }
+
+
+def test_source_gateway_requests_counts_answered_calls_only() -> None:
+    """A refused request reached no model, so only answered calls prove one."""
+    from ge_core.harbor.regrade_policy import source_gateway_requests
+
+    payload = _one_trial_source()
+    assert source_gateway_requests(payload) == 2
+    payload["_ge_gateway_usage"] = {"requests": 4, "scope": "job"}
+    assert source_gateway_requests(payload) == 4
+    payload["_ge_gateway_usage"] = {"requests": 1, "failed_requests": 3, "scope": "job"}
+    assert source_gateway_requests(payload) == 0
+    payload["_ge_gateway_usage"] = {"requests": 4, "failed_requests": 0}
+    assert source_gateway_requests(payload) is None
+    payload["_ge_gateway_usage"] = {"requests": "4", "scope": "job"}
+    assert source_gateway_requests(payload) is None
+
+
+def test_a_zero_counter_agent_with_answered_calls_is_admitted() -> None:
+    """Zero recorded usage plus calls the gateway answered admits the source; without
+    those calls the same payload stays withheld."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source()
+    assert source_agent_refusal(payload, 2) is None
+    assert (
+        source_agent_refusal(payload, 0)
+        == "retained source agent outcome is unavailable"
+    )
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
+def test_answered_calls_without_a_finished_execution_stay_refused() -> None:
+    """A positive count only proves the agent ran when its execution finished."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        agent_execution={}, exception_info={"exception_type": "VerifierTimeoutError"}
+    )
+    assert (
+        source_agent_refusal(payload, 2)
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_a_markerless_verifier_timeout_with_answered_calls_is_admitted() -> None:
+    """A grading-only exception is admitted when answered calls prove the agent ran,
+    and refused when they do not."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        exception_info={"exception_type": "VerifierTimeoutError"}
+    )
+    assert source_agent_refusal(payload, 2) is None
+    assert (
+        source_agent_refusal(payload, 0)
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_answered_calls_do_not_admit_a_recorded_agent_failure() -> None:
+    """A recorded agent-phase failure is refused whatever the gateway answered."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        _ge_attempt_failure={"phase": "agent", "code": "agent_error"}
+    )
+    assert source_agent_refusal(payload, 2) == "source agent failed; rerun the agent"

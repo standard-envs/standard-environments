@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:36Z"
+  kind: reread
+  status: pass
+  method: "Read the source-agent outcome and regrade admission passages against regrade_policy.source_agent_refusal, _answered_agent_run and source_gateway_requests, and the one-trial caller rule in regrade.py; the rest of each note was not re-read."
+  details: "Attested: a zero-counter source is admitted only by its job's answered gateway calls on a one-trial job, with every agent output recorded and every execution finished; a grader exception then counts as grading only, and a multi-trial job's shared calls prove nothing."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:36Z"
+  kind: reread
+  status: pass
+  method: "Read the source-agent outcome and regrade admission passages against regrade_policy.source_agent_refusal, _answered_agent_run and source_gateway_requests, and the one-trial caller rule in regrade.py; the rest of each note was not re-read."
+  details: "Attested: a zero-counter source is admitted only by its job's answered gateway calls on a one-trial job, with every agent output recorded and every execution finished; a grader exception then counts as grading only, and a multi-trial job's shared calls prove nothing."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the regrade source check, answered gateway calls, zero tokens and withheld admissions; it names none of the changed rule, so its body was not re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md changed in this PR."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the regrade source check, answered gateway calls, zero tokens and withheld admissions; it names none of the changed rule, so its body was not re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md changed in this PR."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the regrade source check, answered gateway calls, zero tokens and withheld admissions; it names none of the changed rule, so its body was not re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md changed in this PR."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the regrade source check, answered gateway calls, zero tokens and withheld admissions; it names none of the changed rule, so its body was not re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md changed in this PR."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the regrade source check, answered gateway calls, zero tokens and withheld admissions; it names none of the changed rule, so its body was not re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md changed in this PR."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the regrade source check, answered gateway calls, zero tokens and withheld admissions; it names none of the changed rule, so its body was not re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md changed in this PR."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the regrade source check, answered gateway calls, zero tokens and withheld admissions; it names none of the changed rule, so its body was not re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md changed in this PR."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the regrade source check, answered gateway calls, zero tokens and withheld admissions; it names none of the changed rule, so its body was not re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md changed in this PR."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/2436b-source-proof"
+  at: "2026-11-22T11:44:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for the regrade source check, answered gateway calls, zero tokens and withheld admissions; it names none of the changed rule, so its body was not re-read."
+  details: "Named only because run-submission.md or run-outcome-classification.md changed in this PR."

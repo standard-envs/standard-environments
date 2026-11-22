@@ -11,7 +11,6 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any, Literal, NamedTuple
 
-from ge_api.services.results import GATEWAY_USAGE_KEY
 from ge_api.services.trace_tool_metrics import (
     CODE_MODE_MCP,
     TOOL_CLASS_NAMES,
@@ -20,6 +19,7 @@ from ge_api.services.trace_tool_metrics import (
     reports_skills,
     tool_class,
 )
+from ge_core.harbor.attempt_outcome import GATEWAY_USAGE_KEY
 from ge_core.harbor.step_agents import steps_with_agent
 
 Direction = Literal["higher", "lower", "neutral"]

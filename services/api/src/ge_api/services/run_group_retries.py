@@ -102,6 +102,7 @@ from ge_api.services.regrade import (
     resolve_regrade_roots,
     retained_agent_provenance,
     source_agent_provenance,
+    source_agent_requests,
     source_agent_trial_payloads,
     source_agent_trial_refusal,
     stored_task_toml,
@@ -679,10 +680,16 @@ class _RegradeEvidence:
                 has_provenance_decision(provenance)
                 and provenance_failure(provenance) is None
             )
-            if not proven and (
-                refusal := source_agent_refusal(source_trial.harbor_payload)
-            ):
-                return refusal
+            if not proven:
+                own_payloads = self.trial_payloads.get(source_trial.job_id, [])
+                refusal = source_agent_refusal(
+                    source_trial.harbor_payload,
+                    source_agent_requests(
+                        source_trial.harbor_payload, len(own_payloads)
+                    ),
+                )
+                if refusal:
+                    return refusal
             if trial is not None and (candidate.owner, trial.task_id) in self.hidden:
                 # `retry_grading_job` checks the owner's task access next.
                 return no_task_refusal(trial.task_id)

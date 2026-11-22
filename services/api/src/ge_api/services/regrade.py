@@ -39,6 +39,7 @@ from ge_core.harbor.regrade_policy import (
     recorded_regrade_refusal,
     source_agent_failure_refusal,
     source_agent_refusal,
+    source_gateway_requests,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -291,6 +292,29 @@ async def source_agent_trial_payloads(
     return records
 
 
+async def source_job_trial_counts(
+    session: AsyncSession, job_ids: Collection[str]
+) -> dict[str, int]:
+    """How many trials each of *job_ids* has, in one batched query."""
+    ids = {job_id for job_id in job_ids if job_id is not None}
+    if not ids:
+        return {}
+    rows = await session.execute(
+        sa.select(Trial.job_id, sa.func.count())
+        .where(Trial.job_id.in_(list(ids)))
+        .group_by(Trial.job_id)
+    )
+    return {job_id: int(count) for job_id, count in rows if job_id is not None}
+
+
+def source_agent_requests(
+    payload: Mapping[str, Any], trial_count: int | None
+) -> int | None:
+    """The source's answered gateway calls, only when its job ran exactly one trial:
+    a multi-trial job's calls are shared and prove nothing about one trial."""
+    return source_gateway_requests(payload) if trial_count == 1 else None
+
+
 def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | None:
     """Refuse an unknown, ambiguous or failed source agent before regrading."""
     return source_agent_failure_refusal(source_agent_trial_failure(payloads))
@@ -302,12 +326,13 @@ def source_agent_trial_failure(
     agent_record: Mapping[str, Any] | None = None,
     require_output: bool = True,
 ) -> AttemptFailure | None:
-    """Resolve a source failure, allowing ingest's retained record as fallback."""
+    """Resolve a source failure, allowing ingest's retained record as fallback; a single
+    payload is a one-trial source, so its stored job usage is that trial's own."""
     if len(payloads) == 1:
         payload = payloads[0]
         if failure := recorded_agent_failure(payload):
             return failure
-        if not source_agent_refusal(payload) and (
+        if not source_agent_refusal(payload, source_gateway_requests(payload)) and (
             not require_output or agent_outputs_recorded(payload)
         ):
             return None

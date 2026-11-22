@@ -11,6 +11,8 @@ from harbor.models.task.config import TaskConfig
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    GATEWAY_USAGE_KEY,
+    GRADER_EXCEPTION_TYPES,
     AttemptFailure,
     classify_agent_phase,
     exception_detail,
@@ -34,6 +36,41 @@ def source_agent_failure_refusal(failure: AttemptFailure | None) -> str | None:
     return "source agent failed; rerun the agent"
 
 
+def source_gateway_requests(payload: Mapping[str, Any]) -> int | None:
+    """Model calls the gateway answered for the source job, from its stored job-scoped
+    usage: a request the provider refused reached no model."""
+    usage = payload.get(GATEWAY_USAGE_KEY)
+    if not isinstance(usage, Mapping) or usage.get("scope") != "job":
+        return None
+    requests, failed = usage.get("requests"), usage.get("failed_requests", 0)
+    if isinstance(requests, bool) or not isinstance(requests, int):
+        return None
+    if isinstance(failed, bool) or not isinstance(failed, int):
+        return None
+    return max(requests - failed, 0)
+
+
+def _answered_agent_run(
+    payload: Mapping[str, Any], gateway_requests: int | None
+) -> bool:
+    """Whether the source's agent provably ran: the gateway answered calls, every agent
+    output was recorded, and every agent execution finished."""
+    if gateway_requests is None or gateway_requests < 1:
+        return False
+    if not agent_outputs_recorded(payload):
+        return False
+    steps = payload.get("step_results")
+    records = (
+        steps_with_agent(steps) if isinstance(steps, list) and steps else [payload]
+    )
+    return all(
+        isinstance(record, Mapping)
+        and isinstance(record.get("agent_execution"), Mapping)
+        and record["agent_execution"].get("finished_at") is not None
+        for record in records
+    )
+
+
 def _unclassified_exception(info: Any) -> bool:
     """An exception other than Harbor's explicitly grading-only refusal."""
     # A grader exception alone does not prove the retained agent succeeded.
@@ -44,8 +81,11 @@ def _unclassified_exception(info: Any) -> bool:
     return kind != REGRADE_ERROR
 
 
-def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
-    """Refuse recorded agent failures and unclassified source exceptions."""
+def source_agent_refusal(
+    payload: Mapping[str, Any], gateway_requests: int | None = None
+) -> str | None:
+    """Refuse recorded agent failures and unclassified source exceptions; the source's
+    answered gateway calls prove the agent ran only with finished, recorded outputs."""
     failure = recorded_agent_failure(payload)
     if failure is None:
         marker = payload.get(ATTEMPT_FAILURE_KEY)
@@ -53,8 +93,13 @@ def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
             not isinstance(marker, Mapping) or marker.get("phase") != "verifier"
         ):
             return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+        proof = (
+            gateway_requests if _answered_agent_run(payload, gateway_requests) else None
+        )
         if marker is not None and classify_agent_phase(
-            {**payload, "exception_info": None}, include_steps=True
+            {**payload, "exception_info": None},
+            gateway_requests=proof,
+            include_steps=True,
         ):
             return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         if marker is None:
@@ -64,9 +109,14 @@ def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
                 and scored_agent_error(payload)
             ):
                 return None
+            info = payload.get("exception_info")
+            kind = info.get("exception_type") if isinstance(info, Mapping) else None
+            # A grader exception with the agent proven to have run is grading-only.
+            if proof is not None and kind in GRADER_EXCEPTION_TYPES:
+                return None
             steps = payload.get("step_results")
             if (
-                _unclassified_exception(payload.get("exception_info"))
+                _unclassified_exception(info)
                 or (
                     isinstance(steps, list)
                     and any(
@@ -75,9 +125,12 @@ def source_agent_refusal(payload: Mapping[str, Any]) -> str | None:
                         for step in steps
                     )
                 )
-                # Stored payloads omit gateway call evidence;
-                # #2436 will use source-specific proof for zero-counter agents.
-                or classify_agent_phase(payload, include_steps=True) is not None
+                # Stored usage alone cannot prove a zero-counter agent ran; the
+                # source-scoped calls above are the proof (#2436).
+                or classify_agent_phase(
+                    payload, gateway_requests=proof, include_steps=True
+                )
+                is not None
             ):
                 return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         return None

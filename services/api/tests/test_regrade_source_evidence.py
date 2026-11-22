@@ -274,3 +274,17 @@ async def test_backfilled_source_failure_errors_a_replacement_graded_earlier(
     )
     await session.flush()
     assert await statuses() == {"errored"}
+
+
+def test_a_multi_trial_sources_gateway_usage_proves_nothing() -> None:
+    """The gateway logs per job key, so only a job that ran exactly one trial can own
+    the calls that prove its agent ran."""
+    from ge_api.services.regrade import source_agent_requests
+
+    payload = {
+        "_ge_gateway_usage": {"requests": 3, "failed_requests": 1, "scope": "job"}
+    }
+
+    assert source_agent_requests(payload, 1) == 2
+    assert source_agent_requests(payload, 2) is None
+    assert source_agent_requests(payload, None) is None
