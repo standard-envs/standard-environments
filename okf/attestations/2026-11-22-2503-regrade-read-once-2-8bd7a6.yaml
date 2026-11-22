@@ -80,3 +80,10 @@
   status: pass
   method: "Reread the slot-budget paragraph in run-submission and the Regrade guide entry in docs-authoring against _regrade_source_ids_within_budget, unbudgeted_batch and the Runs table's maxReplacements request (run-groups-table.tsx); did not reread unrelated sections."
   details: "A Batch source the limit leaves unread is reached by a later Regrade once the runs ahead of it no longer fill the limit, since the Runs page always asks for the highest limit; this replaces 'a higher limit includes them'."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2503-regrade-read-once-2"
+  at: "2026-11-22T22:57:16.046407Z"
+  kind: reread
+  status: pass
+  method: "read the operator Regrade budget paragraph against run_group_retries.py"
+  details: "Checked that _regrade_source_ids_within_budget and the locked loop in _retry_run_group_failures both call _current_slot_candidates, that only the loop adds with_for_update(of=RunGroupAttemptCurrentExecution), and that the rest of the paragraph (slot order, replacement_limit skip, batch_trials read) still matches the code."

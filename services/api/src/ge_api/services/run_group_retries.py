@@ -1905,6 +1905,66 @@ async def _source_provenance_state(
     )
 
 
+def _current_slot_candidates(
+    group_id: UUID,
+    candidates: sa.ColumnElement[bool],
+    job_ids: frozenset[UUID] | None,
+) -> sa.Select[
+    tuple[
+        RunGroupAttemptSlot,
+        RunGroupAttemptCurrentExecution,
+        RunGroupAttemptExecution,
+        JobSubmission,
+        RunGroup,
+    ]
+]:
+    """Current slots of *group_id* that *candidates* selects, in replacement order.
+    The retry loop locks these rows; the regrade budget reads them first, unlocked."""
+    return (
+        sa.select(
+            RunGroupAttemptSlot,
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptExecution,
+            JobSubmission,
+            RunGroup,
+        )
+        .join(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+        .join(
+            RunGroupAttemptExecution,
+            sa.and_(
+                RunGroupAttemptExecution.slot_id
+                == RunGroupAttemptCurrentExecution.slot_id,
+                RunGroupAttemptExecution.attempt_number
+                == RunGroupAttemptCurrentExecution.attempt_number,
+                RunGroupAttemptExecution.job_id
+                == RunGroupAttemptCurrentExecution.job_id,
+            ),
+        )
+        .join(
+            JobSubmission,
+            JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+        )
+        .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+        .where(
+            RunGroupAttemptSlot.group_id == group_id,
+            candidates,
+            (
+                RunGroupAttemptCurrentExecution.job_id == sa.any_(uuid_array(job_ids))
+                if job_ids is not None
+                else sa.true()
+            ),
+        )
+        .order_by(
+            RunGroupAttemptSlot.task_id,
+            RunGroupAttemptSlot.target_ordinal,
+            RunGroupAttemptSlot.sample_ordinal,
+        )
+    )
+
+
 async def _regrade_source_ids_within_budget(
     session: AsyncSession,
     group: RunGroup,
@@ -1919,49 +1979,8 @@ async def _regrade_source_ids_within_budget(
         AutomaticRetryCandidate(*row)
         for row in (
             await session.execute(
-                sa.select(
-                    RunGroupAttemptSlot,
-                    RunGroupAttemptCurrentExecution,
-                    RunGroupAttemptExecution,
-                    JobSubmission,
-                    RunGroup,
-                )
-                .join(
-                    RunGroupAttemptCurrentExecution,
-                    RunGroupAttemptCurrentExecution.slot_id
-                    == RunGroupAttemptSlot.slot_id,
-                )
-                .join(
-                    RunGroupAttemptExecution,
-                    sa.and_(
-                        RunGroupAttemptExecution.slot_id
-                        == RunGroupAttemptCurrentExecution.slot_id,
-                        RunGroupAttemptExecution.attempt_number
-                        == RunGroupAttemptCurrentExecution.attempt_number,
-                        RunGroupAttemptExecution.job_id
-                        == RunGroupAttemptCurrentExecution.job_id,
-                    ),
-                )
-                .join(
-                    JobSubmission,
-                    JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
-                )
-                .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
-                .where(
-                    RunGroupAttemptSlot.group_id == group.group_id,
-                    _operator_regrade_candidates(group),
-                    # Review finding shown invalid: the locked query also
-                    # selects void reruns and non-regrade retries, and it
-                    # locks the current execution. This one is regrade-only
-                    # and must not lock, so the statements stay separate.
-                    JobSubmission.job_id == sa.any_(uuid_array(job_ids))
-                    if job_ids is not None
-                    else sa.true(),
-                )
-                .order_by(
-                    RunGroupAttemptSlot.task_id,
-                    RunGroupAttemptSlot.target_ordinal,
-                    RunGroupAttemptSlot.sample_ordinal,
+                _current_slot_candidates(
+                    group.group_id, _operator_regrade_candidates(group), job_ids
                 )
             )
         ).tuples()
@@ -3372,36 +3391,8 @@ async def _retry_run_group_failures(
         for row in (
             (
                 await session.execute(
-                    sa.select(
-                        RunGroupAttemptSlot,
-                        RunGroupAttemptCurrentExecution,
-                        RunGroupAttemptExecution,
-                        JobSubmission,
-                        RunGroup,
-                    )
-                    .join(
-                        RunGroupAttemptCurrentExecution,
-                        RunGroupAttemptCurrentExecution.slot_id
-                        == RunGroupAttemptSlot.slot_id,
-                    )
-                    .join(
-                        RunGroupAttemptExecution,
-                        sa.and_(
-                            RunGroupAttemptExecution.slot_id
-                            == RunGroupAttemptCurrentExecution.slot_id,
-                            RunGroupAttemptExecution.attempt_number
-                            == RunGroupAttemptCurrentExecution.attempt_number,
-                            RunGroupAttemptExecution.job_id
-                            == RunGroupAttemptCurrentExecution.job_id,
-                        ),
-                    )
-                    .join(
-                        JobSubmission,
-                        JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
-                    )
-                    .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
-                    .where(
-                        RunGroupAttemptSlot.group_id == group_id,
+                    _current_slot_candidates(
+                        group_id,
                         (
                             # Void pairs skip no access check: every selected slot is
                             # replaced by `_create_run_group_attempt_replacement`, which
@@ -3415,19 +3406,8 @@ async def _retry_run_group_failures(
                             if regrade is None
                             else _operator_regrade_candidates(group)
                         ),
-                        (
-                            RunGroupAttemptCurrentExecution.job_id
-                            == sa.any_(uuid_array(job_ids))
-                            if job_ids is not None
-                            else sa.true()
-                        ),
-                    )
-                    .order_by(
-                        RunGroupAttemptSlot.task_id,
-                        RunGroupAttemptSlot.target_ordinal,
-                        RunGroupAttemptSlot.sample_ordinal,
-                    )
-                    .with_for_update(of=RunGroupAttemptCurrentExecution)
+                        job_ids,
+                    ).with_for_update(of=RunGroupAttemptCurrentExecution)
                 )
             ).tuples()
         )
