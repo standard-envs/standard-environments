@@ -205,6 +205,11 @@ def test_publish_puts_the_marker_on_an_already_open_pull_request(repo, run_dir, 
     edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
     assert edited and "Error-Group: projects/p/groups/abc123" in edited[-1]
     assert "keep this text" in edited[-1]
+    gh.open_body = "## Existing\n\nkeep this text\n\nError-Group: projects/p/groups/old\n"
+    (repo / "a.txt").write_text("fixed again\n")
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert "old" not in edited[-1] and "keep this text" in edited[-1]
 
 
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
