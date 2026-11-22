@@ -107,10 +107,11 @@ def parse_batch_handle(raw: str) -> GcpBatchHandle | None:
     """A stored handle's text as a GCP Batch handle, or None for another provider's;
     unreadable text raises `ValueError`."""
     payload = json.loads(raw)
-    if not isinstance(payload, dict) or payload.get("provider") not in {
-        None,
-        "gcpbatch",
-    }:
+    if not isinstance(payload, dict):
+        return None
+    # Equality, not set membership: a list or object here is another provider, no crash.
+    provider = payload.get("provider")
+    if provider is not None and provider != "gcpbatch":
         return None
     return GcpBatchHandle.model_validate(payload)
 

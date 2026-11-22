@@ -372,6 +372,10 @@ _ROW_CHANGES = {
         row, "handle", json.dumps({**json.loads(row.handle), "provider": "docker"})
     ),
     "unreadable": lambda row: setattr(row, "handle", "{"),
+    # A malformed value no writer emits; refused like another provider's, not raised.
+    "list_provider": lambda row: setattr(
+        row, "handle", json.dumps({**json.loads(row.handle), "provider": ["gcpbatch"]})
+    ),
 }
 
 
@@ -495,6 +499,9 @@ async def test_the_compared_handle_fields_are_the_ones_the_tree_read_reads(
     )
 
     assert result is not None and str(result[0]) == str(trial_id)
+    # Review (#2612, a field read only on refusal): one accepting trace suffices; every
+    # handle read sits in an `or` chain that must all be false to accept, and a refused
+    # prefetch stays refused, since an equal compare reuses the prefetched outcome.
     assert reads == set(batch_evidence.ATTESTED_HANDLE_FIELDS)
 
 

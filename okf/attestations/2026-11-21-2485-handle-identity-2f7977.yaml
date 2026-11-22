@@ -49,3 +49,10 @@
   status: pass
   method: "Re-read the GCP Batch retained-evidence passage against _SourceProvenanceState.compared in run_group_retries.py, parse_batch_handle, attested_handle_key, ATTESTED_HANDLE_FIELDS and attested_agent_trial in batch_evidence.py, retained_agent_provenance in regrade.py and _foreign_regrade_reference in gcp_batch_runner.py; the rest of the note was not re-read."
   details: "The locked check compares the handle's provider column, whether it parses as a Batch handle, and ATTESTED_HANDLE_FIELDS instead of its full bytes; the note names the launch's read of the source_jobs path as why a later handle change cannot change what is graded (#2485)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2485-handle-identity"
+  at: "2026-11-22T01:35:20Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 on PR 2612: re-read the GCP Batch retained-evidence passage (the compared handle facts and the provider parse) against parse_batch_handle, attested_handle_key and attested_agent_trial in batch_evidence.py and _SourceProvenanceState.compared in run_group_retries.py. The rest of the note was not re-read."
+  details: "test_prefetched_batch_provenance_refuses_a_changed_source[list_provider] raised TypeError on 9b01639d4 and refuses after; test_regrade_source_provenance.py 49 passed; ge-core batch evidence tests 506 passed."

@@ -1112,8 +1112,9 @@ since in production they were mostly quotas that reset hours later.
   Batch evidence before their retry locks, closing the session after the row reads so no
   transaction is open while storage answers, then refuse it if the source reference or
   task changed before the locked decision, or what the tree read checks in the handle:
-  its provider column, whether it parses as a GCP Batch handle (`parse_batch_handle`),
-  and the fields in `batch_evidence.ATTESTED_HANDLE_FIELDS` (job, regrade source, and
+  its provider column, whether it parses as a GCP Batch handle (`parse_batch_handle`,
+  where a JSON `provider` other than unset or `gcpbatch`, malformed values included,
+  reads as another provider's handle), and the fields in `batch_evidence.ATTESTED_HANDLE_FIELDS` (job, regrade source, and
   agent phase state, status and output digest) (#2485). The runner's other rewrites of a
   finished handle (terminal status, released holds) keep the checked outcome. A handle
   change after the locked check cannot change what is graded: the replacement's
