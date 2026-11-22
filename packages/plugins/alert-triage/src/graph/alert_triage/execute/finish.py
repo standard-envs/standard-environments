@@ -86,7 +86,7 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
     if found.returncode == 0 and found.stdout.strip():
         current = _gh(repo, "pr", "view", branch, "--repo", target.repo, "--json", "body", "-q", ".body")
         if current.returncode != 0:
-            return found.stdout.strip()
+            raise RuntimeError(f"gh pr view body failed: {current.stderr.strip()}")
         marker = re.search(r"(?m)^Error-Group:.*$", body)
         existing = current.stdout
         cleaned = re.sub(r"(?m)^[ \t]*Error-Group:[^\n]*(?:\n|$)", "", existing).rstrip()
