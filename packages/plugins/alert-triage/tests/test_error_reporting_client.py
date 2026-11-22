@@ -77,6 +77,19 @@ def test_a_group_link_with_no_error_id_is_refused():
         group_name(PROJECT, "a/b/c")
 
 
+def test_events_sends_the_period_the_tool_chose():
+    """The tool widens the API period for an older alert; the request must carry it."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer the group read, then one event with the chosen period asserted."""
+        if request.url.path.endswith("/groups/abc123"):
+            return httpx.Response(200, json={"name": GROUP, "groupId": "abc123"})
+        assert request.url.params["timeRange.period"] == "PERIOD_30_DAYS"
+        return httpx.Response(200, json=EVENTS)
+
+    assert _client(handler).events(GROUP, period="PERIOD_30_DAYS")[0].message == "upstream refused"
+
+
 def test_group_stats_can_read_a_regional_group_parent():
     """A regional group's statistics must go through its location, not the global default."""
 
