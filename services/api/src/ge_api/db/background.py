@@ -67,12 +67,10 @@ async def start_beside(start: Callable[[], Awaitable[None]], what: str) -> None:
 
 
 async def drain_beside() -> None:
-    """Wait for the background starts still running, and the ones they start, before a
-    short process ends."""
+    """Wait for the background starts still running, before a short process ends."""
     # Review (PR 04, a start that keeps failing hangs this) does not hold: its one
     # caller, the CLI, starts through `_ask_after_command`, which never raises.
-    while _running:
-        await asyncio.gather(*_running, return_exceptions=True)
+    await asyncio.gather(*_running, return_exceptions=True)
 
 
 async def stop_beside() -> None:

@@ -37,15 +37,22 @@ def start_rechecks(asked: tuple[AsyncEngine, list[Recheck]]) -> None:
 
 
 async def _run(engine: AsyncEngine, rechecks: list[Recheck]) -> None:
-    """Run each recheck in its own committed session, so one failing leaves the rest."""
-    for recheck in rechecks:
+    """Run each recheck in its own committed session, then the ones it asked for, all in
+    this task so a drain waits for the chain; one failing leaves the rest."""
+    queue = list(rechecks)
+    while queue:
+        recheck = queue.pop(0)
         try:
             async with AsyncSession(
                 engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
             ) as session:
                 await recheck(session)
+                asked = session.sync_session.info.pop(RECHECK_KEY, None)
                 await session.commit()
         except Exception as exc:  # noqa: BLE001 -- the stored-failures rerun repairs it
             logger.warning(
                 "replacement source recheck failed: %s: %s", type(exc).__name__, exc
             )
+            continue
+        if asked:
+            queue.extend(asked[1])

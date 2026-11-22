@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the changed sentence against stop_beside's cancel of every running task and against the recheck's lack of a row that keeps its work. Did not re-read the rest of the note."
   details: "Second review round: the Backfill paragraph now says a recheck is also dropped when stop_beside cancels it at a graceful shutdown, with the same rerun as the repair."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T07:00:54Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence against _run in replacement_recheck.py: it runs each asked recheck from the same background task, and drain_beside is back to origin/main's. Did not re-read the rest of the note."
+  details: "Third round, after a hung pre-push chunk: a recheck's follow-up now runs in the same background task, so the command's drain waits for the chain without a change to drain_beside."

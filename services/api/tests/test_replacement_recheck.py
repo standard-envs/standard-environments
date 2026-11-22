@@ -3,7 +3,6 @@ transactions that cannot see each other, still meet (#2534)."""
 
 from __future__ import annotations
 
-import asyncio
 from uuid import UUID, uuid4
 
 import pytest
@@ -12,7 +11,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_attempt_outcome_backfill import FINISHED, _reward_rows, _trial
 from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
 
-from ge_api.db.background import drain_beside, run_beside
 from ge_api.db.tables import Trial, User
 from ge_api.services import attempt_outcome_backfill, results
 from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
@@ -193,23 +191,30 @@ async def test_a_score_committed_inside_the_backfill_s_window_fails_on_either_re
     assert await _statuses(factory, replacement_id) == {"errored"}
 
 
-async def test_a_recheck_that_fails_a_replacement_asks_once_more(
+async def test_a_recheck_that_fails_a_replacement_asks_once_more_in_its_own_task(
     isolated_engine, held, monkeypatch
 ) -> None:
-    """The backfill's recheck errors the replacement it finds, so it asks again; that
-    second pass finds nothing left and asks nothing."""
+    """The backfill's recheck errors the replacement it finds, so it asks again; the
+    same task runs that second pass, which finds nothing left and asks nothing."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    passes: list[UUID] = []
+    recheck = attempt_outcome_backfill.recheck_replacements
+
+    async def counted(session, *, trial_id: UUID) -> None:
+        """Count each pass, then run it."""
+        passes.append(trial_id)
+        await recheck(session, trial_id=trial_id)
+
+    monkeypatch.setattr(attempt_outcome_backfill, "recheck_replacements", counted)
     _, _, backfill_asked = await _scored_in_the_backfill_window(
         factory, held, monkeypatch, "retry"
     )
     before = len(held)
 
     await _run(backfill_asked)
-    chained = held[before:]
-    await _run(chained)
 
-    assert len(chained) == 1
-    assert len(held) == before + 1
+    assert len(passes) == 2 and len(set(passes)) == 1
+    assert len(held) == before
 
 
 async def _no_recheck(session) -> None:
@@ -245,29 +250,6 @@ async def test_a_rolled_back_transaction_starts_nothing(isolated_engine, held) -
         await session.commit()
 
     assert held == []
-
-
-async def test_a_drain_waits_for_a_recheck_that_a_recheck_starts() -> None:
-    """A recheck's own commit starts the next one while a short process drains; the
-    drain waits for that one too, so the chain ends before the process does."""
-    ran: list[str] = []
-
-    async def second() -> None:
-        """The recheck the first one's commit starts, slow enough to outlast a drain
-        that only waited for the first."""
-        for _ in range(5):
-            await asyncio.sleep(0)
-        ran.append("second")
-
-    async def first() -> None:
-        """A recheck that starts another while the drain is waiting for it."""
-        run_beside(second, "second recheck")
-        ran.append("first")
-
-    run_beside(first, "first recheck")
-    await drain_beside()
-
-    assert ran == ["first", "second"]
 
 
 @pytest.mark.parametrize("shape", SHAPES)

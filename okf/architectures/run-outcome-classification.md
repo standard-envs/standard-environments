@@ -1265,8 +1265,9 @@ commit). Ingest rereads its source's failure with the same read (`_recheck_repla
 and `fail_stored_attempt` re-searches for replacements scored since (`recheck_replacements`),
 each failed through `_fail_one_attempt`. With t1, t2 the two commits and r1 > t1, r2 > t2
 their rechecks, both missing needs r1 < t2 and r2 < t1, which no order allows, so no lock
-is taken. A recheck that fails a replacement asks again for the walk below it, and the
-backfill command's `drain_beside` waits for the whole chain before it exits. A process
+is taken. A recheck that fails a replacement asks again for the walk below it, which the
+same background task runs once that commit lands, so the backfill command's drain waits
+for the whole chain before it exits. A process
 that stops between a commit and its recheck, by a crash or by `stop_beside` cancelling
 it at a graceful shutdown, leaves the replacement scored until
 `--include-stored-failures` is rerun; no timer repairs it. Pages are keyed on `trial_id`: a bounded run
