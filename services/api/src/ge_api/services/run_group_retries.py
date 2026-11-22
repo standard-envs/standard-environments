@@ -120,6 +120,7 @@ from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
 from ge_api.services.visibility import campaign_readable, runnable_to
 from ge_core.config import retired_lane_refusal
+from ge_core.harbor.batch_evidence import attested_handle_key
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.regrade_policy import (
     SOURCE_AGENT_OUTCOME_UNAVAILABLE,
@@ -1586,6 +1587,13 @@ class _SourceProvenanceState(NamedTuple):
     task_digest: str | None
     handle: tuple[str, str] | None
 
+    def compared(self) -> tuple[_SourceProvenanceState, tuple[object, ...] | None]:
+        """What the locked check compares: the handle cut to its provider and what the
+        tree read checks, so a runner rewrite of any other field compares equal."""
+        handle = self.handle
+        key = None if handle is None else (handle[0], attested_handle_key(handle[1]))
+        return self._replace(handle=None), key
+
 
 # Review: the snapshot's readers are the retry coordinator's pre-lock and locked phases;
 # keeping them together exposes the shared candidate and identity checks.
@@ -1693,9 +1701,8 @@ async def _checked_source_provenance(
         )
     ):
         snapshot = snapshots.get(source.job_id)
-        if snapshot is None or snapshot.state != await _source_provenance_state(
-            session, source
-        ):
+        current = await _source_provenance_state(session, source)
+        if snapshot is None or snapshot.state.compared() != current.compared():
             raise RunGroupRefused("retained source agent outcome is unavailable")
         if snapshot.error is not None:
             raise snapshot.error

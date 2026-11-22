@@ -8,6 +8,7 @@ import json
 import logging
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
+from operator import attrgetter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
@@ -97,15 +98,43 @@ def batch_job_dir[P: TaskPath](output_dir: P) -> P | None:
 def read_batch_handle(job_dir: TaskPath) -> GcpBatchHandle | None:
     """The GCP Batch handle a job dir records, or None (other provider, unreadable)."""
     try:
-        raw = (job_dir / _HANDLE_FILE).read_text()
-        payload = json.loads(raw)
-        if not isinstance(payload, dict):
-            return None
-        if payload.get("provider") not in {None, "gcpbatch"}:
-            return None
-        return GcpBatchHandle.model_validate(payload)
+        return parse_batch_handle((job_dir / _HANDLE_FILE).read_text())
     except (OSError, ValueError):
         return None
+
+
+def parse_batch_handle(raw: str) -> GcpBatchHandle | None:
+    """A stored handle's text as a GCP Batch handle, or None for another provider's;
+    unreadable text raises `ValueError`."""
+    payload = json.loads(raw)
+    if not isinstance(payload, dict):
+        return None
+    # Equality, not set membership: a list or object here is another provider, no crash.
+    provider = payload.get("provider")
+    if provider is not None and provider != "gcpbatch":
+        return None
+    return GcpBatchHandle.model_validate(payload)
+
+
+# The handle fields `attested_agent_trial` reads; `test_regrade_source_provenance`
+# fails when it reads any other.
+ATTESTED_HANDLE_FIELDS = (
+    "job_id",
+    "regrade_source_job_id",
+    "agent.state",
+    "agent.harbor_status",
+    "agent.output_digest",
+)
+
+
+def attested_handle_key(raw: str) -> tuple[object, ...] | None:
+    """What `attested_agent_trial` reads from a stored handle's text, or None when it
+    reads no Batch handle there (#2485)."""
+    try:
+        handle = parse_batch_handle(raw)
+    except (ValueError, RecursionError):
+        return None
+    return None if handle is None else attrgetter(*ATTESTED_HANDLE_FIELDS)(handle)
 
 
 #: 445 D6: the worker ingests results, never outputs. A trial's `artifacts/` files over
