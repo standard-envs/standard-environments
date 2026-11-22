@@ -273,6 +273,31 @@ def test_reconcile_job_drains_final_verifier_evidence_before_sealing(
     ]
 
 
+def test_a_cancelled_cline_probe_matches_the_stored_fold_across_blank_lines(
+    tmp_path: Path,
+) -> None:
+    """The warning paragraphs on either side of a blank line are separate live steps,
+    as they are in the stored fold over the same 254 lines."""
+    lines = (FIXTURES / "cline-cli-stream.jsonl").read_text().splitlines()[:254]
+    body = ("\n".join(lines) + "\n").encode()
+    output = tmp_path / "job"
+    trial = _trial(output, "cline-probe", agent="cline-cli", model=None)
+    (trial / "agent").mkdir()
+    (trial / "agent" / "cline.txt").write_bytes(body)
+    watcher = TrialWatcher()
+    watcher.watch_job(output, job_id=JOB_ID, drain=True)
+
+    watcher.reconcile_job(
+        output, job_id=JOB_ID, trial_ids={}, state=LiveStreamState.CANCELLED
+    )
+
+    fold = stored_fold("cline-cli", body)
+    assert [unstamped(s) for s in read_steps(trial)] == [
+        unstamped(s) for s in fold.steps
+    ]
+    assert len(fold.steps) == 10
+
+
 @pytest.mark.parametrize("first_poll", [False, True])
 @pytest.mark.parametrize("stop", STOPS)
 def test_a_cancelled_trial_seals_the_steps_and_total_the_stored_fold_has(
