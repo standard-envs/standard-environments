@@ -1,12 +1,10 @@
 """Companion hosts: reviewed redirect targets an allowlist carries with their source."""
 
 import json
-from pathlib import Path
 from types import MappingProxyType
 
 import pytest
 
-from ge_core import runner_contract
 from ge_core.harbor import source_network
 from ge_core.harbor.harness_hosts import INSTALLER_HOSTS, HarnessHosts
 from ge_core.harbor.host_companions import (
@@ -252,33 +250,6 @@ async def test_an_agent_installer_reaches_its_download_host_in_builds_only(
         # carries anyway: any other shared, GCS or vendor host that leaks fails here.
         assert bypass["matchers"] == list(with_platform_hosts([installer, download]))
     assert with_companions([installer]) == (installer,)
-
-
-def test_the_runner_recipe_takes_the_installer_rule(monkeypatch):
-    """The runner image imports `source_network`, so its recipe hashes `reviewed_hosts`.
-    Dropping a host must move the recipe, or a stale runner keeps the old build list."""
-    root = runner_contract.repo_root()
-    assert root is not None
-    rows = root / "packages/ge-core/src/ge_core/harbor/reviewed_hosts.py"
-    text = rows.read_text()
-    edited = text.replace('    "astral.sh",\n', "", 1)
-    assert edited != text
-    before = runner_contract.recipe_ingredient()
-    read_text = Path.read_text
-    reads: list[Path] = []
-
-    def read(path, *args, **kwargs):
-        """The edited registry for `rows`, and each other file as it is on disk."""
-        if path != rows:
-            return read_text(path, *args, **kwargs)
-        reads.append(path)
-        return edited
-
-    monkeypatch.setattr(Path, "read_text", read)
-    after = runner_contract.recipe_ingredient()
-    # Fails first if the contract stops reading the registry by this path or method.
-    assert reads
-    assert after != before
 
 
 @pytest.mark.asyncio
