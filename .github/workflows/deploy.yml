@@ -410,7 +410,14 @@ jobs:
               state_read_failed=true
             fi
           fi
-          previous_new="$(gcloud storage cat "$new_state_uri" 2>/dev/null || true)"
+          previous_new=""
+          new_state_read_failed=false
+          if gcloud storage ls "$new_state_uri" >/dev/null 2>&1; then
+            if ! previous_new="$(gcloud storage cat "$new_state_uri")"; then
+              echo "::warning title=Error group not resolved::the secondary retry list cannot be read"
+              new_state_read_failed=true
+            fi
+          fi
           groups=()
           while IFS= read -r group; do
             [ -n "$group" ] && groups+=("$group")
@@ -425,7 +432,7 @@ jobs:
           if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
             if [ "$state_read_failed" != "true" ]; then
               gcloud storage cp "${PWD}/.ge-error-group-pending" "$state_uri" 2>/dev/null || true
-            else
+            elif [ "$new_state_read_failed" != "true" ]; then
               gcloud storage cp "${PWD}/.ge-error-group-pending" "$new_state_uri" 2>/dev/null || true
             fi
             echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver; groups saved for the next deploy"
@@ -444,15 +451,17 @@ jobs:
             if [ "$state_read_failed" != "true" ]; then
               sort -u "$failed_file" | gcloud storage cp - "$state_uri" 2>/dev/null \
                 || echo "::warning title=Error group not resolved::the failed groups cannot be saved for the next deploy"
-            else
+            elif [ "$new_state_read_failed" != "true" ]; then
               sort -u "$failed_file" | gcloud storage cp - "$new_state_uri" 2>/dev/null \
                 || echo "::warning title=Error group not resolved::the failed groups cannot be saved separately"
             fi
-          elif [ "$state_read_failed" != "true" ]; then
-            gcloud storage rm "$state_uri" 2>/dev/null || true
-            gcloud storage rm "$new_state_uri" 2>/dev/null || true
           else
-            gcloud storage rm "$new_state_uri" 2>/dev/null || true
+            if [ "$state_read_failed" != "true" ]; then
+              gcloud storage rm "$state_uri" 2>/dev/null || true
+            fi
+            if [ "$new_state_read_failed" != "true" ]; then
+              gcloud storage rm "$new_state_uri" 2>/dev/null || true
+            fi
           fi
 
       - name: Record the outcome

@@ -96,3 +96,10 @@
   status: pass
   method: "Read the Plugins guide's Error Reporting count/event sentence against tools.py's period and window clip; the rest was not re-read."
   details: "T55 #1881 PR 2: counts cover the query period, events are clipped."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T09:44:35.808493Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugins guide's post-deploy resolution sentence against deploy.yml's author/editor check and retry paths; the rest was not re-read."
+  details: "T55 #1881 PR 2: the guide explains trusted author/editors and retry."
