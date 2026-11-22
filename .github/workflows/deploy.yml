@@ -450,6 +450,9 @@ jobs:
             fi
           elif [ "$state_read_failed" != "true" ]; then
             gcloud storage rm "$state_uri" 2>/dev/null || true
+            gcloud storage rm "$new_state_uri" 2>/dev/null || true
+          else
+            gcloud storage rm "$new_state_uri" 2>/dev/null || true
           fi
 
       - name: Record the outcome

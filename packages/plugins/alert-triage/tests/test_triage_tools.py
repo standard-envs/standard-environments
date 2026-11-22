@@ -443,4 +443,6 @@ def test_safe_text_keeps_times_and_masks_real_ipv6():
     assert _safe_text("from 2001:db8::8a2e:370:7334") == "from [redacted:ip]"
     assert _safe_text("from fe80::abcd:1234") == "from [redacted:ip]"
     assert _safe_text("from 192.0.2.1:8080.") == "from [redacted:ip]."
+    assert _safe_text("from 203.0.113.9:443") == "from [redacted:ip]"
+    assert _safe_text("from 203.0.113.9.") == "from [redacted:ip]."
     assert _safe_text("a" * 100_000) == "a" * 100_000
