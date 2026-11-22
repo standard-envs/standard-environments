@@ -49,3 +49,10 @@
   status: unknown
   method: "Dependency-only: Read the note's three sections (editor, review, initial guides); they cover how guides are stored and edited, not any guide's content. Did not read the editor code."
   details: "Dependency only: retry-and-rerun.json gained one sentence in its group Regrade paragraph; guide format and seeding are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T04:54:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Regrade paragraph after review round 1 against _source_only_refusal, _RegradeEvidence.withheld, _withheld_regrades and _refusal_text in run_group_retries.py"
+  details: "Review round 1: the paragraph now says the reasons keep the press's wording and length and that a source-only regrade takes the press's own _source_only_refusal."

@@ -413,6 +413,7 @@ async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
     jobs[0].sandbox_graded_in_place = in_place
     trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     trial.exception_type = "RegradeError"
+    missing = ", ".join(f"/logs/agent/sessions/turn-{n:02}.jsonl" for n in range(8))
     trial.harbor_payload = {
         HARBOR_COMMIT_KEY: running_harbor_commit(),
         "agent_result": {"completed": True},
@@ -420,7 +421,7 @@ async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
             "exception_type": "RegradeError",
             "exception_message": (
                 f"Task '{tasks[0].name}' cannot regrade source trial "
-                f"'{trial.trial_name}': /logs/agent/trajectory.json: collection "
+                f"'{trial.trial_name}': {missing}: collection "
                 "failed in the source trial; the record does not contain it"
             ),
         },
@@ -435,6 +436,9 @@ async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
     body = response.json()
     assert (body["created_count"], body["skipped_count"]) == (0, 1), body
     assert any("Harbor already refused" in text for text in body["skipped_details"])
+    # The panel names it in the press's words, cut to the same length (#2436).
+    assert state["regrade_skipped_details"] == body["skipped_details"]
+    assert next(iter(body["skipped_details"])).endswith("…")
 
 
 @pytest.mark.parametrize("recorded_by", ["d74ee938" + "0" * 32, None])
@@ -515,9 +519,12 @@ async def test_a_regrade_harbor_refused_binds_the_record_it_graded(
     assert again.status_code == 409, again.text
     assert "Harbor already refused" in again.text
     state = await _state(client, group_id)
+    pressed = await _regrade(client, group_id, "regrade-lineage-press")
     assert state["regradable_count"] == 0
-    [(reason, count)] = state["regrade_skipped_details"].items()
-    assert count == 1 and reason.startswith("Harbor already refused this record: ")
+    assert pressed.status_code == 202 and pressed.json()["created_count"] == 0
+    assert state["regrade_skipped_details"] == pressed.json()["skipped_details"]
+    [reason] = state["regrade_skipped_details"]
+    assert "Harbor already refused this record: " in reason
 
 
 async def test_a_legacy_in_place_shared_trial_is_offered_regrade(
@@ -1782,6 +1789,11 @@ async def test_retained_cas_trial_matches_group_regrade_count(
     await session.flush()
 
     state = await _state(client, group_id)
+    if source_case != "verified":
+        # A press refuses it as the panel names it, in the same words (#2436).
+        pressed = await _regrade(client, group_id, f"retained-cas-{source_case}-again")
+        assert pressed.status_code == 202 and pressed.json()["created_count"] == 0
+        assert state["regrade_skipped_details"] == pressed.json()["skipped_details"]
     detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(USER))
     assert detail.status_code == 200, detail.text
     direct = await client.post(
@@ -1789,6 +1801,7 @@ async def test_retained_cas_trial_matches_group_regrade_count(
     )
     if source_case == "verified":
         assert (state["regradable_count"], direct.status_code) == (1, 202), direct.text
+        assert state["regrade_skipped_details"] == {}
     else:
         assert (state["regradable_count"], direct.status_code) == (0, 409), direct.text
 

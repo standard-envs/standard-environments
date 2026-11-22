@@ -1367,8 +1367,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `retry-state` returns that count as `regradable_count`, and the runs table shows a
   Regrade button with it beside Retry failed. A slot a press would refuse
   (`_withheld_regrades`) leaves that count and is returned in `regrade_skipped_details`,
-  refusal to slot count, in the press's `skipped_details` wording (issue 2436: Regrade
-  vanished with no reason); the runs table shows each as an `n × reason` status line in
+  refusal to slot count, in the press's `skipped_details` wording and length (issue 2436:
+  Regrade vanished with no reason; a source-only regrade takes the press's own
+  `_source_only_refusal`); the runs table shows each as an `n × reason` status line in
   the warn color, also when no slot is left and the button is gone. A run that kept a trial is regraded by the
   task page's own `retry_grading_job`, under every refusal it applies (task regrade
   eligibility, task digest, missing agent result, retained evidence), so every lane that

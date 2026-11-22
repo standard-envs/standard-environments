@@ -172,9 +172,8 @@ def _refusal_code(exc: RunGroupRefused) -> str:
     return exc.reason.value if isinstance(exc, RunGroupRetryExhausted) else "refused"
 
 
-def _refusal_text(exc: RunGroupRefused) -> str:
-    """The refusal in its own words for the retry response, cut to a fixed length."""
-    text = str(exc)
+def _refusal_text(text: str) -> str:
+    """A refusal in its own words for a retry response, cut to a fixed length."""
     if len(text) <= _REFUSAL_TEXT_LIMIT:
         return text
     return text[: _REFUSAL_TEXT_LIMIT - 1] + "…"
@@ -621,7 +620,7 @@ class _RegradeEvidence:
     resolved: Mapping[UUID, RegradeRoot]
     root_trials: Mapping[UUID, Trial]
     sources: Mapping[UUID, JobSubmission]
-    source_only_trials: Mapping[UUID, list[Mapping[str, Any]]]
+    trial_payloads: Mapping[UUID, list[Mapping[str, Any]]]
     proven_failures: Mapping[tuple[UUID, UUID], AttemptFailure]
     refusals: Mapping[UUID, list[Trial]]
 
@@ -636,6 +635,17 @@ class _RegradeEvidence:
         or None when a press would grade it."""
         trial, root, source_id = candidate.trial, candidate.root_id, candidate.source_id
         provenance = candidate.provenance
+        if root is None and source_id is not None:
+            # The press checks a source-only regrade's trials before its record.
+            identity = proven_source_identity(source_id, provenance)
+            own_job = trial.job_id if trial is not None else None
+            if refusal := _source_only_refusal(
+                provenance,
+                self.proven_failures.get(identity) if identity else None,
+                self.trial_payloads.get(own_job, []) if own_job else [],
+                self.trial_payloads.get(source_id, []),
+            ):
+                return refusal
         resolution_id = root or (
             trial.trial_id if trial is not None and source_id is not None else None
         )
@@ -644,15 +654,6 @@ class _RegradeEvidence:
             return GRADING_LINEAGE_CYCLIC
         if resolution is not None and resolution.source_failure is not None:
             return source_agent_failure_refusal(resolution.source_failure)
-        if root is None and source_id is not None and trial is None:
-            if not has_provenance_decision(provenance):
-                trials = self.source_only_trials.get(source_id, [])
-                return source_agent_trial_refusal(trials)
-            identity = proven_source_identity(source_id, provenance)
-            return source_agent_failure_refusal(
-                provenance_failure(provenance)
-                or (self.proven_failures.get(identity) if identity else None)
-            )
         if root is not None or (trial is not None and candidate.task is not None):
             source_trial = self.root_trials.get(root) if root is not None else trial
             source_key = source_id or (source_trial.job_id if source_trial else None)
@@ -675,9 +676,11 @@ class _RegradeEvidence:
             return None  # A retained CAS tree can be regraded without a trial row.
         # A slot regrades its trial's own version; one not graded in place ran that
         # version's steps, so only Harbor's recorded verdict can refuse it (no read).
-        return recorded_version_refusal(
+        refusal = recorded_version_refusal(
             trial.task_id, trial, self.regrades_of(candidate)
         )
+        # The press names it among the task's reasons (`regrade_task_choices`).
+        return task_regrade_refusal_reason([refusal]) if refusal else None
 
 
 async def _withheld_regrades(
@@ -717,20 +720,18 @@ async def _withheld_regrades(
         .order_by(JobSubmission.job_id, ~own, kept.trial_id)
     )
     found = [_RegradeCandidate(*row) for row in rows.tuples()]
-    source_only_ids: set[UUID] = set()
+    # A source-only regrade's own trials and its source agent's, as the press reads.
+    payload_job_ids: set[UUID] = set()
     for candidate in found:
-        if (
-            candidate.root_id is None
-            and candidate.source_id is not None
-            and candidate.trial is None
-        ):
-            source_only_ids.add(candidate.source_id)
-    source_only_trials = await source_agent_trial_payloads(session, source_only_ids)
+        if candidate.root_id is None and candidate.source_id is not None:
+            payload_job_ids.add(candidate.source_id)
+            if candidate.trial is not None and candidate.trial.job_id is not None:
+                payload_job_ids.add(candidate.trial.job_id)
+    trial_payloads = await source_agent_trial_payloads(session, payload_job_ids)
     proven_source_ids = {
         identity
         for candidate in found
-        if candidate.trial is None
-        and candidate.root_id is None
+        if candidate.root_id is None
         and (
             identity := proven_source_identity(
                 candidate.source_id, candidate.provenance
@@ -798,7 +799,7 @@ async def _withheld_regrades(
         resolved=resolved_roots,
         root_trials=root_trials,
         sources=sources,
-        source_only_trials=source_only_trials,
+        trial_payloads=trial_payloads,
         proven_failures=proven_source_failures,
         refusals=await regrade_refusals(session, roots),
     )
@@ -807,7 +808,7 @@ async def _withheld_regrades(
     for candidate in found:
         trial, task = candidate.trial, candidate.task
         if (reason := evidence.withheld(candidate)) is not None:
-            withheld[reason] += 1
+            withheld[_refusal_text(reason)] += 1
         elif candidate.graded_in_place and trial is not None and task is not None:
             in_place.append((trial, task, evidence.regrades_of(candidate)))
     # One concurrent read per distinct bundle, never one serial read per slot.
@@ -830,7 +831,7 @@ async def _withheld_regrades(
             raise text
         reasons = await task_toml_regrade_reasons(task, text, trial, regrades)
         if (refusal := task_regrade_refusal_reason(reasons)) is not None:
-            withheld[refusal] += 1
+            withheld[_refusal_text(refusal)] += 1
     return withheld
 
 
@@ -2139,6 +2140,25 @@ async def _regrade_trial_id(
     return own or source.retry_of_trial_id
 
 
+def _source_only_refusal(
+    provenance: Mapping[str, Any] | None,
+    recorded: AttemptFailure | None,
+    own: list[Mapping[str, Any]],
+    retained: list[Mapping[str, Any]],
+) -> str | None:
+    """A source-only regrade's refusal from its provenance, its source's recorded
+    failure, its own trials and its source agent's; preview and press share it."""
+    if has_provenance_decision(provenance):
+        if failure := provenance_failure(provenance) or recorded:
+            return source_agent_failure_refusal(failure)
+        if own and (len(own) != 1 or not agent_outputs_recorded(own[0])):
+            return SOURCE_AGENT_OUTCOME_UNAVAILABLE
+        return None
+    if own and (refusal := source_agent_trial_refusal(own)):
+        return refusal
+    return source_agent_trial_refusal(retained)
+
+
 async def _source_only_regrade_refusal(
     session: AsyncSession, source: JobSubmission, *, automatic: bool
 ) -> str | None:
@@ -2148,24 +2168,21 @@ async def _source_only_regrade_refusal(
         session, {source.source_agent_job_id, source.job_id}
     )
     own = rows.get(source.job_id, [])
-    if has_provenance_decision(source.source_agent_provenance):
-        if failure := provenance_failure(source.source_agent_provenance):
-            return source_agent_failure_refusal(failure)
-        identity = proven_source_identity(
-            source.source_agent_job_id, source.source_agent_provenance
-        )
-        if identity is not None:
-            failures = await recorded_source_failures(session, [identity])
-            if failure := failures.get(identity):
-                return source_agent_failure_refusal(failure)
-        if own and (len(own) != 1 or not agent_outputs_recorded(own[0])):
-            return SOURCE_AGENT_OUTCOME_UNAVAILABLE
-        return None
-    if own and (refusal := source_agent_trial_refusal(own)):
-        return refusal
     retained = rows.get(source.source_agent_job_id, [])
-    refusal = source_agent_trial_refusal(retained)
-    if refusal and automatic and not retained and not own:
+    provenance = source.source_agent_provenance
+    decided = has_provenance_decision(provenance)
+    identity = (
+        proven_source_identity(source.source_agent_job_id, provenance)
+        if decided and provenance_failure(provenance) is None
+        else None
+    )
+    recorded = (
+        (await recorded_source_failures(session, [identity])).get(identity)
+        if identity is not None
+        else None
+    )
+    refusal = _source_only_refusal(provenance, recorded, own, retained)
+    if refusal and automatic and not decided and not retained and not own:
         original = await session.scalar(
             sa.select(JobSubmission)
             .where(JobSubmission.job_id == source.source_agent_job_id)
@@ -3156,7 +3173,7 @@ async def _retry_run_group_failures(
         except RunGroupCredentialRefused as exc:
             credential_refusal = exc
             skipped_reasons[_CREDENTIAL_REFUSAL_PREFIX.rstrip(": ")] += len(source_rows)
-            skipped_details[_refusal_text(exc)] += len(source_rows)
+            skipped_details[_refusal_text(str(exc))] += len(source_rows)
             await session.execute(
                 sa.update(RunGroupAttemptExecution)
                 .where(
@@ -3173,7 +3190,7 @@ async def _retry_run_group_failures(
         except RunGroupRefused as exc:
             logger.warning("operator retry skipped source %s: %s", source_job_id, exc)
             skipped_reasons[_refusal_code(exc)] += len(source_rows)
-            skipped_details[_refusal_text(exc)] += len(source_rows)
+            skipped_details[_refusal_text(str(exc))] += len(source_rows)
             continue
         replacement_job_ids.extend(source_replacements)
         remaining -= len(source_replacements)
