@@ -2323,5 +2323,8 @@ async def test_a_source_only_retry_is_offered_without_its_own_trial(
     await session.flush()
 
     state = await _state(client, group_id)
-
     assert state["regradable_count"] == 1
+
+    pressed = await _regrade(client, group_id, "source-only-offered-press")
+
+    assert pressed.status_code == 202 and pressed.json()["created_count"] == 1

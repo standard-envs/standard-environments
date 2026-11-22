@@ -871,16 +871,13 @@ class _RegradeEvidence:
             if refusal := _source_only_refusal(
                 provenance,
                 self.proven_failures.get(identity) if identity else None,
-                own_payloads,
-                retained_payloads,
-                source_agent_requests(own_payloads[0], self.trial_counts.get(own_job))
-                if len(own_payloads) == 1 and own_job is not None
-                else None,
-                source_agent_requests(
-                    retained_payloads[0], self.trial_counts.get(source_id)
-                )
-                if len(retained_payloads) == 1
-                else None,
+                _SourceEvidence.read(
+                    own_payloads,
+                    self.trial_counts.get(own_job) if own_job is not None else None,
+                ),
+                _SourceEvidence.read(
+                    retained_payloads, self.trial_counts.get(source_id)
+                ),
             ):
                 return refusal
         resolution_id = root or (
@@ -2335,25 +2332,47 @@ async def _regrade_trial_id(
     return own or source.retry_of_trial_id
 
 
+@dataclass(frozen=True, slots=True)
+class _SourceEvidence:
+    """One side's trial payloads and the answered calls its validated count proves."""
+
+    payloads: list[Mapping[str, Any]]
+    requests: int | None
+
+    @classmethod
+    def read(
+        cls, payloads: list[Mapping[str, Any]], trial_count: int | None
+    ) -> _SourceEvidence:
+        """Pair *payloads* with the requests of their one-trial count, if any."""
+        requests = (
+            source_agent_requests(payloads[0], trial_count)
+            if len(payloads) == 1
+            else None
+        )
+        return cls(payloads, requests)
+
+
 def _source_only_refusal(
     provenance: Mapping[str, Any] | None,
     recorded: AttemptFailure | None,
-    own: list[Mapping[str, Any]],
-    retained: list[Mapping[str, Any]],
-    own_requests: int | None = None,
-    retained_requests: int | None = None,
+    own: _SourceEvidence,
+    retained: _SourceEvidence,
 ) -> str | None:
     """A source-only regrade's refusal from its provenance, its source's recorded
     failure, its own trials and its source agent's; preview and press share it."""
     if has_provenance_decision(provenance):
         if failure := provenance_failure(provenance) or recorded:
             return source_agent_failure_refusal(failure)
-        if own and (len(own) != 1 or not agent_outputs_recorded(own[0])):
+        if own.payloads and (
+            len(own.payloads) != 1 or not agent_outputs_recorded(own.payloads[0])
+        ):
             return SOURCE_AGENT_OUTCOME_UNAVAILABLE
         return None
-    if own and (refusal := source_agent_trial_refusal(own, own_requests)):
+    if own.payloads and (
+        refusal := source_agent_trial_refusal(own.payloads, own.requests)
+    ):
         return refusal
-    return source_agent_trial_refusal(retained, retained_requests)
+    return source_agent_trial_refusal(retained.payloads, retained.requests)
 
 
 async def _source_only_regrade_refusal(
@@ -2384,14 +2403,8 @@ async def _source_only_regrade_refusal(
     refusal = _source_only_refusal(
         provenance,
         recorded,
-        own,
-        retained,
-        source_agent_requests(own[0], counts.get(source.job_id))
-        if len(own) == 1
-        else None,
-        source_agent_requests(retained[0], counts.get(source.source_agent_job_id))
-        if len(retained) == 1
-        else None,
+        _SourceEvidence.read(own, counts.get(source.job_id)),
+        _SourceEvidence.read(retained, counts.get(source.source_agent_job_id)),
     )
     if refusal and automatic and not decided and not retained and not own:
         original = await session.scalar(

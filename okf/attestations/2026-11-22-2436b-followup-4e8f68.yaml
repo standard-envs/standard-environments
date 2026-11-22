@@ -76,3 +76,9 @@
   kind: reread
   status: pass
   method: "Re-read after the rebase onto 2640's array binds; its one-trial rule now names the shared-judge exclusion the helper matches."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane8/2436b-followup"
+  at: "2026-11-22T21:21:54.783546Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the guide gained the shared-judge route condition and the skipped-step exception sentence."
