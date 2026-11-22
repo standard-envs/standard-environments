@@ -96,3 +96,10 @@
   status: pass
   method: "Read the Runs-guide regrade sentences in okf/architectures/docs-authoring.md and the new Retry and rerun sentence beside them. Did not read the rest of that note."
   details: "The Retry and rerun guide now says the replacement limit bounds the Batch evidence read, and a trial source still takes an unspent slot."
+- note: "okf/architectures/run-submission.md"
+  by: "lane7/2503-regrade-read-once"
+  at: "2026-11-22T04:10:06Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch-evidence paragraph against the locked regrade loop. A source the replacement limit already excludes is skipped before its trial lookup. The rest of the note was not re-read."
+  details: "A spent replacement slot no longer looks up that source's trial under the retry lock."

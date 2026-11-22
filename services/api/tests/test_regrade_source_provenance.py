@@ -276,6 +276,70 @@ async def test_regrade_prefetch_reads_only_sources_the_slot_budget_keeps(
     assert reads == [first.job_id]
 
 
+async def test_a_spent_regrade_slot_does_not_query_the_next_batch_source(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+) -> None:
+    """Once the replacement budget is spent, a later Batch source is skipped
+    without a trial lookup while the retry lock is held."""
+    dataset_id, tasks = await _benchmark(session, count=2)
+    for task in tasks:
+        task.archive_digest = source_bundle
+    request = _request(dataset_id, tasks, key="budget-no-trial-probe")
+    request["run"]["n_attempts"] = 1
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    by_task = {task.task_id: task for task in tasks}
+    sources = []
+    for child in created.json()["children"]:
+        source = await session.get(JobSubmission, UUID(child["job_id"]))
+        await _retain_attested_agent_phase(
+            session,
+            source,
+            by_task[source.task_id],
+            tmp_path / str(source.job_id),
+            bundle_storage,
+        )
+        _fail(source, stage="grader", reason="capacity_unavailable")
+        sources.append(source)
+    await session.flush()
+    later = max(sources, key=lambda source: source.task_id)
+    probes: list[str] = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany) -> None:
+        """Record a trial-exists lookup of the source the budget already skipped."""
+        rendered = f"{statement} {parameters!r}"
+        if (
+            str(later.job_id) in rendered
+            and "exists" in statement.lower()
+            and "any (" not in statement.lower()
+        ):
+            probes.append(statement)
+
+    bind = session.sync_session.bind
+    sa.event.listen(bind, "before_cursor_execute", capture)
+    try:
+        response = await client.post(
+            f"/run-groups/{group_id}/retry",
+            json={
+                "idempotency_key": "budget-no-trial-probe",
+                "max_replacements": 1,
+                "action": "regrade",
+            },
+            headers=as_user(USER),
+        )
+    finally:
+        sa.event.remove(bind, "before_cursor_execute", capture)
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1
+    assert probes == []
+
+
 async def test_regrade_prefetch_keeps_the_later_source_the_reason_filter_matches(
     client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
 ) -> None:

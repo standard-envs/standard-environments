@@ -3481,6 +3481,9 @@ async def _retry_run_group_failures(
         await session.flush()
     for source_job_id, source_rows in rows_by_source.items():
         source = source_rows[0].source
+        if len(source_rows) > remaining:
+            skipped_reasons["replacement_limit"] += len(source_rows)
+            continue
         # Review finding shown invalid for an unread Batch source: giving it the
         # unspent slot would read its tree under the retry lock, or refuse it as
         # unavailable. A source that does not need that read still follows the
@@ -3494,7 +3497,7 @@ async def _retry_run_group_failures(
                 sa.select(sa.exists().where(Trial.job_id == source.job_id))
             )
         )
-        if len(source_rows) > remaining or unread_batch:
+        if unread_batch:
             skipped_reasons["replacement_limit"] += len(source_rows)
             continue
         source_replacements: list[UUID] = []
