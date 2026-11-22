@@ -123,7 +123,6 @@ from ge_api.services.regrade import (
     resolve_regrade_roots,
     source_agent_provenance,
     source_agent_requests,
-    source_job_trial_counts,
 )
 from ge_api.services.run_outputs import (
     LOCAL_SHIP_PHASE,
@@ -2106,18 +2105,14 @@ async def retry_grading_job(
         grading.source_agent_provenance is not None
         and provenance_failure(grading.source_agent_provenance) is None
     )
-    if not proven:
-        counts = await source_job_trial_counts(
-            session, [trial.job_id] if trial.job_id is not None else []
-        )
-        if refusal := source_agent_refusal(
+    # *trial* is the walk's root, so its count is the one the walk read.
+    if not proven and (
+        refusal := source_agent_refusal(
             trial.harbor_payload,
-            source_agent_requests(
-                trial.harbor_payload,
-                counts.get(trial.job_id) if trial.job_id is not None else None,
-            ),
-        ):
-            raise JobSubmissionRefused(refusal)
+            source_agent_requests(trial.harbor_payload, root_resolution.trial_count),
+        )
+    ):
+        raise JobSubmissionRefused(refusal)
     choices = await regrade_task_choices(
         session, trial, principal=principal, storage=storage
     )

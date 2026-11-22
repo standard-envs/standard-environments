@@ -77,3 +77,10 @@
   status: pass
   method: "Reread the zero-counter paragraph against source_job_trial_counts (planned total and shared judge route exclusions) and the Regrade preview paragraph against _RegradeEvidence.read and resolve_regrade_roots; did not reread unrelated sections."
   details: "States the two jobs whose gateway calls prove nothing, and that the preview takes each record's trial count from the lineage walk (RegradeRoot.trial_count)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T22:05:14.497081Z"
+  kind: reread
+  status: pass
+  method: "Reread the Regrade preview paragraph's count sentences against retry_grading_job in services/api/src/ge_api/services/jobs.py (source_agent_requests fed by root_resolution.trial_count, no source_job_trial_counts import left) and resolve_regrade_roots's trial_count; did not reread unrelated sections."
+  details: "Says the press (retry_grading_job) also takes its root's trial count from the lineage walk and reads no count of its own."

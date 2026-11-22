@@ -21,6 +21,8 @@ from run_groups_api_support import (
     create_run_group_attempt_replacement,
 )
 
+import ge_api.services.jobs as job_service
+import ge_api.services.regrade as regrade_policy
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -42,6 +44,8 @@ from ge_api.services.run_group_retries import (
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION
 from ge_api.testing import as_user, local_trial_dir, ship_local_run, write_bundle
+from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.config import MeterSettings
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.models.market import CredentialSource
@@ -2468,3 +2472,39 @@ async def test_regrade_withholds_a_root_whose_judge_shares_its_gateway_as_presse
     assert sum(skipped.values()) == 1, response.text
     assert state["regrade_skipped_details"] == skipped
     assert state["regradable_count"] == 1
+
+
+async def test_a_regrade_counts_its_roots_trials_once(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, monkeypatch
+) -> None:
+    """A regrade takes its root's trial count from the lineage walk, so queueing one
+    counts the root's job once instead of reading the count again."""
+    _, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-count-once"
+    )
+    _fail(regrades[0], stage="grader", reason="grader_transport")
+    kept = await _keep_trial(session, regrades[0], tasks[0], tmp_path, bundle_storage)
+    roots[0].harbor_payload = _answered_zero_counter(roots[0].harbor_payload)
+    await session.flush()
+    counted: list[set[UUID]] = []
+    real = regrade_policy.source_job_trial_counts
+
+    async def count(read_on, job_ids):
+        """Record the jobs each count read names, then read them."""
+        counted.append(set(job_ids))
+        return await real(read_on, job_ids)
+
+    monkeypatch.setattr(regrade_policy, "source_job_trial_counts", count)
+    monkeypatch.setattr(job_service, "source_job_trial_counts", count, raising=False)
+
+    queued = await job_service.retry_grading_job(
+        session,
+        kept.trial_id,
+        meter=NoopCostMeter(MeterSettings()),
+        principal=Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        storage=bundle_storage,
+        may_spend_owner_keys=False,
+    )
+
+    assert queued.retry_of_trial_id == roots[0].trial_id
+    assert counted == [{roots[0].job_id}]
