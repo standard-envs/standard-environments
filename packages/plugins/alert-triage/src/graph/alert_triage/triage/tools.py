@@ -99,7 +99,7 @@ SIGNED_URL = re.compile(
 )
 
 
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+EMAIL = re.compile(r"[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63})+")
 IP = re.compile(
     r"\b(?:\d{1,3}\.){3}\d{1,3}\b|"
     r"(?<![\w:])(?:::ffff:(?:\d{1,3}\.){3}\d{1,3}|"
