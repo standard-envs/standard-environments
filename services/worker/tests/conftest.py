@@ -45,11 +45,9 @@ def _decode_gcpbatch_ref(kind: str, ref: str) -> None:
     """Read a gcpbatch row's ref with the decoder production uses for its kind."""
     from ge_core.adapters.gcp_batch_runner import _parse_handle
     from ge_core.plugins.registry import plugin_for
-    from ge_core.plugins.skill2env.contracts import GENERATION_KIND
-    from ge_core.plugins.skill2env.gcp_runner import ConversionHandle
 
     # A creation kind's own runner reads its rows; a new kind needs its reader here.
-    readers = {GENERATION_KIND: ConversionHandle.model_validate_json}
+    readers: dict[str, Callable[[str], object]] = {}
     if plugin_for(kind) is None:
         _parse_handle(ref, "external_ref")
     elif kind in readers:

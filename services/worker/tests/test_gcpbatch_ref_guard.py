@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import dataclasses
 import json
 from collections.abc import Callable, Iterator
-from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
 
 from ge_api.db.tables import JobSubmission
-from ge_core.plugins.skill2env.contracts import GENERATION_KIND
-from ge_core.plugins.skill2env.gcp_runner import ConversionHandle
 from ge_core.ports.runner import RunStatus
 from ge_worker.testing import batch_handle_json
 
@@ -66,21 +62,10 @@ async def test_a_gcpbatch_row_with_a_ref_production_cannot_decode_is_refused(
         await session.flush()
 
 
-def _journal(job_id: UUID) -> str:
-    """A conversion journal as its production runner writes it."""
-    return ConversionHandle(
-        job_id=job_id,
-        created_at=datetime.now(UTC),
-        batch_name="projects/test/jobs/conversion",
-        secret_id="rotation",
-    ).model_dump_json()
-
-
 @pytest.mark.parametrize(
     ("environment", "kind", "make_ref"),
     [
         pytest.param("gcpbatch", "harbor_run", batch_handle_json, id="batch-handle"),
-        pytest.param("gcpbatch", GENERATION_KIND, _journal, id="conversion-journal"),
         pytest.param("docker", "harbor_run", lambda _: "4242", id="pid-off-gcpbatch"),
     ],
 )
@@ -124,21 +109,6 @@ async def test_a_disarmed_guard_lets_a_bad_ref_through(session) -> None:
     assert row.external_ref == "4242"
 
 
-async def test_a_conversion_row_holding_a_batch_handle_is_refused(session) -> None:
-    """A creation kind is read by its own runner, so another kind's handle fails."""
-    job_id = uuid4()
-    session.add(
-        _row(
-            job_id=job_id,
-            environment="gcpbatch",
-            kind=GENERATION_KIND,
-            external_ref=batch_handle_json(job_id),
-        )
-    )
-    with pytest.raises(AssertionError, match=REFUSED):
-        await session.flush()
-
-
 async def test_a_decoder_that_cannot_run_is_not_blamed_on_the_ref(
     session, monkeypatch
 ) -> None:
@@ -168,10 +138,17 @@ async def test_a_creation_kind_with_no_reader_is_named_not_blamed_on_its_ref(
 ) -> None:
     """A registered kind the guard cannot read fails naming that gap, not its ref."""
     from ge_core.plugins import registry
-    from ge_core.plugins.skill2env.plugin import PLUGIN
 
-    unread = dataclasses.replace(PLUGIN, job_kind="a_kind_with_no_reader")
-    monkeypatch.setattr(registry, "task_creation_plugins", lambda: (PLUGIN, unread))
+    unread = registry.TaskCreationPlugin(
+        plugin_id="unread",
+        title="Unread",
+        job_kind="a_kind_with_no_reader",
+        environment="gcpbatch",
+        attribution_url="",
+        owns_native_auth=False,
+        runner_factory=lambda *_: None,
+    )
+    monkeypatch.setattr(registry, "task_creation_plugins", lambda: (unread,))
     job_id = uuid4()
     session.add(
         _row(
