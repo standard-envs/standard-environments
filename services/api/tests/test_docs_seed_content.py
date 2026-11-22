@@ -63,7 +63,8 @@ def test_retry_guide_says_the_regrade_limit_bounds_the_batch_read():
     assert "replacement limit also bounds the Batch evidence read" in text
     assert "stays unread when an earlier source is refused" in text
     assert "graded from its trial still takes a slot" in text
-    assert "listed as over the replacement limit, and a higher limit" in text
+    assert "listed as over the replacement limit." in text
+    assert "a later Regrade reaches them once the runs ahead of them" in text
 
 
 def _block(slug: str, block_id: str) -> dict:
