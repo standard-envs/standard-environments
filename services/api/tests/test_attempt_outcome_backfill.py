@@ -2593,3 +2593,65 @@ async def test_a_timeout_repair_promotes_a_job_whose_error_is_a_stamped_siblings
     assert report.repaired_job_ids == [job_id]
     submission = await session.get(JobSubmission, job_id, populate_existing=True)
     assert submission.status == RunStatus.SUCCEEDED
+
+
+async def test_a_stored_sibling_failure_does_not_explain_an_unrelated_job_error(
+    session, users
+):
+    """A still-failed sibling whose message and code differ from the job's stored error
+    columns leaves the job failed with that error intact."""
+    # Review finding shown invalid: letting any stored sibling explain the job error
+    # promotes this job, so the test fails when the guard is widened that way.
+    from ge_api.db.tables import JobSubmission
+    from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    runner_error = "runner lost its connection"
+    await _failed_split_agent_job(
+        session, job_id=job_id, n_trials=2, error=runner_error
+    )
+    finished = datetime(2026, 11, 2, 14, 35, tzinfo=UTC)
+    timeout = _trial(
+        412,
+        trial_id=UUID(int=1),
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": None,
+            "verifier": {
+                "started_at": "2026-11-02T14:34:57Z",
+                "finished_at": "2026-11-02T14:35:06Z",
+            },
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "verifier_isolation_unproven",
+        },
+    )
+    timeout.job_id = job_id
+    timeout.finished_at = finished
+    timeout.exception_type = "AgentTimeoutError"
+    session.add(timeout)
+    await session.flush()
+    await _failed_split_agent_trial(
+        session,
+        job_id=job_id,
+        output_tokens=0,
+        trial_id=UUID(int=2),
+        message="first attempt failed",
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.graded_agent_error_trial_ids == [timeout.trial_id]
+    assert (await session.get(Trial, timeout.trial_id)).harbor_payload[
+        TIMEOUT_ZERO_KEY
+    ] is True
+    assert report.repaired_job_ids == []
+    submission = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert submission.status == RunStatus.FAILED
+    assert (submission.last_error, submission.terminal_error) == (
+        runner_error,
+        runner_error,
+    )
