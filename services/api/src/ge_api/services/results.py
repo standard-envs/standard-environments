@@ -2888,6 +2888,8 @@ async def ingest_trial_result(
                 _recheck_replacement,
                 trial_id=trial_id,
                 retry_of_trial_id=lineage.retry_of_trial_id,
+                # Review finding shown invalid: these are the read above's inputs,
+                # bound before it and never changed after, so the recheck reads alike.
                 read=partial(
                     _regrade_source_failure,
                     retry_of_trial_id=lineage.retry_of_trial_id,

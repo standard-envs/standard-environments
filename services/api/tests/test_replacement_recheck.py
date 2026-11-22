@@ -3,16 +3,20 @@ transactions that cannot see each other, still meet (#2534)."""
 
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID, uuid4
 
 import pytest
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_attempt_outcome_backfill import FINISHED, _reward_rows, _trial
 from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
 
+from ge_api.db.background import drain_beside, run_beside
 from ge_api.db.tables import Trial, User
 from ge_api.services import attempt_outcome_backfill, results
 from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+from ge_api.services.replacement_recheck import ask_recheck
 from ge_api.services.results import _TrialEvidence, ingest_trial_result
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
@@ -130,14 +134,11 @@ async def test_a_source_failed_after_ingest_read_it_fails_the_replacement(
     assert await _statuses(factory, replacement_id) == {"errored"}
 
 
-@pytest.mark.parametrize("side", ["ingest", "backfill"])
-@pytest.mark.parametrize("shape", SHAPES)
-async def test_a_score_committed_inside_the_backfill_s_window_fails_on_either_recheck(
-    isolated_engine, held, monkeypatch, shape, side
-) -> None:
-    """Each transaction misses the other's commit, so either side's recheck alone
-    errors the replacement."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+async def _scored_in_the_backfill_window(
+    factory, held: list, monkeypatch, shape: str
+) -> tuple[UUID, list, list]:
+    """Fail a source while ingest commits a replacement's score right after the
+    backfill's search; returns the replacement's id and the work each side asked for."""
     source_id, job_id = await _world(factory, shape)
     search = attempt_outcome_backfill._graded_replacements
     scored: list[tuple[UUID, list]] = []
@@ -152,13 +153,106 @@ async def test_a_score_committed_inside_the_backfill_s_window_fails_on_either_re
     monkeypatch.setattr(
         attempt_outcome_backfill, "_graded_replacements", search_then_let_ingest_score
     )
-    backfill_asked = await _fail_source(factory, source_id, held)
+    work = await _fail_source(factory, source_id, held)
     replacement_id, ingest_asked = scored[0]
     assert await _statuses(factory, replacement_id) == {"scored"}
+    backfill_asked = [asked for asked in work if asked not in ingest_asked]
+    assert len(backfill_asked) == 1
+    return replacement_id, ingest_asked, backfill_asked
+
+
+@pytest.mark.parametrize("side", ["ingest", "backfill"])
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_a_score_committed_inside_the_backfill_s_window_fails_on_either_recheck(
+    isolated_engine, held, monkeypatch, shape, side
+) -> None:
+    """Each transaction misses the other's commit, so either side's recheck alone
+    errors the replacement."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    replacement_id, ingest_asked, backfill_asked = await _scored_in_the_backfill_window(
+        factory, held, monkeypatch, shape
+    )
 
     await _run(ingest_asked if side == "ingest" else backfill_asked)
 
     assert await _statuses(factory, replacement_id) == {"errored"}
+
+
+async def test_a_recheck_that_fails_a_replacement_asks_once_more(
+    isolated_engine, held, monkeypatch
+) -> None:
+    """The backfill's recheck errors the replacement it finds, so it asks again; that
+    second pass finds nothing left and asks nothing."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, _, backfill_asked = await _scored_in_the_backfill_window(
+        factory, held, monkeypatch, "retry"
+    )
+    before = len(held)
+
+    await _run(backfill_asked)
+    chained = held[before:]
+    await _run(chained)
+
+    assert len(chained) == 1
+    assert len(held) == before + 1
+
+
+async def _no_recheck(session) -> None:
+    """A recheck that does nothing, for a test of when a commit starts it."""
+
+
+async def test_a_released_savepoint_starts_nothing_until_the_outermost_commit(
+    isolated_engine, held
+) -> None:
+    """A released savepoint also fires after_commit; the ask waits for the commit that
+    ends the transaction."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        ask_recheck(session, _no_recheck)
+        async with session.begin_nested():
+            await session.execute(sa.text("select 1"))
+        assert held == []
+
+        await session.commit()
+
+    assert len(held) == 1
+
+
+async def test_a_rolled_back_transaction_starts_nothing(isolated_engine, held) -> None:
+    """A transaction that rolls back wrote nothing to recheck, so a later commit on the
+    same session starts no work for it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        await session.execute(sa.text("select 1"))
+        ask_recheck(session, _no_recheck)
+        await session.rollback()
+
+        await session.commit()
+
+    assert held == []
+
+
+async def test_a_drain_waits_for_a_recheck_that_a_recheck_starts() -> None:
+    """A recheck's own commit starts the next one while a short process drains; the
+    drain waits for that one too, so the chain ends before the process does."""
+    ran: list[str] = []
+
+    async def second() -> None:
+        """The recheck the first one's commit starts, slow enough to outlast a drain
+        that only waited for the first."""
+        for _ in range(5):
+            await asyncio.sleep(0)
+        ran.append("second")
+
+    async def first() -> None:
+        """A recheck that starts another while the drain is waiting for it."""
+        run_beside(second, "second recheck")
+        ran.append("first")
+
+    run_beside(first, "first recheck")
+    await drain_beside()
+
+    assert ran == ["first", "second"]
 
 
 @pytest.mark.parametrize("shape", SHAPES)

@@ -309,7 +309,9 @@ def _forget_rechecks(session: Session) -> None:
     """A rolled-back transaction wrote nothing to recheck, so it asks for nothing."""
     from ge_api.services.replacement_recheck import RECHECK_KEY
 
-    # A rolled-back savepoint also fires after_rollback: the outer asks still stand.
+    # Review finding shown invalid: a rolled-back savepoint keeps its ask, which runs
+    # after the outer commit, but each recheck returns when its source holds no stored
+    # failure, so a stale ask writes nothing and the outer asks must stand.
     if session.get_nested_transaction() is None:
         session.info.pop(RECHECK_KEY, None)
 

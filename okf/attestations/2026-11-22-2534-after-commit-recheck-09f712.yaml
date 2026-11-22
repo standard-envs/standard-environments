@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched both for ingest_trial_result, ingest_job_result, results.py, after_commit, db/session, fail_stored, recheck, replacement and attempt_outcome_backfill. temporal-orchestration.md's after_commit passage (line 393) is the dispatcher wake only, and the survey has no hit. Neither was re-read in full."
   details: "Named by the impact check because dataset-loading-pipeline.md and run-outcome-classification.md changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T06:07:35Z"
+  kind: reread
+  status: pass
+  method: "Read the Backfill paragraph again against drain_beside's loop and the recheck chain in recheck_replacements and the db/session.py listener. Did not re-read the rest of the note."
+  details: "Review round: the Backfill paragraph gains the sentence that the backfill command's drain waits for the whole recheck chain before the process exits."

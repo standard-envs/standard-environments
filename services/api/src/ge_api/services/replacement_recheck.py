@@ -22,6 +22,8 @@ Recheck = Callable[[AsyncSession], Awaitable[None]]
 def ask_recheck(session: AsyncSession, recheck: Recheck) -> None:
     """Ask for *recheck* once this session's outermost commit succeeds; it runs in a
     new session on the same engine, so it reads what other transactions committed."""
+    # Review finding shown invalid: every session here comes from a bound sessionmaker
+    # or connection, and nothing sets `binds=` or overrides `get_bind`, so bind is set.
     bind = session.bind
     engine = bind if isinstance(bind, AsyncEngine) else bind.engine
     _, rechecks = session.sync_session.info.setdefault(RECHECK_KEY, (engine, []))
