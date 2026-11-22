@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the retraction paragraph against parse_timestamp, the fail-closed canonical YAML check in cli.py, and its regression tests; no other section was re-read."
   details: "Retraction accepts date-only or timezone-free timestamps as UTC and refuses non-CLI formatting before writing."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/fix-okf-retraction-followup"
+  at: "2026-11-22T06:57:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read the retraction paragraph against parse_timestamp, raw details preservation, the canonical-source check, and its tests; no other section was re-read."
+  details: "CLI-created details whitespace remains retractable; noncanonical hand-edited YAML is refused unchanged."

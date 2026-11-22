@@ -570,6 +570,56 @@ def test_attest_retraction_preserves_another_confirming_record(
     assert _tier(okf) == "machine_confirmed"
 
 
+@pytest.mark.parametrize("details", [" review notes", "review notes\n"])
+def test_attest_retraction_accepts_cli_created_details_whitespace(
+    tmp_path: Path,
+    details: str,
+) -> None:
+    """CLI-created details with surrounding whitespace remain retractable."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    args = ["attest", str(note), "--name", "a", "--okf", str(okf)]
+    stamped = runner.invoke(
+        app,
+        [
+            *args,
+            "--by",
+            "codex/a",
+            "--method",
+            "Read the service note.",
+            "--details",
+            details,
+        ],
+    )
+    assert stamped.exit_code == 0, stamped.output
+    [original] = load_attestations(okf)[0]
+    source = attestation_path(okf, "a")
+    assert "details: " in source.read_text(encoding="utf-8")
+
+    retraction = runner.invoke(
+        app,
+        [
+            *args,
+            "--by",
+            "codex/a",
+            "--method",
+            "The earlier read was incomplete.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            original.at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ],
+    )
+
+    assert retraction.exit_code == 0, retraction.output
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert len(records) == 1
+    assert records[0].details == (
+        f"{details}\nRetraction: The earlier read was incomplete."
+    )
+
+
 def test_attest_retraction_preserves_fractional_timestamps(tmp_path: Path) -> None:
     """Retraction keeps timestamp precision on every valid reread record."""
     okf = _bundle(tmp_path)

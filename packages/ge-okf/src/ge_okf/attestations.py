@@ -123,6 +123,7 @@ def parse_records(
             for fault in faults
         )
         if not faults:
+            details = entry.get("details")
             records.append(
                 AttestationRecord(
                     _text(entry, "note"),
@@ -131,7 +132,7 @@ def parse_records(
                     _text(entry, "kind"),
                     _text(entry, "status"),
                     _text(entry, "method"),
-                    _text(entry, "details") or None,
+                    details if isinstance(details, str) and details else None,
                     source,
                 )
             )
