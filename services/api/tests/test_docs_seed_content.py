@@ -172,6 +172,22 @@ def test_analyze_and_trial_guides_explain_byok_model_labels():
     assert "grading record keeps the full route" in trial
 
 
+def test_trace_guide_distinguishes_dependency_arrays_from_draft3_strings():
+    """Trace docs distinguish schema arrays from Draft 3 dependency strings."""
+    traces = _table("read-a-trial", "read-a-trial-table")["Traces"]
+    assert (
+        "With saved composite-credential context, dependency property-name arrays"
+        " keep their list shape regardless of `$schema`"
+    ) in traces
+    assert "each entry is subject to ordinary credential scrubbing" in traces
+    assert "Explicit JSON Schema Draft 3 tool schemas" in traces
+    assert "preserve dependency strings as property names" in traces
+    assert (
+        "without a unique Draft 3 declaration, dependency strings receive strict"
+        " scalar scrubbing"
+    ) in traces
+
+
 # Like test_product_name.py, these tests read web sources
 # to pin the labels a guide quotes.
 ROOT = Path(__file__).resolve().parents[3]
