@@ -19,7 +19,11 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
-from ge_api.services.regrade import has_provenance_decision, proven_source_identity
+from ge_api.services.regrade import (
+    has_provenance_decision,
+    proven_source_identity,
+    recorded_source_failures,
+)
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.trial_artifacts import (
     Resolve,
@@ -158,7 +162,9 @@ async def backfill_attempt_outcomes(
     )
     repaired_jobs = [*repaired_jobs, *rescored_jobs]
     # A trial the rescore pass gives its grade back to no longer fails its retries.
-    rewalked = [trial_id for trial_id in rewalked if trial_id not in set(rescored)]
+    given_back = set(rescored)
+    rewalked = [trial_id for trial_id in rewalked if trial_id not in given_back]
+    rewalking = set(rewalked)
     trials = list(
         await session.scalars(
             sa.select(Trial)
@@ -185,7 +191,7 @@ async def backfill_attempt_outcomes(
     failed: dict[UUID, AttemptFailure] = {}
     for trial in trials:
         stored_failure = recorded_agent_failure(trial.harbor_payload or {})
-        if trial.trial_id in rewalked:
+        if trial.trial_id in rewalking:
             if stored_failure is None:
                 continue
             if dry_run:
@@ -382,12 +388,15 @@ async def _walk_replacements(
             if decided:
                 # Ingest reads a retry whose provenance verified an agent through that
                 # agent's trial (`recorded_source_failures`), not the trial it retried.
-                ours = (
-                    agent is not None
-                    and agent[0] == trial.job_id
-                    and str(agent[1]) in names
-                )
-                passed = inherited if ours else None
+                if agent is None:
+                    passed = None
+                elif agent[0] == trial.job_id and str(agent[1]) in names:
+                    passed = inherited
+                else:
+                    # A walk started below that agent (a rewalk scoped to a later job)
+                    # passes the failure stored on the agent, as ingest reads it.
+                    recorded = await recorded_source_failures(session, [agent])
+                    passed = recorded.get(agent)
             if passed is not None and (scored or ATTEMPT_OUTCOME_KEY not in payload):
                 pending.append((replacement, passed))
                 yield replacement, passed

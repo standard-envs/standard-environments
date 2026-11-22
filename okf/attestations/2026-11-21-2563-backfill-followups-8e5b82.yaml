@@ -96,3 +96,10 @@
   status: pass
   method: "Review round 3 on PR 2601: re-read the provenance-decision passage against _regrade_source_failure in results.py (the recorded-source lookup, then the resolve_regrade_roots fallback) and resolve_regrade_roots and retry_grading_job in regrade.py, and the backfill's pagination fields against backfill_attempt_outcomes. The rest of the note was not re-read."
   details: "test_a_rescored_stored_failure_still_moves_the_page_cursor (dry run and apply) fails on 8617adf9c with (None, True) and passes after; both backfill files pass (117)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-22T02:18:01Z"
+  kind: reread
+  status: pass
+  method: "Review round 4 on PR 2601: re-read the stored-failures walk passage (provenance decisions, the root fallback, retry_grading_job's copies) against _walk_replacements and _graded_replacements in attempt_outcome_backfill.py, recorded_source_failures and resolve_regrade_roots in regrade.py, retry_grading_job in jobs.py and _regrade_source_failure in results.py. The rest of the note was not re-read."
+  details: "test_a_rewalk_scoped_to_a_regrade_fails_its_retry_from_the_verified_agent[dry-run|apply] failed on aa25d99a6 and pass after; the two backfill test files: 120 passed."

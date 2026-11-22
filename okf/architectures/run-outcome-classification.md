@@ -1211,13 +1211,18 @@ before the root's. A replacement whose job has a provenance decision
 (`has_provenance_decision`, as `retry_grading_job` stores on Batch replacements) is
 different: ingest reads the agent trial that decision verified, or a grader trial
 linked to it in the same job (`recorded_source_failures`), and never the trial it
-retried. So the walk fails such a replacement only when the failing trial is that
-verified agent, with the agent's failure, and a failure stored on a grader trial in
-between leaves it scored. When that agent holds no agent failure, ingest falls back to
-the retry chain's root (`resolve_regrade_roots`), whose source failure is read through
-its own provenance; `retry_grading_job` copies the root's `source_agent_job_id` and
-provenance to every retry, so that names the same agent and the walk needs no other
-rule. Without a decision, a retry is reached through the trial it
+retried. So the walk passes such a replacement the failing trial's own failure only
+when that trial is the verified agent. Otherwise it passes the failure stored on the
+verified agent, read the same way, so a rewalk scoped to a later job still fails that
+job's retries. A failure stored on a grader trial in between leaves a replacement scored
+when its agent holds none. When that agent holds no agent failure, ingest falls back to
+the retry chain's root (`resolve_regrade_roots`). `retry_grading_job` takes each retry's
+`source_agent_job_id` and provenance from the job it regrades, so every retry in a chain
+names the same source job and provenance as the chain's first retry. For a root with a
+source job, the fallback reads the root's source failure through that same verified
+agent. For a root with none, the first retry names the root's own job and trial, and the
+fallback reads that trial's payload directly. Either way it is the agent the walk
+compared, so the walk needs no other rule. Without a decision, a retry is reached through the trial it
 retried, and the source job is read directly only for a job with no
 `retry_of_trial_id`, or for a retry that ingest wrote over the trial it retried, which
 `resolve_regrade_roots` reads as its own root. This applies on every lane (`docker`, `gke`, `gcpbatch`):

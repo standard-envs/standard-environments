@@ -83,6 +83,11 @@ async def _grader_errored_in(session, trial: Trial, job_id: UUID) -> Trial:
 UNNAMED = {"outcome": "unknown", "trial_id": None}
 
 
+def _stored(failure: AttemptFailure) -> dict[str, object]:
+    """The payload keys an earlier pass leaves on a trial it failed with *failure*."""
+    return {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: failure.projection()}
+
+
 def _proven(agent: Trial) -> dict[str, object]:
     """The links `retry_grading_job` stores on a Batch replacement whose provenance
     verified *agent*'s retained output."""
@@ -679,3 +684,84 @@ async def test_a_replacement_failed_before_its_source_is_not_listed_again(
 
     assert report.reclassified_trial_ids == [replacement.trial_id, failed.trial_id]
     assert report.replacement_trial_ids == []
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_rewalk_scoped_to_a_regrade_fails_its_retry_from_the_verified_agent(
+    session, users, dry_run
+) -> None:
+    """A retry names its regrade's verified agent, so a rewalk scoped to the regrade's
+    job fails it with that agent's stored failure, as ingest reads it (#2601)."""
+    root = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
+    legacy = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "judge unavailable", True)
+    agent = await _grader_errored_in(
+        session,
+        _trial(412, payload_extra=_stored(root)),
+        await _batch_job(session),
+    )
+    regrade_job = await _batch_job(session, **_proven(agent))
+    regrade = await _grader_errored_in(
+        session, _trial(412, payload_extra=_stored(legacy)), regrade_job
+    )
+    retry = await _scored_in(
+        session,
+        _trial(412),
+        await _batch_job(session, retry_of_trial_id=regrade.trial_id, **_proven(agent)),
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=regrade_job, dry_run=dry_run, include_stored_failures=True
+    )
+
+    assert report.replacement_trial_ids == [retry.trial_id]
+    if not dry_run:
+        await session.refresh(retry)
+        assert retry.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+
+
+class _CountedIds(list):
+    """A trial id list that counts how often it is iterated."""
+
+    def __init__(self, ids: list[UUID]) -> None:
+        """Hold *ids* with no iteration counted yet."""
+        super().__init__(ids)
+        self.iterations = 0
+
+    def __iter__(self):
+        """Count one pass, then iterate as a list."""
+        self.iterations += 1
+        return super().__iter__()
+
+
+async def test_the_rescored_ids_are_read_once_however_many_trials_are_rewalked(
+    session, users, monkeypatch
+) -> None:
+    """The stored-failure filter reads the rescored ids once, not once per rewalked
+    trial, so a large backfill stays linear (#2601)."""
+    from ge_api.services import attempt_outcome_backfill
+
+    rescored = _CountedIds([uuid4()])
+
+    async def rescore(session, *, job_id, dry_run):
+        """Stand in for the graded-timeout pass, rescoring one unrelated trial."""
+        return rescored, []
+
+    monkeypatch.setattr(
+        attempt_outcome_backfill, "_rescore_failed_graded_agent_errors", rescore
+    )
+    legacy = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "judge unavailable", True)
+    job_id = await _batch_job(session)
+    for _ in range(3):
+        await _grader_errored_in(
+            session, _trial(412, payload_extra=_stored(legacy)), job_id
+        )
+
+    await backfill_attempt_outcomes(
+        session,
+        job_id=job_id,
+        dry_run=True,
+        include_graded_timeouts=True,
+        include_stored_failures=True,
+    )
+
+    assert rescored.iterations == 1
