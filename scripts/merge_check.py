@@ -222,25 +222,28 @@ def check(pr: int, remote: str) -> int:
     ):
         if code := _tier_one():
             return code
-        done = subprocess.run(
-            [*PYTHON, "-c", GATE_RUNNER],
-            input=json.dumps(
-                {
-                    "paths": paths,
-                    "base": tip,
-                    "head": commit,
-                    "launcher_scripts": str(launcher_scripts),
-                    "gate_tmpdir": gate_tmpdir,
-                }
-            ),
-            text=True,
-            # The merged gate keeps its folders under the root this check recorded,
-            # so a later gate's cleanup finds them.
-            env={**caller_env, **bound, gate.GATE_ROOT_ENV: gate_tmpdir},
-        )
-        if done.returncode == 2:
-            return 2
-        if done.returncode:
+        # The gate runner records this child and its group, so a stopped check leaves
+        # the tree it is testing until the merged gate and its recipes end.
+        try:
+            gate.run(
+                [*PYTHON, "-c", GATE_RUNNER],
+                input=json.dumps(
+                    {
+                        "paths": paths,
+                        "base": tip,
+                        "head": commit,
+                        "launcher_scripts": str(launcher_scripts),
+                        "gate_tmpdir": gate_tmpdir,
+                    }
+                ),
+                text=True,
+                # The merged gate keeps its folders under the root this check recorded,
+                # so a later gate's cleanup finds them.
+                env={**caller_env, **bound, gate.GATE_ROOT_ENV: gate_tmpdir},
+            )
+        except subprocess.CalledProcessError as failed:
+            if failed.returncode == 2:
+                return 2
             print("merge-check: the gate failed on the merge result", flush=True)
             return 1
     # `--match-head-commit` pins the head only, so a retarget meanwhile also exits 3.

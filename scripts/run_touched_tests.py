@@ -5,11 +5,13 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
 import functools
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import tomllib
 from collections.abc import Callable, Iterator
@@ -25,10 +27,13 @@ try:
     from compile_graph import compile_graph, reached, reads_graph
     from gate_temp import (
         GATE_ROOT_ENV,
-        forget_child,
+        child_start,
+        forget_child_in_scopes,
         gate_temp_dir,
+        group_alive,
+        has_open_scope,
         prune_gate_temp_dirs,
-        record_child,
+        record_child_in_scopes,
     )
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
@@ -40,10 +45,13 @@ except ModuleNotFoundError:
     from scripts.compile_graph import compile_graph, reached, reads_graph
     from scripts.gate_temp import (
         GATE_ROOT_ENV,
-        forget_child,
+        child_start,
+        forget_child_in_scopes,
         gate_temp_dir,
+        group_alive,
+        has_open_scope,
         prune_gate_temp_dirs,
-        record_child,
+        record_child_in_scopes,
     )
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
@@ -287,21 +295,59 @@ def web_readers(paths: list[str]) -> list[str]:
 
 
 def run(command: list[str], **options: Any) -> None:
-    """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`.
-
-    A scope that owns the gate's folders records the child, so a signal sent to this
-    process alone leaves those folders until the child ends.
-    """
-    child = subprocess.Popen(command, **options)
-    folder = Path(os.environ.get("GATE_TEMP_ROOT") or "")
-    if folder.is_dir():
-        record_child(folder, child.pid)
+    """Run *command* through `Popen` with *options*, raising on a non-zero exit; `input`
+    feeds stdin, and an open scope records it and its group so its folder waits."""
+    data = options.pop("input", None)
+    # Only a recorded command gets its own group: with no scope open there is no marker
+    # to hold its folder and no handler to forward the gate's stop to it.
+    isolated = not options.get("start_new_session") and has_open_scope()
+    if isolated:
+        options.setdefault("process_group", 0)
+    if data is not None:
+        options.setdefault("stdin", subprocess.PIPE)
+    stopped = False
+    child: subprocess.Popen | None = None
     try:
-        if child.wait():
-            raise subprocess.CalledProcessError(child.returncode, command)
+        with child_start() if isolated else contextlib.nullcontext():
+            child = subprocess.Popen(command, **options)
+            if isolated:
+                record_child_in_scopes(child.pid, child.pid)
+        if data is not None:
+            child.communicate(data)
+            code = child.returncode
+        else:
+            code = child.wait()
+    except BaseException:
+        if child is not None and child.returncode is None:
+            stopped = True
+            if isolated:
+                # A catchable stop first, so a supervisor such as the bounded suite ends
+                # its lanes on its own deadline; the folder waits while its group does.
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGTERM)
+                try:
+                    child.wait()
+                finally:
+                    if child.returncode is None:
+                        # A second stop interrupted the wait: end the group here.
+                        with contextlib.suppress(ProcessLookupError):
+                            os.killpg(child.pid, signal.SIGKILL)
+                        child.wait()
+            else:
+                child.kill()
+                child.wait()
+        raise
     finally:
-        if folder.is_dir():
-            forget_child(folder, child.pid)
+        # A wrapper such as make can exit while a recipe it left behind still runs; the
+        # marker goes only when nothing of its group does.
+        if (
+            child is not None
+            and not stopped
+            and (not isolated or not group_alive(child.pid))
+        ):
+            forget_child_in_scopes(child.pid)
+    if code:
+        raise subprocess.CalledProcessError(code, command)
 
 
 def python_test_role(path: str) -> str | None:

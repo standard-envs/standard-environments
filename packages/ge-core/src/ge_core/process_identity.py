@@ -1,7 +1,5 @@
-"""Which process a pid names right now, without importing the workspace.
-
-A pid can be reused, so this reads the kernel's own start identity with the standard
-library alone.
+"""Which process a pid names right now, without importing the workspace: a pid can be
+reused, so this reads the kernel's own start identity with the standard library alone.
 """
 
 from __future__ import annotations

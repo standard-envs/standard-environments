@@ -6,6 +6,7 @@ A killed gate never unwinds, so the owner file names it instead: a marker, not a
 from __future__ import annotations
 
 import atexit
+import contextlib
 import hashlib
 import os
 import re
@@ -39,18 +40,24 @@ except ModuleNotFoundError:  # pragma: no cover - the hook's script path
     from suite_lock import make_gate_temp_dir  # type: ignore[no-redef]
 
 __all__ = [
+    "CHILDREN_DIR",
     "GATE_ROOT_ENV",
     "GATE_TEMP_PREFIXES",
     "LANES_DIR",
     "OWNER_FILE",
+    "child_start",
     "enclosing_gate_folder",
     "forget_child",
+    "forget_child_in_scopes",
     "forget_lane",
     "gate_root",
-    "record_child",
-    "record_lane",
     "gate_temp_dir",
+    "group_alive",
+    "has_open_scope",
     "prune_gate_temp_dirs",
+    "record_child",
+    "record_child_in_scopes",
+    "record_lane",
 ]
 
 #: The folders this module creates, so the prune recognises only what the gate left.
@@ -62,6 +69,8 @@ OWNER_FILE = "owner.pid"
 #: Children a scope started, per folder, so its folder waits for them: every gate
 #: command runs in one scope, and a signal to the gate alone must not take it away.
 _CHILDREN: dict[str, set[int]] = {}
+#: The marker a running child leaves in its folder, so a later gate's prune waits too.
+CHILDREN_DIR = "children"
 #: Lane pids a suite records while they run, so a dead owner's folder is no leftover.
 LANES_DIR = "lanes"
 _SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
@@ -71,6 +80,9 @@ _ACTIVE: list[_Owned] = []
 _exit_hook_installed = [False]
 #: What `signal.signal` returns and accepts: an earlier handler.
 _Handler = Callable[[int, FrameType | None], object] | int | None
+#: Children being spawned and recorded: stops that land then wait for their markers.
+_STARTING = [0]
+_HELD: list[int] = []
 _ENV = ("TMPDIR", "PYTEST_DEBUG_TEMPROOT")
 
 
@@ -131,6 +143,18 @@ def _clean_all() -> None:
             owned.clean()
 
 
+def _signal_children(number: int) -> None:
+    """Forward *number* to every child group this process recorded, so a wrapper such
+    as make passes it to the recipes that write into its folder."""
+    for folder_text, pids in list(_CHILDREN.items()):
+        for pid in list(pids):
+            marker = Path(folder_text) / CHILDREN_DIR / str(pid)
+            if not _marker_alive(marker):
+                continue
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, number)
+
+
 def _remove(path: Path) -> None:
     """Take *path*'s worktree registration, then the folder; never raise."""
     _forget_worktree(path)
@@ -159,10 +183,11 @@ class _Owned:
 
     def install(self) -> None:
         """Take SIGTERM, SIGINT and SIGHUP for the folder's lifetime."""
+        # Set first: a signal taken before a later one fails is still restored.
+        self.installed = True
         self.previous = {
             number: signal.signal(number, self._on_signal) for number in _SIGNALS
         }
-        self.installed = True
         _ACTIVE.append(self)
         if not _exit_hook_installed[0]:
             _exit_hook_installed[0] = True
@@ -179,6 +204,10 @@ class _Owned:
 
     def _on_signal(self, number: int, frame: FrameType | None) -> None:
         """Let an earlier handler stop the writers first; clean only when none will."""
+        if _STARTING[0]:
+            # A child is being recorded: hold the stop until its marker is in place.
+            _HELD.append(number)
+            return
         earlier = self.previous.get(number)
         if earlier is signal.SIG_IGN:
             # The caller ignores this signal, so its scopes stay open and in use.
@@ -187,7 +216,9 @@ class _Owned:
             # Its stop path unwinds this scope, whose `finally` cleans after writers.
             earlier(number, frame)
             return
-        # Nothing unwinds from here, so every scope no lane still uses is reaped first.
+        # Nothing unwinds from here, so the children take the stop first, then every
+        # scope no lane still uses is reaped.
+        _signal_children(number)
         _clean_all()
         self.restore()
         os.kill(os.getpid(), number)
@@ -213,19 +244,19 @@ def gate_temp_dir(
     path = staging.with_name(staging.name[1:])
     staging.rename(path)
     saved = {name: os.environ.get(name) for name in _ENV}
-    os.environ["TMPDIR"] = str(path)
-    # A caller's own pytest root outside the gate is honoured: it is not ours to move.
-    caller_pytest_root = saved["PYTEST_DEBUG_TEMPROOT"]
-    recorded = Path(caller_pytest_root) if caller_pytest_root else None
-    inside_gate = recorded is not None and recorded.is_relative_to(root)
-    if caller_pytest_root is None or inside_gate:
-        pytest_root = path / "pytest"
-        pytest_root.mkdir(mode=0o700, exist_ok=True)
-        os.environ["PYTEST_DEBUG_TEMPROOT"] = str(pytest_root)
     owned = _Owned(path)
-    if signals:
-        owned.install()
     try:
+        os.environ["TMPDIR"] = str(path)
+        # A caller's own pytest root outside the gate is honoured: not ours to move.
+        caller_pytest_root = saved["PYTEST_DEBUG_TEMPROOT"]
+        recorded = Path(caller_pytest_root) if caller_pytest_root else None
+        inside_gate = recorded is not None and recorded.is_relative_to(root)
+        if caller_pytest_root is None or inside_gate:
+            pytest_root = path / "pytest"
+            pytest_root.mkdir(mode=0o700, exist_ok=True)
+            os.environ["PYTEST_DEBUG_TEMPROOT"] = str(pytest_root)
+        if signals:
+            owned.install()
         yield path
     finally:
         owned.clean()
@@ -340,7 +371,7 @@ def _identity(pid: int) -> str | None:
 
 def _alive(pid_text: str, identity_text: str | None = None) -> bool:
     """Whether *pid_text* names a live, non-zombie process whose identity matches the
-    recorded one: no identity, a reused pid and a zombie all read as dead."""
+    recorded one: a reused pid and a zombie read as dead, an unread probe alive."""
     try:
         pid = int(pid_text)
     except ValueError:
@@ -349,10 +380,23 @@ def _alive(pid_text: str, identity_text: str | None = None) -> bool:
         return False
     current = _identity(pid)
     if current is None:
-        return False
+        # No identity to compare: a pid that still answers is not ours to call dead,
+        # but a zombie still reads as dead from its state alone.
+        return _reachable(pid) and not _zombie(pid)
     if identity_text is not None and identity_text != current:
         return False
     return not _zombie(pid)
+
+
+def _reachable(pid: int) -> bool:
+    """Whether *pid* still names a process, for a probe that could not read one."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def _zombie(pid: int) -> bool:
@@ -390,41 +434,124 @@ def _marker_alive(marker: Path) -> bool:
         return False
     pid_text = fields[0]
     identity = fields[1] if len(fields) > 1 else "-"
-    if _alive(pid_text, None if identity in ("", "-") else identity):
+    identity_text = None if identity in ("", "-") else identity
+    if _alive(pid_text, identity_text):
         return True
-    return len(fields) > 2 and _group_alive(fields[2])
+    return len(fields) > 2 and _group_alive(fields[2], identity_text)
 
 
-def _group_alive(group_text: str) -> bool:
-    """Whether process group *group_text* still has a member, its leader included."""
+def _group_members(group: int) -> set[int]:
+    """The live processes of process group *group*, read once from the process table;
+    a table read that fails names the group itself, so nothing live reads as dead."""
+    done = subprocess.run(
+        ["ps", "-A", "-o", "pid=,pgid=,stat="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        return {group}
+    live = set()
+    for line in done.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 3 or not fields[0].isdigit() or not fields[1].isdigit():
+            continue
+        pid, pgid, state = fields
+        if int(pgid) == group and not state.startswith("Z"):
+            live.add(int(pid))
+    return live
+
+
+def group_alive(group: int) -> bool:
+    """Whether process group *group* still has a live member, its leader included."""
+    return _group_alive(str(group), None)
+
+
+def _group_alive(group_text: str, identity_text: str | None) -> bool:
+    """Whether process group *group_text* still holds a live member of the lane that
+    named it: a zombie-only group, or a group id another process reused, is dead."""
     try:
         group = int(group_text)
     except ValueError:
         return False
     if group <= 0:
         return False
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
+    members = _group_members(group)
+    if not members:
         return False
-    except PermissionError:
-        return True
+    if group in members and identity_text is not None:
+        # The group id is its leader's pid while the group lives: a live pid there
+        # that hashes differently is a different group reusing the id.
+        current = _identity(group)
+        return current is None or current == identity_text
+    # Review finding shown invalid: a group id cannot be reused while its leader is
+    # unreaped, so members behind a zombie leader are still the recorded group's.
     return True
 
 
-def record_child(folder: Path, pid: int) -> None:
-    """Record a child *folder* holds, so a prune leaves the folder while it runs."""
+def has_open_scope() -> bool:
+    """Whether a scope is open to record a child and forward a stop sent to the gate."""
+    return bool(_ACTIVE)
+
+
+@contextmanager
+def child_start() -> Iterator[None]:
+    """Hold a stop that lands while a child starts and deliver it once the child is
+    recorded: a handler must never act on a stop before its marker exists."""
+    _STARTING[0] += 1
+    try:
+        yield
+    finally:
+        _STARTING[0] -= 1
+        if _STARTING[0] == 0 and _HELD:
+            # Deliver every held stop, not only the first: the rest would otherwise
+            # wait for another child to start.
+            held, _HELD[:] = _HELD[:], []
+            for number in held:
+                os.kill(os.getpid(), number)
+
+
+def record_child(folder: Path, pid: int, group: int | None = None) -> None:
+    """Record child *pid*, and the group it leads, under *folder*, in memory and on
+    disk, so any prune leaves the folder while it or its recipes run."""
     _CHILDREN.setdefault(str(folder), set()).add(pid)
+    text = _marker_text(pid)
+    if group is not None:
+        text = f"{text} {group}"
+    children = folder / CHILDREN_DIR
+    children.mkdir(mode=0o700, exist_ok=True)
+    _write_marker(children / str(pid), f"{text}\n")
+
+
+def record_child_in_scopes(pid: int, group: int | None = None) -> None:
+    """Record *pid* and *group* under every open scope the command may read or write."""
+    for owned in list(_ACTIVE):
+        record_child(owned.path, pid, group)
 
 
 def forget_child(folder: Path, pid: int) -> None:
-    """Drop a child's record once it has ended."""
+    """Drop child *pid*'s record once it has ended."""
     _CHILDREN.get(str(folder), set()).discard(pid)
+    (folder / CHILDREN_DIR / str(pid)).unlink(missing_ok=True)
+
+
+def forget_child_in_scopes(pid: int) -> None:
+    """Drop *pid* from every scope still open; a closed scope keeps its marker, which
+    reads dead once the child is gone."""
+    for owned in list(_ACTIVE):
+        forget_child(owned.path, pid)
 
 
 def _children_alive(folder: Path) -> bool:
-    """Whether a child this process started in *folder* still runs."""
-    return any(_alive(str(pid)) for pid in _CHILDREN.get(str(folder), set()))
+    """Whether a child recorded under *folder* still runs, in this process's memory or
+    in a marker a later prune reads."""
+    if any(_alive(str(pid)) for pid in _CHILDREN.get(str(folder), set())):
+        return True
+    try:
+        markers = list((folder / CHILDREN_DIR).iterdir())
+    except OSError:
+        return False
+    return any(_marker_alive(marker) for marker in markers)
 
 
 def _lanes_alive(folder: Path) -> bool:
