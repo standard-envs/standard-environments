@@ -56,6 +56,7 @@ from ge_api.services.campaign_cells import (
     adopt_returned_tiles_locked,
     carried_tile,
     contributor_ref,
+    emptied_campaigns,
     follow_new_versions,
     hold_campaigns,
     open_cell,
@@ -1735,22 +1736,36 @@ async def _end(
     """Cancel these campaigns' groups, then lock their rows last, FOR UPDATE, and mark
     the ones still live ended; with a *principal*, who may end is rechecked under it."""
     ids = [c.campaign_id for c in campaigns]
-    groups = list(
-        await session.scalars(
-            sa.select(RunGroup)
-            .where(RunGroup.campaign_id.in_(ids))
-            .order_by(RunGroup.group_id)
-            .with_for_update()
-        )
-    )
-    for group in groups:
-        await request_group_cancel(session, group)
+    await cancel_campaign_groups(session, ids)
     # Imported here because the projection reaches this module through the boards.
     from ge_api.services.score_projection import project_before_locks
 
     # Every earlier lock stage is taken before the first campaign row.
     await project_before_locks(session)
     await lock_campaigns(session, ids, ending=True)
+    return await close_campaigns(session, campaigns, principal)
+
+
+async def cancel_campaign_groups(session: AsyncSession, ids: Collection[UUID]) -> None:
+    """Cancel each run group of these campaigns, so no waiting job of theirs starts,
+    before any board mark, as a job's drain takes its row and then the mark."""
+    groups = await session.scalars(
+        sa.select(RunGroup)
+        .where(RunGroup.campaign_id.in_(ids))
+        .order_by(RunGroup.group_id)
+        .with_for_update()
+    )
+    for group in list(groups):
+        await request_group_cancel(session, group)
+
+
+async def close_campaigns(
+    session: AsyncSession,
+    campaigns: Sequence[Campaign],
+    principal: Principal | None = None,
+) -> list[Campaign]:
+    """Mark the locked *campaigns* still live ended, after `cancel_campaign_groups`;
+    with a *principal*, who may end is rechecked under the lock."""
     live = []
     for campaign in campaigns:
         await session.refresh(campaign)
@@ -1758,13 +1773,13 @@ async def _end(
             await _require_may_end(session, campaign, principal)
         if campaign.status in LIVE_STATUSES:
             live.append(campaign)
-    # A join that committed while this waited for its key share left a group the read
-    # above missed; its cancel would project after the campaign lock, so end again.
+    # A join that committed while this waited for its key share left a group the cancel
+    # missed; its cancel would project after the campaign lock, so end again.
     if await session.scalar(
         sa.select(
             sa.exists().where(
-                RunGroup.campaign_id.in_(ids),
-                RunGroup.group_id.not_in([g.group_id for g in groups]),
+                RunGroup.campaign_id.in_([c.campaign_id for c in campaigns]),
+                RunGroup.cancel_requested_at.is_(None),
             )
         )
     ):
@@ -1793,6 +1808,16 @@ async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> 
     )
     if live := list(campaigns):
         await _end(session, live)
+
+
+async def cancel_emptied_campaigns(
+    session: AsyncSession, benchmark_ids: Collection[UUID]
+) -> None:
+    """Cancel the groups of each live campaign a member write left with no task, before
+    its marks; `follow_members` then ends the campaign under its lock."""
+    emptied = await session.scalars(emptied_campaigns(benchmark_ids))
+    if ids := [c.campaign_id for c in emptied]:
+        await cancel_campaign_groups(session, ids)
 
 
 async def _may_end(

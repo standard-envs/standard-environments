@@ -351,17 +351,64 @@ async def test_dropping_the_last_unfinished_task_completes_the_campaign(
 async def test_dropping_every_member_ends_the_campaign(
     client, session, users, fake_catalogs
 ) -> None:
-    """An admin who empties the benchmark ends its live campaign, as closing the
-    benchmark would; the campaign keeps the total its tiles last had."""
+    """An admin who empties the benchmark ends its live campaign as closing it would:
+    its groups cancel, so no held pledge starts, and its tiles and score stay."""
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
     started = await _start(client, benchmark_id, run)
+    cells = await _cells(session, started["campaign_id"])
+    scored, waiting = cells[0].job_id, cells[1].job_id
+    await _land(session, await session.get(JobSubmission, scored), reward=1.0)
 
     await _order(client, benchmark_id, [], tasks)
 
-    assert await _tiles(session, started["campaign_id"]) == []
+    await _assert_ended_with_groups_cancelled(session, started, waiting)
+    assert await _tiles(session, started["campaign_id"]) == [
+        (0, tasks[0], "finished"),
+        (1, tasks[1], "claimed"),
+        (2, tasks[2], "open"),
+    ]
     campaign = await _campaign(session, started["campaign_id"])
-    assert (campaign.status, campaign.task_total) == ("ended", 3)
-    assert campaign.ended_at is not None
+    assert (campaign.task_total, campaign.finished_count, campaign.score_so_far) == (
+        3,
+        1,
+        1.0,
+    )
+
+
+async def test_deleting_the_last_member_version_ends_the_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """A version delete that leaves the benchmark no task ends its live campaign as an
+    emptying member edit does, cancelling the pledges the edit before left waiting."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    waiting = (await _cells(session, started["campaign_id"]))[0].job_id
+    await _order(client, benchmark_id, tasks[2:], tasks)
+    # The fixture's Library dataset also holds it, which a delete refuses.
+    await session.execute(
+        sa.delete(CanonicalDatasetTask).where(CanonicalDatasetTask.task_id == tasks[2])
+    )
+    await session.commit()
+
+    deleted = await client.post(
+        f"/tasks/{tasks[2]}/delete", json={}, headers=as_user(ADMIN)
+    )
+
+    assert deleted.status_code == 200, deleted.text
+    await _assert_ended_with_groups_cancelled(session, started, waiting)
+    assert await _tiles(session, started["campaign_id"]) == [(0, tasks[2], "open")]
+
+
+async def _assert_ended_with_groups_cancelled(session, started, job_id: UUID) -> None:
+    """The campaign ended, and its starter's group and the unstarted *job_id* in it are
+    cancelled, so the job never runs once the campaign stops filling."""
+    campaign = await _campaign(session, started["campaign_id"])
+    assert (campaign.status, campaign.ended_at is not None) == ("ended", True)
+    group = await session.get(RunGroup, UUID(started["group_id"]))
+    job = await session.get(JobSubmission, job_id)
+    assert group is not None and job is not None
+    assert group.cancel_requested_at is not None
+    assert job.cancel_requested_at is not None
 
 
 async def test_a_removed_claimed_tasks_run_lands_without_a_tile(
