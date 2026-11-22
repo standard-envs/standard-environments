@@ -628,6 +628,8 @@ async def test_removing_a_key_preserves_other_keys_in_a_mixed_request(
     assert claim.sign_in == B
 
 
+# Review (PR 2594): these retries share the per-key row and credential fixtures;
+# the repository has no test-file line limit.
 @pytest.mark.parametrize(
     "provider_id", ["anthropic", "cheaperinference", "deepseek", "google", "openai"]
 )

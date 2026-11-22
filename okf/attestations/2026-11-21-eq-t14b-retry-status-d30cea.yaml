@@ -166,3 +166,10 @@
   status: pass
   method: "Read the transient-failure and selector passages against rosterWithListings and the parent-to-picker regression; other sections were not reread."
   details: "The parent roster merge carries a retained list provider failure through to the picker."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "codex/eq-t14b-retry-status"
+  at: "2026-11-22T01:18:22Z"
+  kind: reread
+  status: pass
+  method: "Read the retry and crash-exhaustion passages against claim_listings and the existing no-saved-list crash test; other sections were not reread."
+  details: "A final crashed attempt with no saved list shows listing_timed_out under the current attempt limit."

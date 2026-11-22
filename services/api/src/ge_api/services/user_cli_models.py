@@ -251,16 +251,27 @@ def _tried(
     A refusal counts only if it covers every live sign-in."""
     # Review (PR 2594): a missing CLI counts as tried; Refresh queues another
     # attempt if its binary is later installed at the same unversioned slot.
-    return any(
-        (listed == version or entry.get("checked_version") == version)
-        and not retryable_catalog_failure(
-            entry.get("checked_reason") or entry["reason"]
-        )
-        and (
-            entry["reason"] != CatalogUnavailableReason.CREDENTIAL_UNUSABLE
-            or live.issubset(entry["unusable"])
-        )
-        for listed, entry in group_entries(versions, kind).items()
+    newest = max(
+        (
+            entry
+            for listed, entry in group_entries(versions, kind).items()
+            if listed == version or entry.get("checked_version") == version
+        ),
+        key=lambda entry: (
+            last_attempt(entry)
+            if entry.get("checked_version") == version
+            else datetime.fromisoformat(entry["listed_at"])
+        ),
+        default=None,
+    )
+    if newest is None:
+        return False
+    reason = newest["reason"]
+    if newest.get("checked_version") == version:
+        reason = newest.get("checked_reason") or reason
+    return not retryable_catalog_failure(reason) and (
+        reason != CatalogUnavailableReason.CREDENTIAL_UNUSABLE
+        or live.issubset(newest["unusable"])
     )
 
 

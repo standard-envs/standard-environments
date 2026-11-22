@@ -108,7 +108,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    whose own try is older. An outgoing old writer can leave the same entry during deploy.
    Downgrade restores the newest good live list and each key's authoritative refusal.
    A retryable provider failure remains visible while the drain retries and after
-   it gives up; a later Refresh can try again.
+   it gives up, unless a later attempt crashes without a saved list, which shows
+   `listing_timed_out`; a later Refresh can try again.
 2. **The main VM maintains shared stored lists.** Its CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), runs vendor CLIs or calls a
    provider's models API. An isolated local `ge_test_dev_<user>` database runs its own
