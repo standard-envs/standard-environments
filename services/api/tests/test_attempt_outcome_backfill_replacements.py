@@ -3,10 +3,16 @@ as ingest does once that failure is stored (#2524, #2563)."""
 
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
-from test_attempt_outcome_backfill import FINISHED, _reward_rows, _trial
+from test_attempt_outcome_backfill import (
+    FINISHED,
+    _failed_split_agent_job,
+    _failed_split_agent_trial,
+    _reward_rows,
+    _trial,
+)
 
 from ge_api.db.tables import Job, JobSubmission, Trial, TrialReward
 from ge_api.services.attempt_outcome_backfill import (
@@ -75,6 +81,18 @@ async def _grader_errored_in(session, trial: Trial, job_id: UUID) -> Trial:
 
 
 UNNAMED = {"outcome": "unknown", "trial_id": None}
+
+
+def _proven(agent: Trial) -> dict[str, object]:
+    """The links `retry_grading_job` stores on a Batch replacement whose provenance
+    verified *agent*'s retained output."""
+    return {
+        "source_agent_job_id": agent.job_id,
+        "source_agent_provenance": {
+            "outcome": "succeeded",
+            "trial_id": str(agent.trial_id),
+        },
+    }
 
 
 @pytest.mark.parametrize(("source_trials", "expected"), [(1, "errored"), (2, "scored")])
@@ -318,31 +336,29 @@ async def test_a_retry_whose_grade_all_errored_passes_its_source_failure_on(
             assert failure["code"] == AGENT_NO_MODEL_CALLS
 
 
-async def test_a_retry_of_a_retry_failed_on_its_own_takes_that_retry_s_failure(
-    session, users
+@pytest.mark.parametrize(
+    ("proven", "nested_code"),
+    [(False, AGENT_ENVIRONMENT_ERROR), (True, AGENT_NO_MODEL_CALLS)],
+    ids=["no-provenance", "provenance"],
+)
+async def test_a_retry_of_a_retry_failed_on_its_own_takes_the_failure_ingest_reads(
+    session, users, proven, nested_code
 ) -> None:
-    """Ingest of a retry reads its own source's stored agent failure before the root's,
-    so the walk passes on the failure of a retry it leaves failed, not the root's,
-    though each retry also names the root agent job, as `retry_grading_job` stores."""
+    """Ingest reads a retry's own source's stored failure first, unless the retry's
+    provenance verified an agent: then it reads that agent's failure (#2563)."""
     failed = await _scored_in(session, _trial(412), await _batch_job(session))
     own = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "sandbox lost", True)
     stamped = {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: own.projection()}
-    root_links = {
-        "source_agent_job_id": failed.job_id,
-        "source_agent_provenance": {
-            "outcome": "succeeded",
-            "trial_id": str(failed.trial_id),
-        },
-    }
+    links = _proven(failed) if proven else {}
     earlier = await _grader_errored_in(
         session,
         _trial(412, payload_extra=stamped),
-        await _batch_job(session, retry_of_trial_id=failed.trial_id, **root_links),
+        await _batch_job(session, retry_of_trial_id=failed.trial_id, **links),
     )
     nested = await _scored_in(
         session,
         _trial(412),
-        await _batch_job(session, retry_of_trial_id=earlier.trial_id, **root_links),
+        await _batch_job(session, retry_of_trial_id=earlier.trial_id, **links),
     )
     replaced: list[UUID] = []
     root = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
@@ -356,7 +372,90 @@ async def test_a_retry_of_a_retry_failed_on_its_own_takes_that_retry_s_failure(
     for trial in (earlier, nested):
         await session.refresh(trial)
         codes.append(trial.harbor_payload.get(ATTEMPT_FAILURE_KEY, {}).get("code"))
-    assert codes == [AGENT_ENVIRONMENT_ERROR, AGENT_ENVIRONMENT_ERROR]
+    assert codes == [AGENT_ENVIRONMENT_ERROR, nested_code]
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_stored_grader_failure_leaves_a_retry_its_provenance_verified_scored(
+    session, users, dry_run
+) -> None:
+    """A retry whose provenance verified an agent with no failure keeps its score, as
+    ingest reads that agent, though the grader it retried stores a failure (#2563)."""
+    agent = await _scored_in(session, _trial(412), await _batch_job(session))
+    legacy = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "judge unavailable", True)
+    stamped = {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: legacy.projection()}
+    grader = await _grader_errored_in(
+        session,
+        _trial(412, payload_extra=stamped),
+        await _batch_job(session, **_proven(agent)),
+    )
+    retry = await _scored_in(
+        session,
+        _trial(412),
+        await _batch_job(session, retry_of_trial_id=grader.trial_id, **_proven(agent)),
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, dry_run=dry_run, include_stored_failures=True
+    )
+
+    assert report.replacement_trial_ids == []
+    assert {row[1] for row in await _reward_rows(session, retry.trial_id)} == {"scored"}
+
+
+@pytest.mark.parametrize("proven", [True, False], ids=["provenance", "no-provenance"])
+async def test_failing_an_agent_fails_a_retry_that_took_over_its_grader_s_trial(
+    session, users, proven
+) -> None:
+    """A retry ingest wrote into its grader's trial names that trial as retried, which
+    ingest reads as its own root, so the walk reaches it from the agent (#2563)."""
+    agent = await _scored_in(session, _trial(412), await _batch_job(session))
+    links = (
+        _proven(agent)
+        if proven
+        else {"source_agent_job_id": agent.job_id, "source_agent_provenance": None}
+    )
+    grader = await _scored_in(session, _trial(412), await _batch_job(session, **links))
+    retry_job = await _batch_job(session, retry_of_trial_id=grader.trial_id, **links)
+    # Ingest upserts a retry's result into the row its trial id names.
+    grader.job_id = retry_job
+    await session.flush()
+    replaced: list[UUID] = []
+    root = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
+
+    await fail_stored_attempt(session, agent, root, replaced=replaced)
+    await session.flush()
+
+    assert replaced == [grader.trial_id]
+    await session.refresh(grader)
+    assert grader.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_stored_failures_skip_a_trial_the_timeout_pass_rescores(
+    session, users, dry_run
+) -> None:
+    """A stored failure the graded-timeout pass rescores is neither walked nor
+    classified again, so a dry run lists what apply changes (#2563)."""
+    job_id = uuid4()
+    await _failed_split_agent_job(session, job_id=job_id)
+    trial_id = await _failed_split_agent_trial(session, job_id=job_id)
+    retry = await _scored_in(
+        session, _trial(412), await _batch_job(session, retry_of_trial_id=trial_id)
+    )
+
+    report = await backfill_attempt_outcomes(
+        session,
+        job_id=job_id,
+        dry_run=dry_run,
+        include_graded_timeouts=True,
+        include_stored_failures=True,
+    )
+
+    assert report.rescored_agent_exit_trial_ids == [trial_id]
+    assert report.reclassified_trial_ids == []
+    assert report.replacement_trial_ids == []
+    assert {row[1] for row in await _reward_rows(session, retry.trial_id)} == {"scored"}
 
 
 async def test_a_retry_of_a_retry_failed_on_its_grader_takes_the_root_s_failure(
@@ -481,8 +580,11 @@ async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_li
             return SimpleNamespace(rowcount=1)
 
     async def graded(_session, trial):
-        """The next link, the one scored replacement graded from *trial*'s agent."""
-        return [(after, True) for after in following.get(trial.trial_id, [])]
+        """The next link, the one scored replacement graded from *trial*'s agent, with
+        no provenance decision."""
+        return [
+            (after, True, False, None) for after in following.get(trial.trial_id, [])
+        ]
 
     monkeypatch.setattr(backfill, "_graded_replacements", graded)
     replaced: list[UUID] = []

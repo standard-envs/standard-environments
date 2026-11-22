@@ -75,3 +75,17 @@
   status: pass
   method: "Review round 1 on PR 2601: re-read each note's attempt-outcome backfill passage (the retry-reach sentence, the lanes sentence, the dry-run walk and --include-stored-failures) against _graded_replacements (the retry_of_trial_id IS NULL clause), _walk_replacements and _replacements_failed_with (the stamped map), _fail_replacements, backfill_attempt_outcomes's page query and rewalked split, and the CLI flag; neither query reads the lane. The rest of each note was not re-read."
   details: "test_attempt_outcome_backfill_replacements.py: the production-shape nested retry, the dry-run walk through a retry failed earlier in the run, and the stored-failure rewalk fail on e011f8ddd's source and pass after; the five touched test files pass (247)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-22T00:51:00Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 on PR 2601: re-read each note's backfill walk passage (the provenance-decision rule, the in-place retry edge, the rescore-pass sentence) against _walk_replacements, _graded_replacements and _source_names in attempt_outcome_backfill.py, against has_provenance_decision, proven_source_identity, recorded_source_failures and resolve_regrade_roots in regrade.py, and _regrade_source_failure in results.py, and against backfill_attempt_outcomes' rewalk and rescored filter. The rest of each note was not re-read."
+  details: "test_attempt_outcome_backfill_replacements.py: the provenance precedence case, the provenance-verified retry under a stored grader failure (dry run and apply), the in-place retry (with and without provenance) and the rescored stored failure (dry run) fail on 5d495499a and pass after; both backfill files pass (114)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-22T00:51:00Z"
+  kind: reread
+  status: pass
+  method: "Review round 2 on PR 2601: re-read each note's backfill walk passage (the provenance-decision rule, the in-place retry edge, the rescore-pass sentence) against _walk_replacements, _graded_replacements and _source_names in attempt_outcome_backfill.py, against has_provenance_decision, proven_source_identity, recorded_source_failures and resolve_regrade_roots in regrade.py, and _regrade_source_failure in results.py, and against backfill_attempt_outcomes' rewalk and rescored filter. The rest of each note was not re-read."
+  details: "test_attempt_outcome_backfill_replacements.py: the provenance precedence case, the provenance-verified retry under a stored grader failure (dry run and apply), the in-place retry (with and without provenance) and the rescored stored failure (dry run) fail on 5d495499a and pass after; both backfill files pass (114)."

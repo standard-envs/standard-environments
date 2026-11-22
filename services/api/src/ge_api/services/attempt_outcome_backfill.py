@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
+from ge_api.services.regrade import has_provenance_decision, proven_source_identity
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.trial_artifacts import (
     Resolve,
@@ -156,16 +157,20 @@ async def backfill_attempt_outcomes(
         else ([], [])
     )
     repaired_jobs = [*repaired_jobs, *rescored_jobs]
+    # A trial the rescore pass gives its grade back to no longer fails its retries.
+    rewalked = [trial_id for trial_id in rewalked if trial_id not in set(rescored)]
     trials = list(
         await session.scalars(
             sa.select(Trial)
             .where(
-                Trial.trial_id
-                == sa.any_(sa.literal([row[0] for row in page], sa.ARRAY(sa.Uuid))),
                 sa.or_(
-                    unstamped,
+                    sa.and_(
+                        Trial.trial_id
+                        == sa.any_(sa.literal(trial_ids, sa.ARRAY(sa.Uuid))),
+                        unstamped,
+                    ),
                     Trial.trial_id == sa.any_(sa.literal(rewalked, sa.ARRAY(sa.Uuid))),
-                ),
+                )
             )
             .order_by(Trial.trial_id)
         )
@@ -180,7 +185,9 @@ async def backfill_attempt_outcomes(
     failed: dict[UUID, AttemptFailure] = {}
     for trial in trials:
         stored_failure = recorded_agent_failure(trial.harbor_payload or {})
-        if trial.trial_id in rewalked and stored_failure is not None:
+        if trial.trial_id in rewalked:
+            if stored_failure is None:
+                continue
             if dry_run:
                 replaced.extend(
                     await _replacements_failed_with(
@@ -349,11 +356,14 @@ async def _walk_replacements(
     if inherited is None:
         return
     seen = {trial.trial_id}
+    names = _source_names(trial)
     # A worklist, since a retry chain has no depth limit (#2524).
     pending = [(trial, inherited)]
     while pending:
         source, carried = pending.pop()
-        for replacement, scored in await _graded_replacements(session, source):
+        for replacement, scored, decided, agent in await _graded_replacements(
+            session, source
+        ):
             if replacement.trial_id in seen:
                 continue
             seen.add(replacement.trial_id)
@@ -367,9 +377,19 @@ async def _walk_replacements(
             # Trial row (`results.py`), so no trial stamped here is still running, and
             # ingest of a retry of a failed agent stores that failure whatever its
             # rewards.
-            if scored or ATTEMPT_OUTCOME_KEY not in payload:
-                pending.append((replacement, carried))
-                yield replacement, carried
+            passed: AttemptFailure | None = carried
+            if decided:
+                # Ingest reads a retry whose provenance verified an agent through that
+                # agent's trial (`recorded_source_failures`), not the trial it retried.
+                ours = (
+                    agent is not None
+                    and agent[0] == trial.job_id
+                    and str(agent[1]) in names
+                )
+                passed = inherited if ours else None
+            if passed is not None and (scored or ATTEMPT_OUTCOME_KEY not in payload):
+                pending.append((replacement, passed))
+                yield replacement, passed
             else:
                 # One already failed keeps its failure, and ingest of its own retries
                 # reads that stored agent failure before the root's (#2563).
@@ -378,16 +398,23 @@ async def _walk_replacements(
                 )
 
 
-async def _graded_replacements(
-    session: AsyncSession, trial: Trial
-) -> list[tuple[Trial, bool]]:
-    """The replacements graded from *trial*'s agent and whether each holds a score: its
-    retries, and the source-only jobs naming it or, when its job ran one trial, none."""
+def _source_names(trial: Trial) -> set[str]:
+    """The trial ids a provenance record may name for *trial*: its own, and the source
+    trial a Batch grader trial links (`recorded_source_failures`)."""
     names = {str(trial.trial_id)}
     config = (trial.harbor_payload or {}).get("config")
     linked = config.get("source_trial") if isinstance(config, Mapping) else None
     if isinstance(linked, Mapping) and isinstance(linked.get("trial_id"), str):
         names.add(linked["trial_id"])
+    return names
+
+
+async def _graded_replacements(
+    session: AsyncSession, trial: Trial
+) -> list[tuple[Trial, bool, bool, tuple[UUID, UUID] | None]]:
+    """The replacements graded from *trial*'s agent, whether each holds a score, whether
+    its job has a provenance decision, and the agent trial that decision verified."""
+    names = _source_names(trial)
     named = JobSubmission.source_agent_provenance["trial_id"].astext
     sourced: list[sa.ColumnElement[bool]] = []
     # A jobless trial is no job's source; `== None` would match every ordinary job.
@@ -397,12 +424,22 @@ async def _graded_replacements(
             sa.select(sa.func.count()).where(Trial.job_id == trial.job_id)
         )
         unnamed = [named.is_(None)] if ran == 1 else []
+        # Ingest reads the source job for a source-only job, for a retry written over
+        # the trial it retried (its own root), and for the trial a verified one names.
+        rootless = sa.or_(
+            JobSubmission.retry_of_trial_id.is_(None),
+            JobSubmission.retry_of_trial_id == Trial.trial_id,
+        )
+        verified = (
+            JobSubmission.source_agent_provenance["outcome"].astext == "succeeded"
+        )
         sourced.append(
             sa.and_(
                 JobSubmission.source_agent_job_id == trial.job_id,
-                # Ingest reads a retry's source through its retried trial alone.
-                JobSubmission.retry_of_trial_id.is_(None),
-                sa.or_(named.in_(names), *unnamed),
+                sa.or_(
+                    sa.and_(rootless, sa.or_(named.in_(names), *unnamed)),
+                    sa.and_(verified, named.in_(names)),
+                ),
             )
         )
     scored = sa.exists().where(
@@ -410,11 +447,24 @@ async def _graded_replacements(
         TrialReward.status == RewardStatus.SCORED.value,
     )
     replacements = await session.execute(
-        sa.select(Trial, scored)
+        sa.select(
+            Trial,
+            scored,
+            JobSubmission.source_agent_job_id,
+            JobSubmission.source_agent_provenance,
+        )
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .where(sa.or_(JobSubmission.retry_of_trial_id == trial.trial_id, *sourced))
     )
-    return [(replacement, bool(holds)) for replacement, holds in replacements]
+    return [
+        (
+            replacement,
+            bool(holds),
+            has_provenance_decision(provenance),
+            proven_source_identity(source_job, provenance),
+        )
+        for replacement, holds, source_job, provenance in replacements
+    ]
 
 
 async def _stamp_score_reason(

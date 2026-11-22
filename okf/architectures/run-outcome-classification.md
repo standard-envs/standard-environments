@@ -1207,9 +1207,16 @@ replacement with no score, and stores the source's failure on each one not yet f
 since ingest of a retry reads that failure up the whole chain (#2563); one already
 failed with no score keeps its own failure, and its replacements take that failure when
 it is an agent failure, as ingest of a retry reads its own source's stored agent failure
-before the root's. A retry is reached only through the trial it retried, though its job
-also names the root agent job, since ingest reads `source_agent_job_id` only for a job
-with no `retry_of_trial_id`. This applies on every lane (`docker`, `gke`, `gcpbatch`):
+before the root's. A replacement whose job has a provenance decision
+(`has_provenance_decision`, as `retry_grading_job` stores on Batch replacements) is
+different: ingest reads the agent trial that decision verified, or a grader trial
+linked to it in the same job (`recorded_source_failures`), and never the trial it
+retried. So the walk fails such a replacement only when the failing trial is that
+verified agent, with the agent's failure, and a failure stored on a grader trial in
+between leaves it scored. Without a decision, a retry is reached through the trial it
+retried, and the source job is read directly only for a job with no
+`retry_of_trial_id`, or for a retry that ingest wrote over the trial it retried, which
+`resolve_regrade_roots` reads as its own root. This applies on every lane (`docker`, `gke`, `gcpbatch`):
 neither the page query nor the replacement query reads the lane. Only an agent failure is passed on, so the
 grader-refusal backfill's verifier failure leaves replacements scored. A replacement whose
 provenance names no trial is rewritten only when its source job ran one trial, the case
@@ -1225,7 +1232,9 @@ earlier pass already failed on the agent, and fails only the replacements its wa
 yields, so a rerun is idempotent. It reaches replacements an earlier pass left scored:
 passes before #2539 failed no replacement, and #2539's walk stopped at a replacement
 with no score. Those trials are not classified again and never reach the graded-timeout
-pass. A replacement whose ingest
+pass. `--include-graded-timeouts`' rescore of failed graded agent errors still selects
+failed trials by job, with or without this flag, and a trial it rescores (or would, in
+a dry run) is not walked, since its stored failure is gone after apply. A replacement whose ingest
 read its source before that write committed, and stored its score after, stays scored;
 a recheck after ingest's write, with no lock, is #2534. Pages are keyed on `trial_id`: a bounded run
 prints the `--after` cursor for the next page, because scored trials never
