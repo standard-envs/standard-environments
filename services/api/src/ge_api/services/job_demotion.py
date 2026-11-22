@@ -27,6 +27,17 @@ from ge_core.retry_policy import (
     grading_failure_is_retryable,
 )
 
+#: The columns a demotion writes, kept to put them back when a repair undoes the cause.
+_DEMOTED = (
+    "status",
+    "terminal_status",
+    "last_error",
+    "terminal_error",
+    "failure_stage",
+    "failure_reason",
+    "failure_retryable",
+)
+
 
 class JobFailure(NamedTuple):
     """A failed job's stage, reason, retryability, and Harbor's text when it has any."""
@@ -147,21 +158,7 @@ async def demote_failed_jobs(
     )
     if not jobs:
         return []
-    rows = await session.execute(
-        sa.select(
-            Trial.job_id,
-            Trial.harbor_payload[ATTEMPT_FAILURE_KEY],
-            Trial.exception_type,
-        )
-        .where(
-            Trial.job_id
-            == sa.any_(sa.literal([j.job_id for j in jobs], sa.ARRAY(sa.Uuid)))
-        )
-        .order_by(Trial.job_id, Trial.started_at, Trial.trial_id)
-    )
-    outcomes: dict[UUID, list[tuple[Any, str | None]]] = defaultdict(list)
-    for job_id, failure, exception_type in rows:
-        outcomes[job_id].append((failure, exception_type))
+    outcomes = await _attempt_outcomes(session, [job.job_id for job in jobs])
     failed = [job for job in jobs if all_attempts_failed(outcomes[job.job_id])]
     failures: dict[UUID, JobFailure] = {}
     mixed = []
@@ -172,6 +169,9 @@ async def demote_failed_jobs(
             failures[job.job_id] = failure
     if mixed:
         failures.update(await stored_trials_failures(session, mixed))
+    before = {
+        job.job_id: {name: getattr(job, name) for name in _DEMOTED} for job in failed
+    }
     for job in failed:
         failure = failures[job.job_id]
         job.status = job.terminal_status = RunStatus.FAILED
@@ -180,7 +180,34 @@ async def demote_failed_jobs(
         job.failure_reason = failure.reason
         job.failure_retryable = failure.retryable
     await session.flush()
-    return [job.job_id for job in failed]
+    # The write waits for a repair holding the row, so a repair that committed
+    # first shows in this read; one that runs after sees the job failed and promotes.
+    again = await _attempt_outcomes(session, [job.job_id for job in failed])
+    for job in failed:
+        if not all_attempts_failed(again[job.job_id]):
+            for name, value in before[job.job_id].items():
+                setattr(job, name, value)
+    await session.flush()
+    return [job.job_id for job in failed if job.status == RunStatus.FAILED]
+
+
+async def _attempt_outcomes(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> dict[UUID, list[tuple[Any, str | None]]]:
+    """Each job's (attempt failure, exception type) rows, one per trial, in order."""
+    rows = await session.execute(
+        sa.select(
+            Trial.job_id,
+            Trial.harbor_payload[ATTEMPT_FAILURE_KEY],
+            Trial.exception_type,
+        )
+        .where(Trial.job_id == sa.any_(sa.literal(list(job_ids), sa.ARRAY(sa.Uuid))))
+        .order_by(Trial.job_id, Trial.started_at, Trial.trial_id)
+    )
+    outcomes: dict[UUID, list[tuple[Any, str | None]]] = defaultdict(list)
+    for job_id, failure, exception_type in rows:
+        outcomes[job_id].append((failure, exception_type))
+    return outcomes
 
 
 def _trials_failure(

@@ -287,8 +287,6 @@ async def fail_stored_attempt(
 ) -> int:
     """Mark a stored trial failed as live ingest does, return how many scored rewards
     it errored, and add each replacement it failed, and every job hit, to the lists."""
-    if jobs is not None and trial.job_id is not None:
-        jobs.add(trial.job_id)
     rewritten = await _fail_one_attempt(session, trial, failure)
     # A replacement scored after the walk's search but before this commit is missed.
     # Review finding shown invalid: skipping trials with no replacement drops that very
@@ -325,7 +323,10 @@ async def _fail_replacements(
     jobs: set[UUID] | None = None,
 ) -> int:
     """Fail each replacement that *trial*'s agent *failure* passes to, add it to
-    *replaced* and its job to *jobs*, and return how many rewards were errored."""
+    *replaced*, *trial*'s job and theirs to *jobs*, and return how many rewards were
+    errored."""
+    if jobs is not None and trial.job_id is not None:
+        jobs.add(trial.job_id)
     rewritten = 0
     async for replacement, inherited in _walk_replacements(session, trial, failure):
         if replaced is not None:

@@ -706,7 +706,10 @@ Rules that keep it honest:
   still-`succeeded` job whose trials all failed with the terminal pass's own
   classification (`attempts_failure`, else `stored_trials_failure`), and writes
   `status`, `terminal_status`, the error columns and `failure_*`, all watched by the
-  `job_submissions` live-change trigger (live-events.md), so open pages update.
+  `job_submissions` live-change trigger (live-events.md), so open pages update. It
+  then rereads the trials and puts those columns back for a job a soft-refusal repair
+  restored meanwhile: the write waits for a repair holding the row, so the reread sees
+  its commit, and a repair that starts later sees the job failed and promotes it.
 - **A job whose result processing is exhausted still gets a classification**
   (ticket 445). `_finalize_terminalization_failure` runs when
   `terminalization_attempts` reaches `max_attempts`, a path that never calls

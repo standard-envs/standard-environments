@@ -194,3 +194,48 @@ async def test_a_rerun_finds_the_jobs_an_interrupted_backfill_left_succeeded(
 
     assert stranded in found and healthy.job_id not in found and running not in found
     assert stranded in demoted
+
+
+async def test_replaying_a_stored_failure_names_its_source_job(session, users) -> None:
+    """A stored failure replayed with no replacement still reports its own job."""
+    job_id, (trial,) = await _job_with(session, 1)
+    await _fail(session, trial)
+
+    report = await backfill_attempt_outcomes(session, include_stored_failures=True)
+
+    assert job_id in report.failed_job_ids
+
+
+async def test_a_repair_committed_before_the_status_write_lands_keeps_the_job_succeeded(
+    session, users, monkeypatch
+) -> None:
+    """A soft-refusal repair clears the stamped failure after the demotion read it; the
+    read after the write sees that, so the job goes back as it was, unlocked."""
+    from ge_api.services import job_demotion
+
+    job_id, (trial,) = await _job_with(session, 1)
+    jobs = await _fail(session, trial)
+    terminal_before = (await session.get(JobSubmission, job_id)).terminal_status
+    real = job_demotion._attempt_outcomes
+    reads: list[int] = []
+
+    async def repaired_between(session, job_ids):
+        """The second read follows a repair that restored the trial's score."""
+        reads.append(1)
+        if len(reads) == 2:
+            await session.execute(
+                sa.update(Trial)
+                .where(Trial.trial_id == trial.trial_id)
+                .values(harbor_payload={}, exception_type=None)
+            )
+        return await real(session, job_ids)
+
+    monkeypatch.setattr(job_demotion, "_attempt_outcomes", repaired_between)
+
+    demoted = await demote_failed_jobs(session, jobs)
+
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert demoted == []
+    assert job.status == RunStatus.SUCCEEDED
+    assert job.terminal_status == terminal_before
+    assert job.failure_reason is None
