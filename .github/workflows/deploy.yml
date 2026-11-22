@@ -403,6 +403,7 @@ jobs:
           state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved.txt"
           new_state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved-new.txt"
           fallback_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved-fallback.txt"
+          fresh_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-fresh.txt"
           previous=""
           state_read_failed=false
           if gcloud storage ls "$state_uri" >/dev/null 2>&1; then
@@ -411,13 +412,15 @@ jobs:
               state_read_failed=true
             fi
           fi
+          fallback_read_failed=false
           fallback=""
           if gcloud storage ls "$fallback_uri" >/dev/null 2>&1; then
             if ! fallback="$(gcloud storage cat "$fallback_uri")"; then
-              echo "::warning title=Error group not resolved::the fallback retry list cannot be read; leaving all retry state untouched"
-              exit 0
+              echo "::warning title=Error group not resolved::the fallback retry list cannot be read; leaving it untouched"
+              fallback_read_failed=true
             fi
           fi
+          fresh="$(gcloud storage cat "$fresh_uri" 2>/dev/null || true)"
           previous_new=""
           new_state_read_failed=false
           if gcloud storage ls "$new_state_uri" >/dev/null 2>&1; then
@@ -429,12 +432,13 @@ jobs:
           groups=()
           while IFS= read -r group; do
             [ -n "$group" ] && groups+=("$group")
-          done <<< "${markers}${markers:+$'\n'}${previous}${previous:+$'\n'}${previous_new}${previous_new:+$'\n'}${fallback}"
+          done <<< "${markers}${markers:+$'\n'}${previous}${previous:+$'\n'}${previous_new}${previous_new:+$'\n'}${fallback}${fallback:+$'\n'}${fresh}"
           if [ "${#groups[@]}" -eq 0 ]; then
             echo "no Error-Group marker in the merged pull requests"
             exit 0
           fi
           printf '%s\n' "${groups[@]}" | sort -u > "${PWD}/.ge-error-group-pending"
+          gcloud storage cp "${PWD}/.ge-error-group-pending" "$fresh_uri" 2>/dev/null || true
           project="$(gcloud config get-value project 2>/dev/null | tail -1)"
           resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
           if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
@@ -475,7 +479,10 @@ jobs:
             if [ "$new_state_read_failed" != "true" ]; then
               gcloud storage rm "$new_state_uri" 2>/dev/null || true
             fi
-            gcloud storage rm "$fallback_uri" 2>/dev/null || true
+            if [ "$fallback_read_failed" != "true" ]; then
+              gcloud storage rm "$fallback_uri" 2>/dev/null || true
+            fi
+            gcloud storage rm "$fresh_uri" 2>/dev/null || true
           fi
 
       - name: Record the outcome
