@@ -46,9 +46,7 @@ def stopped_log(stop: str) -> tuple[str, str, bytes]:
             if b'"type":"usage"' in lines[i - 1] and max(line, default=0) >= 0x80
         )
         wide = next(i for i, byte in enumerate(lines[cut]) if byte >= 0x80)
-        # Starts after the last blank line, since the stored fold skips blank lines that
-        # the live tail reads as paragraph breaks; the stops leave that difference out.
-        start = max(i for i in range(cut) if not lines[i].strip()) + 1
+        start = 0
         body = b"\n".join(lines[start:cut]) + b"\n" + lines[cut][: wide + 2]
     else:
         agent = "cline-cli"
@@ -63,11 +61,11 @@ def stopped_log(stop: str) -> tuple[str, str, bytes]:
 
 def stored_fold(agent: str, body: bytes) -> Projection:
     """The fold the stored trace makes of *body* (`trial_artifacts._fold_stream`):
-    every non-empty line, the last one with no end included, then finalized."""
+    every physical line, the last one with no end included, then finalized."""
     # The stored fold refuses a log cut mid-character, so its reference is the same
     # bytes less that character.
     text = codecs.getincrementaldecoder("utf-8")().decode(body, final=False)
-    lines = [line for line in text.split("\n") if line]
+    lines = text.split("\n")
     return incremental_projector_for(agent).feed(lines, finalize=True)
 
 

@@ -960,8 +960,12 @@ belongs to that other job.
 A finished trial's projected transcript (the 181 re-fold) is a `trial_transcript_projections`
 row (SN-U7b, migration `3b8d5f2a6c1e`): the live stream parses the transcript as the run
 goes, and its close stores the row; a trial nobody watched is projected once on its first
-view under `PROJECTION_SLOTS` (two per process) and stored. Ingest never folds a
-transcript. Every fold is masked with the run's exact credential scrubber
+view under `PROJECTION_SLOTS` (two per process) and stored. The row carries
+`TRANSCRIPT_PROJECTION_VERSION` (2, migration `7c2d4e8a1b6f`); a row from an older fold is a
+cache miss, so the next view recomputes and replaces it. The fold feeds every physical line,
+including blank ones, because the projector treats an empty line as a paragraph break; the
+live tail and the stored fold therefore agree on Cline's warning paragraphs. Ingest never
+folds a transcript. Every fold is masked with the run's exact credential scrubber
 (`job_logs.run_scrubber`) before it is returned or stored, and a stored row is
 masked again on every read, since rows an earlier first view kept had only the shape-based
 scrub (`test_a_row_stored_unmasked_is_masked_when_read`); when that scrubber

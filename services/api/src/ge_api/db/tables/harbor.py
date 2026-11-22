@@ -348,6 +348,9 @@ class TrialTranscriptProjection(Base):
     )
     #: The scrubbed `ProjectedTranscriptRead`; None when the trial is not eligible.
     document: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    version: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("1"), default=1
+    )
     projected_at: Mapped[datetime] = created_at()
 
 

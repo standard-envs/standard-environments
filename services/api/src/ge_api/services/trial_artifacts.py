@@ -1512,8 +1512,6 @@ def _fold_stream(
     with opened.reader() as source:
         for raw in _snapshot_lines(source, opened.size):
             line = raw.decode("utf-8").rstrip("\n")
-            if not line:
-                continue
             batch.append(line)
             if len(batch) >= _FOLD_BATCH_LINES:
                 append_steps(projector.feed(batch).steps)

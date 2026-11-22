@@ -23,6 +23,9 @@ from ge_core.scrubber import scrub_structure
 
 logger = logging.getLogger(__name__)
 
+#: The fold's shape. Raise it when the fold changes so stored rows are recomputed.
+TRANSCRIPT_PROJECTION_VERSION = 2
+
 #: Whole-transcript re-folds are CPU and memory heavy; two run at once per
 #: process, the rest queue (PR 243, Codex security finding).
 PROJECTION_SLOTS = asyncio.Semaphore(2)
@@ -54,7 +57,7 @@ async def stored_projection(
     """(whether the trial has a row, its projection); a row with no document
     records that the trial was looked at and is not eligible."""
     row = await session.get(TrialTranscriptProjection, trial_id)
-    if row is None:
+    if row is None or row.version != TRANSCRIPT_PROJECTION_VERSION:
         return False, None
     if row.document is None:
         return True, None
@@ -68,16 +71,22 @@ async def record_projection(
     replaces a not-eligible row, and a trial not yet ingested gets none."""
     document = None if projected is None else projected.model_dump(mode="json")
     statement = pg_insert(TrialTranscriptProjection).values(
-        trial_id=trial_id, document=document
+        trial_id=trial_id, document=document, version=TRANSCRIPT_PROJECTION_VERSION
     )
     statement = statement.on_conflict_do_update(
         index_elements=["trial_id"],
-        set_={"document": statement.excluded.document},
-        # `None` is stored as JSON null (JSONB's default), so test the JSON type.
-        where=sa.func.coalesce(
-            sa.func.jsonb_typeof(TrialTranscriptProjection.document), "null"
-        )
-        == "null",
+        set_={
+            "document": statement.excluded.document,
+            "version": statement.excluded.version,
+        },
+        # Older rows refresh; a current row replaces only a not-eligible document.
+        where=sa.or_(
+            TrialTranscriptProjection.version < statement.excluded.version,
+            sa.func.coalesce(
+                sa.func.jsonb_typeof(TrialTranscriptProjection.document), "null"
+            )
+            == "null",
+        ),
     )
     try:
         async with session.begin_nested():
