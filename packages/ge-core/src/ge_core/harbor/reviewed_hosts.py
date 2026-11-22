@@ -1,5 +1,5 @@
 """Each harness's reviewed hosts, as plain data: source builds read them through
-`source_network` in the API and worker; the runner image carries no ge-core."""
+`source_network` in the API/worker and the Batch runner's per-job ge-core code."""
 
 from __future__ import annotations
 

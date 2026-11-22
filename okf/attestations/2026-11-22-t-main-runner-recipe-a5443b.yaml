@@ -5,3 +5,10 @@
   status: pass
   method: "Read the reviewed-hosts paragraph against reviewed_hosts.py's new docstring, source_network.py's imports, gcp_batch/runner.py's image_build import and the Dockerfile's gcpbatch/catalogsync stages; compared the runner recipe closure at 3a382bfaa^ (71 files, reviewed_hosts present) with dc49e56b2 (61 files, absent). The rest of the note was not re-read."
   details: "T55 runner-recipe red: the note now says source builds read reviewed_hosts through source_network in the API/worker, while the batch runner image carries no ge-core and its recipe does not include the registry; #2571 removed the Skill2Env closure that reached it."
+- note: "okf/architectures/source-build-network.md"
+  by: "deepseek/lane6-main-runner-recipe"
+  at: "2026-11-22T03:41:52Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against source_network.py, image_build.py's source_network import, LocalHarborRunner's SourceDockerEnvironment selection at local_runner.py:697, and the Dockerfile's gcpbatch stage; the rest of the note was not re-read."
+  details: "T55 runner-recipe red: the note now names the Batch runner's per-job ge-core code as a source-build reader of reviewed_hosts, beside the API/worker; the runner image still carries no ge-core, so its recipe omits the registry."
