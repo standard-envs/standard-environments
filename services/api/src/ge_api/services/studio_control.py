@@ -768,6 +768,8 @@ async def unload(
     *,
     jobs: dict[UUID, StudioLoadJob],
 ) -> ModelEndpoint:
+    """Unload one alias's model from Studio and refresh the catalog; a reconnect that
+    voided it mid-probe still answers success, with the voided endpoint."""
     # Review (Devin, PR 2529): the lock wait stays unbounded. Only the owner's own
     # refresh, create or edit holds it unbounded, keeping the per-read bound PR 2499
     # chose for requests the owner waits on; a dripping server stalls only that owner.
