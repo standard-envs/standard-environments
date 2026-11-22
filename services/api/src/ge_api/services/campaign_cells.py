@@ -313,7 +313,7 @@ async def follow_members(
 
 async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set[UUID]:
     """Drop each tile whose family left its benchmark, open one per family it gained,
-    renumber from 0 in member order and set totals; returns the campaigns that grew."""
+    renumber, set totals and end one left with none; returns the campaigns that grew."""
     ids = uuid_array(campaign_ids)
     # A start between its reserve and its pin has no tiles, and its pin copies the list.
     tiled_ids = list(
@@ -441,9 +441,21 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
         .where(CampaignTask.campaign_id == Campaign.campaign_id)
         .scalar_subquery()
     )
+    # One whose benchmark lost every member ends, as a closed benchmark's do, keeping
+    # the total its tiles last had; its in-flight runs land on no tile.
     await session.execute(
         sa.update(Campaign)
-        .where(Campaign.campaign_id == sa.any_(tiled), Campaign.task_total != total)
+        .where(Campaign.campaign_id == sa.any_(tiled), total == 0)
+        .values(status="ended", ended_at=sa.func.now(), updated_at=sa.func.now())
+        .execution_options(**sync)
+    )
+    await session.execute(
+        sa.update(Campaign)
+        .where(
+            Campaign.campaign_id == sa.any_(tiled),
+            Campaign.task_total != total,
+            total > 0,
+        )
         .values(task_total=total, updated_at=sa.func.now())
         .execution_options(**sync)
     )

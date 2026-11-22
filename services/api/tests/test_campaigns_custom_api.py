@@ -329,6 +329,22 @@ async def test_dropping_the_last_unfinished_task_completes_the_campaign(
     )
 
 
+async def test_dropping_every_member_ends_the_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """An admin who empties the benchmark ends its live campaign, as closing the
+    benchmark would; the campaign keeps the total its tiles last had."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+
+    await _order(client, benchmark_id, [], tasks)
+
+    assert await _tiles(session, started["campaign_id"]) == []
+    campaign = await _campaign(session, started["campaign_id"])
+    assert (campaign.status, campaign.task_total) == ("ended", 3)
+    assert campaign.ended_at is not None
+
+
 async def test_a_removed_claimed_tasks_run_lands_without_a_tile(
     client, session, users, fake_catalogs
 ) -> None:
