@@ -35,3 +35,10 @@
   status: unknown
   method: "Dependency-only: Dependency-only after rebasing onto main, where #2595 and #2600 edited this note: searched the body for settings-credentials, self-hosted and Studio; the one hit (line 121) describes the expiry paragraph, none the Studio deadline paragraph this PR extends. Not re-read otherwise."
   details: "settings-credentials.json's Studio deadline paragraph adds the newer-refresh load failure and the reconnect-overtaken unload."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-studio-deadlines-followup"
+  at: "2026-11-22T23:46:13.455764Z"
+  kind: reread
+  status: pass
+  method: "Re-read after rebasing onto main: the Load / unload paragraph (lines 330-346) against refresh_endpoint in services/endpoints.py (ProbeSuperseded on an older prior_probe, the FOR UPDATE re-read, connector_replaced on a mid-probe reconnect, probed_at never moved back); main changed endpoints.py only by #2529 since the last stamp, and this PR's copy is unchanged since then. The rest of the note was not re-read."
+  details: "No text change; the merged code still matches the reconnect and probed_at sentences."
