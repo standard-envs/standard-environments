@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from uuid import UUID
@@ -197,7 +197,11 @@ async def backfill_attempt_outcomes(
             if dry_run:
                 replaced.extend(
                     await _replacements_failed_with(
-                        session, trial, stored_failure, stamped=failed
+                        session,
+                        trial,
+                        stored_failure,
+                        stamped=failed,
+                        cleared=given_back,
                     )
                 )
             else:
@@ -236,7 +240,9 @@ async def backfill_attempt_outcomes(
         reclassified.append(trial.trial_id)
         if dry_run:
             replaced.extend(
-                await _replacements_failed_with(session, trial, failure, stamped=failed)
+                await _replacements_failed_with(
+                    session, trial, failure, stamped=failed, cleared=given_back
+                )
             )
             continue
         rewards_errored += await fail_stored_attempt(
@@ -336,13 +342,14 @@ async def _replacements_failed_with(
     failure: AttemptFailure,
     *,
     stamped: dict[UUID, AttemptFailure],
+    cleared: Collection[UUID] = (),
 ) -> list[UUID]:
-    """The replacements an apply would fail with *trial*, read without writing;
-    *stamped* maps each trial this run would fail to its failure, and gains these."""
+    """The replacements apply would fail with *trial*, read without writing; *stamped*
+    maps this run's failures and gains these, *cleared* lists the rescored trials."""
     stamped[trial.trial_id] = failure
     found = []
     async for replacement, inherited in _walk_replacements(
-        session, trial, failure, stamped=stamped
+        session, trial, failure, stamped=stamped, cleared=cleared
     ):
         stamped[replacement.trial_id] = inherited
         found.append(replacement.trial_id)
@@ -355,9 +362,10 @@ async def _walk_replacements(
     failure: AttemptFailure,
     *,
     stamped: Mapping[UUID, AttemptFailure] | None = None,
+    cleared: Collection[UUID] = (),
 ) -> AsyncIterator[tuple[Trial, AttemptFailure]]:
     """Yield each replacement graded from *trial*, down any chain, that agent *failure*
-    fails, with the failure ingest stores; *stamped* holds a dry run's failures."""
+    fails, with the failure ingest stores; a dry run passes *stamped* and *cleared*."""
     # Only a stored agent failure fails the replacements, as ingest reads it back.
     inherited = recorded_agent_failure({ATTEMPT_FAILURE_KEY: failure.projection()})
     if inherited is None:
@@ -384,6 +392,7 @@ async def _walk_replacements(
             # Trial row (`results.py`), so no trial stamped here is still running, and
             # ingest of a retry of a failed agent stores that failure whatever its
             # rewards.
+            rewritable = scored or ATTEMPT_OUTCOME_KEY not in payload
             passed: AttemptFailure | None = carried
             if decided:
                 # Ingest reads a retry whose provenance verified an agent through that
@@ -392,12 +401,18 @@ async def _walk_replacements(
                     passed = None
                 elif agent[0] == trial.job_id and str(agent[1]) in names:
                     passed = inherited
-                else:
+                elif rewritable:
                     # A walk started below that agent (a rewalk scoped to a later job)
                     # passes the failure stored on the agent, as ingest reads it.
-                    recorded = await recorded_source_failures(session, [agent])
+                    # Review note: a dry run need not read *stamped* here. A retry that
+                    # verified an agent this run fails is that agent's replacement, so
+                    # the agent's own walk stamps it first; a test covers it
+                    # (`..._fails_its_verified_retry_before_a_rewalk`).
+                    recorded = await recorded_source_failures(
+                        session, [agent], cleared=cleared
+                    )
                     passed = recorded.get(agent)
-            if passed is not None and (scored or ATTEMPT_OUTCOME_KEY not in payload):
+            if passed is not None and rewritable:
                 pending.append((replacement, passed))
                 yield replacement, passed
             else:

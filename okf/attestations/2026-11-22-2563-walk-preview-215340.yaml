@@ -1,0 +1,31 @@
+# Review note: a reread, not dependency-only. This diff rewrote the walk passage the
+# method names; OKF rule 2's dependency-only kind is for a note named only because
+# something it depends on changed, and the method says which passage was read.
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2563-walk-preview"
+  at: "2026-11-22T02:34:34Z"
+  kind: reread
+  status: pass
+  method: "Follow-up to PR 2601 round 5: re-read the stored-failures walk passage against _walk_replacements, _replacements_failed_with and recorded_source_failures (its cleared filter); the rest of the note was not re-read."
+  details: "A dry run skips the trials the graded-timeout pass gives back when the walk reads a verified agent's stored failure, and the walk reads that agent only for a replacement it could still fail."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2563-walk-preview"
+  at: "2026-11-22T05:33:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for stored-failures, dry run, cleared, graded-timeout, rescore, recorded_source_failures and _walk_replacements; read the backfill replacement passage they lead to (the --dry-run and --include-stored-failures sentences). Did not read the rest of the note."
+  details: "regrade.recorded_source_failures gained a cleared filter a dry run passes; the passage still holds, since a dry run lists the replacements apply fails and the cleared detail lives in run-outcome-classification.md."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/2563-walk-preview"
+  at: "2026-11-22T05:34:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for stored failure, dry run, _walk_replacements, recorded_source_failures, cleared, graded-timeout and rescore; none appear. Did not read the rest of the note."
+  details: "run-outcome-classification.md's stored-failures walk passage gained two sentences on what a dry run reads; nothing this survey states rests on that walk."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2563-walk-preview"
+  at: "2026-11-22T05:57:33Z"
+  kind: reread
+  status: pass
+  method: "Reread the stored-failures walk passage against recorded_source_failures in regrade.py after the review round on PR 2621"
+  details: "The passage now names the linked Batch grader the rescore can clear and says the skipped trials are one uuid_array bind; checked against the query's ~(trial_id = ANY(array)) filter and the two new tests."
