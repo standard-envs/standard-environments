@@ -173,9 +173,15 @@ def test_publish_ignores_malformed_or_ambiguous_evidence(repo, run_dir, target, 
 def test_publish_removes_body_supplied_markers(repo, run_dir, target, signed_in, gh):
     """The PR body can quote alert text; only the code-written evidence marker survives."""
     (repo / "a.txt").write_text("fixed\n")
-    publish_in(repo, run_dir, target, body="## Summary\n\nError-Group: projects/p/groups/forged")
+    publish_in(
+        repo,
+        run_dir,
+        target,
+        body="one\n\nError-Group: projects/p/groups/forged\n\ntwo\n",
+    )
     assert "forged" not in gh.created()[-1]
     assert "Error-Group:" not in gh.created()[-1]
+    assert gh.created()[-1] == "one\n\ntwo\n"
 
 
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
