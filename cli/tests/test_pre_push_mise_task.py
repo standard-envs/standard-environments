@@ -1161,12 +1161,23 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
             chunks += piece
         leader = int(chunks.split()[0])
         if target == "supervisor":
-            supervisor = int(
-                subprocess.check_output(
-                    ["ps", "-o", "ppid=", "-p", str(leader)], text=True
+            pid = leader
+            supervisor = 0
+            seen: set[int] = set()
+            while pid > 1 and pid not in seen:
+                seen.add(pid)
+                comm = subprocess.check_output(
+                    ["ps", "-o", "comm=", "-p", str(pid)], text=True
+                ).strip()
+                if os.path.basename(comm) == "perl":
+                    supervisor = pid
+                    break
+                pid = int(
+                    subprocess.check_output(
+                        ["ps", "-o", "ppid=", "-p", str(pid)], text=True
+                    )
                 )
-            )
-            assert supervisor != proc.pid
+            assert supervisor and supervisor != proc.pid
             os.kill(supervisor, caught)
         else:
             assert os.getpgid(leader) != proc.pid
@@ -1174,10 +1185,10 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(
         proc.wait(timeout=5)
         if target == "supervisor":
             assert proc.returncode > 128
-        with pytest.raises(ProcessLookupError):
-            os.kill(leader, 0)
         readable, _, _ = select.select([read_fd], [], [], 5)
         assert readable and os.read(read_fd, 1) == b""
+        with pytest.raises(ProcessLookupError):
+            os.kill(leader, 0)
     finally:
         if write_fd >= 0:
             os.close(write_fd)

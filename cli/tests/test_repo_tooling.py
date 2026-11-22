@@ -973,8 +973,13 @@ def test_a_ge_core_fixture_does_not_write_into_the_checkout(tmp_path: Path) -> N
     copied = next((repo / "packages/ge-core/src").rglob("*.py"))
     real = GE_CORE_SRC / copied.relative_to(repo / "packages/ge-core/src")
     original = real.read_bytes()
+    copied_stat = copied.stat()
+    real_stat = real.stat()
     assert not copied.is_symlink()
-    assert copied.stat().st_ino != real.stat().st_ino
+    assert (copied_stat.st_dev, copied_stat.st_ino) != (
+        real_stat.st_dev,
+        real_stat.st_ino,
+    )
 
     copied.write_bytes(b"VALUE = 1\n")
 
