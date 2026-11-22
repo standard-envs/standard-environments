@@ -765,3 +765,77 @@ async def test_the_rescored_ids_are_read_once_however_many_trials_are_rewalked(
     )
 
     assert rescored.iterations == 1
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_preview_reads_a_rescored_agent_as_apply_leaves_it(
+    session, users, dry_run
+) -> None:
+    """An agent the timeout pass gives its grade back to holds no failure for a later
+    walk, so a dry run leaves its retry scored, as apply does (#2601)."""
+    agent_job = uuid4()
+    await _failed_split_agent_job(session, job_id=agent_job)
+    agent_id = await _failed_split_agent_trial(session, job_id=agent_job)
+    agent = await session.get(Trial, agent_id)
+    assert agent is not None
+    legacy = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "judge unavailable", True)
+    regrade = await _grader_errored_in(
+        session,
+        _trial(412, payload_extra=_stored(legacy)),
+        await _batch_job(session, **_proven(agent)),
+    )
+    retry = await _scored_in(
+        session,
+        _trial(412),
+        await _batch_job(session, retry_of_trial_id=regrade.trial_id, **_proven(agent)),
+    )
+
+    report = await backfill_attempt_outcomes(
+        session,
+        dry_run=dry_run,
+        include_graded_timeouts=True,
+        include_stored_failures=True,
+    )
+
+    assert report.rescored_agent_exit_trial_ids == [agent_id]
+    assert report.replacement_trial_ids == []
+    assert {row[1] for row in await _reward_rows(session, retry.trial_id)} == {"scored"}
+
+
+async def test_a_walk_reads_no_agent_for_a_retry_it_cannot_fail(
+    session, users, monkeypatch
+) -> None:
+    """A retry an earlier pass already failed keeps its failure, so a walk started
+    below its verified agent does not read that agent for it (#2601)."""
+    from ge_api.services import attempt_outcome_backfill
+
+    reads: list[list[tuple[UUID, UUID]]] = []
+    lookup = attempt_outcome_backfill.recorded_source_failures
+
+    async def counted(session, identities, **options):
+        """Record which agents are read, then read them."""
+        reads.append(list(identities))
+        return await lookup(session, identities, **options)
+
+    monkeypatch.setattr(attempt_outcome_backfill, "recorded_source_failures", counted)
+    root = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
+    legacy = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "judge unavailable", True)
+    agent = await _grader_errored_in(
+        session, _trial(412, payload_extra=_stored(root)), await _batch_job(session)
+    )
+    regrade_job = await _batch_job(session, **_proven(agent))
+    regrade = await _grader_errored_in(
+        session, _trial(412, payload_extra=_stored(legacy)), regrade_job
+    )
+    await _grader_errored_in(
+        session,
+        _trial(412, payload_extra=_stored(root)),
+        await _batch_job(session, retry_of_trial_id=regrade.trial_id, **_proven(agent)),
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=regrade_job, dry_run=True, include_stored_failures=True
+    )
+
+    assert report.replacement_trial_ids == []
+    assert reads == []

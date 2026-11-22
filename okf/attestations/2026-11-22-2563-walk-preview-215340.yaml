@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2563-walk-preview"
+  at: "2026-11-22T02:34:34Z"
+  kind: reread
+  status: pass
+  method: "Follow-up to PR 2601 round 5: re-read the stored-failures walk passage against _walk_replacements, _replacements_failed_with and recorded_source_failures (its cleared filter); the rest of the note was not re-read."
+  details: "A dry run skips the trials the graded-timeout pass gives back when the walk reads a verified agent's stored failure, and the walk reads that agent only for a replacement it could still fail."

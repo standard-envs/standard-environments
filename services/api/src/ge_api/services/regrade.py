@@ -101,9 +101,13 @@ def proven_source_identity(
 
 
 async def recorded_source_failures(
-    session: AsyncSession, identities: Collection[tuple[UUID, UUID]]
+    session: AsyncSession,
+    identities: Collection[tuple[UUID, UUID]],
+    *,
+    cleared: Collection[UUID] = (),
 ) -> dict[tuple[UUID, UUID], AttemptFailure]:
-    """Read explicit failures on source trials or their linked Batch grader trials."""
+    """Read explicit failures on source trials or their linked Batch grader trials,
+    except on the *cleared* trials, whose failures the rescore pass removes."""
     if not identities:
         return {}
     wanted = set(identities)
@@ -123,6 +127,7 @@ async def recorded_source_failures(
                     {str(trial_id) for trial_id in trials}
                 ),
             ),
+            *([Trial.trial_id.not_in(cleared)] if cleared else []),
         )
     )
     failures: dict[tuple[UUID, UUID], AttemptFailure] = {}

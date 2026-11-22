@@ -1246,7 +1246,10 @@ lists the same ones, read without writing, so a pass scoped by `--job-id` still 
 the trials it would rewrite in other jobs. A dry run treats each trial it has already
 listed in the run as apply leaves it: failed, with no score. Its walk passes through
 such a trial as apply's does, so a retry whose id sorts before its source's and that
-fails on its own grader still leads to its scored retries. `--include-stored-failures` also selects, in the same pages, each trial an
+fails on its own grader still leads to its scored retries. When the walk reads a
+verified agent's stored failure, a dry run skips the trials the graded-timeout pass gives
+their grade back to, since apply has cleared those failures by then. The walk reads
+that agent only for a replacement it could still fail. `--include-stored-failures` also selects, in the same pages, each trial an
 earlier pass already failed on the agent, and fails only the replacements its walk
 yields, so a rerun is idempotent. It reaches replacements an earlier pass left scored:
 passes before #2539 failed no replacement, and #2539's walk stopped at a replacement
