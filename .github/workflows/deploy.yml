@@ -411,7 +411,13 @@ jobs:
               state_read_failed=true
             fi
           fi
-          fallback="$(gcloud storage cat "$fallback_uri" 2>/dev/null || true)"
+          fallback=""
+          if gcloud storage ls "$fallback_uri" >/dev/null 2>&1; then
+            if ! fallback="$(gcloud storage cat "$fallback_uri")"; then
+              echo "::warning title=Error group not resolved::the fallback retry list cannot be read; leaving all retry state untouched"
+              exit 0
+            fi
+          fi
           previous_new=""
           new_state_read_failed=false
           if gcloud storage ls "$new_state_uri" >/dev/null 2>&1; then
