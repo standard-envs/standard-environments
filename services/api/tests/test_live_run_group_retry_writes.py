@@ -431,11 +431,17 @@ def _retry_writes(s: SimpleNamespace) -> dict[str, list[RetryWrite]]:
         ],
         "jobs": [
             watched(sa.insert(Job).values(job_id=s.j3.job_id, harbor_payload={})),
-            unrelated(
+            watched(
                 sa.update(Job)
                 .where(Job.job_id == s.j3.job_id)
                 .values(n_total_trials=2),
                 "n_total_trials",
+            ),
+            unrelated(
+                sa.update(Job)
+                .where(Job.job_id == s.j3.job_id)
+                .values(harbor_payload={"note": "unwatched"}),
+                "harbor_payload",
             ),
             watched(sa.delete(Job).where(Job.job_id == s.j3.job_id)),
         ],
@@ -450,6 +456,7 @@ def _retry_writes(s: SimpleNamespace) -> dict[str, list[RetryWrite]]:
                 )
             ),
             unrelated(route.values(model="other"), "model"),
+            watched(route.values(judge_model="sh-0a1b2c3d-ownjudge"), "judge_model"),
             watched(sa.delete(JobGatewayRoute).where(JobGatewayRoute.job_id == j1)),
         ],
         "job_provider_phases": [
@@ -898,6 +905,16 @@ async def test_a_watched_column_set_to_its_own_value_wakes_nothing(
         await seed.execute(
             sa.insert(TrialReward).values(
                 trial_id=s.tr.trial_id, dimension="reward", value=1, status="scored"
+            )
+        )
+        # A route row, so its watched `judge_model` has a row to rewrite unchanged.
+        await seed.execute(
+            sa.insert(JobGatewayRoute).values(
+                job_id=s.j1.job_id,
+                gateway_id="https://gateway.example",
+                key_alias=str(s.j1.job_id),
+                model="model",
+                secret_ref=f"secret://gateway/{s.j1.job_id}",
             )
         )
         await seed.commit()
