@@ -541,7 +541,7 @@ async def _promote_graded_jobs(
     failures: dict[UUID, set[str]],
 ) -> list[UUID]:
     """Succeed each failed `harbor_run` job in *failures* with an attempt that counts
-    now; its error columns may only repeat an attempt's own failure message."""
+    now; its error columns may only repeat an attempt's failure or its counted type."""
     promoted: list[UUID] = []
     eligible: list[UUID] = []
     stored = await _stored_failure_texts(session, sorted(failures))
