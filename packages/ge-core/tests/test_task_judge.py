@@ -242,6 +242,7 @@ def test_a_task_default_judge_routes_on_the_one_model_its_rubrics_name(
         (["openai/gpt-5-mini", "codex"], "openai"),
         (["openai/gpt-5-mini"], "anthropic"),
         (["openai/gpt-5-mini"], "cheaperinference"),
+        (["openai/cheaperinference/glm-5.3-flash"], "anthropic"),
         (["gemini/gemini-3-pro"], "google"),
         (["codex"], "openai"),
         (["${REWARDKIT_MODEL}"], "openai"),
@@ -256,6 +257,7 @@ def test_a_task_default_judge_routes_on_the_one_model_its_rubrics_name(
         "agent_beside_model",
         "other_providers_key",
         "gateway_reseller_key",
+        "reseller_wrapper_on_other_key",
         "google_has_no_gateway_route",
         "cli_judge",
         "env_reference",
@@ -301,3 +303,14 @@ def test_a_toml_declaring_the_variable_is_not_a_read() -> None:
     """The standard template's `[verifier.env]` lists the name without reading it."""
     files = {"task.toml": b'[verifier.env]\nOPENAI_API_KEY = "${OPENAI_API_KEY:-}"\n'}
     assert grader_script_key_read(files, {"OPENAI_API_KEY"}) is None
+
+
+def test_a_cheaperinference_key_routes_the_judge_its_own_row_names() -> None:
+    """A rubric names a CheaperInference model as `openai/cheaperinference/<model>`,
+    the litellm wrapper around its own prefix, and that is the key's own route."""
+    assert (
+        task_default_judge_selector(
+            ["openai/cheaperinference/glm-5.3-flash"], "cheaperinference"
+        )
+        == "openai/byok/cheaperinference/glm-5.3-flash"
+    )

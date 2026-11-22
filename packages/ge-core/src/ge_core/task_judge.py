@@ -54,9 +54,8 @@ def task_forwards_judge(task: Mapping[str, Any]) -> bool:
 
 #: Where Reward Kit reads rubric TOMLs: the task's own tests and each step's.
 RUBRIC_GLOBS = ("tests/**/*.toml", "steps/*/tests/**/*.toml")
-#: The grader scripts a task's verifier may run, in the task's tests and each step's.
-#: Only these extensions are read, since every file under `tests/` would pull vendored
-#: trees; a script of another extension falls to the grader's own error.
+#: Grader scripts in the task's tests and each step's, by extension: all of `tests/`
+#: would pull vendored trees, and another extension falls to the grader's own error.
 GRADER_GLOBS = tuple(
     f"{base}/**/*.{ext}"
     for base in ("tests", "steps/*/tests")
@@ -118,18 +117,32 @@ def task_default_judge_selector(
             f"judges one model{_NAME_A_JUDGE}"
         )
     (judge,) = named
-    litellm, _, model_id = judge.partition("/")
     # Review (#2527): every own-key row's id is its credential provider's value, and
     # a row with no upstream (Google, Cursor) has no prefix, so the lookup agrees.
     row = MODEL_PROVIDERS.get(credential_provider)
     prefix = row.own_key_judge_prefix if row is not None else None
+    # A rubric names its model by the row's own prefix, or the row's litellm wrapper.
+    # Review finding shown invalid: `openai/byok/...` is the gateway's own route, not
+    # a model a rubric names; a hand-built id the provider does not serve fails on the
+    # caller's key at grading (PR 1703), as any wrong model name does.
+    leads = (
+        ()
+        if row is None
+        else (f"{row.credential_provider.value}/", f"{row.judge_route_prefix}/")
+    )
+    model_id = next(
+        (judge.removeprefix(lead) for lead in leads if judge.startswith(lead)), ""
+    )
+    # Review finding shown invalid: every route key is minted with no `max_budget` (the
+    # per-run limit went 2026-11-06), whichever row, so this adds no exposure an OpenAI
+    # key lacks; Code rule 12 adds no cap without an incident.
     selector = f"{prefix}/{model_id}"
     # A selector the route shape refuses would leave the key bound, so it fails here.
     if (
         row is None
         or prefix is None
         or "$" in judge
-        or row.credential_provider.value != litellm
+        or not model_id
         or own_key_judge_row(selector) is not row
     ):
         raise UnroutableTaskJudge(

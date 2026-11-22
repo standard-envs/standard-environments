@@ -607,16 +607,23 @@ async def load_manifest_tree(
     *,
     caps: Mapping[str, int] | None = None,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+    held_bytes: int = 0,
+    skip_over_cap: bool = False,
 ) -> ManifestTree:
-    """Fetch matched and named files under per-file and expanded-view limits."""
+    """Fetch matched and named files under per-file and view limits; *held_bytes* read
+    already count in the view, and *skip_over_cap* drops a file over its cap."""
     raw = await read_layer_manifest(storage, digest)
     entries = decode_layer_manifest(raw)
+    read: dict[str | None, bytes] = {}
     files = await _fetch(
         storage,
         entries,
         _matcher(patterns),
         caps,
-        prior={} if expand is not None else None,
+        prior={} if expand is not None or held_bytes else None,
+        read=read,
+        held_bytes=held_bytes,
+        skip_over_cap=skip_over_cap,
     )
     if expand is not None:
         requested = set(files)
@@ -628,7 +635,16 @@ async def load_manifest_tree(
                 break
             requested.update(named)
             files.update(
-                await _fetch(storage, entries, named.__contains__, caps, prior=files)
+                await _fetch(
+                    storage,
+                    entries,
+                    named.__contains__,
+                    caps,
+                    prior=files,
+                    read=read,
+                    held_bytes=held_bytes,
+                    skip_over_cap=skip_over_cap,
+                )
             )
     return ManifestTree(tuple(entries), files)
 
@@ -649,17 +665,32 @@ async def _fetch(
     caps: Mapping[str, int] | None,
     *,
     prior: Mapping[str, bytes] | None = None,
+    read: dict[str | None, bytes] | None = None,
+    held_bytes: int = 0,
+    skip_over_cap: bool = False,
 ) -> dict[str, bytes]:
-    """The verified bytes of every wanted file entry, each under its cap."""
+    """The verified bytes of every wanted file entry, each under its cap; *read* holds
+    the bytes already transferred by digest, shared across a tree's passes."""
+    # Review finding shown invalid: four keyword-only options with defaults on a private
+    # helper with two callers are not worth a state class; each is pinned by a test that
+    # fails when a pass omits it (`test_task_tree.py`, held-bytes, transfer, cap cases).
     selected = [
         entry
         for entry in entries
         if not entry.directory and entry.digest is not None and wanted(entry.path)
     ]
+    if skip_over_cap:
+        selected = [
+            entry
+            for entry in selected
+            if entry.size is None or entry.size <= _cap_for(entry.path, caps)
+        ]
     if prior is not None:
         selected = [entry for entry in selected if entry.path not in prior]
-        size = sum(map(len, prior.values())) + sum(
-            entry.size or 0 for entry in selected
+        size = (
+            held_bytes
+            + sum(map(len, prior.values()))
+            + sum(entry.size or 0 for entry in selected)
         )
         if size > MAX_EXPANDED_VIEW_BYTES:
             raise TooLarge(f"expanded view exceeds {MAX_EXPANDED_VIEW_BYTES} bytes")
@@ -670,8 +701,13 @@ async def _fetch(
                     f"{entry.path} is {entry.size} bytes, over the {cap}-byte cap"
                 )
     files: dict[str, bytes] = {}
+    read = {} if read is None else read
     for entry in selected:
-        files[entry.path] = await read_entry(
-            storage, entry, cap=_cap_for(entry.path, caps)
-        )
+        cap = _cap_for(entry.path, caps)
+        # A digest names its bytes, so a path sharing one and its size costs no second
+        # transfer; an entry declaring another size reads on, and fails as corrupt.
+        data = read.get(entry.digest)
+        if data is None or len(data) != entry.size or len(data) > cap:
+            data = read[entry.digest] = await read_entry(storage, entry, cap=cap)
+        files[entry.path] = data
     return files

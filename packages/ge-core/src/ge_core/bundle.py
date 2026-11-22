@@ -167,15 +167,22 @@ async def open_bundle(
     patterns: Iterable[str],
     *,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+    held_bytes: int = 0,
+    skip_over_cap: bool = False,
 ) -> AsyncIterator[OpenedBundle]:
-    """The bundle as an in-memory tree with the files matching *patterns* (plus
-    the exact paths *expand* names) fetched, each under its cap (a step Compose
-    file's is `MAX_STEP_COMPOSE_BYTES`)."""
+    """The bundle as an in-memory tree of the files *patterns* and *expand* name, with
+    *held_bytes* in the view; *skip_over_cap* leaves a file over its cap out."""
     if await storage.get_prefix(archive_digest, 1) != b"{":
         raise LegacyTarballBundle(archive_digest)
     try:
         tree = await load_manifest_tree(
-            storage, archive_digest, patterns, caps=_STEP_COMPOSE_CAPS, expand=expand
+            storage,
+            archive_digest,
+            patterns,
+            caps=_STEP_COMPOSE_CAPS,
+            expand=expand,
+            held_bytes=held_bytes,
+            skip_over_cap=skip_over_cap,
         )
     except CorruptObject as exc:
         raise CorruptBundleObject(archive_digest, str(exc)) from exc

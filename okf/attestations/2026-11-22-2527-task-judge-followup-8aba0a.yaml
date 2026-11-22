@@ -1,0 +1,21 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2527-task-judge-followup"
+  at: "2026-11-22T01:58:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for judge, inspect, grader and service.py; the hits describe image judging, grader VM sizing and grader-phase retries, none the launch-time read of rubrics and grader scripts, which platform-gateway.md and run-submission.md carry. Not read in full."
+  details: "Attestation only (judge inspection, 2026-11-22): the launch-time rubric and grader-script read moved from service.py into ge_worker/judge_inspection.py; nothing this note describes changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2527-task-judge-followup"
+  at: "2026-11-22T01:58:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for run-setup and seed; it describes how guides are seeded, imported and checked, not a guide's grading paragraph. Not read in full."
+  details: "Attestation only (run-setup guide, 2026-11-22): the run-setup-grading-p paragraph now says a CheaperInference key judges a rubric naming openai/cheaperinference/<model>; no seeding or import rule changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2527-task-judge-followup"
+  at: "2026-11-22T02:59:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for open_bundle, expanded, MAX_EXPANDED and held; read the paragraph on the 64 MiB cumulative expanded-view bound (it still holds: held_bytes defaults to 0 and only the judge inspection passes one). Not read in full."
+  details: "Attestation only (held_bytes, 2026-11-22): open_bundle and load_manifest_tree take an optional count of bytes the caller already read, which counts against the same 64 MiB expanded view; no task-qa read passes one."
