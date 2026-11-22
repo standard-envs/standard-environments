@@ -18,6 +18,7 @@ KINDS = ("reread", "dependency-only")
 STATUSES = ("pass", "warning", "unknown", "fail")
 #: Statuses that claim a check passed; the graph's trust tier counts only these.
 CONFIRMING = ("pass", "warning")
+REREAD_STATUSES = (*CONFIRMING, "unknown")
 DEPENDENCY_PREFIX = "Dependency-only:"
 
 
@@ -89,8 +90,9 @@ def _faults(entry: dict[str, Any]) -> list[str]:
         faults.append(
             f"a dependency-only record is `unknown` with a `{DEPENDENCY_PREFIX}` method"
         )
-    if kind == "reread" and status not in (*CONFIRMING, "unknown"):
-        faults.append("a reread record has `status: pass`, `warning`, or `unknown`")
+    if kind == "reread" and status not in REREAD_STATUSES:
+        allowed = ", ".join(f"`{item}`" for item in REREAD_STATUSES)
+        faults.append(f"a reread record has one of: {allowed}")
     if kind == "reread" and method.startswith(DEPENDENCY_PREFIX):
         faults.append(f"a reread record's method does not start `{DEPENDENCY_PREFIX}`")
     return faults

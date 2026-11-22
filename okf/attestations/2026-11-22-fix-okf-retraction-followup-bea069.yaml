@@ -1,0 +1,7 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/fix-okf-retraction-followup"
+  at: "2026-11-22T05:49:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read Attestation files and Critical-flow impact policy against targeted CLI retractions, the shared reread-status registry, and impact coverage; the remaining sections were not re-read."
+  details: "Unknown rereads require an exact timestamp, keep the original method and time, and do not satisfy impact coverage; dependency-only records remain eligible."

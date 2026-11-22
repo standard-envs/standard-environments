@@ -9,7 +9,8 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from ge_okf.attestations import attestation_path, load_attestations
+import ge_okf.attestations as attestations
+from ge_okf.attestations import attestation_path, load_attestations, parse_records
 from ge_okf.cli import app
 from ge_okf.graph import KnowledgeGraphBuilder, build_knowledge_graph
 from ge_okf.impact import check_impact
@@ -192,6 +193,22 @@ def test_a_changed_attestation_file_satisfies_impact_for_its_note(
     assert not missing.is_current
     assert covered.is_current
     assert "okf/attestations/2026-10-12-pr.yaml" not in covered.unmapped_paths
+
+
+def test_an_unknown_reread_does_not_satisfy_impact_for_its_note(
+    repository: Path,
+) -> None:
+    """A retraction alone is not a fresh note review for changed source."""
+    base = _commit(repository)
+    (repository / "services/api/src/service.py").write_text("after\n", encoding="utf-8")
+    _attest(
+        repository / "okf",
+        PASS.replace("status: pass", "status: unknown"),
+    )
+
+    report = check_impact(repository / "okf", base=base, workspace_root=repository)
+
+    assert not report.is_current
 
 
 def test_an_attestation_naming_another_note_does_not_satisfy_impact(
@@ -422,22 +439,31 @@ def test_attest_refuses_a_status_a_reread_cannot_have(tmp_path: Path) -> None:
     assert not (okf / "attestations").exists()
 
 
-def test_attest_can_retract_a_reread(tmp_path: Path) -> None:
-    """The CLI can mark an earlier reread unknown without confirming the note."""
-    okf = _bundle(tmp_path)
-    note = tmp_path / NOTE
+def test_cli_and_parser_share_the_reread_status_registry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both validators use the same registry of statuses a reread can carry."""
+    monkeypatch.setattr(
+        attestations, "REREAD_STATUSES", ("pass", "unknown"), raising=False
+    )
+    warning = PASS.replace("status: pass", "status: warning")
 
+    records, problems = parse_records(warning, "2026-10-12-pr.yaml")
+
+    assert records == []
+    assert any("a reread record" in problem.message for problem in problems)
+    okf = _bundle(tmp_path)
     result = runner.invoke(
         app,
         [
             "attest",
-            str(note),
+            str(tmp_path / NOTE),
             "--by",
             "codex/a",
             "--method",
-            "Retracted a prior stamp after checking the implementation.",
+            "Read the service note.",
             "--status",
-            "unknown",
+            "warning",
             "--name",
             "a",
             "--okf",
@@ -445,13 +471,96 @@ def test_attest_can_retract_a_reread(tmp_path: Path) -> None:
         ],
     )
 
-    assert result.exit_code == 0, result.output
+    assert result.exit_code == 2
+    assert not (okf / "attestations").exists()
+
+
+def test_attest_retracts_one_reread_and_a_later_correction_reconfirms(
+    tmp_path: Path,
+) -> None:
+    """Retraction withdraws one identified stamp and a later pass can restore it."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    args = ["attest", str(note), "--name", "a", "--okf", str(okf)]
+
+    first = runner.invoke(
+        app, [*args, "--by", "codex/a", "--method", "Read the service note."]
+    )
+    assert first.exit_code == 0, first.output
+    [original] = load_attestations(okf)[0]
+    retract_at = original.at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    retraction = runner.invoke(
+        app,
+        [
+            *args,
+            "--by",
+            "codex/a",
+            "--method",
+            "The earlier read missed the implementation's second pass.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            retract_at,
+        ],
+    )
+    assert retraction.exit_code == 0, retraction.output
     records, problems = load_attestations(okf)
     assert problems == []
-    assert [(record.kind, record.status) for record in records] == [
-        ("reread", "unknown")
-    ]
+    assert len(records) == 1
+    assert (records[0].by, records[0].status) == ("codex/a", "unknown")
+    assert records[0].method == "Read the service note."
+    assert records[0].at == original.at
+    assert records[0].details == (
+        "Retraction: The earlier read missed the implementation's second pass."
+    )
     assert _tier(okf) == "unverified"
+
+    corrected = runner.invoke(
+        app,
+        [*args, "--by", "codex/a", "--method", "Read the corrected second pass."],
+    )
+    assert corrected.exit_code == 0, corrected.output
+    assert _tier(okf) == "machine_confirmed"
+
+
+def test_attest_retraction_preserves_another_confirming_record(
+    tmp_path: Path,
+) -> None:
+    """Retracting one author's stamp leaves another author's pass effective."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    args = ["attest", str(note), "--name", "a", "--okf", str(okf)]
+    first = runner.invoke(app, [*args, "--by", "codex/a", "--method", "Read the note."])
+    assert first.exit_code == 0, first.output
+    [original] = load_attestations(okf)[0]
+    second = runner.invoke(
+        app, [*args, "--by", "codex/b", "--method", "Verify the same note."]
+    )
+    assert second.exit_code == 0, second.output
+
+    retraction = runner.invoke(
+        app,
+        [
+            *args,
+            "--by",
+            "codex/a",
+            "--method",
+            "The earlier read missed a second pass.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            original.at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        ],
+    )
+
+    assert retraction.exit_code == 0, retraction.output
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert [(record.by, record.status) for record in records] == [
+        ("codex/a", "unknown"),
+        ("codex/b", "pass"),
+    ]
+    assert _tier(okf) == "machine_confirmed"
 
 
 @pytest.mark.parametrize(

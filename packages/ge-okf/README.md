@@ -37,8 +37,10 @@ A PR records its stamps in one file of its own, so notes are not edited and noth
 conflicts: `ge-okf attest okf/path/note.md --by claude/branch --method "..."`, or with
 `--dependency-only` for a note that was named but not re-read. See
 `okf/architectures/knowledge-integrity.md`.
-Use `--status unknown` to retract a prior reread; unknown records remain visible but
-do not confirm the note.
+Use `--status unknown --retract-at <timestamp>` to retract one prior reread from
+this branch's attestation file. Copy its exact `at` value; the CLI preserves that
+record's method and time, adds the reason to `details`, and changes its status.
+Unknown rereads remain visible but do not confirm the note or satisfy impact coverage.
 
 ## Critical coverage and freshness comparison
 
