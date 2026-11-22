@@ -133,6 +133,13 @@ def test_a_debian_image_builds_when_its_inputs_change_or_are_unknown(
     _commit(tmp_path, "src/entry", "source")
     _commit(tmp_path, "scripts/hosted_image_apt.sh", "apt program")
     _commit(tmp_path, "Dockerfile", "FROM base")
+    if name == "plugin-run":
+        manifest = json.loads((mod.REPO_ROOT / "web/package.json").read_text())
+        _commit(
+            tmp_path,
+            "web/package.json",
+            json.dumps({"packageManager": manifest["packageManager"]}),
+        )
     origin = _git(tmp_path, "rev-parse", "HEAD").strip()
     record = tmp_path / ".git" / "hosted-build.json"
     monkeypatch.setattr(mod, "REPO_ROOT", tmp_path)

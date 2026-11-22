@@ -85,6 +85,19 @@ def test_npm_package_manager_requires_an_exact_version(tmp_path: Path) -> None:
             assert "packageManager is not exactly pinned" in result.stderr
 
 
+def test_exact_package_manager_can_include_a_sha512_pin(tmp_path: Path) -> None:
+    """Accept a full Corepack digest while refusing malformed pins."""
+    _write_valid_repository(tmp_path)
+    package = tmp_path / "web" / "package.json"
+    original = package.read_text()
+    for digest, expected in (("a" * 128, 0), ("a" * 127, 1), ("z" * 128, 1)):
+        package.write_text(
+            original.replace("pnpm@10.32.1", f"pnpm@10.32.1+sha512.{digest}")
+        )
+        result = _run_policy(tmp_path)
+        assert result.returncode == expected, result.stderr
+
+
 def test_python_cooldown_cannot_have_a_broad_bypass(tmp_path: Path) -> None:
     _write_valid_repository(tmp_path)
     project = tmp_path / "pyproject.toml"

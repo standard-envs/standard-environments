@@ -119,7 +119,8 @@ def test_a_stale_node_modules_is_recreated_without_a_tty(tmp_path: Path) -> None
     for index, workspace in enumerate(workspaces):
         project, pinned = _scratch_project(tmp_path / str(index), workspace)
         version = _pnpm(project, "--version")
-        if version.returncode or version.stdout.strip() != pinned.removeprefix("pnpm@"):
+        expected_version = pinned.removeprefix("pnpm@").partition("+")[0]
+        if version.returncode or version.stdout.strip() != expected_version:
             unchecked[str(workspace.parent)] = (
                 f"{pinned}: {version.stdout}{version.stderr}"
             )
