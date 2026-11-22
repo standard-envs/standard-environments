@@ -709,9 +709,40 @@ async def _reserve(
     version: str,
     effort: str | None,
     task_total: int,
+    prime: Callable[[], Awaitable[None]] | None = None,
 ) -> UUID:
     """Write the campaign as `starting` so the unique index decides who holds the setup;
     a loser lands on a live holder, with what its pick changes, or else retries."""
+    retry = "this setup's campaign is starting or just closed; try again"
+
+    async def existing_conflict() -> CampaignDuplicate | CampaignRefused | None:
+        """Read the holder for this setup and build its existing refusal."""
+        holder = (
+            await session.execute(
+                sa.select(Campaign.campaign_id, Campaign.status, Campaign.setup).where(
+                    source.matches(),
+                    Campaign.harness == harness,
+                    Campaign.harness_version == version,
+                    Campaign.provider == provider,
+                    Campaign.model == model,
+                    Campaign.status.in_(PINNED_STATUSES),
+                )
+            )
+        ).one_or_none()
+        if holder is None:
+            return None
+        if holder.status == "starting":
+            return CampaignRefused(retry)
+        return CampaignDuplicate(
+            holder.campaign_id, _differences(holder.setup, _picked_setup(body.run))
+        )
+
+    if prime is not None:
+        if (conflict := await existing_conflict()) is not None:
+            raise conflict
+        # The price primer may commit its reads. The unique insert follows it.
+        await prime()
+
     campaign = Campaign(
         dataset_id=source.dataset_id,
         custom_benchmark_id=source.custom_benchmark_id,
@@ -732,25 +763,7 @@ async def _reserve(
         await session.commit()
     except IntegrityError as exc:
         await session.rollback()
-        holder = (
-            await session.execute(
-                sa.select(Campaign.campaign_id, Campaign.status, Campaign.setup).where(
-                    source.matches(),
-                    Campaign.harness == harness,
-                    Campaign.harness_version == version,
-                    Campaign.provider == provider,
-                    Campaign.model == model,
-                    Campaign.status.in_(PINNED_STATUSES),
-                )
-            )
-        ).one_or_none()
-        if holder is None or holder.status == "starting":
-            raise CampaignRefused(
-                "this setup's campaign is starting or just closed; try again"
-            ) from exc
-        raise CampaignDuplicate(
-            holder.campaign_id, _differences(holder.setup, _picked_setup(body.run))
-        ) from exc
+        raise (await existing_conflict() or CampaignRefused(retry)) from exc
     return campaign_id
 
 
@@ -1127,6 +1140,7 @@ async def start_campaign(
     harness_versions_enabled: bool,
     launch: Launch,
     converting: RoundGap | None = None,
+    prime: Callable[[], Awaitable[None]] | None = None,
 ) -> CampaignJoinRead:
     """Create the campaign and pledge the starter's range as one action, its setup
     locked from what resolved; a round it is `converting` must be this setup's."""
@@ -1180,6 +1194,7 @@ async def start_campaign(
         version=version,
         effort=effort,
         task_total=task_total,
+        prime=prime,
     )
     join = _Join(
         campaign_id=campaign_id,

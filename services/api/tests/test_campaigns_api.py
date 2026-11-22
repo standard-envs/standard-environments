@@ -1621,7 +1621,10 @@ async def _campaign_row(session, started: dict) -> Campaign:
 
 async def _aged_anthropic_campaign(client, api_app, session, fake_catalogs, tmp_path):
     """A versioned own-key campaign with a committed, nearly expired public quote."""
-    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    account_requests = []
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
     dataset_id, _ = await _bench(client, session, fake_catalogs, count=3)
     _with_gateway_registry(api_app, smoke_proven=True, smoke_harness="codex")
     now = await database_now(session)
@@ -1659,10 +1662,35 @@ async def _aged_anthropic_campaign(client, api_app, session, fake_catalogs, tmp_
             "sandbox": {"provider": "docker"},
         },
         gateway=gateway,
+        account_requests=account_requests,
         transactions=transactions,
         now=now,
         aged=aged,
     )
+
+
+async def test_a_duplicate_own_key_campaign_start_returns_before_pricing(
+    client, api_app, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A visible holder answers a duplicate start without another provider lookup."""
+    case = await _aged_anthropic_campaign(
+        client, api_app, session, fake_catalogs, tmp_path
+    )
+    started = await _start(client, case.dataset_id, case.run, last=0)
+    public_count = len(case.gateway.asked)
+    account_count = len(case.account_requests)
+    assert public_count == account_count == 1
+
+    duplicate = await client.post(
+        "/campaigns",
+        json=_range(case.run, 1, 1, "duplicate", dataset_id=case.dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert duplicate.status_code == 409, duplicate.text
+    assert duplicate.json()["detail"]["campaign_id"] == started["campaign_id"]
+    assert len(case.gateway.asked) == public_count
+    assert len(case.account_requests) == account_count
 
 
 async def test_held_own_key_campaign_pledges_refresh_before_waiting_twenty_minutes(

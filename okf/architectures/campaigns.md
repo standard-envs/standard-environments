@@ -70,11 +70,12 @@ Each rule holds on every lane.
 
 Starts and joins prepare any borrowed own-key price before the campaign reserves
 tiles. The child jobs share that request's [price snapshot](platform-gateway.md).
-A pledge that can wait for the campaign to fill takes a fresh public quote with
-one pre-write fetch, including when the pledge fills the campaign in that
-request. The claim that fires the campaign happens after pricing. A start with
-Run immediately or a join after the campaign fires can use the stored quote.
-A replayed join keeps its original quote.
+A duplicate start checks for the existing campaign before preparing prices. The
+unique index still decides between concurrent starts. A pledge that needs a
+borrowed price while the campaign fills takes one fresh quote before writes,
+including when the pledge fills the campaign in that request. A start with Run
+immediately or a join after the campaign fires can use the stored quote. A
+replayed join keeps its original quote.
 
 ## What a campaign shows that other pages hide
 
