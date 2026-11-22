@@ -46,12 +46,15 @@ branches whose names slug alike in files of their own),
 written with `uv run ge-okf attest` and never in a note's `verified:` block, so two PRs
 never edit the same lines. Each record names a note (`note`), `by`, `at`, a `kind` and a
 `method`. A `reread` record says the note was read against the code and has `status:
-pass` or `warning` and a `method` that never starts `Dependency-only:`. A symlinked attestations folder or file is reported (ATT-001) and not read. A `dependency-only` record is for a note the impact check names only
+pass` or `warning`; `unknown` retracts a prior reread that did not verify its claim.
+Unknown rereads remain visible but do not confirm the note. A reread `method` never
+starts `Dependency-only:`. A symlinked attestations folder or file is reported
+(ATT-001) and not read. A `dependency-only` record is for a note the impact check names only
 because something it depends on changed: `status: unknown`, and a `method` starting
 `Dependency-only:` that says what was searched and what was not read. It claims no
 re-verification.
 
-`ge-okf validate` checks each file (ATT-001); `ge-okf attest` refuses a blank `--by`, a path that is not one of the bundle's parsed notes, and a symlinked file or folder. A record for a note since renamed or deleted is harmless history and is not an error.
+`ge-okf validate` checks each file (ATT-001); `ge-okf attest` refuses a blank `--by`, a path that is not one of the bundle's parsed notes, and a symlinked file or folder. `--status unknown` records a retraction rather than a new verification. A record for a note since renamed or deleted is harmless history and is not an error.
 `ge-okf impact` counts a note a record the PR adds to an attestation file names as updated,
 as an edit to it would; a record any attestation file already held at the merge base does not count, under any file name. The graph's trust tier counts a note's own `verified` entries and its
 attestation records together, only those with `pass` or `warning`, so a stable note whose

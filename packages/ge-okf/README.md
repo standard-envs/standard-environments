@@ -37,6 +37,8 @@ A PR records its stamps in one file of its own, so notes are not edited and noth
 conflicts: `ge-okf attest okf/path/note.md --by claude/branch --method "..."`, or with
 `--dependency-only` for a note that was named but not re-read. See
 `okf/architectures/knowledge-integrity.md`.
+Use `--status unknown` to retract a prior reread; unknown records remain visible but
+do not confirm the note.
 
 ## Critical coverage and freshness comparison
 

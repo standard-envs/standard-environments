@@ -86,7 +86,7 @@ def test_a_valid_file_loads_its_records(tmp_path: Path) -> None:
             DEPENDENCY.replace("Dependency-only: searched", "searched"),
             "dependency-only record is `unknown`",
         ),
-        (PASS.replace("status: pass", "status: unknown"), "reread record has"),
+        (PASS.replace("status: pass", "status: fail"), "reread record has"),
         (PASS.replace('"2026-10-12T10:00:00Z"', "yesterday"), "needs `at`"),
         (PASS.replace("by: claude/a", "by: ''"), "non-empty `by`"),
     ],
@@ -114,6 +114,20 @@ def test_a_dependency_only_record_confirms_nothing_a_reread_does(
 
     _attest(okf, PASS, name="2026-10-12-other.yaml")
     assert _tier(okf) == "machine_confirmed"
+
+
+def test_a_retracted_reread_loads_without_confirming_the_note(tmp_path: Path) -> None:
+    """An explicitly retracted read stays visible but cannot confirm the note."""
+    okf = _bundle(tmp_path)
+    _attest(okf, PASS.replace("status: pass", "status: unknown"))
+
+    records, problems = load_attestations(okf)
+
+    assert problems == []
+    assert [(record.kind, record.status) for record in records] == [
+        ("reread", "unknown")
+    ]
+    assert _tier(okf) == "unverified"
 
 
 def test_an_attestation_later_than_the_note_moves_its_clock(tmp_path: Path) -> None:
@@ -401,11 +415,43 @@ def test_attest_refuses_a_status_a_reread_cannot_have(tmp_path: Path) -> None:
     result = runner.invoke(
         app,
         ["attest", str(note), "--by", "b", "--method", "m", "--name", "n"]
-        + ["--status", "unknown", "--okf", str(okf)],
+        + ["--status", "fail", "--okf", str(okf)],
     )
 
     assert result.exit_code == 2
     assert not (okf / "attestations").exists()
+
+
+def test_attest_can_retract_a_reread(tmp_path: Path) -> None:
+    """The CLI can mark an earlier reread unknown without confirming the note."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+
+    result = runner.invoke(
+        app,
+        [
+            "attest",
+            str(note),
+            "--by",
+            "codex/a",
+            "--method",
+            "Retracted a prior stamp after checking the implementation.",
+            "--status",
+            "unknown",
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert [(record.kind, record.status) for record in records] == [
+        ("reread", "unknown")
+    ]
+    assert _tier(okf) == "unverified"
 
 
 @pytest.mark.parametrize(

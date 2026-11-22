@@ -47,3 +47,10 @@
   status: pass
   method: "Re-read the changed trajectory-download and Draft 3 sections in these three notes against trial_artifacts.py lines 2955-2969 and 3266-3305; confirmed conditional composite-length pre-scan followed by streaming, the one-pass path without composite spans, both Draft 3 URI spellings, and strict duplicate handling; unrelated note sections were not reread."
   details: "Corrected the earlier mistaken one-pass/staging attestation: the download notes now describe the conditional pre-scan and second pass; docs-authoring describes the resulting schema behavior; no temporary file is used."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/agent6"
+  at: "2026-11-22T05:03:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Attestation files section against ge_okf.attestations._faults, CONFIRMING, cli.attest_cmd and its tests; only this section was re-read."
+  details: "Unknown rereads retract prior stamps and remain non-confirming; the graph counts only pass and warning."
