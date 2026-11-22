@@ -381,18 +381,37 @@ async def test_a_verifier_env_only_declaring_the_key_still_routes_the_rubric_jud
     assert runner.submissions[0].judge_credential is None
 
 
-async def test_a_rubric_naming_no_judge_reads_no_grader_script(
+async def test_a_no_judge_task_whose_script_reads_the_saved_key_refuses_the_launch(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
-    """With no judge named the key is dropped, so a grader file too large to scan
-    cannot refuse the launch: scripts are read only when a judge would route."""
+    """No rubric names a judge, so the key is dropped and the script that reads it
+    would fail at grading: the launch is refused up front, naming the script."""
     job, runner, _ = await _launch_task_default_judge(
         session,
         bundle_storage,
         tmp_path,
         monkeypatch,
         None,
-        vendored_bytes=2 * 1024 * 1024 + 1,
+        script='import os\nkey = os.environ["ANTHROPIC_API_KEY"]\n',
+    )
+
+    await session.refresh(job)
+    assert runner.submissions == []
+    assert job.failure_reason == "credential_unusable"
+    assert "tests/grade.py reads ANTHROPIC_API_KEY itself" in (job.last_error or "")
+
+
+async def test_a_no_judge_task_whose_scripts_read_no_key_still_launches(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The control: a no-judge task whose scripts name no key variable launches."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        None,
+        script="print('graded by rubric')\n",
     )
 
     await session.refresh(job)

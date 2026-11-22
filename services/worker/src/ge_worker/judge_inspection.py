@@ -69,10 +69,9 @@ async def task_default_judge_for(
         # the design of every own-key judge (one frozen model, revoked at job end);
         # this scan refuses scripts that name the raw key's variable, text match only.
         key_names = {}
-    # Review findings shown invalid: scripts are read only when a judge routes and a key
-    # lands, so a launch naming no judge, or refused for its judges, reads none; a
-    # grader needing a key it is never handed fails the same with none saved.
-    for raw in tasks if selector is not None and key_names else ():
+    # Scripts are read whenever the key lands in a variable, judge routed or not: a
+    # script naming it would only fail at grading, after a paid agent run (principal).
+    for raw in tasks if key_names else ():
         files = await _read(storage, raw, GRADER_GLOBS, held[raw])
         if read := await asyncio.to_thread(grader_script_key_read, files, key_names):
             raise UnroutableTaskJudge(
