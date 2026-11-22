@@ -580,6 +580,7 @@ STOPPED_AT_START = (
     "from scripts.lanes import bounded_suite\n"
     "start = subprocess.Popen\n"
     "def started(*args, **kwargs):\n"
+    "    '''Start the lane, then send the stop the test holds.'''\n"
     "    lane = start(*args, **kwargs)\n"
     "    if kwargs.get('start_new_session'):\n"
     "        open(sys.argv[1], 'w').write(str(lane.pid))\n"

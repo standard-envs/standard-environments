@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import types
 from pathlib import Path
 from uuid import uuid4
 
@@ -36,21 +37,44 @@ from scripts.gate_temp import (  # noqa: E402
     record_lane,
 )
 
-#: A gate that runs one sleeping command through `run()`; the command writes its pid to
-#: argv[4], so a test whose forward regresses can end that group itself.
+#: A gate that runs one command through `run()`; its recipe writes both pids, reports
+#: ready, and the command ignores TERM so only a group stop ends it.
 GATE_WITH_A_COMMAND = (
     "import os, sys\n"
     "sys.path.insert(0, os.getcwd())\n"
     "from scripts import gate_temp, run_touched_tests\n"
+    "script = sys.argv[5] + '.py'\n"
+    "open(script, 'w').write(sys.argv[6])\n"
+    "recipe = sys.argv[7] + '.py'\n"
+    "open(recipe, 'w').write(sys.argv[8])\n"
     "with gate_temp.gate_temp_dir('ge-prepush-tree-', root=sys.argv[1]):\n"
     "    run_touched_tests.run(\n"
-    "        [sys.executable, '-c',\n"
-    "         'import os, sys, time;"
-    " open(sys.argv[2], \\'w\\').write(str(os.getpid()));"
-    " os.write(int(sys.argv[1]), b\\'g\\'); time.sleep(60)',"
-    " sys.argv[2], sys.argv[4]],\n"
+    "        [sys.executable, script, sys.argv[2], sys.argv[4], sys.argv[3], recipe],\n"
     "        pass_fds=(int(sys.argv[2]), int(sys.argv[3])),\n"
     "    )\n"
+)
+
+#: The command: it ignores TERM, starts the recipe that holds the pipe, and closes its
+#: own copies so EOF follows the recipe's death alone.
+FORWARDED_COMMAND = (
+    "import os, signal, subprocess, sys, time\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    "subprocess.Popen(\n"
+    "    [sys.executable, sys.argv[4], sys.argv[2], sys.argv[1], sys.argv[3]],\n"
+    "    pass_fds=(int(sys.argv[1]), int(sys.argv[3])),\n"
+    ")\n"
+    "os.close(int(sys.argv[1]))\n"
+    "os.close(int(sys.argv[3]))\n"
+    "time.sleep(60)\n"
+)
+
+#: The recipe: default TERM, both pids and readiness, then it holds the pipe sleeping.
+FORWARDED_RECIPE = (
+    "import os, signal, sys, time\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
+    "open(sys.argv[1], 'w').write(f'{os.getppid()} {os.getpid()}')\n"
+    "os.write(int(sys.argv[2]), b'g')\n"
+    "time.sleep(60)\n"
 )
 
 
@@ -800,6 +824,8 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
     ready_r, ready_w = os.pipe()
     gone_r, gone_w = os.pipe()
     pid_file = tmp_path / "command"
+    script = tmp_path / "forwarded-command"
+    recipe = tmp_path / "forwarded-recipe"
     gate = subprocess.Popen(
         [
             sys.executable,
@@ -809,6 +835,10 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
             str(ready_w),
             str(gone_w),
             str(pid_file),
+            str(script),
+            FORWARDED_COMMAND,
+            str(recipe),
+            FORWARDED_RECIPE,
         ],
         cwd=str(REPO),
         start_new_session=True,
@@ -821,7 +851,7 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
         os.close(gone_w)
         os.killpg(gate.pid, signal.SIGTERM)
 
-        assert select.select([gone_r], [], [], 10)[0], "the command outlived the gate"
+        assert select.select([gone_r], [], [], 10)[0], "the recipe outlived the gate"
         assert os.read(gone_r, 1) == b""
         assert gate.wait(10) == -signal.SIGTERM
     finally:
@@ -832,9 +862,10 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
             gate.kill()
             gate.wait()
         if pid_file.exists():
-            # A regressed forward leaves the command in its own group: end it here.
-            with contextlib.suppress(ProcessLookupError, ValueError):
-                os.killpg(int(pid_file.read_text()), signal.SIGKILL)
+            # A regressed forward leaves the command and its recipe running: end both.
+            for text in pid_file.read_text().split():
+                with contextlib.suppress(ProcessLookupError, ValueError):
+                    os.killpg(int(text), signal.SIGKILL)
 
 
 def test_a_command_outside_a_scope_stays_in_the_gates_group(
@@ -962,6 +993,53 @@ def test_an_interrupt_kills_a_command_that_ignores_the_stop(
             os.kill(pid, 0)
 
 
+def test_a_callers_own_group_is_recorded_but_never_signalled(
+    tmp_path, monkeypatch
+) -> None:
+    """A caller's own `process_group` keeps its group, and its folder rests on the pid
+    alone: the runner never signals a group it did not create."""
+    from scripts import run_touched_tests
+
+    root = _gate_root(tmp_path)
+    seen: list[dict] = []
+    real_popen = run_touched_tests.subprocess.Popen
+
+    def watched(command, **options):
+        """Note the options, then start the real command."""
+        seen.append(dict(options))
+        return real_popen(command, **options)
+
+    recorded: list[tuple[int, int | None]] = []
+    real_record = run_touched_tests.record_child_in_scopes
+
+    def record(pid: int, group: int | None = None) -> None:
+        """Note a recorded child and its group, then record it as the runner does."""
+        recorded.append((pid, group))
+        real_record(pid, group)
+
+    monkeypatch.setattr(run_touched_tests.subprocess, "Popen", watched)
+    monkeypatch.setattr(run_touched_tests, "record_child_in_scopes", record)
+    with gate_temp_dir("ge-prepush-tree-", root=root):
+        run_touched_tests.run(
+            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=-1
+        )
+
+        assert seen[0].get("process_group") == -1
+        assert [group for _pid, group in recorded] == [None], recorded
+
+        run_touched_tests.run(
+            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=None
+        )
+
+        assert recorded[-1][1] is None, recorded
+
+        run_touched_tests.run(
+            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=0
+        )
+
+        assert recorded[-1][1] == recorded[-1][0], recorded
+
+
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
     """A missing executable raises the launch error itself, never one about a child that
     was never made."""
@@ -1050,6 +1128,258 @@ def test_a_stop_during_the_start_waits_for_the_record(tmp_path) -> None:
         owned.restore()
         signal.signal(signal.SIGTERM, previous)
         signal.signal(signal.SIGHUP, previous_hup)
+
+
+def test_a_stop_reaches_a_child_group_once(tmp_path, monkeypatch) -> None:
+    """A child recorded under two scopes has two markers; its group gets one stop, not
+    two, so a suite cannot read the second as a request to kill its lanes."""
+    root = _gate_root(tmp_path)
+    sent: list[tuple[int, int]] = []
+    ready_r, ready_w = os.pipe()
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            "import os, signal, sys, time\n"
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "os.write(int(sys.argv[1]), b'g')\n"
+            "time.sleep(30)\n",
+            str(ready_w),
+        ],
+        process_group=0,
+        pass_fds=(ready_w,),
+    )
+    try:
+        with (
+            gate_temp_dir("ge-prepush-tree-", root=root),
+            gate_temp_dir("ge-prepush-contracts-", root=root),
+        ):
+            gate_temp.record_child_in_scopes(child.pid, child.pid)
+            _readable(ready_r)
+            assert os.read(ready_r, 1) == b"g", "the child never ignored TERM"
+            real_killpg = gate_temp.os.killpg
+
+            def watch(pgid: int, number: int) -> None:
+                """Note each group signal, then send it."""
+                sent.append((pgid, number))
+                real_killpg(pgid, number)
+
+            monkeypatch.setattr(gate_temp.os, "killpg", watch)
+            gate_temp._signal_children(signal.SIGTERM)
+
+            assert sent == [(child.pid, signal.SIGTERM)], sent
+    finally:
+        for descriptor in (ready_r, ready_w):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child.pid, signal.SIGKILL)
+        child.wait()
+
+
+def test_a_failed_handler_install_restores_the_earlier_ones(
+    tmp_path, monkeypatch
+) -> None:
+    """A failure taking a later stop signal must not leave the ones already taken in
+    place: the scope still has them to restore."""
+    folder = _gate_root(tmp_path) / "ge-prepush-tree-handlers"
+    folder.mkdir()
+    real = gate_temp.signal.signal
+    calls: list[int] = []
+
+    def flaky(number: int, handler: object) -> object:
+        """Take SIGTERM, then refuse SIGINT; SIGHUP is never reached."""
+        calls.append(number)
+        if number == signal.SIGINT:
+            raise ValueError("refused")
+        return real(number, handler)
+
+    monkeypatch.setattr(gate_temp, "signal", types.SimpleNamespace(signal=flaky))
+    owned = gate_temp._Owned(folder)
+    with pytest.raises(ValueError):
+        owned.install()
+    owned.restore()
+
+    assert calls == [signal.SIGTERM, signal.SIGINT, signal.SIGTERM], calls
+
+
+def test_a_failed_record_stops_the_child_before_the_held_stop(
+    tmp_path, monkeypatch
+) -> None:
+    """A marker write that fails must not replay a held stop over a live child: the
+    command is stopped first, so nothing runs unrecorded."""
+    from scripts import run_touched_tests
+
+    root = _gate_root(tmp_path)
+    pids: list[int] = []
+    gone: list[bool] = []
+    seen: list[int] = []
+
+    def stop(number: int, _frame: object) -> None:
+        """Record whether the command had already ended when the stop arrived."""
+        seen.append(number)
+        try:
+            os.kill(pids[0], 0)
+        except ProcessLookupError:
+            gone.append(True)
+        else:
+            gone.append(False)
+
+    def refuse(*_args: object, **_kwargs: object) -> None:
+        """Fail the marker write the way a full disk would."""
+        raise OSError("marker write refused")
+
+    real_popen = run_touched_tests.subprocess.Popen
+
+    def started(command, **options):
+        """Start the runner's command, then stop it as its record fails."""
+        child = real_popen(command, **options)
+        if options.get("process_group") == 0:
+            pids.append(child.pid)
+            os.kill(os.getpid(), signal.SIGTERM)
+        return child
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    monkeypatch.setattr(run_touched_tests.subprocess, "Popen", started)
+    monkeypatch.setattr(run_touched_tests, "record_child_in_scopes", refuse)
+    try:
+        with (
+            gate_temp_dir("ge-prepush-tree-", root=root),
+            pytest.raises(OSError),
+        ):
+            run_touched_tests.run([sys.executable, "-c", "import time; time.sleep(30)"])
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        for pid in pids:
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(pid, signal.SIGKILL)
+
+    assert seen == [signal.SIGTERM], seen
+    assert gone == [True], "the held stop found the command still running"
+
+
+def test_a_held_stop_waits_for_the_marker(tmp_path, monkeypatch) -> None:
+    """A stop sent between Popen and the record is delivered only once the marker is
+    written, so the handler can protect the child's folder."""
+    from scripts import run_touched_tests
+
+    root = _gate_root(tmp_path)
+    folders: list[Path] = []
+    marks: list[list[str]] = []
+
+    def stop(number: int, _frame: object) -> None:
+        """Record the child markers the scope holds when the stop arrives."""
+        marks.append(
+            sorted(
+                path.name for path in (folders[0] / gate_temp.CHILDREN_DIR).glob("*")
+            )
+            if folders
+            else []
+        )
+
+    real_popen = run_touched_tests.subprocess.Popen
+
+    def started(command, **options):
+        """Start the runner's command, then stop before its record is written."""
+        child = real_popen(command, **options)
+        if options.get("process_group") == 0:
+            os.kill(os.getpid(), signal.SIGTERM)
+        return child
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    monkeypatch.setattr(run_touched_tests.subprocess, "Popen", started)
+    try:
+        with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
+            folders.append(folder)
+            run_touched_tests.run([sys.executable, "-c", "import sys; sys.exit(0)"])
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+    assert len(marks) == 1 and marks[0], marks
+
+
+def test_a_raising_handler_does_not_stop_the_other_held_stops(tmp_path) -> None:
+    """A raising handler must not keep the other held stop from arriving."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-raising"
+    folder.mkdir()
+    seen: list[int] = []
+
+    def stop(number: int, _frame: object) -> None:
+        """Record the stop, and fail the first one."""
+        seen.append(number)
+        if number == signal.SIGTERM:
+            raise RuntimeError("the stop failed")
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    previous_hup = signal.signal(signal.SIGHUP, stop)
+    owned = gate_temp._Owned(folder)
+    owned.install()
+    try:
+        with pytest.raises(RuntimeError), gate_temp.child_start():
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGHUP)
+    finally:
+        owned.restore()
+        signal.signal(signal.SIGTERM, previous)
+        signal.signal(signal.SIGHUP, previous_hup)
+
+    assert sorted(seen) == [signal.SIGHUP, signal.SIGTERM], seen
+
+
+def test_signal_children_skips_a_pid_only_record(tmp_path, monkeypatch) -> None:
+    """A folder's pid-only record protects it but owns no group: only the child the
+    runner named a group for takes the forwarded stop."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-pid-only"
+    folder.mkdir()
+    (folder / OWNER_FILE).write_text("999999999\n")
+    first = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
+    )
+    second = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
+    )
+    sent: list[int] = []
+    real = gate_temp.os.killpg
+
+    def watched(pgid: int, number: int) -> None:
+        """Note each group signal, then send it."""
+        sent.append(pgid)
+        real(pgid, number)
+
+    try:
+        with gate_temp_dir("ge-prepush-tree-", root=root):
+            gate_temp.record_child(folder, first.pid)
+            gate_temp.record_child(folder, second.pid, second.pid)
+            gate_temp.os.killpg = watched
+            try:
+                gate_temp._signal_children(signal.SIGTERM)
+            finally:
+                gate_temp.os.killpg = real
+
+            assert sent == [second.pid], sent
+    finally:
+        for child in (first, second):
+            child.kill()
+            child.wait()
+
+
+def test_an_in_memory_child_with_a_stale_identity_reads_dead(tmp_path) -> None:
+    """The in-memory record carries the identity the marker has: a reused pid with a
+    different start identity keeps no folder."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-in-memory"
+    folder.mkdir()
+    gate_temp.record_child(folder, os.getpid())
+    (folder / gate_temp.CHILDREN_DIR / str(os.getpid())).unlink()
+    try:
+        # No marker: only the in-memory record can answer, and it must.
+        assert gate_temp._children_alive(folder)
+        gate_temp._CHILDREN[str(folder)] = {os.getpid(): "0" * 16}
+        assert not gate_temp._children_alive(folder), "a reused pid kept the folder"
+    finally:
+        gate_temp.forget_child(folder, os.getpid())
 
 
 def test_a_marker_whose_identity_probe_failed_still_reads_alive(
@@ -1645,14 +1975,14 @@ def test_a_staging_folder_killed_before_its_marker_is_pruned(tmp_path) -> None:
             prefix=".ge-prepush-tree-999999999-deadbeefdeadbeef-", dir=root
         )
     )
-    live = root / f".ge-prepush-tree-{os.getpid()}-{gate_temp._identity(os.getpid())}"
-    live.mkdir()
-    _claim(live)
+    live = Path(
+        tempfile.mkdtemp(prefix=gate_temp._staging_prefix("ge-prepush-tree-"), dir=root)
+    )
 
     removed = prune_gate_temp_dirs(root=root)
 
     assert not dead.exists()
-    assert live.is_dir()
+    assert live.is_dir(), "the name parser lost a live builder's folder"
     assert removed == [dead]
 
 
