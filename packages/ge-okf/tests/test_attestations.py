@@ -497,6 +497,45 @@ def _attest_args(note: Path, okf: Path, *extra: str) -> list[str]:
     ]
 
 
+def test_attest_deduplicates_repeated_note_paths_and_keeps_first_order(
+    tmp_path: Path,
+) -> None:
+    """One record per canonical note is written in first-argument order."""
+    okf = _bundle(tmp_path)
+    other = okf / "architectures" / "other.md"
+    other.write_text(
+        "---\ntype: architecture\ntitle: Other\ndescription: Another note.\n"
+        "status: stable\n---\n# Other\n",
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "attest",
+            str(other),
+            str(tmp_path / NOTE),
+            str(other),
+            "--by",
+            "codex/a",
+            "--method",
+            "Read both notes.",
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert [record.note for record in records] == [
+        "okf/architectures/other.md",
+        NOTE,
+    ]
+
+
 @pytest.mark.parametrize("by", ["", "   "])
 def test_attest_refuses_a_blank_author(tmp_path: Path, by: str) -> None:
     """A blank --by would write a record validation then rejects."""
