@@ -70,3 +70,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:49:59.740511Z"
+  kind: reread
+  status: pass
+  method: "Reread the zero-counter paragraph against source_job_trial_counts (planned total and shared judge route exclusions) and the Regrade preview paragraph against _RegradeEvidence.read and resolve_regrade_roots; did not reread unrelated sections."
+  details: "States the two jobs whose gateway calls prove nothing, and that the preview takes each record's trial count from the lineage walk (RegradeRoot.trial_count)."

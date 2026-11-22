@@ -1069,12 +1069,12 @@ since in production they were mostly quotas that reset hours later.
   withheld from operator and automatic regrades, except the pre-start automatic retry
   above; ingest stores an errored grade with its reason when the source check refuses.
   A zero-counter source is verified only by its job's answered gateway calls on a job
-  that ran exactly one trial, with every agent output recorded and every execution
-  finished; a grader exception then counts as grading only, and a multi-trial job's
-  shared calls prove nothing. Nor do the calls of a job whose judge rides the agent's
-  own gateway (`JobGatewayRoute.judge_model` matching a self-hosted or CheaperInference
-  judge route, with or without litellm's `openai/` wrapper): its usage mixes the judge's
-  traffic, so the job is left out of the count.
+  that ran exactly one trial and was not planned for more, with every agent output
+  recorded and every execution finished; a grader exception then counts as grading only,
+  and a multi-trial job's shared calls prove nothing. Nor do the calls of a job whose
+  judge rides the agent's own gateway (`JobGatewayRoute.judge_model` matching a
+  self-hosted or CheaperInference judge route, with or without litellm's `openai/`
+  wrapper): its usage mixes the judge's traffic, so the job is left out of the count.
   An unknown provenance record and a legacy row with no record both use the existing
   source-evidence path. Unattested source trials on that path are tracked in #2472.
   On that path a GCP Batch source-only grade that scores is stored errored unless its
@@ -1413,7 +1413,10 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   stored bundle` with no read, as `regrade_task_choices` refuses every such version. A
   record's agent is proven by its job's answered gateway calls only when
   `source_job_trial_counts` gives that job one admitted trial, the count the press reads,
-  for a lineage root's record as for a slot's own. One
+  for a lineage root's record as for a slot's own. The lineage walk reads that count
+  once for every record and keeps it on `RegradeRoot.trial_count`, so the preview reads
+  no record count of its own; it counts a source-only regrade's own and source jobs in
+  one batched read, as the press does. One
   `visible_to` read per owner decides this before any task.toml is read, so no viewer
   sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
   its lineage walk included, binds its ids as one array, so the preview still loads for a

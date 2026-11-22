@@ -561,3 +561,14 @@ def test_retry_guide_states_the_taskless_regrade_fallback():
     assert '"no task None" when neither trial has one' in text
     assert "graded against the newest version of that task the owner may run" in text
     assert f"task cannot be regraded: {NO_STORED_BUNDLE}" in text
+
+
+def test_retry_guide_states_which_jobs_gateway_calls_prove():
+    """The zero-counter rule names the jobs `source_job_trial_counts` leaves out: one
+    planned for more than one trial, and one whose judge uses the agent's route."""
+    text = _inline(
+        _block("retry-and-rerun", "retry-and-rerun-group-regrade-source")["content"]
+    )
+
+    assert "its job ran exactly one trial and was not planned for more" in text
+    assert "A job whose judge rides the agent's own gateway is left out" in text
