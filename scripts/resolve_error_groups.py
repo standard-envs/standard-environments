@@ -91,6 +91,18 @@ def checkpoint(text: str) -> list[tuple[str, int, bool]]:
     return list(dict.fromkeys(rows))
 
 
+def encode_checkpoint(groups: Iterable[str], fixing: int, retry: bool) -> str:
+    """The one row encoding: group, fixing epoch and retry flag."""
+    return "".join(
+        f"{group}\t{fixing}\t{1 if retry else 0}\n" for group in groups if group
+    )
+
+
+def mark_retry(text: str) -> str:
+    """Rewrite every checkpoint row as a retry, preserving its fixing epoch."""
+    return "".join(f"{group}\t{fixing}\t1\n" for group, fixing, _ in checkpoint(text))
+
+
 def _last_seen(client: httpx.Client, group: str) -> int | None:
     """The group's newest `lastSeenTime` as an epoch from its stats."""
     parent, _, group_id = group.rpartition("/groups/")
@@ -169,6 +181,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--checkpoint", help="read group, fixing epoch and retry flag lines"
     )
+    parser.add_argument("--write-checkpoint", metavar="PATH")
+    parser.add_argument("--fixing", type=int, default=0)
+    parser.add_argument("--retry", action="store_true")
+    parser.add_argument("--mark-retry", metavar="PATH")
     parser.add_argument("--base", default=BASE, help="the Error Reporting API host")
     args = parser.parse_args(argv)
     if args.commits:
@@ -188,6 +204,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                     file=sys.stderr,
                 )
         print("\n".join(trusted_markers(pulls, args.trusted_pulls)))
+        return 0
+    if args.write_checkpoint:
+        Path(args.write_checkpoint).write_text(
+            encode_checkpoint(sys.stdin.read().splitlines(), args.fixing, args.retry)
+        )
+        return 0
+    if args.mark_retry:
+        path = Path(args.mark_retry)
+        path.write_text(mark_retry(path.read_text()))
         return 0
     token = os.environ.get(TOKEN_ENV, "")
     if not token:

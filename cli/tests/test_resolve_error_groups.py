@@ -12,7 +12,9 @@ import pytest
 
 from scripts.resolve_error_groups import (
     checkpoint,
+    encode_checkpoint,
     main,
+    mark_retry,
     marker_groups,
     release_commits,
     resolve,
@@ -273,3 +275,13 @@ def test_a_retry_skips_a_group_seen_after_the_fixing_deploy():
         == "skipped: the group was seen after the fixing deploy"
     )
     assert all(method == "GET" for method, _ in calls)
+
+
+def test_checkpoint_encoding_and_retry_marking_live_in_one_place():
+    """The deploy passes groups; this module owns the row format and the retry bit."""
+    assert encode_checkpoint(["projects/p/groups/a", ""], 123, True) == (
+        "projects/p/groups/a\t123\t1\n"
+    )
+    assert mark_retry("projects/p/groups/a\t120\t0\nprojects/p/groups/b\t90\t1\n") == (
+        "projects/p/groups/a\t120\t1\nprojects/p/groups/b\t90\t1\n"
+    )

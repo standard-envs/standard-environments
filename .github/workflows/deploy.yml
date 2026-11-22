@@ -352,6 +352,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          read_object() {
+            local uri="$1" listing
+            if ! listing="$(gcloud storage ls "$uri" 2>&1)"; then
+              if grep -Eqi 'matched no objects|not found|404' <<<"$listing"; then
+                return 0
+              fi
+              return 1
+            fi
+            gcloud storage cat "$uri"
+          }
           if [ "${PREVIOUS_RELEASE_LOOKUP:-}" = "failed" ]; then
             echo "::warning title=Error group not resolved::the previous release cannot be read; scanning this commit only"
             commits="$COMMIT"
@@ -406,34 +416,26 @@ jobs:
           fresh_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-fresh.txt"
           previous=""
           state_read_failed=false
-          if gcloud storage ls "$state_uri" >/dev/null 2>&1; then
-            if ! previous="$(gcloud storage cat "$state_uri")"; then
-              echo "::warning title=Error group not resolved::the retry list cannot be read"
-              state_read_failed=true
-            fi
+          if ! previous="$(read_object "$state_uri")"; then
+            echo "::warning title=Error group not resolved::the retry list cannot be read"
+            state_read_failed=true
           fi
           fallback_read_failed=false
           fallback=""
-          if gcloud storage ls "$fallback_uri" >/dev/null 2>&1; then
-            if ! fallback="$(gcloud storage cat "$fallback_uri")"; then
-              echo "::warning title=Error group not resolved::the fallback retry list cannot be read; leaving it untouched"
-              fallback_read_failed=true
-            fi
+          if ! fallback="$(read_object "$fallback_uri")"; then
+            echo "::warning title=Error group not resolved::the fallback retry list cannot be read; leaving it untouched"
+            fallback_read_failed=true
           fi
           fresh=""
-          if gcloud storage ls "$fresh_uri" >/dev/null 2>&1; then
-            if ! fresh="$(gcloud storage cat "$fresh_uri")"; then
-              echo "::warning title=Error group not resolved::the fresh checkpoint cannot be read; leaving all retry state untouched"
-              exit 0
-            fi
+          if ! fresh="$(read_object "$fresh_uri")"; then
+            echo "::warning title=Error group not resolved::the fresh checkpoint cannot be read; leaving all retry state untouched"
+            exit 0
           fi
           previous_new=""
           new_state_read_failed=false
-          if gcloud storage ls "$new_state_uri" >/dev/null 2>&1; then
-            if ! previous_new="$(gcloud storage cat "$new_state_uri")"; then
-              echo "::warning title=Error group not resolved::the secondary retry list cannot be read"
-              new_state_read_failed=true
-            fi
+          if ! previous_new="$(read_object "$new_state_uri")"; then
+            echo "::warning title=Error group not resolved::the secondary retry list cannot be read"
+            new_state_read_failed=true
           fi
           marker_lines=()
           while IFS= read -r group; do
@@ -449,10 +451,7 @@ jobs:
             exit 0
           fi
           fix_time="$(date +%s)"
-          : > "${PWD}/.ge-error-group-pending"
-          for group in "${marker_lines[@]}"; do
-            printf '%s\t%s\t0\n' "$group" "$fix_time" >> "${PWD}/.ge-error-group-pending"
-          done
+          printf '%s\n' "${marker_lines[@]}" | uv run python scripts/resolve_error_groups.py --write-checkpoint "${PWD}/.ge-error-group-pending" --fixing "$fix_time"
           if [ -n "$prior_lines" ]; then
             printf '%s\n' "$prior_lines" >> "${PWD}/.ge-error-group-pending"
           fi
@@ -460,8 +459,7 @@ jobs:
           project="$(gcloud config get-value project 2>/dev/null | tail -1)"
           resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
           if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
-            awk -F'\t' 'BEGIN{OFS="\t"} {print $1,$2,"1"}' "${PWD}/.ge-error-group-pending" > "${PWD}/.ge-error-group-pending-retry"
-            cp "${PWD}/.ge-error-group-pending-retry" "${PWD}/.ge-error-group-pending"
+            uv run python scripts/resolve_error_groups.py --mark-retry "${PWD}/.ge-error-group-pending"
             if [ "$state_read_failed" != "true" ]; then
               gcloud storage cp "${PWD}/.ge-error-group-pending" "$state_uri" 2>/dev/null || true
             elif [ "$new_state_read_failed" != "true" ]; then
