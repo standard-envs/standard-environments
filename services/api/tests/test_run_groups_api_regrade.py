@@ -2138,6 +2138,37 @@ async def test_regrade_withholds_a_trial_indexed_under_no_task(
     assert queued.retry_of_trial_id == roots[1].trial_id
 
 
+async def test_regrade_offers_a_failed_regrade_whose_own_trial_has_no_task(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A failed regrade whose own trial recorded no task still regrades its lineage
+    root's version, as the press does, so the panel offers it and names no refusal."""
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-task"
+    )
+    kept = []
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        kept.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    kept[0].task_id = None
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-root-task-again")
+
+    assert state["regrade_skipped_details"] == {}
+    assert state["regradable_count"] == 2
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 2, response.text
+    queued = [
+        await session.get(JobSubmission, UUID(job_id))
+        for job_id in response.json()["replacement_job_ids"]
+    ]
+    assert {job.retry_of_trial_id for job in queued} == {
+        root.trial_id for root in roots
+    }
+
+
 async def test_regrade_evidence_reads_more_candidates_than_asyncpg_binds(
     client, session, users, tmp_path, stored_bundle, bundle_storage
 ) -> None:

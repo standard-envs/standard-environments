@@ -167,6 +167,22 @@ _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
 _REGRADE_ALREADY_ACTIVE = "a regrade of this run's trial is already queued or running"
 _UNREPLACEABLE_EXECUTION = "only an unpurged terminal failed execution can be replaced"
+
+
+def _replaceable_execution(
+    purged_at: datetime | None,
+    status: RunStatus,
+    terminal_status: RunStatus | None,
+    *,
+    rerun: bool = False,
+) -> bool:
+    """Whether a slot's execution may be replaced: unpurged, and failed unless a void
+    or cancelled rerun reaches it. The press and the Regrade preview both read it."""
+    return purged_at is None and (
+        rerun or RunStatus.FAILED in (status, terminal_status)
+    )
+
+
 #: A named decision waits this long per lock, then fails for its caller to retry
 #: (2026-10-27, main-vm.md "Lock pile-ups": timed-out `job_finish` attempts piled up).
 _DECISION_LOCK_TIMEOUT_SECONDS = 2
@@ -778,12 +794,10 @@ class _RegradeEvidence:
         or None when a press would grade it."""
         trial, root, source_id = candidate.trial, candidate.root_id, candidate.source_id
         provenance = candidate.provenance
-        if candidate.purged_at is not None or RunStatus.FAILED not in (
-            candidate.status,
-            candidate.terminal_status,
+        if not _replaceable_execution(
+            candidate.purged_at, candidate.status, candidate.terminal_status
         ):
-            # The press replaces only an unpurged failed execution, before regrading.
-            return _UNREPLACEABLE_EXECUTION
+            return _UNREPLACEABLE_EXECUTION  # the press checks it before regrading
         if root is None and source_id is not None:
             # The press checks a source-only regrade's trials before its record.
             identity = proven_source_identity(source_id, provenance)
@@ -832,13 +846,17 @@ class _RegradeEvidence:
                 )
                 if refusal:
                     return refusal
+            # `retry_grading_job` finds no task the owner can see, or none; a trial with
+            # no task id grades its lineage root's latest version instead.
             if trial is not None and (
-                candidate.task is None
-                or (candidate.owner, trial.task_id) in self.hidden
+                (candidate.owner, trial.task_id) in self.hidden
+                or (
+                    candidate.task is None  # its task row is gone
+                    if trial.task_id is not None
+                    else graded is None or graded.task_id is None
+                )
             ):
-                # `retry_grading_job` finds no task the owner can see, or none at all.
-                # Review: with no task id this reads `no task None`, the press's own
-                # `no_task_refusal` text, and the panel repeats the press (#2436).
+                # Review: `no task None` is the press's `no_task_refusal` text (#2436).
                 return no_task_refusal(trial.task_id)
             if refusal := grading_evidence_refusal(source, source_trial):
                 return refusal
@@ -2568,15 +2586,11 @@ async def _create_run_group_attempt_replacement(
         and operator_request_id is not None
         and regrade is None
     )
-    if (
-        source is None
-        or source.purged_at is not None
-        or not (
-            source.status is RunStatus.FAILED
-            or source.terminal_status is RunStatus.FAILED
-            or void_rerun
-            or cancelled_rerun
-        )
+    if source is None or not _replaceable_execution(
+        source.purged_at,
+        source.status,
+        source.terminal_status,
+        rerun=void_rerun or cancelled_rerun,
     ):
         raise RunGroupRefused(_UNREPLACEABLE_EXECUTION)
     # A replacement copies its source's lane; one on a lane that left never starts.
