@@ -20,6 +20,7 @@ from ge_api.services.attempt_outcome_backfill import (
     backfill_attempt_outcomes,
     fail_stored_attempt,
 )
+from ge_api.services.regrade import recorded_source_failures
 from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     AGENT_NO_MODEL_CALLS,
@@ -767,27 +768,42 @@ async def test_the_rescored_ids_are_read_once_however_many_trials_are_rewalked(
     assert rescored.iterations == 1
 
 
+@pytest.mark.parametrize("linked", [False, True], ids=["agent", "linked-grader"])
 @pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
 async def test_a_preview_reads_a_rescored_agent_as_apply_leaves_it(
-    session, users, dry_run
+    session, users, dry_run, linked
 ) -> None:
-    """An agent the timeout pass gives its grade back to holds no failure for a later
-    walk, so a dry run leaves its retry scored, as apply does (#2601)."""
+    """An agent rescored on its own trial or its linked Batch grader holds no failure
+    for a later walk, so a dry run leaves its retry scored, as apply does (#2601)."""
     agent_job = uuid4()
+    source = uuid4()
     await _failed_split_agent_job(session, job_id=agent_job)
-    agent_id = await _failed_split_agent_trial(session, job_id=agent_job)
+    # The linked grader holds the failure under its own id and names the agent.
+    agent_id = await _failed_split_agent_trial(
+        session,
+        job_id=agent_job,
+        stored={"config": {"source_trial": {"trial_id": str(source)}}}
+        if linked
+        else None,
+    )
     agent = await session.get(Trial, agent_id)
     assert agent is not None
+    proven = _proven(agent)
+    if linked:
+        proven["source_agent_provenance"] = {
+            "outcome": "succeeded",
+            "trial_id": str(source),
+        }
     legacy = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "judge unavailable", True)
     regrade = await _grader_errored_in(
         session,
         _trial(412, payload_extra=_stored(legacy)),
-        await _batch_job(session, **_proven(agent)),
+        await _batch_job(session, **proven),
     )
     retry = await _scored_in(
         session,
         _trial(412),
-        await _batch_job(session, retry_of_trial_id=regrade.trial_id, **_proven(agent)),
+        await _batch_job(session, retry_of_trial_id=regrade.trial_id, **proven),
     )
 
     report = await backfill_attempt_outcomes(
@@ -800,6 +816,21 @@ async def test_a_preview_reads_a_rescored_agent_as_apply_leaves_it(
     assert report.rescored_agent_exit_trial_ids == [agent_id]
     assert report.replacement_trial_ids == []
     assert {row[1] for row in await _reward_rows(session, retry.trial_id)} == {"scored"}
+
+
+async def test_the_source_lookup_skips_any_number_of_rescored_trials(
+    session, users
+) -> None:
+    """A rescore pass is not paged by `--limit`, so the lookup takes its trials as one
+    array bind past asyncpg's 32767 and still reads a failure it does not clear."""
+    job = uuid4()
+    await _failed_split_agent_job(session, job_id=job)
+    failed = await _failed_split_agent_trial(session, job_id=job)
+    cleared = [uuid4() for _ in range(32_768)]
+
+    failures = await recorded_source_failures(session, [(job, failed)], cleared=cleared)
+
+    assert set(failures) == {(job, failed)}
 
 
 async def test_a_walk_reads_no_agent_for_a_retry_it_cannot_fail(

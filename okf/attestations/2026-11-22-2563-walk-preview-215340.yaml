@@ -22,3 +22,10 @@
   status: unknown
   method: "Dependency-only: Searched this note for stored failure, dry run, _walk_replacements, recorded_source_failures, cleared, graded-timeout and rescore; none appear. Did not read the rest of the note."
   details: "run-outcome-classification.md's stored-failures walk passage gained two sentences on what a dry run reads; nothing this survey states rests on that walk."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2563-walk-preview"
+  at: "2026-11-22T05:57:33Z"
+  kind: reread
+  status: pass
+  method: "Reread the stored-failures walk passage against recorded_source_failures in regrade.py after the review round on PR 2621"
+  details: "The passage now names the linked Batch grader the rescore can clear and says the skipped trials are one uuid_array bind; checked against the query's ~(trial_id = ANY(array)) filter and the two new tests."

@@ -11,6 +11,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables.harbor import Trial
 from ge_api.db.tables.jobs import JobSubmission, RunnerHandle
 from ge_api.db.tables.tasks import Task
@@ -127,7 +128,7 @@ async def recorded_source_failures(
                     {str(trial_id) for trial_id in trials}
                 ),
             ),
-            *([Trial.trial_id.not_in(cleared)] if cleared else []),
+            *([~(Trial.trial_id == sa.any_(uuid_array(cleared)))] if cleared else []),
         )
     )
     failures: dict[tuple[UUID, UUID], AttemptFailure] = {}
