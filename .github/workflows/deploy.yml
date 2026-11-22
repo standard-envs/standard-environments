@@ -402,6 +402,7 @@ jobs:
           fi
           state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved.txt"
           new_state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved-new.txt"
+          fallback_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved-fallback.txt"
           previous=""
           state_read_failed=false
           if gcloud storage ls "$state_uri" >/dev/null 2>&1; then
@@ -410,6 +411,7 @@ jobs:
               state_read_failed=true
             fi
           fi
+          fallback="$(gcloud storage cat "$fallback_uri" 2>/dev/null || true)"
           previous_new=""
           new_state_read_failed=false
           if gcloud storage ls "$new_state_uri" >/dev/null 2>&1; then
@@ -421,7 +423,7 @@ jobs:
           groups=()
           while IFS= read -r group; do
             [ -n "$group" ] && groups+=("$group")
-          done <<< "${markers}${markers:+$'\n'}${previous}${previous:+$'\n'}${previous_new}"
+          done <<< "${markers}${markers:+$'\n'}${previous}${previous:+$'\n'}${previous_new}${previous_new:+$'\n'}${fallback}"
           if [ "${#groups[@]}" -eq 0 ]; then
             echo "no Error-Group marker in the merged pull requests"
             exit 0
@@ -434,6 +436,8 @@ jobs:
               gcloud storage cp "${PWD}/.ge-error-group-pending" "$state_uri" 2>/dev/null || true
             elif [ "$new_state_read_failed" != "true" ]; then
               gcloud storage cp "${PWD}/.ge-error-group-pending" "$new_state_uri" 2>/dev/null || true
+            else
+              gcloud storage cp "${PWD}/.ge-error-group-pending" "$fallback_uri" 2>/dev/null || true
             fi
             echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver; groups saved for the next deploy"
             exit 0
@@ -454,6 +458,9 @@ jobs:
             elif [ "$new_state_read_failed" != "true" ]; then
               sort -u "$failed_file" | gcloud storage cp - "$new_state_uri" 2>/dev/null \
                 || echo "::warning title=Error group not resolved::the failed groups cannot be saved separately"
+            else
+              sort -u "$failed_file" | gcloud storage cp - "$fallback_uri" 2>/dev/null \
+                || echo "::warning title=Error group not resolved::the failed groups cannot be saved at all"
             fi
           else
             if [ "$state_read_failed" != "true" ]; then
@@ -462,6 +469,7 @@ jobs:
             if [ "$new_state_read_failed" != "true" ]; then
               gcloud storage rm "$new_state_uri" 2>/dev/null || true
             fi
+            gcloud storage rm "$fallback_uri" 2>/dev/null || true
           fi
 
       - name: Record the outcome
