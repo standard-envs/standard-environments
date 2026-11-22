@@ -918,9 +918,33 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   as it was. A run-group regrade of a retained trial calls `retry_grading_job` and is refused
   like any regrade. A Google
   API key is refused beside any `REWARDKIT_JUDGE` selector and accepted when the job names
-  none: the `google` row serves `ModelSurface.TASK_JUDGE`, the judge a task's own rubric
-  names, whose LiteLLM judge reads `GEMINI_API_KEY`. Cursor, Meta and xAI with no selector
+  none at submit: the `google` row serves `ModelSurface.TASK_JUDGE`, the judge a task's own
+  rubric names, but the launch no longer hands it to the verifier (next bullet). Cursor, Meta and xAI with no selector
   are unverified against LiteLLM (2026-11-21, issue 2493).
+- **A task-default judge on a saved key (2026-11-21, #2527).** When the job names no
+  `REWARDKIT_JUDGE` and binds a saved API key as judge, the worker reads every rubric TOML
+  the task and its steps carry (`task_judge.RUBRIC_GLOBS`) and never gives the verifier the raw
+  key. A grader script under `tests/` or a step's `tests/` (`task_judge.GRADER_GLOBS`) that
+  names a variable the saved key would have landed under (`OPENAI_API_KEY` for an OpenAI key)
+  fails the launch first, since task code never gets a saved key on any route; a name built at
+  run time is not seen and falls back to the grader's own error, and a `task.toml` that only
+  declares the variable in `[verifier.env]` does not count. Only common script extensions
+  are read (`py`, `sh`, `bash`, `js`, `ts`, `mjs`, `rb`, `r`); a task reference that is not a
+  stored bundle, a file over the 2 MiB read cap, or matched files together over the bundle's
+  64 MiB expanded-view budget (`MAX_EXPANDED_VIEW_BYTES`), fails the launch the same way, since
+  its graders cannot be checked. Every rubric naming one model on the key's own provider (`openai/gpt-5-mini` on an
+  OpenAI key) freezes that model as an own-key judge route and sends the verifier
+  `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` with a per-job gateway key, as a named
+  selector does (the runner delivers the selector to a verifier that does not declare it,
+  `test_task_env_fill.py`); a task naming no judge drops the key, which changes nothing since current Reward Kit
+  refuses to guess one (`NoJudgeError`); a task vendoring Reward Kit 0.1.8, which defaulted to
+  `anthropic/claude-sonnet-4-6`, loses that grading on an Anthropic key (at most 4 of the 962
+  sampled tasks), since no rubric names a model to route. Any other rubric set (several models, a CLI judge, an
+  env reference, another provider's model, a gateway reseller's key, or a Google key, which has
+  no upstream row) fails the launch as `credential_unusable` with the reason in the run's
+  error (the script refusal names the script and the variable and gives no judge to name),
+  on the local and GCP Batch lanes and for every retry, regrade, run group and gate launch,
+  since all of them launch through the worker. A sign-in credential is not read this way.
 - **Fields a provider refuses (2026-11-09).** `ProviderUpstream.gateway_drop_params` names
   request fields the gateway removes from every call on that provider's entries, sent as the
   entry's `additional_drop_params` and recorded on `gateway_login_models.drop_params`, so an

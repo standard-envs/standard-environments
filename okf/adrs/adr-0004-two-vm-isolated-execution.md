@@ -41,7 +41,7 @@ Accepted
 ## Context
 When running benchmarks against autonomous AI agents (especially models with code execution capabilities), evaluating the agent inside the same container or virtual machine that runs grading logic poses severe security and integrity risks:
 - **Test Cheating / Reward Hacking**: The agent could inspect `/tests/test.sh`, discover test criteria, read gold answers, or tamper with the test runner binary.
-- **Credential Exfiltration**: Verifier environments often require privileged LLM judge credentials (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) or database passwords that must never be exposed to the agent.
+- **Credential Exfiltration**: Verifier environments often require privileged LLM judge credentials (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`) or database passwords that must never be exposed to the agent. Since 2026-11-21 (#2527) a saved API key judging a task's own judge reaches the verifier only as a job-scoped gateway key, never raw, because the task's verifier code may be another user's.
 - **Resource Contention & Interference**: Agent background processes or altered system libraries could disrupt verifier execution.
 
 ## Decision

@@ -2656,7 +2656,7 @@ async def test_a_saved_key_judge_launches_on_its_own_gateway_key(
     assert route.ended_at is None
 
     # A relaunch keeps the frozen route and mints a fresh key.
-    await service._judge_gateway_runtime(session, job, judge.credential_id)
+    await service._judge_gateway_runtime(session, job, judge.credential_id, selector)
     assert sum(r.job_id == route.route_id for r in lifecycle.prepared) == 2
     assert asked == ["claude-opus-5-5"]
 
@@ -7619,6 +7619,9 @@ async def test_a_launch_keeps_no_key_copy_and_marks_the_run_before_submit(
             agents=["nop"],
             submitted_by="dev-contributor",
             judge_credential_id=credential.credential_id,
+            # A named native CLI judge runs on the key itself; a task-default judge
+            # no longer gets it raw (#2527).
+            env={"REWARDKIT_JUDGE": "codex"},
             may_spend_owner_keys=False,
         )
         await session.commit()

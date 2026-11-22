@@ -7,7 +7,9 @@ judge rubrics both read it there. The judge rows are the provider table's.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+import tomllib
+from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ge_core.models.credential import CredentialKind
@@ -22,6 +24,7 @@ from ge_core.models.model_providers import (
     JudgeSelector,
     ModelProvider,
     ModelSurface,
+    own_key_judge_row,
 )
 
 #: The selector a verifier env forwards to receive the launch's judge.
@@ -47,6 +50,93 @@ def task_forwards_judge(task: Mapping[str, Any]) -> bool:
         and JUDGE_SELECTOR in env
         for table in tables
     )
+
+
+#: Where Reward Kit reads rubric TOMLs: the task's own tests and each step's.
+RUBRIC_GLOBS = ("tests/**/*.toml", "steps/*/tests/**/*.toml")
+#: The grader scripts a task's verifier may run, in the task's tests and each step's.
+#: Only these extensions are read, since every file under `tests/` would pull vendored
+#: trees; a script of another extension falls to the grader's own error.
+GRADER_GLOBS = tuple(
+    f"{base}/**/*.{ext}"
+    for base in ("tests", "steps/*/tests")
+    for ext in ("py", "sh", "bash", "js", "ts", "mjs", "rb", "r")
+)
+_NAME_A_JUDGE = "; name a judge with REWARDKIT_JUDGE or run without a judge key"
+
+
+class UnroutableTaskJudge(ValueError):
+    """A task's own judge no single own-key gateway route can carry."""
+
+
+def grader_script_key_read(
+    files: Mapping[str, bytes], key_names: Iterable[str]
+) -> tuple[str, str] | None:
+    """The first (script, name) of a non-TOML file naming a variable of *key_names*."""
+    names = "|".join(map(re.escape, sorted(key_names)))
+    if not names:
+        return None
+    pattern = re.compile(rf"\b({names})\b")
+    for path in sorted(files):
+        if path.endswith(
+            ".toml"
+        ):  # a `[verifier.env]` declares the name, never reads it
+            continue
+        if found := pattern.search(files[path].decode("utf-8", "replace")):
+            return path, found.group(1)
+    return None
+
+
+def rubric_judge_names(files: Mapping[str, bytes]) -> list[str | None]:
+    """The judge each rubric TOML names (None for none); a TOML counts as Reward Kit
+    keeps it, with a `[judge]` table and criteria."""
+    names: list[str | None] = []
+    for path in sorted(files):
+        try:
+            doc = tomllib.loads(files[path].decode("utf-8"))
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+            continue
+        table = doc.get("judge")
+        if isinstance(table, Mapping) and doc.get("criterion"):
+            name = table.get("judge")
+            names.append(name if isinstance(name, str) and name else None)
+    return names
+
+
+def task_default_judge_selector(
+    names: list[str | None], credential_provider: str
+) -> str | None:
+    """The own-key route for the one model every rubric names on the key's provider,
+    None when none names a judge; else `UnroutableTaskJudge` with the reason."""
+    named = {name for name in names if name}
+    if not named:
+        return None
+    if None in names or len(named) > 1:
+        raise UnroutableTaskJudge(
+            f"a saved key cannot judge this task: its rubrics name {len(named)} "
+            f"judge(s) and {names.count(None)} rubric(s) name none; a saved key "
+            f"judges one model{_NAME_A_JUDGE}"
+        )
+    (judge,) = named
+    litellm, _, model_id = judge.partition("/")
+    # Review (#2527): every own-key row's id is its credential provider's value, and
+    # a row with no upstream (Google, Cursor) has no prefix, so the lookup agrees.
+    row = MODEL_PROVIDERS.get(credential_provider)
+    prefix = row.own_key_judge_prefix if row is not None else None
+    selector = f"{prefix}/{model_id}"
+    # A selector the route shape refuses would leave the key bound, so it fails here.
+    if (
+        row is None
+        or prefix is None
+        or "$" in judge
+        or row.credential_provider.value != litellm
+        or own_key_judge_row(selector) is not row
+    ):
+        raise UnroutableTaskJudge(
+            f"a saved key cannot judge this task: its judge {judge!r} has no "
+            f"gateway route on a saved {credential_provider} key{_NAME_A_JUDGE}"
+        )
+    return selector
 
 
 def _judges(selector: JudgeSelector) -> tuple[ModelProvider, ...]:

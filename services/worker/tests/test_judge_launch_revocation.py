@@ -226,13 +226,16 @@ async def test_revoking_an_own_key_judge_during_launch_waits_for_route_commit(
     real_judge_runtime = service._judge_gateway_runtime
 
     async def record_pid_and_prepare(
-        session: AsyncSession, target: JobSubmission, credential_id: UUID | None
+        session: AsyncSession,
+        target: JobSubmission,
+        credential_id: UUID | None,
+        selector: str | None,
     ) -> GatewayRuntime | None:
         """Capture the launch backend PID on the open transaction before `prepare`."""
         pid = await session.scalar(sa.text("SELECT pg_backend_pid()"))
         assert isinstance(pid, int)
         launch_pid.append(pid)
-        return await real_judge_runtime(session, target, credential_id)
+        return await real_judge_runtime(session, target, credential_id, selector)
 
     monkeypatch.setattr(service, "_judge_gateway_runtime", record_pid_and_prepare)
     shared_admission_locks = 0

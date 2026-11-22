@@ -211,6 +211,7 @@ from ge_core.bundle import (
     SKILL_OVERLAY_CONFIG_KEY,
     admission_view,
     evict_bundles,
+    open_bundle,
     read_bundle_files,
     resolve_task_references,
     skill_reference_digests,
@@ -250,8 +251,11 @@ from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
+    CredentialKind,
     CredentialMaterial,
+    CredentialNotMaterialisable,
     CredentialRole,
+    env_for,
     provider_display_name,
 )
 from ge_core.models.market import CredentialSource
@@ -321,6 +325,16 @@ from ge_core.runner_images import (
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_core.scrubber import Scrubber
 from ge_core.scrubber import scrub as shape_scrub
+from ge_core.storage_stream import TooLarge
+from ge_core.task_judge import (
+    GRADER_GLOBS,
+    JUDGE_SELECTOR,
+    RUBRIC_GLOBS,
+    UnroutableTaskJudge,
+    grader_script_key_read,
+    rubric_judge_names,
+    task_default_judge_selector,
+)
 from ge_core.task_tree import ManifestPath
 from ge_worker import store
 from ge_worker.cli_model_listing import (
@@ -1034,11 +1048,14 @@ class JobService:
         return runtime
 
     async def _judge_gateway_runtime(
-        self, session: AsyncSession, job: JobSubmission, credential_id: UUID | None
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        credential_id: UUID | None,
+        selector: str | None,
     ) -> GatewayRuntime | None:
-        """The grader's own gateway key when its judge spends a saved API key, which
-        stays on the gateway; a relaunch keeps the route and mints a fresh key."""
-        selector = _judge_selector(job)
+        """The grader's own gateway key when its judge (*selector*) spends a saved API
+        key, which stays on the gateway; a relaunch keeps the route and mints a key."""
         if selector is None or own_key_judge_row(selector) is None:
             return None
         if credential_id is None or job.submitted_by is None:
@@ -1078,6 +1095,62 @@ class JobService:
             payer=job.submitted_by,
         )
         return self._runtime_on_lane(job, runtime, current_gateway=True)
+
+    async def _task_default_judge_selector(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        bindings: dict[CredentialRole, UUID],
+    ) -> str | None:
+        """The own-key route the tasks' rubrics give a bound saved key (a rubric naming
+        no judge drops the binding); `UnroutableTaskJudge` when none serves it."""
+        credential = await session.get(UserCredential, bindings[CredentialRole.JUDGE])
+        if credential is None or credential.kind is not CredentialKind.API_KEY:
+            return None
+        try:
+            key_names = env_for(credential.provider, credential.kind, "-").env
+        except CredentialNotMaterialisable:  # a gateway-only key lands in no env name
+            # Review finding shown invalid: the job-scoped key reaching the verifier is
+            # the design of every own-key judge (one frozen model, revoked at job end);
+            # this scan refuses only scripts that expect the raw saved key by its name.
+            key_names = {}
+        cannot = "a saved key cannot judge this task: "
+        names: list[str | None] = []
+        for entry in job.harbor_job_config.get("tasks") or []:
+            raw = entry.get("path") if isinstance(entry, dict) else None
+            if not raw:
+                continue
+            digest = task_reference_digest(raw)
+            if digest is None:
+                raise UnroutableTaskJudge(
+                    f"{cannot}it is not a stored bundle, so its graders cannot be read"
+                )
+            try:
+                # Passing `expand` puts the read under the bundle's aggregate budget.
+                async with open_bundle(
+                    self._services.storage,
+                    digest,
+                    (*RUBRIC_GLOBS, *GRADER_GLOBS),
+                    expand=lambda _files: set(),
+                ) as opened:
+                    files = dict(opened.files)
+            except TooLarge as exc:
+                raise UnroutableTaskJudge(
+                    f"{cannot}{exc}, so its graders cannot be checked for key reads"
+                ) from exc
+            if read := grader_script_key_read(files, key_names):
+                raise UnroutableTaskJudge(
+                    f"the grader script {read[0]} reads {read[1]} itself, and a "
+                    "saved key never reaches task code, so this task cannot be "
+                    "graded on a saved judge key"
+                )
+            names.extend(rubric_judge_names(files))
+        selector = task_default_judge_selector(names, credential.provider.value)
+        if selector is None:
+            # No rubric names a judge: Reward Kit raises NoJudgeError, and no model is
+            # known to route, so the key is not handed over.
+            del bindings[CredentialRole.JUDGE]
+        return selector
 
     async def _end_judge_route(self, session: AsyncSession, job_id: UUID) -> None:
         """Mark a finished job's judge route ended, so its key can be revoked."""
@@ -2100,9 +2173,32 @@ class JobService:
         bindings = {b.role: b.credential_id for b in job.credentials}
         # A judge on a saved API key reaches it through the gateway, so the key stays
         # out of the job's spec; the route below reads it to write the gateway's entry.
+        judge_selector = _judge_selector(job)
+        task_default_selector: str | None = None
+        if judge_selector is None and CredentialRole.JUDGE in bindings:
+            try:
+                task_default_selector = await self._task_default_judge_selector(
+                    session, job, bindings
+                )
+            except UnroutableTaskJudge as exc:
+                await self._discard_grading_retry_wrapper(job)
+                await store.fail_unstarted_launch(
+                    session,
+                    job,
+                    error=f"credential unusable: {exc}",
+                    failure_reason="credential_unusable",
+                    failure_retryable=False,
+                    failure_stage=_retry_failure_stage(job),
+                )
+                return job
+            except Exception as exc:  # noqa: BLE001 -- an unreadable bundle is a nack
+                await self._discard_grading_retry_wrapper(job)
+                await self._nack_unavailable_bundle(session, job, exc)
+                return job
+            judge_selector = task_default_selector
         gateway_judge_credential = (
             bindings.pop(CredentialRole.JUDGE, None)
-            if own_key_judge_row(_judge_selector(job) or "") is not None
+            if own_key_judge_row(judge_selector or "") is not None
             else None
         )
         if gateway_judge_credential is not None:
@@ -2226,7 +2322,7 @@ class JobService:
         try:
             gateway_runtime = await self._gateway_runtime(session, job)
             judge_gateway_runtime = await self._judge_gateway_runtime(
-                session, job, gateway_judge_credential
+                session, job, gateway_judge_credential, judge_selector
             )
             if job.gateway_launch_retries:
                 job.gateway_launch_retries = 0
@@ -2294,7 +2390,10 @@ class JobService:
             # Non-secret selectors like `REWARDKIT_JUDGE`. Submission validates
             # exact registered pairs, and the runner repeats the check at the
             # process boundary so even a raw insert cannot smuggle a credential.
-            extra_env={row.name: row.value for row in job.env},
+            extra_env={row.name: row.value for row in job.env}
+            | (
+                {JUDGE_SELECTOR: task_default_selector} if task_default_selector else {}
+            ),
             credential=credentials.get(CredentialRole.AGENT),
             judge_credential=credentials.get(CredentialRole.JUDGE),
             model_route=model_route,
