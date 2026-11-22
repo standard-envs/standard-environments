@@ -7,7 +7,6 @@ from collections.abc import Mapping
 from typing import Any
 
 from ge_api.db.tables import UserCredential
-from ge_core import task_tree
 from ge_core.bundle import open_bundle, task_reference_digest
 from ge_core.models.credential import CredentialNotMaterialisable, env_for
 from ge_core.ports.storage import ObjectStorage
@@ -37,14 +36,9 @@ async def _read(
     try:
         # Passing `expand` puts the read under the bundle's aggregate budget.
         async with open_bundle(
-            storage, digest, globs, expand=lambda _files: set()
+            storage, digest, globs, expand=lambda _files: set(), held_bytes=held
         ) as opened:
-            files = dict(opened.files)
-        if held + sum(map(len, files.values())) > task_tree.MAX_EXPANDED_VIEW_BYTES:
-            raise TooLarge(
-                f"expanded view exceeds {task_tree.MAX_EXPANDED_VIEW_BYTES} bytes"
-            )
-        return files
+            return dict(opened.files)
     except TooLarge as exc:
         raise UnroutableTaskJudge(
             f"{_CANNOT}{exc}, so its graders cannot be checked for key reads"

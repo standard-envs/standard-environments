@@ -936,7 +936,8 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   are read (`py`, `sh`, `bash`, `js`, `ts`, `mjs`, `rb`, `r`); a task reference that is not a
   stored bundle, a file over the 2 MiB read cap, or a task's rubrics and matched scripts
   together over the bundle's 64 MiB expanded-view budget (`MAX_EXPANDED_VIEW_BYTES`, one
-  budget across both reads), fails the launch the same way, since
+  budget across both reads, checked from the manifest's sizes before the scripts are
+  transferred), fails the launch the same way, since
   its graders cannot be checked. Every rubric naming one model on the key's own provider (`openai/gpt-5-mini` on an
   OpenAI key; `openai/cheaperinference/<model>` on a CheaperInference key, the row's own
   litellm wrapper `judge_route_prefix`) freezes that model as an own-key judge route and sends the verifier

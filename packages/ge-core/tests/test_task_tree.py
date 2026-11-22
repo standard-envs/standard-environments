@@ -435,3 +435,68 @@ async def test_a_file_an_expansion_names_shares_the_first_pass_transfer(
     assert sorted(tree.files) == ["compose.yaml", "steps/compose.yaml"]
     assert tree.files["steps/compose.yaml"] == b"services: {}\n"
     assert len(storage.reads) == len(set(storage.reads)) == 2  # manifest, one file
+
+
+async def test_bytes_already_held_count_against_the_view_before_any_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read over the expanded view only with the bytes the caller already holds
+    is refused from the manifest's sizes, before any file object is transferred."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.storage_stream import TooLarge
+    from ge_core.task_tree import load_manifest_tree
+
+    root = tmp_path / "task"
+    (root / "tests").mkdir(parents=True)
+    (root / "tests" / "a.py").write_text("#" * 100)
+    inner = LocalFileStorage(tmp_path / "cas")
+    digest = (await inner.put_dir_layered(root)).digest
+    monkeypatch.setattr("ge_core.task_tree.MAX_EXPANDED_VIEW_BYTES", 150)
+    storage = _CountingPrefix(inner)
+
+    with pytest.raises(TooLarge):
+        await load_manifest_tree(
+            storage,  # type: ignore[arg-type]
+            digest,
+            ["tests/*.py"],
+            expand=lambda _files: set(),
+            held_bytes=100,
+        )
+
+    assert storage.reads == [digest]  # the manifest alone
+    tree = await load_manifest_tree(
+        inner,  # type: ignore[arg-type]
+        digest,
+        ["tests/*.py"],
+        expand=lambda _files: set(),
+    )
+    assert sorted(tree.files) == ["tests/a.py"]
+
+
+async def test_a_shared_digest_declaring_another_size_is_corrupt_not_reused(
+    tmp_path: Path,
+) -> None:
+    """Two entries of one digest that declare different sizes are not one file: the
+    second is read on its own and refused, never served the first's bytes."""
+    from dataclasses import replace
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.layer_manifest import decode_layer_manifest, read_layer_manifest
+    from ge_core.storage_stream import CorruptObject
+    from ge_core.task_tree import _fetch
+
+    root = tmp_path / "task"
+    (root / "tests").mkdir(parents=True)
+    for name in ("a.py", "b.py"):
+        (root / "tests" / name).write_text("print('same')\n")
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    entries = [
+        replace(entry, size=(entry.size or 0) + 1)
+        if entry.path == "tests/b.py"
+        else entry
+        for entry in decode_layer_manifest(await read_layer_manifest(storage, digest))
+    ]
+
+    with pytest.raises(CorruptObject):
+        await _fetch(storage, entries, lambda path: path.startswith("tests/"), None)  # type: ignore[arg-type]

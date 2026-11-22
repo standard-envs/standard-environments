@@ -167,15 +167,22 @@ async def open_bundle(
     patterns: Iterable[str],
     *,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+    held_bytes: int = 0,
 ) -> AsyncIterator[OpenedBundle]:
     """The bundle as an in-memory tree with the files matching *patterns* (plus
     the exact paths *expand* names) fetched, each under its cap (a step Compose
-    file's is `MAX_STEP_COMPOSE_BYTES`)."""
+    file's is `MAX_STEP_COMPOSE_BYTES`); *held_bytes* already read count against
+    the expanded view."""
     if await storage.get_prefix(archive_digest, 1) != b"{":
         raise LegacyTarballBundle(archive_digest)
     try:
         tree = await load_manifest_tree(
-            storage, archive_digest, patterns, caps=_STEP_COMPOSE_CAPS, expand=expand
+            storage,
+            archive_digest,
+            patterns,
+            caps=_STEP_COMPOSE_CAPS,
+            expand=expand,
+            held_bytes=held_bytes,
         )
     except CorruptObject as exc:
         raise CorruptBundleObject(archive_digest, str(exc)) from exc

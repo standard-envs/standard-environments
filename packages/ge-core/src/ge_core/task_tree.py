@@ -607,8 +607,10 @@ async def load_manifest_tree(
     *,
     caps: Mapping[str, int] | None = None,
     expand: Callable[[dict[str, bytes]], set[str]] | None = None,
+    held_bytes: int = 0,
 ) -> ManifestTree:
-    """Fetch matched and named files under per-file and expanded-view limits."""
+    """Fetch matched and named files under per-file and expanded-view limits, with
+    *held_bytes* already read for this tree counting against the expanded view."""
     raw = await read_layer_manifest(storage, digest)
     entries = decode_layer_manifest(raw)
     read: dict[str | None, bytes] = {}
@@ -619,6 +621,7 @@ async def load_manifest_tree(
         caps,
         prior={} if expand is not None else None,
         read=read,
+        held_bytes=held_bytes,
     )
     if expand is not None:
         requested = set(files)
@@ -631,7 +634,13 @@ async def load_manifest_tree(
             requested.update(named)
             files.update(
                 await _fetch(
-                    storage, entries, named.__contains__, caps, prior=files, read=read
+                    storage,
+                    entries,
+                    named.__contains__,
+                    caps,
+                    prior=files,
+                    read=read,
+                    held_bytes=held_bytes,
                 )
             )
     return ManifestTree(tuple(entries), files)
@@ -654,6 +663,7 @@ async def _fetch(
     *,
     prior: Mapping[str, bytes] | None = None,
     read: dict[str | None, bytes] | None = None,
+    held_bytes: int = 0,
 ) -> dict[str, bytes]:
     """The verified bytes of every wanted file entry, each under its cap; *read* holds
     the bytes already transferred by digest, shared across a tree's passes."""
@@ -664,8 +674,10 @@ async def _fetch(
     ]
     if prior is not None:
         selected = [entry for entry in selected if entry.path not in prior]
-        size = sum(map(len, prior.values())) + sum(
-            entry.size or 0 for entry in selected
+        size = (
+            held_bytes
+            + sum(map(len, prior.values()))
+            + sum(entry.size or 0 for entry in selected)
         )
         if size > MAX_EXPANDED_VIEW_BYTES:
             raise TooLarge(f"expanded view exceeds {MAX_EXPANDED_VIEW_BYTES} bytes")
@@ -679,9 +691,10 @@ async def _fetch(
     read = {} if read is None else read
     for entry in selected:
         cap = _cap_for(entry.path, caps)
-        # A digest names its bytes, so a path sharing one costs no second transfer.
+        # A digest names its bytes, so a path sharing one and its size costs no second
+        # transfer; an entry declaring another size reads on, and fails as corrupt.
         data = read.get(entry.digest)
-        if data is None or len(data) > cap:
+        if data is None or len(data) != entry.size or len(data) > cap:
             data = read[entry.digest] = await read_entry(storage, entry, cap=cap)
         files[entry.path] = data
     return files
