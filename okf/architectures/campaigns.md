@@ -71,8 +71,10 @@ Each rule holds on every lane.
 Starts and joins prepare any borrowed own-key price before the campaign reserves
 tiles. The child jobs share that request's [price snapshot](platform-gateway.md).
 A duplicate start checks for the existing campaign before preparing prices. The
-unique index still decides between concurrent starts. A pledge that needs a
-borrowed price while the campaign fills takes one fresh quote before writes,
+unique index still decides between concurrent starts. When a provider lookup
+ends a conversion's read transaction, the start rereads the round before
+reservation so a score that landed during the lookup can be carried. A pledge
+that needs a borrowed price while the campaign fills takes one fresh quote before writes,
 including when the pledge fills the campaign in that request. A start with Run
 immediately or a join after the campaign fires can use the stored quote. A
 replayed join keeps its original quote.

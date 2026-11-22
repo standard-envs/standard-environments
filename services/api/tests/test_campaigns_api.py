@@ -61,15 +61,16 @@ from ge_api.services.platform_catalogs import (
     store_platform_catalog,
 )
 from ge_api.services.trial_stream import _may_read_job_stream
-from ge_api.testing import as_user, worker_sessions
+from ge_api.testing import as_user, statement_log, worker_sessions
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
-from ge_core.adapters.model_catalogs import GatewayCatalogSource
+from ge_core.adapters.model_catalogs import GatewayCatalogSource, unavailable_catalog
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.task import TaskVisibility
 from ge_core.models.user import ContributorStatus
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.model_gateway import CatalogUnavailableReason
 from ge_core.ports.runner import RunStatus
 from ge_worker.store import held_from_admission
 
@@ -1760,15 +1761,56 @@ async def test_held_own_key_campaign_pledges_refresh_before_waiting_twenty_minut
             return fire_at
 
     monkeypatch.setattr(campaign_cells, "datetime", FireClock)
-    last = await client.post(
-        f"/campaigns/{started['campaign_id']}/joins",
-        json=_range(case.run, 2, 2, "fire"),
-        headers=as_user(USER),
+    await session.execute(
+        sa.update(PlatformCatalog)
+        .where(PlatformCatalog.provider_id == "openrouter")
+        .values(observed_at=case.aged)
     )
+    await session.commit()
+    final_pledge = _range(case.run, 2, 2, "fire")
+    case.gateway.catalog = unavailable_catalog(
+        MODEL_PROVIDERS["openrouter"],
+        "openrouter",
+        CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+    )
+    refused = await client.post(join_url, json=final_pledge, headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert case.transactions == [False, False, False]
+    campaign = await _campaign_row(session, started)
+    assert (campaign.status, campaign.fired_at, campaign.claimed_count) == (
+        "filling",
+        None,
+        2,
+    )
+
+    case.gateway.catalog = _catalog(
+        await database_now(session), "anthropic/claude-haiku-5.5", price="0.000011"
+    )
+    with statement_log(session) as statements:
+        last = await client.post(join_url, json=final_pledge, headers=headers)
     assert last.status_code == 202, last.text
+    assert case.transactions == [False, False, False, False]
+    sql = [statement.lower().lstrip() for statement in statements]
+    refresh = next(
+        i
+        for i, statement in enumerate(sql)
+        if statement.startswith(
+            ("insert into platform_catalogs", "update platform_catalogs")
+        )
+    )
+    claim = next(
+        i
+        for i, statement in enumerate(sql)
+        if statement.startswith("insert into campaign_tasks")
+    )
+    assert refresh < claim
     campaign = await _campaign_row(session, started)
     assert (campaign.status, campaign.fired_at) == ("open", fire_at)
     assert campaign.claimed_count == campaign.task_total == 3
+    final_cell = (await _cells(session, started["campaign_id"]))[-1]
+    assert final_cell.job_id is not None
+    final_route = await session.get(JobGatewayRoute, final_cell.job_id)
+    assert final_route is not None and final_route.input_cost_per_token == 0.000011
     assert not list(
         await session.scalars(
             sa.select(JobSubmission.job_id).where(

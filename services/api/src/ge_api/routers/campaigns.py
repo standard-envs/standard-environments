@@ -134,8 +134,23 @@ async def start_campaign_route(
     round to convert is read first, and a round no longer offered answers 409."""
     admission = ModelAdmission()
 
-    async def prime() -> None:
-        """Prepare prices after the duplicate check and before reserving tiles."""
+    async def read_conversion() -> RoundGap | None:
+        """Read the round named in this start, before reserving its tasks."""
+        if (round_ref := body.round) is None:
+            return None
+        source = TaskSource(body.dataset_id, body.custom_benchmark_id)
+        return await admitted_round_read(
+            principal,
+            lambda: convertible_round(
+                session, principal, source, round_ref, page_size=settings.max_page_size
+            ),
+        )
+
+    converting = await read_conversion()
+
+    async def prime() -> RoundGap | None:
+        """Prepare prices and reread a round when the provider wait ended its read."""
+        transaction = session.get_transaction()
         await admission.prime(
             session,
             catalogs,
@@ -145,19 +160,10 @@ async def start_campaign_route(
             # Pricing happens before the claims that can fire a filling campaign.
             can_be_held=not body.run_immediately,
         )
+        if converting is not None and session.get_transaction() is not transaction:
+            return await read_conversion()
+        return None
 
-    converting: RoundGap | None = None
-    # Review finding shown not to hold here: a completion slipping between this read and
-    # the claim needs the caller to launch both at once, a completion's own plan and
-    # launch sit further apart, and a task both run lands in the row's next round.
-    if (round_ref := body.round) is not None:
-        source = TaskSource(body.dataset_id, body.custom_benchmark_id)
-        converting = await admitted_round_read(
-            principal,
-            lambda: convertible_round(
-                session, principal, source, round_ref, page_size=settings.max_page_size
-            ),
-        )
     launch = campaign_launcher(
         principal,
         session,

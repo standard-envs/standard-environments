@@ -3381,7 +3381,10 @@ records `upstream_model = deepseek/<model>`, the row's per-token prices and
 retry refusal name the route's own provider.
 
 Own-key task submits and benchmark launches prime the borrowed OpenRouter price
-before the first write. All child jobs share the request's snapshot. A rerun reads
+before the first write. A price miss checks the task or draft, or the group or
+comparison's runnable selection, before the credential-scoped lookup. Group
+and comparison preparation still checks idempotency and selection under its
+existing locks. All child jobs share the request's snapshot. A rerun reads
 its stored sibling launches and primes before taking the advisory lock, then
 checks the idempotency key under that lock. An existing own-key rerun found
 before priming replays its frozen group and quote. See

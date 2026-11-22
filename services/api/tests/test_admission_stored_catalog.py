@@ -799,7 +799,7 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
     )
     dataset_id, tasks = await _benchmark(session, count=4)
     body = _request(dataset_id, tasks, key=f"eq-37-own-key-four-{refresh}")
-    body["run"] = {
+    run = {
         "targets": [
             {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
         ],
@@ -807,6 +807,7 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         "gateway": "litellm",
         "sandbox": {"provider": "docker"},
     }
+    body["run"] = run
     with statement_log(session) as statements:
         response = await client.post(
             "/run-groups", json=body, headers=as_user("dev-contributor")
@@ -847,6 +848,71 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         )
         for route in routes
     } == {("anthropic/claude-haiku-5-5", stored.observed_at, rate, rate, 0.0000002)}
+
+    if refresh:
+        await store_platform_catalog(
+            session, "openrouter", _catalog(await database_now(session), "acme/alpha")
+        )
+        await session.commit()
+        account_count = len(account_requests)
+        replay = await client.post(
+            "/run-groups", json=body, headers=as_user("dev-contributor")
+        )
+        assert replay.status_code == 202, replay.text
+        assert replay.json()["group_id"] == response.json()["group_id"]
+        conflict = await client.post(
+            "/run-groups",
+            json={**body, "run": {**run, "n_attempts": 2}},
+            headers=as_user("dev-contributor"),
+        )
+        assert conflict.status_code == 409, conflict.text
+        assert "idempotency key belongs to another run intent" in conflict.text
+        assert (len(account_requests), len(gateway.asked)) == (account_count, 1)
+
+
+@pytest.mark.parametrize("path", ["/jobs", "/run-groups", "/run-groups/comparisons"])
+async def test_a_missing_launch_source_refuses_before_own_key_price_lookup(
+    client, api_app, session, users, tmp_path, path: str
+) -> None:
+    """A missing task or dataset keeps its refusal and uses no live price preflight."""
+    account_requests = []
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
+    now = await database_now(session)
+    await store_platform_catalog(session, "openrouter", _catalog(now, "acme/alpha"))
+    gateway = _Gateway(_catalog(now, "anthropic/claude-haiku-5.5"))
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    run = {
+        "targets": [
+            {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+        "sandbox": {"provider": "docker"},
+    }
+    source_id = str(uuid4())
+    group = {
+        "dataset_id": source_id,
+        "selection": {"mode": "all"},
+        "idempotency_key": "missing-own-key-source",
+    }
+    bodies = {
+        "/jobs": {"task_id": source_id, **run},
+        "/run-groups": {**group, "run": run},
+        "/run-groups/comparisons": {**group, "runs": [run, run]},
+    }
+    response = await client.post(
+        path, json=bodies[path], headers=as_user("dev-contributor")
+    )
+
+    assert response.status_code == 404, response.text
+    assert source_id in response.json()["detail"]
+    assert (len(account_requests), len(gateway.asked)) == (0, 0)
 
 
 @pytest.mark.parametrize(

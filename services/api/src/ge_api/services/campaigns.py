@@ -1139,8 +1139,8 @@ async def start_campaign(
     *,
     harness_versions_enabled: bool,
     launch: Launch,
+    prime: Callable[[], Awaitable[RoundGap | None]],
     converting: RoundGap | None = None,
-    prime: Callable[[], Awaitable[None]] | None = None,
 ) -> CampaignJoinRead:
     """Create the campaign and pledge the starter's range as one action, its setup
     locked from what resolved; a round it is `converting` must be this setup's."""
@@ -1161,28 +1161,43 @@ async def start_campaign(
     if version is None:
         raise CampaignRefused(f"{harness} has no versioned release to lock")
     effort = _picked_setup(body.run)["reasoning_effort"]
-    if converting is not None and not converting.fills(
-        converting.progress.configuration,
-        harness=harness,
-        version=version,
-        provider=provider,
-        model=model,
-        effort=effort,
-    ):
-        shown = converting.progress.configuration
-        raise CampaignRefused(
-            f"this round ran {shown.model_name} on {shown.harness}"
-            f" {shown.harness_version} at {shown.effective_reasoning_effort};"
-            " its campaign runs the same setup"
-        )
     launched = body.run.model_dump(mode="json", exclude_none=True)
-    if converting is not None and not converting.launches(launched):
-        options = converting.progress.configuration.agent_options
-        shown_options = ", ".join(f"{k}={v}" for k, v in sorted(options.items()))
-        raise CampaignRefused(
-            f"this round ran with options {shown_options or 'default'}; its campaign"
-            " runs the same options, skill overlay included"
-        )
+
+    def validate_conversion(gap: RoundGap) -> None:
+        """Require the chosen run to fill the round whose scores it carries."""
+        shown = gap.progress.configuration
+        if not gap.fills(
+            shown,
+            harness=harness,
+            version=version,
+            provider=provider,
+            model=model,
+            effort=effort,
+        ):
+            raise CampaignRefused(
+                f"this round ran {shown.model_name} on {shown.harness}"
+                f" {shown.harness_version} at {shown.effective_reasoning_effort};"
+                " its campaign runs the same setup"
+            )
+        if not gap.launches(launched):
+            options = ", ".join(
+                f"{k}={v}" for k, v in sorted(shown.agent_options.items())
+            )
+            raise CampaignRefused(
+                f"this round ran with options {options or 'default'}; its campaign"
+                " runs the same options, skill overlay included"
+            )
+
+    if converting is not None:
+        validate_conversion(converting)
+
+    async def prepare() -> None:
+        """Prepare prices and use the round read after any provider wait."""
+        nonlocal converting
+        if (refreshed := await prime()) is not None:
+            validate_conversion(refreshed)
+            converting = refreshed
+
     campaign_id = await _reserve(
         session,
         principal,
@@ -1194,7 +1209,7 @@ async def start_campaign(
         version=version,
         effort=effort,
         task_total=task_total,
-        prime=prime,
+        prime=prepare,
     )
     join = _Join(
         campaign_id=campaign_id,

@@ -3080,6 +3080,7 @@ class ModelAdmission:
         user_id: str | None = None,
         runs: Sequence[JobSubmitRequest | RunGroupLaunchRequest] = (),
         can_be_held: bool = False,
+        before_own_key_read: Callable[[], Awaitable[bool]] | None = None,
     ) -> ModelAdmission:
         """Read each stored public list before the request's first write; a missing or
         day-old row is fetched once, with no transaction open, and stored."""
@@ -3113,7 +3114,13 @@ class ModelAdmission:
                 and services.gateway_route_lifecycle is not None
                 and user_id is not None
                 and await self._own_key_price_miss(
-                    session, catalogs, snapshot, user_id, runs, can_be_held=can_be_held
+                    session,
+                    catalogs,
+                    snapshot,
+                    user_id,
+                    runs,
+                    can_be_held=can_be_held,
+                    before_own_key_read=before_own_key_read,
                 )
             ):
                 # An own-key price miss preserves the request's public eligibility
@@ -3133,6 +3140,7 @@ class ModelAdmission:
         runs: Sequence[JobSubmitRequest | RunGroupLaunchRequest],
         *,
         can_be_held: bool,
+        before_own_key_read: Callable[[], Awaitable[bool]] | None,
     ) -> bool:
         """Whether a selected own-key model needs a public refresh before writes."""
         for run in runs:
@@ -3171,6 +3179,10 @@ class ModelAdmission:
             ref = credential_ref(credential)
             key = (row.id, ref)
             if key not in self._own_key_listings:
+                if before_own_key_read is not None:
+                    if not await before_own_key_read():
+                        return False
+                    before_own_key_read = None
                 # Preflight has only read rows. Release the connection before I/O.
                 await session.commit()
                 self._own_key_listings[key] = await catalogs.own_key_listing(
@@ -3188,6 +3200,7 @@ class ModelAdmission:
         self, provider_id: str, ref: ModelCredentialRef
     ) -> ModelCatalog | None:
         """Supply one account listing to the same credential used in preflight."""
+        # Later children use the existing per-job account admission and key check.
         return self._own_key_listings.pop((provider_id, ref), None)
 
     async def own_key_public_catalog(

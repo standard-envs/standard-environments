@@ -10,6 +10,7 @@ import struct
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import partial
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
@@ -96,6 +97,7 @@ from ge_api.services.run_groups import (
     RunGroupForbidden,
     RunGroupNotFound,
     RunGroupRefused,
+    can_price_run_groups,
     cancel_run_group,
     comparison_group_count,
     finalize_run_group,
@@ -501,10 +503,17 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
-    admission = await ModelAdmission().prime(
-        session, catalogs, services=services, user_id=principal.user_id, runs=[body.run]
-    )
     with http_refusals():
+        admission = await ModelAdmission().prime(
+            session,
+            catalogs,
+            services=services,
+            user_id=principal.user_id,
+            runs=[body.run],
+            before_own_key_read=partial(
+                can_price_run_groups, session, principal, [body]
+            ),
+        )
         return await submit_group(
             principal,
             session,
@@ -659,9 +668,22 @@ async def create_run_group_comparison(
 ) -> RunGroupComparisonRead:
     """Create every compared version in this request's one transaction, or none.
     Every check that can refuse runs for every version before anything leaves it."""
-    admission = await ModelAdmission().prime(
-        session, catalogs, services=services, user_id=principal.user_id, runs=body.runs
-    )
+
+    async def authorize_prices() -> bool:
+        """Preview the comparison's shared source and its owned launch keys."""
+        return await can_price_run_groups(
+            session, principal, _comparison_siblings(body)
+        )
+
+    with http_refusals():
+        admission = await ModelAdmission().prime(
+            session,
+            catalogs,
+            services=services,
+            user_id=principal.user_id,
+            runs=body.runs,
+            before_own_key_read=authorize_prices,
+        )
     proposal = None
     if body.qa_proposal_id:
         from ge_api.services.task_qa_proposals import (

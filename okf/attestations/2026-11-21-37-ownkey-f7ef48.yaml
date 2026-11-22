@@ -117,3 +117,24 @@
   status: pass
   method: "Read the campaign eligibility, reservation and pricing passages against the start route, its shared holder lookup, the reservation indexes and the Run Setup guide."
   details: "A held setup answers a duplicate start before price preparation. The unique reservation still decides concurrent starts. The Run Setup guide scopes fresh pledge quotes to borrowed OpenRouter prices."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T06:15:19Z"
+  kind: reread
+  status: pass
+  method: "Read the price admission, launch ordering and conversion passages against the task and group guards, locked preparation and campaign reservation flow."
+  details: "Fresh-row own-key lookups follow resource checks. Existing group keys use locked replay admission. A conversion rereads the round before reservation when pricing ended its earlier transaction."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T06:15:19Z"
+  kind: reread
+  status: pass
+  method: "Read the price admission, launch ordering and conversion passages against the task and group guards, locked preparation and campaign reservation flow."
+  details: "Fresh-row own-key lookups follow resource checks. Existing group keys use locked replay admission. A conversion rereads the round before reservation when pricing ended its earlier transaction."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T06:15:19Z"
+  kind: reread
+  status: pass
+  method: "Read the price admission, launch ordering and conversion passages against the task and group guards, locked preparation and campaign reservation flow."
+  details: "Fresh-row own-key lookups follow resource checks. Existing group keys use locked replay admission. A conversion rereads the round before reservation when pricing ended its earlier transaction."
