@@ -926,8 +926,8 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   the task and its steps carry (`task_judge.RUBRIC_GLOBS`) and never gives the verifier the raw
   key. The logic is `ge_worker/judge_inspection.py`; the rubric and script scans run in a
   thread, not on the event loop, and a file's bytes are transferred once per digest. A grader
-  script under `tests/` or a step's `tests/` (`task_judge.GRADER_GLOBS`) is read whenever the
-  key lands under a variable, a judge routed or not, so a task naming no judge is refused
+  script under `tests/` or a step's `tests/` (`task_judge.GRADER_GLOBS`) is read, on a launch
+  naming no judge, whenever the saved API key lands under a variable, a judge routed or not, so a task naming no judge is refused
   up front too (a gateway-only key, DeepSeek's for one, lands under none); one that names a variable the saved key would have landed under
   (`OPENAI_API_KEY` for an OpenAI key)
   fails the launch first, since task code never gets a saved key on any route; a name built at
