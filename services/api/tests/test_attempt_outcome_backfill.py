@@ -2598,8 +2598,10 @@ async def test_a_timeout_repair_promotes_a_job_whose_error_is_a_stamped_siblings
 async def test_a_stored_sibling_failure_does_not_explain_an_unrelated_job_error(
     session, users
 ):
-    """A still-failed sibling whose message and code differ from the job's runner error
-    leaves the job failed with that error intact."""
+    """A still-failed sibling whose message and code differ from the job's stored error
+    columns leaves the job failed with that error intact."""
+    # Review finding shown invalid: letting any stored sibling explain the job error
+    # promotes this job, so the test fails when the guard is widened that way.
     from ge_api.db.tables import JobSubmission
     from ge_core.ports.runner import RunStatus
 
@@ -2641,6 +2643,7 @@ async def test_a_stored_sibling_failure_does_not_explain_an_unrelated_job_error(
         session, job_id=job_id, include_graded_timeouts=True
     )
 
+    assert report.graded_agent_error_trial_ids == [timeout.trial_id]
     assert report.repaired_job_ids == []
     submission = await session.get(JobSubmission, job_id, populate_existing=True)
     assert submission.status == RunStatus.FAILED
