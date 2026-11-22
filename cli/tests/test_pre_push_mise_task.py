@@ -781,10 +781,10 @@ def _signalled_task(
     waits = (
         "import signal\n"
         "stops = {signal.SIGTERM, signal.SIGHUP, signal.SIGINT}\n"
-        # This test checks that mise forwards SIGHUP, so the child resets SIGHUP to
-        # the default action, whatever it inherited. `nohup` ignores SIGHUP, and POSIX
-        # does not say whether a blocked, ignored signal stays pending. macOS drops it,
-        # so sigwait never returns there.
+        # Review finding shown invalid: the reset hides what a hook sees under `nohup`.
+        # This test asks only whether mise forwards SIGHUP. Without the reset, macOS
+        # drops the signal while it is blocked and ignored, so sigwait never returns;
+        # POSIX leaves open whether such a signal stays pending.
         "signal.signal(signal.SIGHUP, signal.SIG_DFL)\n"
         "signal.pthread_sigmask(signal.SIG_BLOCK, stops)\n"
         "print('started', flush=True)\n"
