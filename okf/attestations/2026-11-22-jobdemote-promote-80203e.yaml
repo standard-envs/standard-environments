@@ -1,0 +1,7 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/jobdemote-promote"
+  at: "2026-11-22T12:05:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched capacity-model.md for promot, every_trial, _promote_graded, timeout_zero and jobs_with_every_attempt_failed and found no match; it covers lane capacity, not job status rules. The rest of the note was not read."
+  details: "temporal-orchestration.md now says the worker's timeout-zero promotion needs a counted trial and not every attempt failed, not every trial counted."

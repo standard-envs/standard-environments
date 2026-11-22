@@ -124,6 +124,7 @@ from ge_api.services.job_demotion import (
     all_attempts_failed,
     attempts_failure,
     demote_failed_jobs,
+    jobs_with_every_attempt_failed,
     retry_failure_stage,
     stored_trials_failure,
 )
@@ -4605,8 +4606,8 @@ class JobService:
     async def _promote_graded_agent_errors(
         self, session: AsyncSession, job: JobSubmission, current: RunHandle
     ) -> RunHandle:
-        """Harbor exits non-zero when a timeout left no reward; once ingestion scored
-        every trial (the timeout's 0 too), the job finished as graded (issue 1863)."""
+        """Harbor exits non-zero when a timeout left no reward; once ingestion scored a
+        0 and not every attempt failed, the job finished as graded (issue 1863)."""
         if (
             current.status is not RunStatus.FAILED
             or current.failure_reason is not None
@@ -4629,10 +4630,13 @@ class JobService:
             sa.select(JobSubmission.job_id).where(
                 JobSubmission.job_id == job.job_id,
                 timed_out,
-                completed_graded_run(status=None, every_trial=True),
+                completed_graded_run(status=None),
             )
         )
-        if complete is None:
+        # The demotion's own rule, so a live job and a backfilled one end alike.
+        if complete is None or await jobs_with_every_attempt_failed(
+            session, [job.job_id]
+        ):
             return current
         return current.model_copy(update={"status": RunStatus.SUCCEEDED, "error": None})
 

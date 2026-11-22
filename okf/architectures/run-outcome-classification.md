@@ -510,7 +510,10 @@ A verifier that never started (teardown failed after the timeout), a judge that
 printed NOT SCORED, a reward error, or a timeout with no model calls still fails;
 unknown usage does not, so a hung agent also scores 0. Harbor exits non-zero for such a job, so the worker's
 `_promote_graded_agent_errors` ends a `harbor_run` job `succeeded` once a trial carries
-`_ge_timeout_zero` and every trial has a complete grade (`completed_graded_run(every_trial=True)`).
+`_ge_timeout_zero`, the job has full inventory and a counted trial, and not every
+attempt failed (`jobs_with_every_attempt_failed`, the rule that fails a job). A mixed
+job, one timeout 0 beside a genuinely failed trial, now ends `succeeded` live, as the
+terminal pass already does for a job whose attempts did not all fail.
 `attempt-outcome-backfill --include-graded-timeouts` writes the same 0 for
 timeouts ingested before this rule and flips their jobs.
 Evidence refused for any reason other than `verifier_isolation_unproven` cannot
@@ -1514,8 +1517,9 @@ count toward this inventory but are excluded from displayed grades. A counted tr
 has finished, carries eligible grade provenance, has no exception or failed
 classification, is not a no-answer without agent output tokens, and carries an explicit
 scored primary `reward` with no errored reward dimensions. The worker's timeout
-promotion and the attempt-outcome backfill repair job status, so they keep the
-stricter `every_trial=True` form: every authoritative trial counted. Filtering precedes
+promotion and the attempt-outcome backfill repair job status: a job needs full
+inventory, a counted trial and not every attempt failed. the old `every_trial=True` form (every
+authoritative trial counted) is no longer the rule for either. Filtering precedes
 pagination and composes with the existing caller visibility policy. Missing
 historical evidence is not inferred from a numeric zero or rewritten here.
 
