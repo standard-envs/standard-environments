@@ -14,7 +14,7 @@ from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
 
 from ge_api.db.tables import JobSubmission, Trial, User
 from ge_api.services import attempt_outcome_backfill, results
-from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+from ge_api.services.attempt_outcome_backfill import ask_demotion, fail_stored_attempt
 from ge_api.services.replacement_recheck import ask_recheck, start_rechecks
 from ge_api.services.results import _TrialEvidence, ingest_trial_result
 from ge_core.harbor.attempt_outcome import (
@@ -420,3 +420,15 @@ async def test_the_backfills_recheck_that_fails_a_jobs_only_attempt_fails_the_jo
         )
         assert stored == 1
         assert (await check.get(JobSubmission, job_id)).status == RunStatus.FAILED
+
+
+async def test_a_demotion_asked_for_no_jobs_starts_nothing(
+    isolated_engine, held
+) -> None:
+    """No job means nothing to demote, so the commit starts no background work."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        ask_demotion(session, [])
+        await session.commit()
+
+    assert held == []

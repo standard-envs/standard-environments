@@ -1523,8 +1523,8 @@ has finished, carries eligible grade provenance, has no exception or failed
 classification, is not a no-answer without agent output tokens, and carries an explicit
 scored primary `reward` with no errored reward dimensions. The worker's timeout
 promotion and the attempt-outcome backfill repair job status: a job needs full
-inventory, a counted trial and not every attempt failed. the old `every_trial=True` form (every
-authoritative trial counted) is no longer the rule for either. Filtering precedes
+inventory, a counted trial and not every attempt failed; the earlier rule, that every
+authoritative trial counted, no longer applies to either. Filtering precedes
 pagination and composes with the existing caller visibility policy. Missing
 historical evidence is not inferred from a numeric zero or rewritten here.
 

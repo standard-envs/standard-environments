@@ -330,7 +330,8 @@ async def recheck_replacements(session: AsyncSession, *, trial_id: UUID) -> None
 
 def ask_demotion(session: AsyncSession, job_ids: Iterable[UUID]) -> None:
     """Ask for *job_ids*' demotion once this session's commit succeeds."""
-    ask_recheck(session, partial(_demote_jobs, job_ids=sorted(set(job_ids))))
+    if ids := sorted(set(job_ids)):
+        ask_recheck(session, partial(_demote_jobs, job_ids=ids))
 
 
 async def _demote_jobs(session: AsyncSession, *, job_ids: list[UUID]) -> None:
@@ -781,6 +782,9 @@ async def _stored_failure_texts(
 ) -> defaultdict[UUID, set[str]]:
     """The message and code of each failed attempt stored in *job_ids*, as the demotion
     writes one into a job's error columns."""
+    # Review finding shown invalid: every stored trial counts, with no superseded
+    # filter, because `_attempt_outcomes` reads them all and the demotion took its
+    # error text from that same first failed attempt.
     failure = Trial.harbor_payload[ATTEMPT_FAILURE_KEY]
     texts: defaultdict[UUID, set[str]] = defaultdict(set)
     rows = await session.execute(
