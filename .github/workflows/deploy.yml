@@ -346,7 +346,7 @@ jobs:
 
       - name: Resolve the Error Reporting group a merged fix names
         # The deploy is already the event; a warning never fails a release that went out.
-        if: env.SUPERSEDED != 'true'
+        if: env.SUPERSEDED != 'true' && github.event_name == 'workflow_run'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
