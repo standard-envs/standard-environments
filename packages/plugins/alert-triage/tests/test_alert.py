@@ -54,4 +54,5 @@ def test_the_error_group_is_read_from_the_console_link() -> None:
     """The mail's own console link, not the model, names the group the tool may read."""
     text = "Error group https://console.cloud.google.com/errors/detail/abc123?project=p fired"
     assert error_group_ref(text) == "abc123"
+    assert error_group_ref("https://console.cloud.google.com/errors/abc123#fragment") == "abc123"
     assert error_group_ref("no link") is None

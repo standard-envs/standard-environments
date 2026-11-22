@@ -178,13 +178,15 @@ class ErrorReportingClient:
         name = group_name(self._project, value)
         return _group(self._get(f"/v1beta1/{name}"))
 
-    def group_stats(self, *, group_id: str | None = None, period: str = PERIOD) -> list[GroupStats]:
+    def group_stats(
+        self, *, group_id: str | None = None, parent: str | None = None, period: str = PERIOD
+    ) -> list[GroupStats]:
         """One group's stats (or every group's) over `period`, newest first as the API orders them."""
         params = {"timeRange.period": period}
         if group_id is not None:
             params["groupId"] = group_id
         raw = self._pages(
-            f"/v1beta1/projects/{self._project}/groupStats",
+            f"/v1beta1/{parent or f'projects/{self._project}'}/groupStats",
             params,
             "errorGroupStats",
         )

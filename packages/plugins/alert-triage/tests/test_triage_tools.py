@@ -7,6 +7,7 @@ from pathlib import Path
 
 import alert_triage.triage.tools as tools_module
 import httpx
+import pytest
 from alert_triage.advisories import OSVClient
 from alert_triage.masking import MaskToolResults
 from alert_triage.monitoring import ErrorReportingClient, MonitoringClient
@@ -22,6 +23,21 @@ PROBES = DATA
 GE_RECORD_START = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ ")
 # Spans every recorded answer these tests read, 2026-11-02 to 2026-11-05.
 WINDOW = (datetime(2026, 11, 1, tzinfo=UTC), datetime(2026, 11, 6, tzinfo=UTC))
+
+
+@pytest.fixture(autouse=True)
+def fixed_clock(monkeypatch):
+    """Hold the tool's clock at the fixed test window so the fixtures never expire."""
+
+    class Fixed(datetime):
+        """A datetime whose now is the test window's end."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """Return the test window's end."""
+            return cls(2026, 11, 6, tzinfo=UTC)
+
+    monkeypatch.setattr(tools_module, "datetime", Fixed)
 
 
 def _serve(routes: dict[str, str]) -> httpx.MockTransport:
@@ -148,8 +164,11 @@ def test_error_period_covers_the_window_and_helps_mark_an_old_one(monkeypatch):
     """The API's widest period is chosen for each age, including one older than retention."""
 
     class Fixed(datetime):
+        """A datetime whose now is the test window's end."""
+
         @classmethod
         def now(cls, tz=None):
+            """Return the test window's end."""
             return cls(2026, 11, 6, tzinfo=UTC)
 
     monkeypatch.setattr(tools_module, "datetime", Fixed)
@@ -164,12 +183,14 @@ def test_error_group_drops_a_request_url_that_could_be_a_signed_url(tmp_path):
     """An event's request URL can carry a signed-URL credential; it never reaches the agent."""
     secret = "https://storage.test/object?X-Goog-Signature=abcdef"
     events = json.loads((PROBES / "errorreporting/events.json").read_text())
+    events["errorEvents"][1]["message"] += f" from {secret}"
     events["errorEvents"][1]["context"] = {
         "user": "someone@example.test",
-        "httpRequest": {"method": "GET", "url": secret, "remoteIp": "203.0.113.9"},
+        "httpRequest": {"method": "GET", "url": secret, "remoteIp": "203.0.113.9", "referrer": secret},
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Answer the group, stats and events."""
         if request.url.path.endswith("/groupStats"):
             return httpx.Response(200, json=json.loads((PROBES / "errorreporting/group-stats.json").read_text()))
         if request.url.path.endswith("/events"):

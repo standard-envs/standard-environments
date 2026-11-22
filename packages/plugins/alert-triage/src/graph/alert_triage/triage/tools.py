@@ -92,13 +92,30 @@ def _error_period(window: tuple[datetime, datetime]) -> str:
     return "PERIOD_30_DAYS"
 
 
-def _safe_context(context: dict[str, Any]) -> dict[str, Any]:
-    """Event context without the request URL: a signed URL there is a credential."""
-    request = dict(context.get("httpRequest") or {})
+SIGNED_URL = re.compile(
+    r"https?://[^\s\"'<>]+(?:X-Goog-Signature|X-Amz-Signature|Signature=|sig=)[^\s\"'<>]*",
+    re.I,
+)
+
+
+def _safe_text(text: str) -> str:
+    """A string with any signed URL removed before the agent or evidence sees it."""
+    return SIGNED_URL.sub("[redacted:signed-url]", text)
+
+
+def _safe_context(value: Any) -> Any:
+    """Event context with request and user identifiers and every signed URL removed."""
+    if isinstance(value, str):
+        return _safe_text(value)
+    if isinstance(value, list):
+        return [_safe_context(item) for item in value]
+    if not isinstance(value, dict):
+        return value
+    request = dict(value.get("httpRequest") or {})
     request.pop("url", None)
     request.pop("remoteIp", None)
-    kept = {name: value for name, value in context.items() if name not in {"httpRequest", "user"}}
-    return {**kept, **({"httpRequest": request} if request else {})}
+    kept = {name: _safe_context(item) for name, item in value.items() if name not in {"httpRequest", "user"}}
+    return {**kept, **({"httpRequest": _safe_context(request)} if request else {})}
 
 
 def _summary(series: Series) -> dict[str, object]:
@@ -223,7 +240,11 @@ def read_tools(
         stats = next(
             (
                 row
-                for row in error_reports.group_stats(group_id=found.group_id, period=period)
+                for row in error_reports.group_stats(
+                    group_id=found.group_id,
+                    parent=found.name.rsplit("/groups/", 1)[0],
+                    period=period,
+                )
                 if row.group.name == found.name
             ),
             None,
@@ -252,7 +273,7 @@ def read_tools(
                     {
                         "time": event.event_time.isoformat() if event.event_time else None,
                         "service": event.service,
-                        "message": event.message,
+                        "message": _safe_text(event.message),
                         "context": _safe_context(event.context),
                     }
                     for event in events

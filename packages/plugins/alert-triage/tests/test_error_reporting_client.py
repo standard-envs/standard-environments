@@ -77,6 +77,18 @@ def test_a_group_link_with_no_error_id_is_refused():
         group_name(PROJECT, "a/b/c")
 
 
+def test_group_stats_can_read_a_regional_group_parent():
+    """A regional group's statistics must go through its location, not the global default."""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Answer the regional parent's stats with one row."""
+        assert request.url.path == "/v1beta1/projects/example-project/locations/us-central1/groupStats"
+        return httpx.Response(200, json={"errorGroupStats": GROUP_STATS["errorGroupStats"]})
+
+    rows = _client(handler).group_stats(parent="projects/example-project/locations/us-central1")
+    assert rows[0].group.group_id == "abc123"
+
+
 def test_group_stats_reads_every_page_with_the_bearer_token():
     """Paging follows nextPageToken and keeps the period; the token is the caller's."""
     seen: list[httpx.Request] = []
