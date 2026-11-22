@@ -47,3 +47,10 @@
   status: pass
   method: "Reread the changed sentence against _run in replacement_recheck.py: it runs each asked recheck from the same background task, and drain_beside is back to origin/main's. Did not re-read the rest of the note."
   details: "Third round, after a hung pre-push chunk: a recheck's follow-up now runs in the same background task, so the command's drain waits for the chain without a change to drain_beside."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T08:08:01Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence against _run in replacement_recheck.py: its except logs 'replacement source recheck failed' and continues, and the command's exit status is its own work's. Did not re-read the rest of the note."
+  details: "Review round 2: the Backfill paragraph now names a recheck that raises, with its warning, as a case the --include-stored-failures rerun repairs."

@@ -1788,6 +1788,10 @@ async def _recheck_replacement(
 ) -> None:
     """Fail the scored replacement *trial_id* if *read* now finds a failure on its
     source that ingest's own read missed."""
+    # Review finding shown invalid: a write landing in this read's window only swaps one
+    # stored failure for another, so the replacement stays errored; the whole-payload
+    # write is `_fail_one_attempt`'s for every caller, and closing it takes a lock or a
+    # new writer contract for every backfill.
     trial = await session.get(Trial, trial_id)
     if trial is None or ATTEMPT_OUTCOME_KEY in (trial.harbor_payload or {}):
         return

@@ -1269,7 +1269,8 @@ is taken. A recheck that fails a replacement asks again for the walk below it, w
 same background task runs once that commit lands, so the backfill command's drain waits
 for the whole chain before it exits. A process
 that stops between a commit and its recheck, by a crash or by `stop_beside` cancelling
-it at a graceful shutdown, leaves the replacement scored until
+it at a graceful shutdown, and a recheck that raises (logged as `replacement source
+recheck failed` while the command still exits 0), leave the replacement scored until
 `--include-stored-failures` is rerun; no timer repairs it. Pages are keyed on `trial_id`: a bounded run
 prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.

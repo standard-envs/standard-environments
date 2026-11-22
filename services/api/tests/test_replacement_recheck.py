@@ -241,6 +241,24 @@ async def test_a_released_savepoint_starts_nothing_until_the_outermost_commit(
     assert len(held) == 1
 
 
+async def test_a_rolled_back_savepoint_keeps_the_ask_made_before_it(
+    isolated_engine, held
+) -> None:
+    """A savepoint that rolls back also fires after_rollback; the ask made before it
+    still starts once, at the commit that ends the transaction."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        ask_recheck(session, _no_recheck)
+        savepoint = await session.begin_nested()
+        await session.execute(sa.text("select 1"))
+        await savepoint.rollback()
+        assert held == []
+
+        await session.commit()
+
+    assert len(held) == 1
+
+
 async def test_a_rolled_back_transaction_starts_nothing(isolated_engine, held) -> None:
     """A transaction that rolls back wrote nothing to recheck, so a later commit on the
     same session starts no work for it."""
