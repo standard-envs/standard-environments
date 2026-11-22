@@ -480,6 +480,23 @@ async def _hold_open(session: AsyncSession, join: _Join) -> None:
         raise CampaignRefused(f"this campaign is {status}")
 
 
+def _claimable(join: _Join, members: sa.Subquery) -> sa.ColumnElement[bool]:
+    """Select open tasks within the range or the explicit set a join may claim."""
+    taken = sa.exists().where(
+        CampaignTask.campaign_id == join.campaign_id,
+        CampaignTask.task_id == members.c.task_id,
+        CampaignTask.state != "open",
+    )
+    # A saved comparison's round can have fewer tasks than the benchmark, so a
+    # converted start claims the round's tasks by id.
+    wanted_here = (
+        members.c.task_id == sa.any_(uuid_array(join.only))
+        if join.only is not None
+        else members.c.ordinal.between(join.from_ordinal, join.to_ordinal)
+    )
+    return sa.and_(wanted_here, ~taken)
+
+
 async def _claim(
     session: AsyncSession, join: _Join, principal: Principal
 ) -> list[tuple[UUID, int]]:
@@ -491,11 +508,6 @@ async def _claim(
     )
     now = datetime.now(UTC)
     members = join.source.members(join.campaign_id)
-    taken = sa.exists().where(
-        CampaignTask.campaign_id == join.campaign_id,
-        CampaignTask.task_id == members.c.task_id,
-        CampaignTask.state != "open",
-    )
     fields = {
         "campaign_id": sa.literal(join.campaign_id, sa.Uuid),
         "task_id": members.c.task_id,
@@ -512,20 +524,13 @@ async def _claim(
         "join_key": sa.literal(join.key),
         "claimed_at": sa.literal(now, sa.DateTime(timezone=True)),
     }
-    # A saved comparison's round may hold fewer tasks than the benchmark, so ordinals
-    # cannot name its open ones; a converted start claims the round's tasks by id.
-    wanted_here = (
-        members.c.task_id == sa.any_(uuid_array(join.only))
-        if join.only is not None
-        else members.c.ordinal.between(join.from_ordinal, join.to_ordinal)
-    )
     gap_first = sa.case(
         (members.c.task_id == sa.any_(uuid_array(join.first)), 0), else_=1
     )
     open_tasks = (
         sa.select(*fields.values())
         .select_from(members)
-        .where(wanted_here, ~taken)
+        .where(_claimable(join, members))
         .order_by(gap_first, members.c.ordinal)
     )
     wanted = min(RUN_GROUP_SUBSET_LIMIT, join.max_tasks or RUN_GROUP_SUBSET_LIMIT)
@@ -570,6 +575,13 @@ async def _open_count(session: AsyncSession, join: _Join) -> int:
         )
     )
     return join.task_total - (held or 0)
+
+
+async def _empty_range(session: AsyncSession, join: _Join) -> CampaignRefused:
+    """Build the range refusal with the campaign-wide count."""
+    return CampaignRefused(
+        f"no open task in this range; {await _open_count(session, join)} still open"
+    )
 
 
 async def _release(session: AsyncSession, join: _Join, principal: Principal) -> None:
@@ -643,9 +655,7 @@ async def _claim_launch_bind(
         session, join, principal
     )
     if not tasks:
-        raise CampaignRefused(
-            f"no open task in this range; {await _open_count(session, join)} still open"
-        )
+        raise await _empty_range(session, join)
     await session.commit()
     try:
         group = await launch(
@@ -1313,7 +1323,10 @@ async def join_campaign(
     *,
     launch: Launch,
     only: frozenset[UUID] | None = None,
-    prime: Callable[[RunGroupLaunchRequest | None, bool], Awaitable[None]]
+    prime: Callable[
+        [RunGroupLaunchRequest | None, bool, Callable[[], Awaitable[bool]] | None],
+        Awaitable[None],
+    ]
     | None = None,
 ) -> CampaignJoinRead:
     """Claim what is open in a range, or among *only*'s tasks, and launch it on the
@@ -1342,7 +1355,7 @@ async def join_campaign(
     )
     if (replayed := await _replay(session, join, principal)) is not None:
         if prime is not None:
-            await prime(None, False)
+            await prime(None, False, None)
         return replayed
     if campaign.status not in LIVE_STATUSES:
         raise CampaignRefused(f"this campaign is {campaign.status}")
@@ -1356,8 +1369,22 @@ async def join_campaign(
     picked = body.run.harness_versions.get(harness, join.version)
     if picked != join.version:
         raise CampaignRefused(f"this campaign is locked to {harness} {join.version}")
+
+    async def can_price() -> bool:
+        """Refuse an empty range before I/O without reserving or locking its tasks."""
+        members = join.source.members(join.campaign_id)
+        claimable = sa.select(members.c.task_id).where(_claimable(join, members))
+        already_claimed = sa.exists().where(
+            *_join_claims(join.campaign_id, join.key, principal.user_id)
+        )
+        if not await session.scalar(
+            sa.select(sa.or_(claimable.exists(), already_claimed))
+        ):
+            raise await _empty_range(session, join)
+        return True
+
     if prime is not None:
-        await prime(join.run, campaign.status == "filling")
+        await prime(join.run, campaign.status == "filling", can_price)
     # A task scored outside the campaign since the last sweep is not claimed again.
     if await adopt_scored(session, {campaign_id}):
         await recount_campaigns(session, {campaign_id})

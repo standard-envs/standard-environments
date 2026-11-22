@@ -1694,6 +1694,33 @@ async def test_a_duplicate_own_key_campaign_start_returns_before_pricing(
     assert len(case.account_requests) == account_count
 
 
+async def test_a_fully_claimed_range_needs_no_own_key_pricing(
+    client, api_app, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A held join with an empty range refuses before either provider lookup."""
+    case = await _aged_anthropic_campaign(
+        client, api_app, session, fake_catalogs, tmp_path
+    )
+    started = await _start(client, case.dataset_id, case.run, last=0)
+    assert len(case.gateway.asked) == len(case.account_requests) == 1
+    await session.execute(
+        sa.update(PlatformCatalog)
+        .where(PlatformCatalog.provider_id == "openrouter")
+        .values(observed_at=case.aged)
+    )
+    await session.commit()
+
+    refused = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(case.run, 0, 0, "occupied-range"),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == "no open task in this range; 2 still open"
+    assert len(case.gateway.asked) == len(case.account_requests) == 1
+
+
 async def test_held_own_key_campaign_pledges_refresh_before_waiting_twenty_minutes(
     client, api_app, session, users, fake_catalogs, tmp_path, monkeypatch
 ) -> None:

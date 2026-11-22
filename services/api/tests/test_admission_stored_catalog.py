@@ -915,6 +915,46 @@ async def test_a_missing_launch_source_refuses_before_own_key_price_lookup(
     assert (len(account_requests), len(gateway.asked)) == (0, 0)
 
 
+async def test_a_foreign_key_is_refused_without_price_lookups(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """Only the credential owner may use a key or ask for its pricing at submit."""
+    account_requests = []
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
+    now = await database_now(session)
+    await store_platform_catalog(session, "openrouter", _catalog(now, "acme/alpha"))
+    gateway = _Gateway(_catalog(now, "anthropic/claude-haiku-5.5"))
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    _, [public_task] = await _benchmark(session, count=1)
+
+    response = await client.post(
+        "/jobs",
+        json={
+            "task_id": str(public_task.task_id),
+            "targets": [
+                {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+        },
+        headers=as_user("dev-reviewer"),
+    )
+
+    assert response.status_code == 403, response.text
+    assert (
+        response.json()["detail"]
+        == "a credential belongs to the user who registered it"
+    )
+    assert (len(account_requests), len(gateway.asked)) == (0, 0)
+    assert await session.scalar(sa.select(sa.func.count(JobSubmission.job_id))) == 0
+
+
 @pytest.mark.parametrize(
     "row", ["missing_model", "old_price", "still_absent", "public_down"]
 )

@@ -4,6 +4,7 @@ Every signed-in user may read a campaign; a write goes through the ordinary laun
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from ge_api.routers.round_completion_http import (
 from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
     CampaignComparisonRead,
+    CampaignDatasetRound,
     CampaignJoinRead,
     CampaignJoinRequest,
     CampaignRead,
@@ -50,6 +52,7 @@ from ge_api.services.campaigns import (
 )
 from ge_api.services.jobs import ModelAdmission
 from ge_api.services.round_completion import (
+    ROUNDS_CHANGED,
     RoundGap,
     TaskSource,
     convertible_round,
@@ -161,7 +164,16 @@ async def start_campaign_route(
             can_be_held=not body.run_immediately,
         )
         if converting is not None and session.get_transaction() is not transaction:
-            return await read_conversion()
+            refreshed = await read_conversion()
+            assert refreshed is not None
+            if isinstance(body.round, CampaignDatasetRound) and (
+                refreshed.progress.round_number != converting.progress.round_number
+                or refreshed.digests != converting.digests
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT, detail=ROUNDS_CHANGED
+                )
+            return refreshed
         return None
 
     launch = campaign_launcher(
@@ -265,7 +277,11 @@ async def join_campaign_route(
     while the campaign fills."""
     admission = ModelAdmission()
 
-    async def prime(run: RunGroupLaunchRequest | None, can_be_held: bool) -> None:
+    async def prime(
+        run: RunGroupLaunchRequest | None,
+        can_be_held: bool,
+        before_own_key_read: Callable[[], Awaitable[bool]] | None,
+    ) -> None:
         """Prepare pricing for the join before it claims any tasks."""
         await admission.prime(
             session,
@@ -274,6 +290,7 @@ async def join_campaign_route(
             user_id=principal.user_id,
             runs=[run] if run is not None else [],
             can_be_held=can_be_held,
+            before_own_key_read=before_own_key_read,
         )
 
     launch = campaign_launcher(
