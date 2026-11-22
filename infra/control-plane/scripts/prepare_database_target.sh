@@ -12,6 +12,9 @@ for command_name in install terraform; do
   fi
 done
 
+# Review (pre-push), shown invalid: `terraform output` only reads state and starts no provider
+# plugin, so a long TMPDIR cannot hit macOS's 104-byte socket limit here (probed 2026-11-21
+# at 103 characters, where `terraform plan` failed). No socket folder is needed.
 instance_connection_name="$(terraform -chdir="${terraform_root}" output -raw instance_connection_name)"
 if [[ "${instance_connection_name}" != *:ge-dev-pg ]]; then
   echo "refusing Terraform target '${instance_connection_name}'; expected ge-dev-pg" >&2
