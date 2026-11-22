@@ -46,8 +46,7 @@ def stopped_log(stop: str) -> tuple[str, str, bytes]:
             if b'"type":"usage"' in lines[i - 1] and max(line, default=0) >= 0x80
         )
         wide = next(i for i, byte in enumerate(lines[cut]) if byte >= 0x80)
-        start = 0
-        body = b"\n".join(lines[start:cut]) + b"\n" + lines[cut][: wide + 2]
+        body = b"\n".join(lines[:cut]) + b"\n" + lines[cut][: wide + 2]
     else:
         agent = "cline-cli"
         lines = (FIXTURES / "cline-cli-stream.jsonl").read_bytes().splitlines()

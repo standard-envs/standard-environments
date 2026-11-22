@@ -1417,10 +1417,19 @@ def projection_eligible(agent_name: str | None) -> bool:
 
 
 def project_single_step_transcript(
-    trial_dir: PurePath, agent_name: str, tree: StoredTree | None = None
+    trial_dir: PurePath,
+    agent_name: str,
+    tree: StoredTree | None = None,
+    *,
+    max_bytes: int | None = None,
 ) -> ProjectedTranscriptRead | None:
     """Fold and scrub native playback for the retained-artifact response."""
-    document = read_single_step_transcript_source(trial_dir, agent_name, tree)
+    try:
+        document = read_single_step_transcript_source(
+            trial_dir, agent_name, tree, max_bytes=max_bytes
+        )
+    except TooLarge:
+        return None
     if document is None:
         return None
     session_id = document.get("session_id")

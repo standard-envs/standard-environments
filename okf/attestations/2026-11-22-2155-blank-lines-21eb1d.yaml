@@ -10,4 +10,4 @@
   at: "2026-11-22T14:19:10.902367Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: the changed note is the trial transcript projection cache; this note does not describe that fold or its row."
+  method: "Dependency-only: searched this note's body for transcript, projection, trial, fold and cache; it names none of them. Read no body text, apart from that search, and did not re-read the note."

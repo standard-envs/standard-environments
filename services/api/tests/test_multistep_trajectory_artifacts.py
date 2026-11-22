@@ -2074,3 +2074,16 @@ def test_combined_download_masks_a_registered_json_credential_whole():
 
     assert parsed == scrub_structure(document, scrubber)
     assert "acct-77" not in json.dumps(parsed)
+
+
+def test_a_blank_heavy_transcript_is_bounded_before_it_is_retained(tmp_path):
+    """A source alternating prose and blanks cannot expand into unbounded steps."""
+    from ge_api.services.trial_artifacts import project_single_step_transcript
+
+    log = tmp_path / "trial" / "agent" / "cline.txt"
+    log.parent.mkdir(parents=True)
+    log.write_text("x\n\n" * 1000)
+    assert (
+        project_single_step_transcript(tmp_path / "trial", "cline-cli", max_bytes=1024)
+        is None
+    )

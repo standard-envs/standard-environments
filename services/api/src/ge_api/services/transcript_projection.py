@@ -64,6 +64,20 @@ async def stored_projection(
     return True, ProjectedTranscriptRead.model_validate(row.document)
 
 
+async def stale_projection(
+    session: AsyncSession, trial_id: UUID
+) -> ProjectedTranscriptRead | None:
+    """An older stored document, for a trial whose source files are gone."""
+    row = await session.get(TrialTranscriptProjection, trial_id)
+    if (
+        row is None
+        or row.version == TRANSCRIPT_PROJECTION_VERSION
+        or row.document is None
+    ):
+        return None
+    return ProjectedTranscriptRead.model_validate(row.document)
+
+
 async def record_projection(
     session: AsyncSession, trial_id: UUID, projected: ProjectedTranscriptRead | None
 ) -> None:

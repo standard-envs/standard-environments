@@ -910,6 +910,37 @@ async def test_the_first_view_stores_the_projection_and_later_views_read_it(
     assert second.json() == first.json()
 
 
+async def test_an_older_stored_projection_survives_its_source_files(
+    client, session, users, tmp_path
+) -> None:
+    """A version-1 row still serves when the trial tree is gone."""
+    import shutil
+
+    from ge_api.db.tables import TrialTranscriptProjection
+
+    task = await _task(session, name="goose-old-row")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
+    first = await client.get(url, headers=as_user(RUNNER))
+    assert first.status_code == 200, first.text
+    row = await session.get(TrialTranscriptProjection, trial.trial_id)
+    assert row is not None
+    row.version = 1
+    await session.commit()
+    shutil.rmtree(_trajectory_json(trial).parents[4])
+
+    second = await client.get(url, headers=as_user(RUNNER))
+
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()
+
+
 async def test_a_stranger_reads_no_stored_projection(
     client, session, users, tmp_path
 ) -> None:
@@ -960,7 +991,15 @@ async def test_owner_deletion_removes_stored_projection_and_blocks_stale_rows(
     assert deleted["deleted_job_ids"] == [trial.job_id]
     assert await session.get(TrialTranscriptProjection, trial.trial_id) is None
     assert (await client.get(url, headers=headers)).status_code == 404
-    session.add(TrialTranscriptProjection(trial_id=trial.trial_id, document=cached))
+    from ge_api.services.transcript_projection import TRANSCRIPT_PROJECTION_VERSION
+
+    session.add(
+        TrialTranscriptProjection(
+            trial_id=trial.trial_id,
+            document=cached,
+            version=TRANSCRIPT_PROJECTION_VERSION,
+        )
+    )
     await session.flush()
     assert (await client.get(url, headers=headers)).status_code == 404
 
