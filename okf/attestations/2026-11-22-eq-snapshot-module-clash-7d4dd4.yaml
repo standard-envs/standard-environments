@@ -1,0 +1,7 @@
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "grok/snapshot-module-clash"
+  at: "2026-11-22T04:24:41Z"
+  kind: reread
+  status: pass
+  method: "Read the snapshot path-load sentence against test_builder_evals.py, which loads generator/snapshot.py by path, and against generate.py, which loads the run-analysis generator by path. Did not re-read the rest of the note."
+  details: "The note's new sentence matches those two path loads."
