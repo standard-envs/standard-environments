@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/okf-1610"
+  at: "2026-11-22T17:33:24.190404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for serving_provider, served_by, job_serving_providers and 'LiteLLM client'; none mentions them. Did not read the notes whole."
+  details: "run-submission.md's serving-provider sentence now names the direct route's nine CLI agents instead of Harbor's LiteLLM client."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/okf-1610"
+  at: "2026-11-22T17:33:24.190404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for serving_provider, served_by, job_serving_providers and 'LiteLLM client'; none mentions them. Did not read the notes whole."
+  details: "run-submission.md's serving-provider sentence now names the direct route's nine CLI agents instead of Harbor's LiteLLM client."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/okf-1610"
+  at: "2026-11-22T17:33:24.190404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for serving_provider, served_by, job_serving_providers and 'LiteLLM client'; none mentions them. Did not read the notes whole."
+  details: "run-submission.md's serving-provider sentence now names the direct route's nine CLI agents instead of Harbor's LiteLLM client."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/okf-1610"
+  at: "2026-11-22T17:33:24.190404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for serving_provider, served_by, job_serving_providers and 'LiteLLM client'; none mentions them. Did not read the notes whole."
+  details: "run-submission.md's serving-provider sentence now names the direct route's nine CLI agents instead of Harbor's LiteLLM client."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/okf-1610"
+  at: "2026-11-22T17:33:24.190404Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each for serving_provider, served_by, job_serving_providers and 'LiteLLM client'; none mentions them. Did not read the notes whole."
+  details: "run-submission.md's serving-provider sentence now names the direct route's nine CLI agents instead of Harbor's LiteLLM client."

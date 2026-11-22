@@ -2707,8 +2707,8 @@ them from every stored trial's `served_by_calls`, read from each step that ran
 an agent when the trial has steps. They never
 replace a row with token counts (platform-gateway, "Serving provider"). Past
 calls are not backfilled. A run that never reached the gateway has no row if
-its client named no provider, if it streamed its replies (Archipelago Singleshot),
-or if it ran through Harbor's own LiteLLM client.
+its client named no provider, or if it is one of the direct OpenRouter route's nine
+CLI agents, which make their own calls (platform-gateway, "Serving provider", #1610).
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries
