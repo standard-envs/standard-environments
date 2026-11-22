@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "deepseek/lane6-T55-2585-followup"
+  at: "2026-11-22T05:47:41Z"
+  kind: reread
+  status: pass
+  method: "Read the shared trial-projection paragraph against the trial_projection.py comment diff; no behavior changed. The rest of the note was not re-read."
+  details: "T55 follow-up: the only trial_projection.py change is a comment; the shared trial-detail projection paragraph remains true."
