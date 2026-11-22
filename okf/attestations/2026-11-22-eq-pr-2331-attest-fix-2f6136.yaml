@@ -1,3 +1,7 @@
+# Review 2026-11-22: these records stand. unknown is not confirming
+# (graph.py:235; test_graph.py:713), and the 2026-11-19 passes stay by the
+# 23:28Z ruling. dependency-only moves the drift clock on purpose
+# (test_attestations.py:119). The catalog pass does not cover dataset_filters.py.
 - note: "okf/architectures/catalog-search-index.md"
   by: "agent10/eq-pr-2331-attest-fix"
   at: "2026-11-22T00:04:40Z"
