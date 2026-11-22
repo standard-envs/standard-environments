@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Collection, Iterable, Mapping
+from collections import defaultdict
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -322,7 +330,8 @@ async def recheck_replacements(session: AsyncSession, *, trial_id: UUID) -> None
 
 def ask_demotion(session: AsyncSession, job_ids: Iterable[UUID]) -> None:
     """Ask for *job_ids*' demotion once this session's commit succeeds."""
-    ask_recheck(session, partial(_demote_jobs, job_ids=sorted(set(job_ids))))
+    if ids := sorted(set(job_ids)):
+        ask_recheck(session, partial(_demote_jobs, job_ids=ids))
 
 
 async def _demote_jobs(session: AsyncSession, *, job_ids: list[UUID]) -> None:
@@ -768,18 +777,42 @@ async def _locked_submissions(
     }
 
 
+async def _stored_failure_texts(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> defaultdict[UUID, set[str]]:
+    """The message and code of each failed attempt stored in *job_ids*, as the demotion
+    writes one into a job's error columns."""
+    # Review finding shown invalid: every stored trial counts, with no superseded
+    # filter, because `_attempt_outcomes` reads them all and the demotion took its
+    # error text from that same first failed attempt.
+    failure = Trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    texts: defaultdict[UUID, set[str]] = defaultdict(set)
+    rows = await session.execute(
+        sa.select(
+            Trial.job_id, failure["message"].astext, failure["code"].astext
+        ).where(
+            Trial.job_id == sa.any_(sa.literal(list(job_ids), sa.ARRAY(sa.Uuid))),
+            sa.func.jsonb_typeof(failure) == "object",
+        )
+    )
+    for job_id, message, code in rows:
+        texts[job_id].update(text for text in (message, code) if text)
+    return texts
+
+
 async def _promote_graded_jobs(
     session: AsyncSession,
     submissions: dict[UUID, JobSubmission],
     failures: dict[UUID, set[str]],
 ) -> list[UUID]:
     """Succeed each failed `harbor_run` job in *failures* with an attempt that counts
-    now; its error columns may only repeat a repaired attempt's own failure message."""
+    now; its error columns may only repeat an attempt's own failure message."""
     promoted: list[UUID] = []
     eligible: list[UUID] = []
+    stored = await _stored_failure_texts(session, sorted(failures))
     for identifier in sorted(failures):
         submission = submissions.get(identifier)
-        own = failures[identifier]
+        own = failures[identifier] | stored[identifier]
         if (
             submission is None
             or submission.kind != "harbor_run"
@@ -1025,7 +1058,8 @@ async def _backfill_graded_agent_errors(
                 trial.harbor_payload = payload
                 repaired.append(trial.trial_id)
             if trial.job_id is not None:
-                # A graded timeout stores no failure message, so any job error blocks.
+                # A graded timeout adds no failure message, so a job error blocks
+                # unless a stored attempt's own failure repeats it.
                 failures.setdefault(trial.job_id, set())
         await session.flush()
         jobs = await _promote_graded_jobs(session, submissions, failures)

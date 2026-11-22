@@ -919,7 +919,7 @@ async def _failed_split_agent_trial(
     output_tokens: int = 1291,
     trial_id: UUID | None = None,
     stored: dict | None = None,
-    message: str = _REFUSAL_MESSAGE,
+    message: str | None = _REFUSAL_MESSAGE,
 ) -> UUID:
     """The grader trial of a split run that ingest failed on the agent's error: no
     exception of its own, the grader's rewards retained."""
@@ -938,6 +938,7 @@ async def _failed_split_agent_trial(
                 "code": "agent_environment_error",
                 "phase": "agent",
                 "message": message,
+                "retryable": False,
             },
             **(stored or {}),
         },
@@ -1330,6 +1331,33 @@ async def test_a_rescored_agent_exit_promotes_a_job_whose_other_trial_failed(
     submission = await session.get(JobSubmission, job_id, populate_existing=True)
     assert submission.status == RunStatus.SUCCEEDED
     assert submission.terminal_error is None
+
+
+async def test_a_paged_repair_of_one_trial_promotes_a_job_failed_with_another_s_message(
+    session, users
+):
+    """A job failed with a still-failed attempt's message is promoted once a later
+    page repairs a different attempt, as when both are repaired in one run."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    await _failed_split_agent_job(
+        session, job_id=job_id, n_trials=2, error="first attempt failed"
+    )
+    await _failed_split_agent_trial(
+        session, job_id=job_id, output_tokens=0, message="first attempt failed"
+    )
+    called = await _failed_split_agent_trial(session, job_id=job_id)
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.rescored_agent_exit_trial_ids == [called]
+    assert report.repaired_job_ids == [job_id]
+    submission = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert submission.status == RunStatus.SUCCEEDED
 
 
 async def test_a_rescored_agent_exit_keeps_a_job_error_naming_another_failure(
@@ -2464,3 +2492,104 @@ async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
 
     assert seen["score_reasons"] == ("resolver", None)
     assert seen["criteria"] == ("resolver", store)
+
+
+async def test_a_timeout_repair_promotes_a_job_whose_error_a_stamped_sibling_explains(
+    session, users
+):
+    """The repair's page holds only unstamped trials, so a sibling an earlier page
+    stamped is never read by it; the promotion reads that failure from storage."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    await _failed_split_agent_job(
+        session, job_id=job_id, n_trials=2, error="first attempt failed"
+    )
+    finished = datetime(2026, 11, 2, 14, 35, tzinfo=UTC)
+    timeout = _trial(
+        412,
+        trial_id=UUID(int=1),
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": None,
+            "verifier": {
+                "started_at": "2026-11-02T14:34:57Z",
+                "finished_at": "2026-11-02T14:35:06Z",
+            },
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "verifier_isolation_unproven",
+        },
+    )
+    timeout.job_id = job_id
+    timeout.finished_at = finished
+    timeout.exception_type = "AgentTimeoutError"
+    session.add(timeout)
+    await session.flush()
+    await _failed_split_agent_trial(
+        session,
+        job_id=job_id,
+        output_tokens=0,
+        trial_id=UUID(int=2),
+        message="first attempt failed",
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.graded_agent_error_trial_ids == [timeout.trial_id]
+    assert report.repaired_job_ids == [job_id]
+    assert (await session.get(Trial, timeout.trial_id)).harbor_payload[
+        TIMEOUT_ZERO_KEY
+    ] is True
+    submission = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert submission.status == RunStatus.SUCCEEDED
+
+
+async def test_a_timeout_repair_promotes_a_job_whose_error_is_a_stamped_siblings_code(
+    session, users
+):
+    """A stored failure with no message is written into the job's error columns as its
+    code, so the promotion accepts the code as that attempt's own text."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    await _failed_split_agent_job(
+        session, job_id=job_id, n_trials=2, error="agent_environment_error"
+    )
+    finished = datetime(2026, 11, 2, 14, 35, tzinfo=UTC)
+    timeout = _trial(
+        412,
+        trial_id=UUID(int=1),
+        payload_extra={
+            "finished_at": finished.isoformat(),
+            "exception_info": {"exception_type": "AgentTimeoutError"},
+            "verifier_result": None,
+            "verifier": {
+                "started_at": "2026-11-02T14:34:57Z",
+                "finished_at": "2026-11-02T14:35:06Z",
+            },
+            "_ge_evidence_authority": "invalid",
+            "_ge_evidence_reason": "verifier_isolation_unproven",
+        },
+    )
+    timeout.job_id = job_id
+    timeout.finished_at = finished
+    timeout.exception_type = "AgentTimeoutError"
+    session.add(timeout)
+    await session.flush()
+    await _failed_split_agent_trial(
+        session, job_id=job_id, output_tokens=0, trial_id=UUID(int=2), message=None
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    assert report.repaired_job_ids == [job_id]
+    submission = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert submission.status == RunStatus.SUCCEEDED

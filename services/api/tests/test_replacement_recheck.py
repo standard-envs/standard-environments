@@ -14,7 +14,7 @@ from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
 
 from ge_api.db.tables import JobSubmission, Trial, User
 from ge_api.services import attempt_outcome_backfill, results
-from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+from ge_api.services.attempt_outcome_backfill import ask_demotion, fail_stored_attempt
 from ge_api.services.replacement_recheck import ask_recheck, start_rechecks
 from ge_api.services.results import _TrialEvidence, ingest_trial_result
 from ge_core.harbor.attempt_outcome import (
@@ -164,7 +164,8 @@ async def _scored_in_the_backfill_window(
         """Search as the backfill does, then let ingest commit a score it read before
         the failure was stored."""
         found = await search(*args, **kwargs)
-        scored.append(await _ingest(factory, job_id, held))
+        if not scored:
+            scored.append(await _ingest(factory, job_id, held))
         return found
 
     monkeypatch.setattr(
@@ -297,6 +298,7 @@ async def test_a_failing_recheck_leaves_the_rechecks_asked_after_it(
 
     assert await _statuses(factory, replacement_id) == {"errored"}
     assert "ConnectionError" in caplog.text
+    assert "post-commit breaks failed" in caplog.text
 
 
 async def test_a_failing_recheck_logs_its_error_class_and_no_bound_values(
@@ -316,7 +318,7 @@ async def test_a_failing_recheck_logs_its_error_class_and_no_bound_values(
 
     await _run(held)
 
-    assert "replacement source recheck failed" in caplog.text
+    assert "post-commit breaks failed" in caplog.text
     assert "trial-payload-marker" not in caplog.text
 
 
@@ -414,4 +416,40 @@ async def test_the_backfills_recheck_that_fails_a_jobs_only_attempt_fails_the_jo
 
     async with factory() as check:
         job_id = (await check.get(Trial, replacement_id)).job_id
+        stored = await check.scalar(
+            sa.select(sa.func.count()).select_from(Trial).where(Trial.job_id == job_id)
+        )
+        assert stored == 1
         assert (await check.get(JobSubmission, job_id)).status == RunStatus.FAILED
+
+
+async def test_a_demotion_asked_for_no_jobs_starts_nothing(
+    isolated_engine, held
+) -> None:
+    """No job means nothing to demote, so the commit starts no background work."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        ask_demotion(session, [])
+        await session.commit()
+
+    assert held == []
+
+
+async def test_a_failing_demotion_is_logged_as_a_demotion(
+    isolated_engine, held, monkeypatch, caplog
+) -> None:
+    """A demotion that raises names itself in the log, not a replacement recheck."""
+
+    async def breaks(session, job_ids) -> None:
+        """A demotion whose database connection drops."""
+        raise ConnectionError("database restarting")
+
+    monkeypatch.setattr(attempt_outcome_backfill, "demote_failed_jobs", breaks)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        ask_demotion(session, [uuid4()])
+        await session.commit()
+
+    await _run(held)
+
+    assert "post-commit _demote_jobs failed: ConnectionError" in caplog.text

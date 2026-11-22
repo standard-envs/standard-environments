@@ -59,7 +59,8 @@ async def _run(engine: AsyncEngine, rechecks: list[Recheck]) -> None:
         except Exception as exc:  # noqa: BLE001 -- the stored-failures rerun repairs it
             # A database error repeats the values bound to its statement, so only its
             # class is logged.
-            logger.warning("replacement source recheck failed: %s", type(exc).__name__)
+            name = getattr(getattr(recheck, "func", recheck), "__name__", "recheck")
+            logger.warning("post-commit %s failed: %s", name, type(exc).__name__)
             continue
         if asked:
             queue.extend(asked[1])

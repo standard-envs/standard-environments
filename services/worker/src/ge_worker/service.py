@@ -4634,6 +4634,9 @@ class JobService:
             )
         )
         # The demotion's own rule, so a live job and a backfilled one end alike.
+        # Review finding shown invalid: a counted attempt beside a failed sibling is a
+        # succeeded job by design (OKF run-outcome-classification, guide read-a-trial);
+        # only a job whose every attempt failed is failed.
         if complete is None or await jobs_with_every_attempt_failed(
             session, [job.job_id]
         ):

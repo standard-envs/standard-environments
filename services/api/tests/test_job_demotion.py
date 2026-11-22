@@ -232,6 +232,9 @@ async def test_a_repair_that_commits_as_the_demotion_writes_gets_the_job_put_bac
 
     def on_write(conn, cursor, statement, *_rest) -> None:
         """Signal when the demotion sends its job_submissions update."""
+        # Review finding shown invalid: the hook runs inside the demotion's own task,
+        # which writes the UPDATE to its socket before it yields, so the repair's
+        # commit (a different task) is sent after it; no poll of pg_stat_activity.
         if statement.lstrip().startswith("UPDATE job_submissions"):
             writing.set()
 
@@ -374,11 +377,11 @@ async def test_the_command_demotes_the_jobs_a_refusal_pass_failed_before_it_stop
     assert await _status(session, replacement) == RunStatus.FAILED
 
 
-async def test_the_command_demotes_in_a_session_that_reads_the_backfills_commit(
+async def test_the_command_demotes_only_after_the_backfill_commits(
     isolated_engine, monkeypatch
 ) -> None:
-    """Each of the command's scopes is its own committing session, so the demotion
-    reads the failure the backfill committed; one run inside that scope would not."""
+    """The trial write commits before the job write, so a demotion run inside the
+    backfill's transaction, even on its own session, would fail the order."""
     import contextlib
 
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -401,6 +404,28 @@ async def test_the_command_demotes_in_a_session_that_reads_the_backfills_commit(
             yield scoped
             await scoped.commit()
 
-    assert await _run_command(None, monkeypatch, scope=committing_scope) == 0
+    order: list[str] = []
+    engine = isolated_engine.sync_engine
+
+    def on_write(conn, cursor, statement, *_rest) -> None:
+        """Note each trial and job write the command sends."""
+        for table in ("trials", "job_submissions"):
+            if statement.lstrip().startswith(f"UPDATE {table}"):
+                order.append(table)
+
+    def on_commit(conn) -> None:
+        """Note each commit."""
+        order.append("commit")
+
+    event.listen(engine, "before_cursor_execute", on_write)
+    event.listen(engine, "commit", on_commit)
+    try:
+        assert await _run_command(None, monkeypatch, scope=committing_scope) == 0
+    finally:
+        event.remove(engine, "before_cursor_execute", on_write)
+        event.remove(engine, "commit", on_commit)
+
+    trial_write = order.index("trials")
+    assert "commit" in order[trial_write : order.index("job_submissions")]
     async with factory() as check:
         assert (await check.get(JobSubmission, job_id)).status == RunStatus.FAILED
