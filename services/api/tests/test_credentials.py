@@ -1252,6 +1252,52 @@ async def test_the_sweep_reaps_material_only_a_released_gateway_route_names(
     assert swept == [gateway_ref]
 
 
+async def test_the_sweep_reaps_both_secrets_only_a_revoked_model_endpoint_names(
+    session: AsyncSession, users: dict[str, str], secret_store: LocalFileSecretStore
+) -> None:
+    """Both retired endpoint refs are swept while another endpoint stays live."""
+    from ge_api.db.tables import ModelEndpoint
+    from ge_api.services.credentials import collect_orphaned_secrets
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+
+    revoked_connector_ref = await secret_store.put("revoked endpoint connector")
+    revoked_upstream_ref = await secret_store.put("lm-token-revoked")
+    live_connector_ref = await secret_store.put("live endpoint connector")
+    live_upstream_ref = await secret_store.put("lm-token-live")
+    session.add_all(
+        [
+            ModelEndpoint(
+                user_id=users["contributor"],
+                label="Revoked endpoint",
+                access=EndpointAccess.RELAY,
+                connector_secret_ref=revoked_connector_ref,
+                upstream_key_secret_ref=revoked_upstream_ref,
+                status=EndpointStatus.REVOKED,
+                revoked_at=datetime.now(UTC),
+            ),
+            ModelEndpoint(
+                user_id=users["contributor"],
+                label="Live endpoint",
+                access=EndpointAccess.RELAY,
+                connector_secret_ref=live_connector_ref,
+                upstream_key_secret_ref=live_upstream_ref,
+                status=EndpointStatus.PENDING,
+            ),
+        ]
+    )
+    await session.flush()
+
+    swept = await collect_orphaned_secrets(session, secret_store)
+
+    assert set(swept) == {revoked_connector_ref, revoked_upstream_ref}
+    with pytest.raises(SecretNotFound):
+        await secret_store.get(revoked_connector_ref)
+    with pytest.raises(SecretNotFound):
+        await secret_store.get(revoked_upstream_ref)
+    assert await secret_store.get(live_connector_ref) == "live endpoint connector"
+    assert await secret_store.get(live_upstream_ref) == "lm-token-live"
+
+
 async def test_the_sweep_keeps_a_blob_a_revoked_row_and_a_live_row_both_name(
     session: AsyncSession, users: dict[str, str], secret_store: LocalFileSecretStore
 ) -> None:
