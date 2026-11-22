@@ -109,7 +109,16 @@ def test_one_process_holds_each_plugins_snapshot() -> None:
     assert not hasattr(review.snapshot, "fetch_inputs")
     # A sibling test registers its own checks module under that bare name.
     # The clash is one of these loaded files sitting there.
-    loaded = (review, review.snapshot, score, score.snapshot, builder, built)
+    loaded = (
+        review,
+        review.snapshot,
+        score,
+        score.snapshot,
+        score.generate,
+        score.collect_report,
+        builder,
+        built,
+    )
     loaded_files = {
         Path(module.__file__).resolve()
         for module in loaded
