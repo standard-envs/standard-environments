@@ -21,7 +21,9 @@ from ge_api.db.tables import (
 from ge_api.services.display_scrub import DisplayScrubChanged, scrub_generation
 from ge_api.services.run_outputs import LaneOutputStorage
 from ge_api.services.task_display import (
-    PROJECTOR_VERSION,
+    PROJECTOR_VERSION as TASK_PROJECTOR_VERSION,
+)
+from ge_api.services.task_display import (
     store_task_display,
     task_source_revision,
 )
@@ -33,6 +35,9 @@ from ge_api.services.trial_display import (
     display_revision,
     enqueue_display,
     save_trial_display,
+)
+from ge_api.services.trial_display import (
+    PROJECTOR_VERSION as TRIAL_PROJECTOR_VERSION,
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.ports.secrets import SecretStore
@@ -84,7 +89,7 @@ async def backfill_display_jobs(
         if job and (
             not cached_trial
             or cached_trial.source_revision != source_revision(trial, job)
-            or cached_trial.projector_version != PROJECTOR_VERSION
+            or cached_trial.projector_version != TRIAL_PROJECTOR_VERSION
             or cached_trial.scrub_version != SCRUB_VERSION
             or cached_trial.scrub_owner_id != job.submitted_by
             or cached_trial.scrub_generation != await scrub_generation(session, job)
@@ -107,7 +112,7 @@ async def _record_failure(
                     source_digest=task.digest,
                     archive_digest=task.archive_digest,
                     source_revision=task_source_revision(task),
-                    projector_version=PROJECTOR_VERSION,
+                    projector_version=TASK_PROJECTOR_VERSION,
                     state="failed",
                     reason="preparation_failed",
                     document=None,
@@ -129,7 +134,7 @@ async def _record_failure(
                     artifact_path=DEFAULT_ARTIFACT,
                     revision=display_revision(source, DEFAULT_ARTIFACT, "unavailable"),
                     source_revision=source,
-                    projector_version=PROJECTOR_VERSION,
+                    projector_version=TRIAL_PROJECTOR_VERSION,
                     scrub_version=SCRUB_VERSION,
                     scrub_fingerprint="unavailable",
                     scrub_owner_id=loaded[1].submitted_by,

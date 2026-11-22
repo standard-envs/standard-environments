@@ -10,7 +10,7 @@
   at: "2026-11-22T14:19:10.902367Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched this note's body for transcript, projection, trial, fold and cache; it names none of them. Read no body text, apart from that search, and did not re-read the note."
+  method: "Dependency-only: searched this note's body for transcript, projection, fold and playback; no passage describes either. Its 'trial' and 'cache' hits are the Temporal worker/cache context, not the transcript projection. Read no body text apart from that search and did not re-read the note."
 - note: "okf/architectures/prepared-display-reads.md"
   by: "deepseek/lane6-2155"
   at: "2026-11-22T18:13:55.236490Z"

@@ -94,12 +94,18 @@ async def record_projection(
             "version": statement.excluded.version,
         },
         # Older rows refresh; a current row replaces only a not-eligible document.
-        where=sa.or_(
-            TrialTranscriptProjection.version < statement.excluded.version,
-            sa.func.coalesce(
-                sa.func.jsonb_typeof(TrialTranscriptProjection.document), "null"
-            )
-            == "null",
+        where=sa.and_(
+            sa.or_(
+                TrialTranscriptProjection.version < statement.excluded.version,
+                sa.func.coalesce(
+                    sa.func.jsonb_typeof(TrialTranscriptProjection.document), "null"
+                )
+                == "null",
+            ),
+            sa.or_(
+                statement.excluded.document.is_not(None),
+                TrialTranscriptProjection.document.is_(None),
+            ),
         ),
     )
     try:
@@ -128,6 +134,10 @@ async def projected_transcript(
     projected = await run_in_projection_slot(
         lambda: masked_projection(compute(), scrubber)
     )
+    if projected is None and trial_id is not None:
+        stale = await stale_projection(session, trial_id)
+        if stale is not None:
+            return await masked_off_loop(stale, scrubber)
     if trial_id is not None:
         await record_projection(session, trial_id, projected)
     return projected

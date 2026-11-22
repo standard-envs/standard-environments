@@ -72,7 +72,7 @@ logger = logging.getLogger(__name__)
 
 # One version covers every harness, so raising it marks every stored projection stale
 # and the start pass re-extracts each one once, even where the extraction is unchanged.
-EXTRACTOR_VERSION = 8
+EXTRACTOR_VERSION = 9
 #: Token counts a harness records only in a step's `metrics.extra`, by each harness's
 #: path (Claude Code, mini-swe-agent, Codex, OpenCode); the first path present wins.
 STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
