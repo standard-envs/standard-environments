@@ -1172,6 +1172,7 @@ def test_a_failed_handler_install_restores_the_earlier_ones(
             raise ValueError("refused")
         return real(number, handler)
 
+    sentinel = signal.getsignal(signal.SIGTERM)
     monkeypatch.setattr(gate_temp, "signal", types.SimpleNamespace(signal=flaky))
     owned = gate_temp._Owned(folder)
     with pytest.raises(ValueError):
@@ -1179,6 +1180,7 @@ def test_a_failed_handler_install_restores_the_earlier_ones(
     owned.restore()
 
     assert calls == [signal.SIGTERM, signal.SIGINT, signal.SIGTERM], calls
+    assert signal.getsignal(signal.SIGTERM) is sentinel, "the stop handler was left on"
 
 
 def test_a_failed_record_stops_the_child_before_the_held_stop(
