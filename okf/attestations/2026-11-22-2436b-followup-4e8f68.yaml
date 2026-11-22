@@ -82,3 +82,9 @@
   kind: reread
   status: pass
   method: "Re-read after the guide gained the shared-judge route condition and the skipped-step exception sentence."
+- note: "okf/architectures/live-events.md"
+  by: "lane8/2436b-followup"
+  at: "2026-11-22T21:54:01.284711Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the new retry watch columns: jobs.n_total_trials and job_gateway_routes.judge_model now wake a group's retry state."
