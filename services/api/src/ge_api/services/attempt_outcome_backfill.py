@@ -404,6 +404,10 @@ async def _walk_replacements(
                 elif rewritable:
                     # A walk started below that agent (a rewalk scoped to a later job)
                     # passes the failure stored on the agent, as ingest reads it.
+                    # Review note: a dry run need not read *stamped* here. A retry that
+                    # verified an agent this run fails is that agent's replacement, so
+                    # the agent's own walk stamps it first; a test covers it
+                    # (`..._fails_its_verified_retry_before_a_rewalk`).
                     recorded = await recorded_source_failures(
                         session, [agent], cleared=cleared
                     )

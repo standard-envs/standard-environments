@@ -839,3 +839,35 @@ async def test_a_walk_reads_no_agent_for_a_retry_it_cannot_fail(
 
     assert report.replacement_trial_ids == []
     assert reads == []
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_an_agent_failed_in_the_run_fails_its_verified_retry_before_a_rewalk(
+    session, users, dry_run
+) -> None:
+    """The agent's own walk reaches a retry that verified it, so a later rewalk below
+    the agent finds it already failed, in a dry run as in apply (#2563)."""
+    agent = await _scored_in(
+        session, _trial(0, trial_id=UUID(int=1)), await _batch_job(session)
+    )
+    legacy = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "judge unavailable", True)
+    regrade = await _grader_errored_in(
+        session,
+        _trial(412, trial_id=UUID(int=2), payload_extra=_stored(legacy)),
+        await _batch_job(session, **_proven(agent)),
+    )
+    retry = await _scored_in(
+        session,
+        _trial(412, trial_id=UUID(int=3)),
+        await _batch_job(session, retry_of_trial_id=regrade.trial_id, **_proven(agent)),
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, dry_run=dry_run, include_stored_failures=True
+    )
+
+    assert report.reclassified_trial_ids == [agent.trial_id]
+    assert report.replacement_trial_ids == [retry.trial_id]
+    if not dry_run:
+        await session.refresh(retry)
+        assert retry.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
