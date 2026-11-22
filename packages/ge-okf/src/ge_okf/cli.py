@@ -446,7 +446,7 @@ def attest_cmd(
             record = AttestationRecord(
                 note=note_name,
                 by=by,
-                at=datetime.now(UTC).replace(microsecond=0),
+                at=datetime.now(UTC),
                 kind=kind,
                 status=verdict,
                 method=text,
@@ -486,19 +486,25 @@ def attest_cmd(
                     if isinstance(entry, MappingNode)
                     else []
                 )
-                if (
-                    len(at_nodes) != 1
-                    or not isinstance(at_nodes[0], ScalarNode)
-                    or not (
-                        entry.start_mark.index
-                        <= at_nodes[0].start_mark.index
-                        < at_nodes[0].end_mark.index
-                        <= entry.end_mark.index
-                    )
+                at_node = at_nodes[0] if len(at_nodes) == 1 else None
+                if not isinstance(at_node, ScalarNode) or not (
+                    entry.start_mark.index
+                    <= at_node.start_mark.index
+                    < at_node.end_mark.index
+                    <= entry.end_mark.index
                 ):
                     canonical_format = False
                     break
-                at_node = at_nodes[0]
+                raw_at = held[at_node.start_mark.index : at_node.end_mark.index]
+                simple_at = (at_node.style is None and raw_at == at_node.value) or (
+                    at_node.style in ('"', "'")
+                    and at_node.start_mark.line == at_node.end_mark.line
+                    and raw_at.startswith(at_node.style)
+                    and raw_at.endswith(at_node.style)
+                )
+                if not simple_at:
+                    canonical_format = False
+                    break
                 rendered_at = json.dumps(attestations.format_timestamp(record.at))
                 canonical_source = (
                     canonical_source[: at_node.start_mark.index]

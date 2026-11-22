@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import subprocess
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
 
 import ge_okf.attestations as attestations
+import ge_okf.cli as cli
 from ge_okf.attestations import attestation_path, load_attestations, parse_records
 from ge_okf.cli import app
 from ge_okf.graph import KnowledgeGraphBuilder, build_knowledge_graph
@@ -495,7 +496,7 @@ def test_attest_retracts_one_reread_and_a_later_correction_reconfirms(
     )
     assert first.exit_code == 0, first.output
     [original] = load_attestations(okf)[0]
-    retract_at = original.at.strftime("%Y-%m-%dT%H:%M:%SZ")
+    retract_at = attestations.format_timestamp(original.at)
     retraction = runner.invoke(
         app,
         [
@@ -556,7 +557,7 @@ def test_attest_retraction_preserves_another_confirming_record(
             "--status",
             "unknown",
             "--retract-at",
-            original.at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            attestations.format_timestamp(original.at),
         ],
     )
 
@@ -568,6 +569,49 @@ def test_attest_retraction_preserves_another_confirming_record(
         ("codex/b", "pass"),
     ]
     assert _tier(okf) == "machine_confirmed"
+
+
+def test_attest_writes_distinct_fractional_timestamps_within_one_second(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Sequential rereads preserve enough time precision to retract one later."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    samples = iter(
+        [
+            datetime(2026, 10, 12, 10, 0, 0, 123456, tzinfo=UTC),
+            datetime(2026, 10, 12, 10, 0, 0, 654321, tzinfo=UTC),
+        ]
+    )
+
+    class FixedDateTime(datetime):
+        """Return fixed instants for this test's CLI writes."""
+
+        @classmethod
+        def now(cls, tz=None) -> datetime:
+            """Return the next configured instant."""
+            return next(samples)
+
+    monkeypatch.setattr(cli, "datetime", FixedDateTime)
+    args = [
+        "attest",
+        str(note),
+        "--by",
+        "codex/a",
+        "--name",
+        "a",
+        "--okf",
+        str(okf),
+    ]
+
+    first = runner.invoke(app, [*args, "--method", "Read the note."])
+    second = runner.invoke(app, [*args, "--method", "Check the tests."])
+
+    assert first.exit_code == 0, first.output
+    assert second.exit_code == 0, second.output
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert [record.at.microsecond for record in records] == [123456, 654321]
 
 
 @pytest.mark.parametrize("details", [" review notes", "review notes\n"])
@@ -607,7 +651,7 @@ def test_attest_retraction_accepts_cli_created_details_whitespace(
             "--status",
             "unknown",
             "--retract-at",
-            original.at.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            attestations.format_timestamp(original.at),
         ],
     )
 
@@ -735,6 +779,46 @@ def test_attest_retraction_refuses_to_drop_unmodeled_yaml(tmp_path: Path) -> Non
         + RETRACTABLE.replace(
             '  method: "Read the service note."',
             '  method: "Read the service note."\n  source: "manual"',
+        ),
+        attestation_path(okf, "a").name,
+    )
+    original = source.read_text(encoding="utf-8")
+
+    retraction = runner.invoke(
+        app,
+        [
+            "attest",
+            str(note),
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+            "--by",
+            "codex/a",
+            "--method",
+            "The earlier review was incomplete.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            "2026-10-12T10:00:00Z",
+        ],
+    )
+
+    assert retraction.exit_code == 2, retraction.output
+    assert source.read_text(encoding="utf-8") == original
+
+
+def test_attest_retraction_refuses_a_tagged_timestamp_with_a_comment(
+    tmp_path: Path,
+) -> None:
+    """A tagged multiline timestamp cannot hide its comment from the rewrite guard."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    source = _attest(
+        okf,
+        RETRACTABLE.replace(
+            'at: "2026-10-12T10:00:00Z"',
+            'at: !!str # timestamp from audit log\n    "2026-10-12T10:00:00Z"',
         ),
         attestation_path(okf, "a").name,
     )

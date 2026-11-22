@@ -47,8 +47,9 @@ written with `uv run ge-okf attest` and never in a note's `verified:` block, so 
 never edit the same lines. Each record names a note (`note`), `by`, `at`, a `kind` and a
 `method`. A `reread` record says the note was read against the code and has `status:
 pass` or `warning`; `unknown` retracts one prior reread that did not verify its claim.
-Run `ge-okf attest <note> --status unknown --retract-at <timestamp>` with the exact
-ISO date or time from the PR's attestation file; a value without a zone means UTC.
+Run `ge-okf attest <note> --by <author> --method "<reason>" --status unknown
+--retract-at <timestamp>` with the exact ISO date or time from the PR's attestation
+file; a value without a zone means UTC.
 The CLI updates the unique matching note,
 author and timestamp, preserving its method and time and appending the reason to
 `details`. Unknown rereads remain visible but do not confirm the note or satisfy
