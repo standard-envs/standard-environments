@@ -288,7 +288,9 @@ async def follow_members(
 ) -> None:
     """Bring each pinned campaign on these benchmarks to its member list, after the
     deferred *projected* jobs' campaign step; their comparisons run last."""
-    # Local: the campaign service imports this module.
+    # Review finding shown invalid: these import late because the campaign service
+    # imports this module at load; moving `adopt_scored` here would move the setup
+    # readers it shares with a start and a join.
     from ge_api.services.campaigns import adopt_scored
     from ge_api.services.comparison_verdicts import follow_comparisons
 
@@ -312,8 +314,8 @@ async def follow_members(
 
 
 async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set[UUID]:
-    """Drop each tile whose family left its benchmark, open one per family it gained,
-    renumber, set totals and end one left with none; returns the campaigns that grew."""
+    """Pair tiles with members by family, drop each unpaired tile, open one per unpaired
+    member, renumber, set totals and end one left with none; returns those that grew."""
     ids = uuid_array(campaign_ids)
     # A start between its reserve and its pin has no tiles, and its pin copies the list.
     tiled_ids = list(
@@ -349,12 +351,56 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
         .where(Campaign.campaign_id == sa.any_(tiled))
         .subquery("members")
     )
-    # A finished, claimed or running tile may hold an older version of its member.
-    same_family = sa.and_(
-        members.c.campaign_id == CampaignTask.campaign_id,
-        held.task_id == CampaignTask.task_id,
-        held.org == members.c.org,
-        held.name == members.c.name,
+    # A tile pairs with one member of its family, as `_pin` gives each version a tile:
+    # a listed version with its own row, then an older one a swap left on a finished or
+    # claimed tile with an unheld row, in member order.
+    tile_listed = (
+        sa.exists()
+        .where(
+            members.c.campaign_id == CampaignTask.campaign_id,
+            members.c.task_id == CampaignTask.task_id,
+        )
+        .correlate(CampaignTask)
+    )
+    tiles = (
+        sa.select(
+            CampaignTask.campaign_id,
+            CampaignTask.task_id,
+            held.org,
+            held.name,
+            _family_rank(
+                (CampaignTask.campaign_id, held.org, held.name),
+                tile_listed,
+                CampaignTask.task_id,
+                CampaignTask.ordinal,
+            ),
+        )
+        .outerjoin(held, held.task_id == CampaignTask.task_id)
+        .where(CampaignTask.campaign_id == sa.any_(tiled))
+        .subquery("tiles")
+    )
+    member_held = (
+        sa.exists()
+        .where(
+            CampaignTask.campaign_id == members.c.campaign_id,
+            CampaignTask.task_id == members.c.task_id,
+        )
+        .correlate(members)
+    )
+    ranked = sa.select(
+        members,
+        _family_rank(
+            (members.c.campaign_id, members.c.org, members.c.name),
+            member_held,
+            members.c.task_id,
+            members.c.ordinal,
+        ),
+    ).subquery("ranked")
+    paired = sa.and_(
+        tiles.c.campaign_id == ranked.c.campaign_id,
+        tiles.c.org == ranked.c.org,
+        tiles.c.name == ranked.c.name,
+        tiles.c.rank == ranked.c.rank,
     )
     sync = {"synchronize_session": False}
     # Review finding shown invalid: a departed family's tile goes in every state, as the
@@ -362,7 +408,11 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
     await session.execute(
         sa.delete(CampaignTask)
         .where(
-            CampaignTask.campaign_id == sa.any_(tiled), ~sa.exists().where(same_family)
+            sa.tuple_(CampaignTask.campaign_id, CampaignTask.task_id).in_(
+                sa.select(tiles.c.campaign_id, tiles.c.task_id).where(
+                    ~sa.exists().where(paired)
+                )
+            )
         )
         .execution_options(**sync)
     )
@@ -385,46 +435,34 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
         .values(ordinal=CampaignTask.ordinal + shift)
         .execution_options(**sync)
     )
-    # Review finding shown invalid: a family listed at two versions opens a tile for
-    # each, as `_pin` copies every member, so the tiles still match the list's count.
     gained = await session.scalars(
         sa.insert(CampaignTask)
         .from_select(
             ["campaign_id", "task_id", "ordinal", "task_name", "state"],
             sa.select(
-                members.c.campaign_id,
-                members.c.task_id,
-                2 * shift + members.c.ordinal,
-                members.c.name,
+                ranked.c.campaign_id,
+                ranked.c.task_id,
+                2 * shift + ranked.c.ordinal,
+                ranked.c.name,
                 sa.literal("open"),
-            ).where(~sa.exists().where(same_family)),
+            ).where(~sa.exists().where(paired)),
         )
         .returning(CampaignTask.campaign_id)
     )
     gained_ids = set(gained)
+    # Read after the insert, every tile pairs with one member and takes its place.
     place = (
         sa.select(
-            CampaignTask.campaign_id,
-            CampaignTask.task_id,
+            tiles.c.campaign_id,
+            tiles.c.task_id,
             (
                 sa.func.row_number().over(
-                    partition_by=CampaignTask.campaign_id,
-                    order_by=sa.func.min(members.c.ordinal),
+                    partition_by=tiles.c.campaign_id, order_by=ranked.c.ordinal
                 )
                 - 1
             ).label("ordinal"),
         )
-        .join(held, held.task_id == CampaignTask.task_id)
-        .join(
-            members,
-            sa.and_(
-                members.c.campaign_id == CampaignTask.campaign_id,
-                members.c.org == held.org,
-                members.c.name == held.name,
-            ),
-        )
-        .where(CampaignTask.campaign_id == sa.any_(tiled))
-        .group_by(CampaignTask.campaign_id, CampaignTask.task_id)
+        .join(ranked, paired)
         .subquery("place")
     )
     await session.execute(
@@ -460,6 +498,21 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
         .execution_options(**sync)
     )
     return gained_ids
+
+
+def _family_rank(
+    family: tuple[Any, ...], exact: sa.ColumnElement[bool], task_id: Any, ordinal: Any
+) -> sa.Label[int]:
+    """Number tiles or members within each campaign family: listed versions first, by
+    task so the two sides line up, then the rest in ordinal order."""
+    return (
+        sa.func.row_number()
+        .over(
+            partition_by=family,
+            order_by=(sa.case((exact, 0), else_=1), sa.case((exact, task_id)), ordinal),
+        )
+        .label("rank")
+    )
 
 
 def _returned(attempts: _Attempts, now: datetime) -> dict[str, Any]:

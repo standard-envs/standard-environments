@@ -128,11 +128,11 @@ async def return_removed_forks(
     principal: Principal,
     storage: ObjectStorage,
     task_ids: Iterable[UUID],
-) -> list[UUID]:
+) -> None:
     """Return each fork an admin's committed member edit dropped, as the return route
     would; one it refuses or whose return fails keeps its runs, and the rest go on."""
     if not principal.is_admin:
-        return []
+        return
     forks = list(
         await session.scalars(
             sa.select(Task.task_id)
@@ -143,23 +143,18 @@ async def return_removed_forks(
             .order_by(Task.task_id)
         )
     )
-    returned = []
     for fork_task_id in forks:
         try:
             await return_runs(session, principal, storage, fork_task_id)
         except ForkRunReturnRefused as refused:
             await session.rollback()
             logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
-            continue
         except Exception:
             # The edit has committed, so one fork's failure must not answer 500 for it.
             await session.rollback()
             logger.exception(
                 "dropped fork %s kept its runs after an error", fork_task_id
             )
-            continue
-        returned.append(fork_task_id)
-    return returned
 
 
 async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:

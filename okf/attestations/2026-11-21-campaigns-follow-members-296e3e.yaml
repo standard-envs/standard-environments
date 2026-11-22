@@ -110,3 +110,10 @@
   status: pass
   method: "Reread the Pinned tasks on Community bullet against campaigns.adopt_scored (scope narrowed to filling or open unless the start passes its setup) and campaigns._replay (outer join to the tiles, fallback position before the range)."
   details: "A member write during a start's launch leaves new tiles open for the sweep instead of reading the empty setup; a join replayed after its tasks left reports the count it launched and resumes at its range's start."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T01:19:14Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Pinned tasks bullet against _match_members and _family_rank after the one-to-one family pairing fix: a second listed version gets its own tile, and dropping one of two versions deletes only its tile."

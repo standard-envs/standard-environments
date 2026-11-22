@@ -527,6 +527,63 @@ async def test_a_new_version_moves_open_tiles_and_leaves_claimed_ones(
     ]
 
 
+async def test_a_tile_left_on_its_launch_version_survives_a_member_edit(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A claimed tile a pushed fix left on its launch version keeps that version and
+    state through a later admin edit of the member list."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    pushed = await _push_fix(client, session, tmp_path, tasks[0])
+    listed = [pushed, *tasks[1:]]
+
+    await _order(client, benchmark_id, listed[:5], listed)
+
+    assert await _tiles(session, started["campaign_id"]) == [
+        (0, tasks[0], "claimed"),
+        (1, tasks[1], "claimed"),
+        *((ordinal, task_id, "open") for ordinal, task_id in enumerate(tasks[2:5], 2)),
+    ]
+    assert (await _campaign(session, started["campaign_id"])).task_total == 5
+
+
+async def test_each_listed_version_of_a_family_holds_its_own_tile(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A family listed at two versions holds a tile for each, as a start pins it: adding
+    the older version back opens its tile, and dropping it again removes only that."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    pushed = await _push_fix(client, session, tmp_path, tasks[2])
+    listed = [*tasks[:2], pushed]
+    older = await session.get(Task, tasks[2])
+    assert older is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(older.task_id), "digest": older.digest}]},
+        headers=as_user(ADMIN),
+    )
+
+    assert appended.status_code == 200, appended.text
+    assert await _tiles(session, started["campaign_id"]) == [
+        (0, tasks[0], "claimed"),
+        (1, tasks[1], "claimed"),
+        (2, pushed, "open"),
+        (3, tasks[2], "open"),
+    ]
+    assert (await _campaign(session, started["campaign_id"])).task_total == 4
+
+    await _order(client, benchmark_id, listed, [*listed, tasks[2]])
+
+    assert await _tiles(session, started["campaign_id"]) == [
+        (0, tasks[0], "claimed"),
+        (1, tasks[1], "claimed"),
+        (2, pushed, "open"),
+    ]
+    assert (await _campaign(session, started["campaign_id"])).task_total == 3
+
+
 async def test_a_starting_campaigns_open_tiles_follow_a_new_version(
     client, session, users, fake_catalogs, tmp_path
 ) -> None:
