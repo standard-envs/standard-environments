@@ -347,7 +347,9 @@ async def source_job_trial_counts(
 
 def _judge_shares_the_agent_gateway(judge_model: str) -> bool:
     """A stored judge alias that spends the agent's own gateway: `_gateway_judge_intent`
-    stores the alias after stripping litellm's `openai/` wrapper, so match both."""
+    stores the alias after stripping litellm's `openai/` wrapper, so match both. The
+    route records only this alias (no judge provider or credential column), and these
+    are the two providers `judge_billed_by_platform_gateway` admits a judge on."""
     return any(
         is_self_hosted_judge_route(value) or is_cheaperinference_judge_route(value)
         for value in (judge_model, f"openai/{judge_model}")

@@ -678,6 +678,10 @@ def test_a_skipped_agent_steps_timeout_does_not_block_a_grading_retry() -> None:
             }
         ]
     )
+    # A zero-call source: the fixture's job usage and top-level agent record do not
+    # belong to this case.
+    payload.pop("_ge_gateway_usage")
+    payload["agent_result"] = {"n_input_tokens": 0}
     assert source_agent_refusal(payload) is None
 
 
