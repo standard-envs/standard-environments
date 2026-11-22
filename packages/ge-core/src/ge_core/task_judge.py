@@ -133,6 +133,9 @@ def task_default_judge_selector(
     model_id = next(
         (judge.removeprefix(lead) for lead in leads if judge.startswith(lead)), ""
     )
+    # Review finding shown invalid: every route key is minted with no `max_budget` (the
+    # per-run limit went 2026-11-06), whichever row, so this adds no exposure an OpenAI
+    # key lacks; Code rule 12 adds no cap without an incident.
     selector = f"{prefix}/{model_id}"
     # A selector the route shape refuses would leave the key bound, so it fails here.
     if (
