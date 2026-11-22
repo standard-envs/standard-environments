@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import sys
@@ -139,7 +140,10 @@ def test_operator_names_the_agent_and_can_preview() -> None:
 async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     session, users
 ) -> None:
-    """Argon prices from its prefixed listing; other rows stay untouched."""
+    """Argon prices from its prefixed listing; other rows stay untouched.
+    The bundled LiteLLM map is the same object, with the same entries, afterwards."""
+    bundled = litellm.model_cost
+    bundled_entries = copy.deepcopy(bundled)
     session.add_all(
         [
             _trial(ARGON_ID, "gemini-4-argon"),
@@ -191,7 +195,35 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
         session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP
     )
     assert (again.scanned, again.updated) == (2, 0)
-    assert "gemini/gemini-4-argon" not in litellm.model_cost
+    # Argon is already in the bundled map (litellm 1.109.0, #2479), so its
+    # absence does not show that the swap was restored. Identity misses an
+    # in-place write; the copied entries catch that write.
+    assert litellm.model_cost is bundled
+    assert litellm.model_cost == bundled_entries
+
+
+async def test_a_pricing_error_restores_the_bundled_map(
+    session, users, monkeypatch
+) -> None:
+    """A pricing error still puts the bundled LiteLLM map back, unchanged."""
+    bundled = litellm.model_cost
+    bundled_entries = copy.deepcopy(bundled)
+    session.add(_trial(ARGON_ID, "gemini-4-argon"))
+    await session.commit()
+
+    def explode(*_args: object, **_kwargs: object) -> None:
+        """Stand in for a pricing failure after the map was swapped."""
+        raise RuntimeError("pricing failed")
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_pricing_backfill.aggregate_cost_usd", explode
+    )
+    with pytest.raises(RuntimeError, match="pricing failed"):
+        await backfill_harbor_pricing(
+            session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP
+        )
+    assert litellm.model_cost is bundled
+    assert litellm.model_cost == bundled_entries
 
 
 async def test_a_trial_priced_before_its_summary_was_kept_in_step_is_repaired(
