@@ -753,11 +753,11 @@ async def test_a_stored_codex_biology_stop_scores_0(session, users, tmp_path) ->
     assert quoted_job.status == RunStatus.FAILED
 
 
-async def test_a_two_trial_job_succeeds_once_both_stops_are_repaired(
+async def test_a_two_trial_job_succeeds_once_one_stop_is_repaired_and_stays_so(
     session, users, tmp_path
 ) -> None:
-    """Red before: the job's error repeats only the first trial's message, so a later
-    repair that passed only its own message left the job failed for good."""
+    """The job's error repeats only the first trial's message; one repaired attempt,
+    by the demotion rule, makes the job succeed, and the second repair keeps it."""
     stop = {"type": "turn.failed", "error": {"message": _BIOLOGY_STOP}}
     first, second = sorted(
         [await _codex_trial(session, tmp_path, stop) for _ in range(2)],
@@ -781,7 +781,7 @@ async def test_a_two_trial_job_succeeds_once_both_stops_are_repaired(
     once = await backfill_soft_refusals(session, resolve, limit=1)
     await session.refresh(job)
     assert [r.trial_id for r in once.repaired] == [first.trial_id]
-    assert job.status == RunStatus.FAILED
+    assert (job.status, job.last_error) == (RunStatus.SUCCEEDED, None)
     rest = await backfill_soft_refusals(session, resolve, after=once.last_trial_id)
     await session.refresh(job)
 
