@@ -5,3 +5,10 @@
   status: pass
   method: "Read the merge-check temp paragraph against gate_temp.prune_gate_temp_dirs and the marker rules in _in_use; the rest of the note was not re-read."
   details: "Attested: the start pass removes a gate folder whose owner.pid names a dead process; a folder from a gate older than the marker is left for an operator."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2576-followup"
+  at: "2026-11-22T09:39:31.654125Z"
+  kind: reread
+  status: pass
+  method: "Read the merge-check temp paragraph against gate_temp._signal_children, child_start and deliver_held_stops; the rest of the note was not re-read."
+  details: "Attested: a stop sent to the gate alone reaches each recorded command group once, and only after that child's marker exists; a marker-write failure stops the child before the stop is replayed."

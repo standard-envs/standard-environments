@@ -1007,14 +1007,23 @@ def test_a_callers_own_group_is_left_to_the_caller(tmp_path, monkeypatch) -> Non
         seen.append(dict(options))
         return real_popen(command, **options)
 
+    recorded: list[int] = []
+    real_record = run_touched_tests.record_child_in_scopes
+
+    def record(pid: int, group: int | None = None) -> None:
+        """Note a recorded child, then record it as the runner does."""
+        recorded.append(pid)
+        real_record(pid, group)
+
     monkeypatch.setattr(run_touched_tests.subprocess, "Popen", watched)
-    with gate_temp_dir("ge-prepush-tree-", root=root) as folder:
+    monkeypatch.setattr(run_touched_tests, "record_child_in_scopes", record)
+    with gate_temp_dir("ge-prepush-tree-", root=root):
         run_touched_tests.run(
             [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=-1
         )
 
         assert seen and seen[0].get("process_group") == -1
-        assert not list((folder / gate_temp.CHILDREN_DIR).glob("*"))
+        assert recorded == [], "a caller's own group was recorded"
 
 
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
@@ -1112,15 +1121,19 @@ def test_a_stop_reaches_a_child_group_once(tmp_path, monkeypatch) -> None:
     two, so a suite cannot read the second as a request to kill its lanes."""
     root = _gate_root(tmp_path)
     sent: list[tuple[int, int]] = []
+    ready_r, ready_w = os.pipe()
     child = subprocess.Popen(
         [
             sys.executable,
             "-c",
-            "import signal, time\n"
+            "import os, signal, sys, time\n"
             "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+            "os.write(int(sys.argv[1]), b'g')\n"
             "time.sleep(30)\n",
+            str(ready_w),
         ],
         process_group=0,
+        pass_fds=(ready_w,),
     )
     try:
         with (
@@ -1128,6 +1141,8 @@ def test_a_stop_reaches_a_child_group_once(tmp_path, monkeypatch) -> None:
             gate_temp_dir("ge-prepush-contracts-", root=root),
         ):
             gate_temp.record_child_in_scopes(child.pid, child.pid)
+            _readable(ready_r)
+            assert os.read(ready_r, 1) == b"g", "the child never ignored TERM"
             real_killpg = gate_temp.os.killpg
 
             def watch(pgid: int, number: int) -> None:
@@ -1140,6 +1155,9 @@ def test_a_stop_reaches_a_child_group_once(tmp_path, monkeypatch) -> None:
 
             assert sent == [(child.pid, signal.SIGTERM)], sent
     finally:
+        for descriptor in (ready_r, ready_w):
+            with contextlib.suppress(OSError):
+                os.close(descriptor)
         with contextlib.suppress(ProcessLookupError):
             os.killpg(child.pid, signal.SIGKILL)
         child.wait()
@@ -1261,6 +1279,50 @@ def test_a_held_stop_waits_for_the_marker(tmp_path, monkeypatch) -> None:
         signal.signal(signal.SIGTERM, previous)
 
     assert len(marks) == 1 and marks[0], marks
+
+
+def test_a_raising_handler_does_not_stop_the_other_held_stops(tmp_path) -> None:
+    """A raising handler must not keep the other held stop from arriving."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-raising"
+    folder.mkdir()
+    seen: list[int] = []
+
+    def stop(number: int, _frame: object) -> None:
+        """Record the stop, and fail the first one."""
+        seen.append(number)
+        if number == signal.SIGTERM:
+            raise RuntimeError("the stop failed")
+
+    previous = signal.signal(signal.SIGTERM, stop)
+    previous_hup = signal.signal(signal.SIGHUP, stop)
+    owned = gate_temp._Owned(folder)
+    owned.install()
+    try:
+        with pytest.raises(RuntimeError), gate_temp.child_start():
+            os.kill(os.getpid(), signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGHUP)
+    finally:
+        owned.restore()
+        signal.signal(signal.SIGTERM, previous)
+        signal.signal(signal.SIGHUP, previous_hup)
+
+    assert sorted(seen) == [signal.SIGHUP, signal.SIGTERM], seen
+
+
+def test_an_in_memory_child_with_a_stale_identity_reads_dead(tmp_path) -> None:
+    """The in-memory record carries the identity the marker has: a reused pid with a
+    different start identity keeps no folder."""
+    root = _gate_root(tmp_path)
+    folder = root / "ge-prepush-tree-in-memory"
+    folder.mkdir()
+    gate_temp.record_child(folder, os.getpid())
+    (folder / gate_temp.CHILDREN_DIR / str(os.getpid())).unlink()
+    gate_temp._CHILDREN[str(folder)] = {os.getpid(): "0" * 16}
+    try:
+        assert not gate_temp._children_alive(folder)
+    finally:
+        gate_temp.forget_child(folder, os.getpid())
 
 
 def test_a_marker_whose_identity_probe_failed_still_reads_alive(
