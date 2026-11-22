@@ -1029,7 +1029,7 @@ async def test_an_invalid_utf8_transcript_is_not_eligible(
 
 
 async def test_a_projection_with_no_recognized_steps_is_not_eligible(
-    client, session, users, tmp_path
+    client, session, users, tmp_path, monkeypatch
 ) -> None:
     """Valid but unsupported records fold to nothing; an empty fold must not
     replace the bounded tail-and-download view (PR 243, Codex)."""
@@ -1061,6 +1061,12 @@ async def test_a_projection_with_no_recognized_steps_is_not_eligible(
     row = await session.get(TrialTranscriptProjection, trial.trial_id)
     assert row is not None and row.document is None
     assert row.version == TRANSCRIPT_PROJECTION_VERSION
+    from ge_api.routers import trials as trials_router
+
+    def fail_if_folded(*_args, **_kwargs):
+        raise AssertionError("the cached negative row must not fold again")
+
+    monkeypatch.setattr(trials_router, "project_single_step_transcript", fail_if_folded)
     assert (
         await client.get(
             f"/trials/{trial.trial_id}/artifacts/projected-transcript",

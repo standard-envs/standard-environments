@@ -73,6 +73,8 @@ logger = logging.getLogger(__name__)
 # One version covers every harness, so raising it marks every stored projection stale
 # and the start pass re-extracts each one once, even where the extraction is unchanged.
 EXTRACTOR_VERSION = 9
+#: A bounded transcript fold for metrics; prepared display has its own budget.
+MAX_METRIC_FOLD_BYTES = 64 * 1024 * 1024
 #: Token counts a harness records only in a step's `metrics.extra`, by each harness's
 #: path (Claude Code, mini-swe-agent, Codex, OpenCode); the first path present wins.
 STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
@@ -516,7 +518,10 @@ def extract_metrics_result(
         )
     ):
         projected = project_single_step_transcript(
-            resolved.trial_dir, resolved.agent_name, resolved.tree
+            resolved.trial_dir,
+            resolved.agent_name,
+            resolved.tree,
+            max_bytes=MAX_METRIC_FOLD_BYTES,
         )
         if projected is not None:
             document = {**(document or {}), **projected.model_dump(mode="json")}
@@ -959,6 +964,8 @@ async def _project_metrics(
         await resolved.aclose()
     missing_local_output = (
         _stale_projection(cached, revision, EXTRACTOR_VERSION)
+        and cached is not None
+        and cached.source_revision != revision
         and document is None
         and not limit_refused
         and resolved.tree is None

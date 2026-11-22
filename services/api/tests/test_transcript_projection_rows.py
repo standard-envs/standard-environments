@@ -328,3 +328,27 @@ async def test_a_stale_row_survives_a_stream_refresh_with_no_projectable_source(
     assert projected is not None and projected.steps[0]["message"] == "kept old fold"
     row = await session.get(TrialTranscriptProjection, trial_id)
     assert row is not None and row.document is not None
+
+
+async def test_a_null_projection_never_replaces_a_stored_document(
+    session, users
+) -> None:
+    """The conflict guard treats JSON null as no document, not an overwrite."""
+    from ge_api.services.transcript_projection import record_projection
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _result(trial_id),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+    await record_projection(session, trial_id, _projection("kept"))
+    row = await session.get(TrialTranscriptProjection, trial_id)
+    assert row is not None
+    row.version = 1
+    await session.commit()
+    await record_projection(session, trial_id, None)
+    await session.refresh(row)
+    assert row.document is not None
+    assert row.document["steps"][0]["message"] == "kept"

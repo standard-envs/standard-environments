@@ -87,27 +87,25 @@ async def record_projection(
     statement = pg_insert(TrialTranscriptProjection).values(
         trial_id=trial_id, document=document, version=TRANSCRIPT_PROJECTION_VERSION
     )
-    statement = statement.on_conflict_do_update(
-        index_elements=["trial_id"],
-        set_={
-            "document": statement.excluded.document,
-            "version": statement.excluded.version,
-        },
-        # Older rows refresh; a current row replaces only a not-eligible document.
-        where=sa.and_(
-            sa.or_(
+    if document is None:
+        # A negative result never replaces a stored document; it only fills no row.
+        statement = statement.on_conflict_do_nothing(index_elements=["trial_id"])
+    else:
+        statement = statement.on_conflict_do_update(
+            index_elements=["trial_id"],
+            set_={
+                "document": statement.excluded.document,
+                "version": statement.excluded.version,
+            },
+            # Older rows refresh; a current row replaces only a not-eligible document.
+            where=sa.or_(
                 TrialTranscriptProjection.version < statement.excluded.version,
                 sa.func.coalesce(
                     sa.func.jsonb_typeof(TrialTranscriptProjection.document), "null"
                 )
                 == "null",
             ),
-            sa.or_(
-                statement.excluded.document.is_not(None),
-                TrialTranscriptProjection.document.is_(None),
-            ),
-        ),
-    )
+        )
     try:
         async with session.begin_nested():
             await session.execute(statement)
