@@ -46,7 +46,7 @@ async def patch_payload(
         if isinstance(row, Trial)
         else (Job, Job.job_id == row.job_id)
     )
-    held = row.harbor_payload or {}
+    held = (row.harbor_payload or {}) if guard else {}
     where = [identity]
     for key in guard:
         # A key absent from the row stays absent; a present one must hold its value.

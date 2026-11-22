@@ -2968,11 +2968,13 @@ async def ingest_trial_result(
 
     if attempt_failure is not None and attempt_failure.phase == "agent":
         # As the backfills do, fail the scored replacements of a source that stores an
-        # agent failure here; any other failure walks nothing. Review finding shown
-        # invalid: two queries per chain link, the backfills' own, and no measured
-        # chain depth or ingest latency asks for a batch or a skip.
+        # agent failure here; any other failure walks nothing.
         stored = await session.get(Trial, trial_id, populate_existing=True)
         if stored is not None:
+            # Review finding shown invalid: the recheck is asked with no replacement
+            # yet, since one scored after this walk reads is found only by it (see
+            # `..._scored_in_the_ingest_walks_window_...`); two queries per chain link
+            # are the backfills' own, and no measured depth or latency asks for a skip.
             replaced: list[UUID] = []
             jobs: set[UUID] = set()
             await fail_replacements_of(

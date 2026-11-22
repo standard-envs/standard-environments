@@ -139,3 +139,29 @@ async def test_patch_payload_sets_and_clears_by_key_on_a_row_read_before_a_commi
     assert stored == carried
     assert stored["added"] == 7 and "dropped" not in stored
     assert stored[RETAINED_METRICS_KEY] == {"n": 1}
+
+
+@pytest.mark.parametrize("model", [Trial, Job])
+async def test_a_patch_with_no_guard_works_on_a_row_whose_payload_is_expired(
+    isolated_engine, model
+) -> None:
+    """Only a guard reads the row's held payload, so a patch without one writes through
+    a row an ORM update expired, where a read would lazy-load outside the event loop."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
+        await seed.flush()
+        if model is Trial:
+            seed.add(row := _trial(412))
+            row_id = row.trial_id
+        else:
+            row_id = await _batch_job(seed)
+        await seed.commit()
+    async with factory() as session:
+        held = await session.get(model, row_id)
+        assert held is not None
+        session.expire(held, ["harbor_payload"])
+
+        assert await patch_payload(session, held, {"set": 1})
+
+        assert held.harbor_payload["set"] == 1

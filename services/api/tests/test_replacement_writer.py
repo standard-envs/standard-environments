@@ -21,6 +21,7 @@ from ge_api.services import replacement_failure
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.regrade import unknown_source_agent_failure
 from ge_api.services.replacement_failure import (
+    ask_demotion,
     fail_stored_attempt,
     inherited_by,
     recheck_replacements,
@@ -378,6 +379,19 @@ async def test_an_equal_recheck_is_queued_once_and_another_trials_beside_it(
         for trial_id in (one, one, other):
             ask_recheck(session, partial(recheck_replacements, trial_id=trial_id))
         assert len(session.sync_session.info[RECHECK_KEY][1]) == 2
+
+
+async def test_equal_demotion_asks_are_queued_once_whatever_order_the_jobs_come_in(
+    isolated_engine,
+) -> None:
+    """Two asks to demote the same jobs are one ask, so a recheck and an ingest walk in
+    one transaction run one demotion scan."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    first, second = uuid4(), uuid4()
+    async with factory() as session:
+        ask_demotion(session, {first, second})
+        ask_demotion(session, [second, first])
+        assert len(session.sync_session.info[RECHECK_KEY][1]) == 1
 
 
 class _Counted:

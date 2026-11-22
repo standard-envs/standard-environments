@@ -101,11 +101,11 @@ async def recheck_replacements(session: AsyncSession, *, trial_id: UUID) -> None
 
 def ask_demotion(session: AsyncSession, job_ids: Iterable[UUID]) -> None:
     """Ask for *job_ids*' demotion once this session's commit succeeds."""
-    if ids := sorted(set(job_ids)):
+    if ids := tuple(sorted(set(job_ids))):
         ask_recheck(session, partial(_demote_jobs, job_ids=ids))
 
 
-async def _demote_jobs(session: AsyncSession, *, job_ids: list[UUID]) -> None:
+async def _demote_jobs(session: AsyncSession, *, job_ids: tuple[UUID, ...]) -> None:
     """Fail each of *job_ids* whose every attempt now failed."""
     await demote_failed_jobs(session, job_ids)
 
@@ -259,13 +259,13 @@ async def _walk_replacements(
                 elif rewritable:
                     # A walk started below that agent (a rewalk scoped to a later job)
                     # passes the failure stored on the agent, as ingest reads it.
-                    # Review note: a dry run need not read *stamped* here. A retry that
-                    # verified an agent this run fails is that agent's replacement, so
-                    # the agent's own walk stamps it first; a test covers it
-                    # (`..._fails_its_verified_retry_before_a_rewalk`).
                     recorded = await recorded_source_failures(
                         session, [agent], cleared=cleared
                     )
+                    # Review finding shown invalid: a dry run need not read *stamped*
+                    # here. A retry that verified an agent this run fails is that
+                    # agent's replacement, so the agent's own walk stamps it first; a
+                    # test covers it (`..._fails_its_verified_retry_before_a_rewalk`).
                     passed = recorded.get(agent)
                     if passed is not None:
                         # The agent's job names its submitter, which a Batch grader
