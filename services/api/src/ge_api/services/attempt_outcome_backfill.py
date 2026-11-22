@@ -776,6 +776,8 @@ async def _promote_graded_jobs(
         ):
             continue
         eligible.append(identifier)
+    if not eligible:
+        return promoted
     # Full inventory and a counted trial, and not what the demotion would fail again.
     counted = set(
         await session.scalars(

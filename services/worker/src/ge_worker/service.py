@@ -6662,7 +6662,8 @@ class JobService:
             # first saw a job still running and left it, so this catches it up. Review
             # (2026-11-22): it shares this transaction's reads; a failure retries the
             # activity, and the `release_gateway` step still revokes the keys.
-            await demote_failed_jobs(session, [job_id])
+            if row.status is RunStatus.SUCCEEDED:
+                await demote_failed_jobs(session, [job_id])
             await self._release_gateway_route(row)
             # Flush first: the sweep locks a job's route row before its judge's, so this
             # transaction takes them in that order too.
