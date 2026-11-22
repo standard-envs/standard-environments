@@ -748,6 +748,58 @@ def test_a_trim_no_plan_can_be_laid_out_from_leaves_the_case_as_it_was(tmp_path:
     assert not generate.inputs_current(case)
 
 
+def test_a_trim_stores_the_kept_members_and_points_the_case_and_its_plan_at_them(tmp_path: Path, monkeypatch) -> None:
+    """Review (Codex CI, PR B): a trim drops the cut member's files, stores what is left as one new
+    manifest, plans from it and points the case at it, leaving the case fetched."""
+    from types import SimpleNamespace
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    snapshot = _snapshot_module()
+    case = tmp_path / "case"
+    local = case / generate.LOCAL_INPUTS
+    for trial in ("t1", "t2"):
+        (local / "files" / trial).mkdir(parents=True)
+        (local / "files" / trial / "result.json").write_text(json.dumps({"trial_id": trial}))
+    (case / generate.CASE).write_text('target = "round"\n')
+    pointer = f'manifest = "sha256:{"1" * 64}"\nprefix = "s/inputs/"\n'
+    (case / generate.POINTER).write_text(pointer)
+    (case / generate.FETCHED).write_text(pointer)
+    (local / snapshot.RESPONSES_FILE).write_text(json.dumps(_round_responses({"j1": ["t1"], "j2": ["t2"]})))
+    storage = LocalFileStorage(tmp_path / "cas")
+    planned: list[str] = []
+    scanned: list[list[str]] = []
+
+    def plan(_found, _folder, manifest) -> dict:
+        """Record the manifest the plan is laid out from."""
+        planned.append(manifest)
+        return {"total_agents": 2}
+
+    def scan(_found, folder, _kind) -> None:
+        """Record the local files the scan reads."""
+        scanned.append(
+            sorted(p.relative_to(local).as_posix() for p in (folder / generate.LOCAL_INPUTS).rglob("*") if p.is_file())
+        )
+
+    monkeypatch.setattr(snapshot, "plugins_root", lambda: tmp_path)
+    monkeypatch.setattr(snapshot, "plugin", lambda *_args: SimpleNamespace(version="0"))
+    monkeypatch.setattr(snapshot, "build_services", lambda: SimpleNamespace(storage=storage))
+    monkeypatch.setattr(snapshot, "write_plan", plan)
+    monkeypatch.setattr(snapshot, "write_case_scan", scan)
+    asyncio.run(snapshot.trim(case, 1))
+
+    kept = ["files/t1/result.json", snapshot.RESPONSES_FILE]
+    assert scanned == [sorted(kept)]
+    assert not (local / "files" / "t2").exists()
+    staged = json.loads((local / snapshot.RESPONSES_FILE).read_text())
+    assert [m["trial_id"] for m in staged["/rounds/r1"]["members"]] == ["t1"]
+    manifest = generate.pointer_manifest(case)
+    assert planned == [manifest] and manifest != f"sha256:{'1' * 64}"
+    entries = snapshot.decode_layer_manifest(asyncio.run(snapshot.read_layer_manifest(storage, manifest)))
+    assert sorted(e.path for e in entries if not e.directory) == sorted(f"s/inputs/{path}" for path in kept)
+    assert generate.inputs_current(case)
+
+
 def test_snapshot_keeps_no_notes_that_cannot_be_graded(tmp_path: Path) -> None:
     """`snapshot.py --criteria` copies the principal's notes only when every row can be graded."""
     snapshot = _snapshot_module()

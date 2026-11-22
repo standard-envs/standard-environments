@@ -11,8 +11,7 @@ files (`inputs.cas.toml`), what they hold (`scan.json`), the skill's plan for th
 which agents run, so the task's steps) and `case.toml`, all committed, plus the files themselves
 in `inputs/` for local runs (gitignored). `--criteria` adds the principal's notes on the recorded
 report as the case's own rubric rows (`criteria.toml`); `--replan <case>` records the plan of a
-case snapshotted before plans were recorded. `--trim <case> --keep <n>` cuts a round case to n of
-its members, each capability in turn, and stores them as the case's new inputs.
+case snapshotted before plans were recorded.
 
     uv run python packages/plugins/run-analysis/evals/generator/snapshot.py \
         --analysis 183ea869 --out packages/plugins/run-analysis/evals/generator/cases/<slug>
@@ -266,7 +265,7 @@ def trimmed_round(responses: dict[str, dict], keep: int) -> tuple[dict[str, dict
 
     by_capability: dict[str, list[dict]] = {}
     for member in sorted(found["members"], key=lambda m: (reward(m), m["trial_id"])):
-        # The primary capability, as `ra_fetch.task_identity` groups a task's attempts.
+        # The primary capability, as `ra_fetch.task_record` groups a task's attempts.
         capabilities = responses[f"/tasks/{member['task_id']}"].get("capabilities") or []
         primary = next((c["key"] for c in capabilities if c.get("primary")), "")
         by_capability.setdefault(primary, []).append(member)

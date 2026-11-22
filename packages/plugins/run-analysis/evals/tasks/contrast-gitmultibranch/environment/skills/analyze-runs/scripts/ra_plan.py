@@ -285,7 +285,7 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
         # value is what lets it fix the field. one_line keeps each on its own line.
         reasons = "; ".join(ra_common.one_line(message) for message in messages)
         lines.append(f"- your previous analysis was refused; fix: {reasons}")
-    # Review (Devin, PR B): no outcome, reward or verdict here; the analyst scores before the facts show them.
+    # No outcome, reward or verdict here: the analyst scores each attempt before the facts file shows them.
     for e in unit["executions"]:
         unread = (
             " (its files are not readable with this key: judge it from the facts only)"
