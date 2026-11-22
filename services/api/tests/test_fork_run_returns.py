@@ -63,10 +63,12 @@ async def _fork(
     seed: str = "fork",
     version: int = 1,
     digest: str | None = None,
+    task_id: UUID | None = None,
 ) -> Task:
     """A fork as `fork_task` writes it: the owner's private `<parent>-fork`, version 1,
     with the parent's digest as lineage and the parent's provenance."""
     fork = Task(
+        task_id=task_id or uuid4(),
         org=CURATOR,
         name=f"{parent.name}-fork",
         version=version,
@@ -166,8 +168,9 @@ async def _drop_members(client, session, owner: str, *members: Task) -> list[UUI
         for ordinal, task in enumerate(members)
     )
     await session.commit()
+    benchmark_id = benchmark.benchmark_id
     dropped = await client.put(
-        f"/custom-benchmarks/{benchmark.benchmark_id}/tasks",
+        f"/custom-benchmarks/{benchmark_id}/tasks",
         json={
             "task_ids": [],
             "expected_task_ids": [str(task.task_id) for task in members],
@@ -175,6 +178,12 @@ async def _drop_members(client, session, owner: str, *members: Task) -> list[UUI
         headers=as_user(owner),
     )
     assert dropped.status_code == 200, dropped.text
+    left = await session.scalars(
+        sa.select(CustomBenchmarkTask.task_id).where(
+            CustomBenchmarkTask.benchmark_id == benchmark_id
+        )
+    )
+    assert list(left) == []
     return list(await session.scalars(sa.select(TaskRunReturn.fork_task_id)))
 
 
@@ -203,8 +212,12 @@ async def test_a_dropped_fork_whose_return_fails_leaves_the_others_returned(
 ) -> None:
     """A return that errors past the checks keeps that fork's runs, the saved edit still
     answers 200, and the other dropped forks return."""
-    broken = await _fork(session, library.parent, seed="broken", version=2)
+    # Forks return in task id order, so the broken one fails before the other returns.
+    broken = await _fork(
+        session, library.parent, seed="broken", version=2, task_id=UUID(int=1)
+    )
     broken_id, fork_id = broken.task_id, library.fork.task_id
+    assert broken_id < fork_id
     real = fork_run_returns.unedited_forks
 
     async def flaky(session, principal, storage, task_ids):
