@@ -145,7 +145,7 @@ def test_the_upgrade_restores_only_the_owners_cut_copies(database_url) -> None:
 
 
 def test_a_restore_pass_changes_each_row_once_across_batches(database_url) -> None:
-    """Stepping the statement two trials at a time restores the same rows as one pass."""
+    """Stepping the statement two trials at a time restores the rows one pass would."""
     with temporary_migrated_database(database_url, purpose="restore-batches") as url:
         config = _alembic_config(url)
         command.downgrade(config, BEFORE)
