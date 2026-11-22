@@ -513,9 +513,9 @@ def test_attest_deduplicates_repeated_note_paths_and_keeps_first_order(
         app,
         [
             "attest",
-            str(other),
             str(tmp_path / NOTE),
             str(other),
+            str(tmp_path / NOTE),
             "--by",
             "codex/a",
             "--method",
@@ -531,9 +531,44 @@ def test_attest_deduplicates_repeated_note_paths_and_keeps_first_order(
     records, problems = load_attestations(okf)
     assert problems == []
     assert [record.note for record in records] == [
-        "okf/architectures/other.md",
         NOTE,
+        "okf/architectures/other.md",
     ]
+
+
+def test_attest_deduplicates_distinct_paths_to_same_canonical_note(
+    tmp_path: Path,
+) -> None:
+    """Distinct spellings of one note produce one canonical record."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    alias_dir = note.parent / "alias"
+    alias_dir.mkdir()
+    alias = alias_dir / ".." / note.name
+    assert str(alias) != str(note)
+    assert alias.resolve() == note.resolve()
+
+    result = runner.invoke(
+        app,
+        [
+            "attest",
+            str(alias),
+            str(note),
+            "--by",
+            "codex/a",
+            "--method",
+            "Read the note.",
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert [record.note for record in records] == [NOTE]
 
 
 @pytest.mark.parametrize("by", ["", "   "])
