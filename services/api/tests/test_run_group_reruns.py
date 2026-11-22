@@ -806,6 +806,9 @@ async def test_a_submitter_who_cannot_read_the_group_gets_no_trial_rerun_offer(
     allowed = await client.get(f"/trials/{trial.trial_id}", headers=as_user(LAB))
     assert allowed.status_code == 200, allowed.text
     assert allowed.json()["latest_version_rerun"] is not None
+    owner = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+    assert owner.status_code == 200, owner.text
+    assert owner.json()["latest_version_rerun"] is None
     monkeypatch.setattr(
         "ge_api.services.trial_projection.can_read_run_group",
         lambda group, principal: False,
