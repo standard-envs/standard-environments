@@ -88,3 +88,9 @@
   kind: reread
   status: pass
   method: "Re-read against the new retry watch columns: jobs.n_total_trials and job_gateway_routes.judge_model now wake a group's retry state."
+- note: "okf/architectures/run-submission.md"
+  by: "lane8/2436b-followup"
+  at: "2026-11-22T22:03:09.273815Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the CheaperInference case and the removed payload-list helper; the one-trial rule still names the judge exclusion."
