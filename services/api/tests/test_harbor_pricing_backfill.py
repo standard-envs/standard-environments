@@ -202,6 +202,30 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     assert litellm.model_cost == bundled_entries
 
 
+async def test_a_pricing_error_restores_the_bundled_map(
+    session, users, monkeypatch
+) -> None:
+    """A pricing error still puts the bundled LiteLLM map back, unchanged."""
+    bundled = litellm.model_cost
+    bundled_entries = copy.deepcopy(bundled)
+    session.add(_trial(ARGON_ID, "gemini-4-argon"))
+    await session.commit()
+
+    def explode(*_args: object, **_kwargs: object) -> None:
+        """Stand in for a pricing failure after the map was swapped."""
+        raise RuntimeError("pricing failed")
+
+    monkeypatch.setattr(
+        "ge_api.services.harbor_pricing_backfill.aggregate_cost_usd", explode
+    )
+    with pytest.raises(RuntimeError, match="pricing failed"):
+        await backfill_harbor_pricing(
+            session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP
+        )
+    assert litellm.model_cost is bundled
+    assert litellm.model_cost == bundled_entries
+
+
 async def test_a_trial_priced_before_its_summary_was_kept_in_step_is_repaired(
     session, users
 ) -> None:
