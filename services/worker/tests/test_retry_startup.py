@@ -281,6 +281,35 @@ async def test_a_lock_stuck_through_every_waiting_call_backs_off_further_and_esc
     ] == ["WARNING"] * 4 + ["ERROR"]
 
 
+async def test_a_storage_outage_through_the_retry_window_escalates(caplog) -> None:
+    """A source deferred on every pass keeps the backoff growing, so the drain logs
+    ERROR past the step's maximum retry interval, then decides it once storage is up."""
+    import logging
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    bad = uuid4()
+    deferred = AutomaticRetryBatchResult(0, 0, 0, 0, deferred=(bad,))
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    recovered = AutomaticRetryBatchResult(1, 1, 0, 0, sources=(bad,))
+    outage = [step for _ in range(5) for step in (deferred, empty)]
+    batch = AsyncMock(side_effect=[*outage, recovered, empty])
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+    with caplog.at_level(logging.INFO, logger="ge_worker"):
+        await main._drain_automatic_retries(service, sleep=sleep)
+
+    assert [call.args[0] for call in sleep.await_args_list] == [5, 10, 20, 30, 30]
+    assert [
+        record.levelname
+        for record in caplog.records
+        if "storage unavailable" in record.getMessage()
+    ] == ["WARNING"] * 4 + ["ERROR"]
+    assert batch.await_count == 12
+
+
 async def test_repeated_drain_crashes_escalate_after_backoff(
     monkeypatch, caplog
 ) -> None:
