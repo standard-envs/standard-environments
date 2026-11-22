@@ -298,6 +298,7 @@ async def test_a_failing_recheck_leaves_the_rechecks_asked_after_it(
 
     assert await _statuses(factory, replacement_id) == {"errored"}
     assert "ConnectionError" in caplog.text
+    assert "post-commit breaks failed" in caplog.text
 
 
 async def test_a_failing_recheck_logs_its_error_class_and_no_bound_values(
@@ -317,7 +318,7 @@ async def test_a_failing_recheck_logs_its_error_class_and_no_bound_values(
 
     await _run(held)
 
-    assert "replacement source recheck failed" in caplog.text
+    assert "post-commit breaks failed" in caplog.text
     assert "trial-payload-marker" not in caplog.text
 
 
@@ -432,3 +433,23 @@ async def test_a_demotion_asked_for_no_jobs_starts_nothing(
         await session.commit()
 
     assert held == []
+
+
+async def test_a_failing_demotion_is_logged_as_a_demotion(
+    isolated_engine, held, monkeypatch, caplog
+) -> None:
+    """A demotion that raises names itself in the log, not a replacement recheck."""
+
+    async def breaks(session, job_ids) -> None:
+        """A demotion whose database connection drops."""
+        raise ConnectionError("database restarting")
+
+    monkeypatch.setattr(attempt_outcome_backfill, "demote_failed_jobs", breaks)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as session:
+        ask_demotion(session, [uuid4()])
+        await session.commit()
+
+    await _run(held)
+
+    assert "post-commit _demote_jobs failed: ConnectionError" in caplog.text
