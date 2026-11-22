@@ -111,7 +111,7 @@ run "resolving_an_error_group_is_an_account_and_a_role_of_its_own" {
       && google_project_iam_custom_role.alert_triage_resolver.project == var.project_id
       && google_project_iam_member.alert_triage_resolver_resolves.project == var.project_id
       && google_project_service.required["clouderrorreporting.googleapis.com"].service == "clouderrorreporting.googleapis.com"
-      && toset(google_project_iam_custom_role.alert_triage_resolver.permissions) == toset(["errorreporting.applications.list", "errorreporting.groupMetadata.get", "errorreporting.groupMetadata.update"])
+      && toset(google_project_iam_custom_role.alert_triage_resolver.permissions) == toset(["errorreporting.applications.list", "errorreporting.groups.list", "errorreporting.groupMetadata.get", "errorreporting.groupMetadata.update"])
       && google_project_iam_member.alert_triage_resolver_resolves.role == "projects/test/roles/geAlertTriageErrorResolver"
       && google_project_iam_member.alert_triage_resolver_resolves.member == "serviceAccount:alert-triage-resolver@test.iam.gserviceaccount.com"
     )
@@ -120,10 +120,12 @@ run "resolving_an_error_group_is_an_account_and_a_role_of_its_own" {
 
   assert {
     condition = (
-      google_service_account_iam_member.plugin_run_mints_alert_triage_resolver.role == "roles/iam.serviceAccountTokenCreator"
-      && google_service_account_iam_member.plugin_run_mints_alert_triage_resolver.member == "serviceAccount:ge-dev-plugin-run@test.iam.gserviceaccount.com"
-      && google_service_account_iam_member.plugin_run_mints_alert_triage_resolver.service_account_id == "projects/test/serviceAccounts/alert-triage-resolver@test.iam.gserviceaccount.com"
+      alltrue([
+        for grant in google_service_account_iam_member.deployer_mints_alert_triage_resolver :
+        grant.role == "roles/iam.serviceAccountTokenCreator"
+        && grant.member == "serviceAccount:ge-dev-deployer@test.iam.gserviceaccount.com"
+      ])
     )
-    error_message = "Only the job's account mints the resolver's tokens, and only that account's."
+    error_message = "The Deploy workflow's deployer mints the resolver token for the post-release step."
   }
 }

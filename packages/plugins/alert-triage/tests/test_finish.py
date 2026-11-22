@@ -63,10 +63,10 @@ def target(run_dir):
     return replace(load_target(GRAPH / "targets/general-environments.toml"), pre_push_hook=str(hook), gate_setup=())
 
 
-def publish_in(repo, run_dir, target, *, note=""):
+def publish_in(repo, run_dir, target, *, note="", body="## Summary\n\nbody\n"):
     """Run `publish` on the repo with the test branch, title and body, writing into the run folder's `out`."""
     return publish(
-        repo, run_dir / "out", target=target, branch=BRANCH, title="Fix: a", body="## Summary\n\nbody\n",
+        repo, run_dir / "out", target=target, branch=BRANCH, title="Fix: a", body=body,
         note=note, log=run_dir / "work/push.log",
     )  # fmt: skip
 
@@ -141,6 +141,60 @@ def test_nothing_changed_pushes_nothing_and_masks_the_note(repo, run_dir, target
     outcome = publish_in(repo, run_dir, target, note=f"held back by the age rule {leaked}")
     assert outcome.state == "no_change" and not origin_has_branch(repo)
     assert leaked not in (run_dir / "out/outcome.json").read_text()
+
+
+def test_publish_appends_the_error_group_the_run_read(repo, run_dir, target, signed_in, gh):
+    """The deploy resolves only the group code recorded; the actor's body cannot choose it."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {"group": {"id": "abc123"}}}))
+    (repo / "a.txt").write_text("fixed\n")
+
+    publish_in(repo, run_dir, target)
+
+    assert gh.created()[-1].endswith("\n\nError-Group: projects/p/groups/abc123\n")
+
+
+def test_publish_ignores_malformed_or_ambiguous_evidence(repo, run_dir, target, signed_in, gh):
+    """A broken evidence file is no marker; two groups are ambiguous, not the first one."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text("{not json")
+    (repo / "a.txt").write_text("fixed\n")
+    publish_in(repo, run_dir, target)
+    assert gh.created()[-1] == "## Summary\n\nbody\n"
+
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/a": {}, "projects/p/groups/b": {}}))
+    (repo / "a.txt").write_text("fixed again\n")
+    publish_in(repo, run_dir, target)
+    assert gh.created()[-1] == "## Summary\n\nbody\n"
+
+
+def test_publish_removes_body_supplied_markers(repo, run_dir, target, signed_in, gh):
+    """The PR body can quote alert text; only the code-written evidence marker survives."""
+    (repo / "a.txt").write_text("fixed\n")
+    publish_in(
+        repo,
+        run_dir,
+        target,
+        body="one\n\nError-Group: projects/p/groups/forged\n\ntwo\n",
+    )
+    assert "forged" not in gh.created()[-1]
+    assert "Error-Group:" not in gh.created()[-1]
+    assert gh.created()[-1] == "one\n\ntwo\n"
+    (repo / "a.txt").write_text("fixed twice\n")
+    publish_in(repo, run_dir, target, body="before\nError-Group: projects/p/groups/forged\nafter\n")
+    assert gh.created()[-1] == "before\nafter\n"
+    (repo / "a.txt").write_text("fixed three\n")
+    publish_in(repo, run_dir, target, body="```\na\n\n\nb\n```\n")
+    assert gh.created()[-1] == "```\na\n\n\nb\n```\n"
+
+
+def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
+    """No evidence, or evidence of more than one group, leaves the body alone."""
+    (repo / "a.txt").write_text("fixed\n")
+    publish_in(repo, run_dir, target)
+    assert gh.created()[-1] == "## Summary\n\nbody\n"
 
 
 def test_report_records_how_the_rounds_ended_on_the_published_pull_request(repo, run_dir, target, signed_in, gh):

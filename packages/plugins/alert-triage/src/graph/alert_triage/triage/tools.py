@@ -99,26 +99,29 @@ SIGNED_URL = re.compile(
 )
 
 
-EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]++(?:\.[\w-]++)+")
 IP = re.compile(
-    r"\b(?:\d{1,3}\.){3}\d{1,3}\b|"
-    r"(?<![\w:])(?:::ffff:(?:\d{1,3}\.){3}\d{1,3}|"
-    r"::[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6}|"
-    r"(?::[0-9a-f]{1,4}){2,7})(?![\w:])|"
-    r"(?<![\w:])(?:[0-9a-f]{1,4}:){1,7}:?[0-9a-f]{0,4}(?![\w:])",
+    r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?\b|"
+    r"(?<![\w:.])[0-9a-f:.]+(?![\w:.])",
     re.I,
 )
 
 
 def _mask_ip(match: re.Match[str]) -> str:
     """Mask a token only when it parses as an IP address, never a clock time or stack address."""
-    if match[0] == "::":
-        return match[0]
+    original = match[0]
+    token = original.rstrip(".")
+    suffix = original[len(token) :]
+    if token == "::":
+        return original
+    host, _, port = token.rpartition(":")
+    if port.isdigit() and token.count(":") == 1:
+        token = host
     try:
-        ipaddress.ip_address(match[0])
+        ipaddress.ip_address(token)
     except ValueError:
-        return match[0]
-    return "[redacted:ip]"
+        return original
+    return "[redacted:ip]" + suffix
 
 
 def _safe_text(text: str) -> str:
@@ -176,7 +179,8 @@ def read_tools(
     window: tuple[datetime, datetime],
     web: WebClient | None = None,
 ) -> list[BaseTool]:
-    """Build the agent's tools; none can write outside the run's own evidence or read outside `window`."""
+    """Build the agent's tools; none writes outside the evidence, and only Error Reporting stats read
+    beyond `window`, over the one-day, one-week or 30-day period they name."""
     site = web or WebClient(sites=())
     # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
     evidence_lock = Lock()

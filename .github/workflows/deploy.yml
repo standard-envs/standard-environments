@@ -21,6 +21,7 @@ permissions:
   contents: read
   deployments: write
   id-token: write
+  pull-requests: read
 
 jobs:
   pending:
@@ -204,6 +205,16 @@ jobs:
           workload_identity_provider: ${{ env.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
+      - name: Record the previous successful release
+        if: env.SUPERSEDED != 'true'
+        run: |
+          if ! previous="$(infra/main-vm/last-release.sh sha 2>/dev/null)"; then
+            echo "::warning title=Error group not resolved::the previous release cannot be read"
+            echo "PREVIOUS_RELEASE_LOOKUP=failed" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          echo "PREVIOUS_RELEASE_SHA=$previous" >> "$GITHUB_ENV"
+
       # zero-cache serves every older client and refuses a newer one, so a fresh build's Zero
       # runs before its web (#1195); a rollback moves Zero after the web, below.
       - name: Release Zero first and wait for its report
@@ -332,6 +343,184 @@ jobs:
             --keep-payload "$RUNNER_TEMP/previous-payload.json" \
             ${ZERO_KEPT:+--skip zero} \
             || echo "::warning title=Old images not pruned::the next release retries"
+
+      - name: Resolve the Error Reporting group a merged fix names
+        # The deploy is already the event; a warning never fails a release that went out.
+        if: env.SUPERSEDED != 'true' && github.event_name == 'workflow_run'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          read_object() {
+            local uri="$1" listing
+            if ! listing="$(gcloud storage ls "$uri" 2>&1)"; then
+              if grep -Eqi 'matched no objects|not found|404' <<<"$listing"; then
+                return 0
+              fi
+              return 1
+            fi
+            gcloud storage cat "$uri"
+          }
+          if [ "${PREVIOUS_RELEASE_LOOKUP:-}" = "failed" ]; then
+            echo "::warning title=Error group not resolved::the previous release cannot be read; scanning this commit only"
+            commits="$COMMIT"
+          elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ] && [ "$PREVIOUS_RELEASE_SHA" != "$COMMIT" ]; then
+            if ! commits="$(uv run python scripts/resolve_error_groups.py --commits "$PREVIOUS_RELEASE_SHA" "$COMMIT")"; then
+              echo "::warning title=Error group not resolved::the release range cannot be read"
+              exit 0
+            fi
+          else
+            commits="$COMMIT"
+          fi
+          # The plugin opens its pull requests as the target repository's owner, a non-secret
+          # setting both sides already carry; a PR from any other login is warned about and skipped.
+          plugin_login="${GITHUB_REPOSITORY_OWNER}"
+          pulls_file="${PWD}/.ge-error-group-pulls"
+          : > "$pulls_file"
+          while read -r sha; do
+            [ -n "$sha" ] || continue
+            if ! pulls="$(gh api --paginate "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" | jq -c '.[] | select(.merged_at != null) | {number: .number, author: .user.login, body: .body}')"; then
+              echo "::warning title=Error group not resolved::the pull request lookup for $sha failed"
+              exit 0
+            fi
+            while IFS= read -r pull; do
+              [ -n "$pull" ] || continue
+              number="$(jq -r .number <<<"$pull")"
+              edits_file="${PWD}/.ge-error-group-edits-${number}"
+              : > "$edits_file"
+              cursor=""
+              while :; do
+                if ! page="$(gh api graphql \
+                  -f query='query($owner: String!, $name: String!, $number: Int!, $after: String) { repository(owner: $owner, name: $name) { pullRequest(number: $number) { userContentEdits(first: 100, after: $after) { nodes { editor { login } } pageInfo { hasNextPage endCursor } } } } }' \
+                  -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" -F number="$number" -f after="$cursor" \
+                  --jq '{editors: [.data.repository.pullRequest.userContentEdits.nodes[].editor.login], more: .data.repository.pullRequest.userContentEdits.pageInfo.hasNextPage, cursor: .data.repository.pullRequest.userContentEdits.pageInfo.endCursor}')"; then
+                  echo "::warning title=Error group not resolved::the edit history for #$number cannot be read"
+                  exit 0
+                fi
+                jq -r '.editors[]' <<<"$page" >> "$edits_file"
+                [ "$(jq -r .more <<<"$page")" = "true" ] || break
+                cursor="$(jq -r .cursor <<<"$page")"
+              done
+              edits="$(jq -R -s 'split("\n") | map(select(. != ""))' < "$edits_file")"
+              jq -c --argjson edit "$edits" '. + {editors: $edit}' <<<"$pull" >> "$pulls_file"
+            done <<< "$pulls"
+          done <<< "$commits"
+          if ! markers="$(jq -s . "$pulls_file" | uv run python scripts/resolve_error_groups.py --trusted-pulls "$plugin_login")"; then
+            echo "::warning title=Error group not resolved::the marker lookup failed"
+            exit 0
+          fi
+          state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved.txt"
+          new_state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved-new.txt"
+          fallback_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved-fallback.txt"
+          fresh_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-fresh.txt"
+          previous=""
+          state_read_failed=false
+          if ! previous="$(read_object "$state_uri")"; then
+            echo "::warning title=Error group not resolved::the retry list cannot be read"
+            state_read_failed=true
+          fi
+          fallback_read_failed=false
+          fallback=""
+          if ! fallback="$(read_object "$fallback_uri")"; then
+            echo "::warning title=Error group not resolved::the fallback retry list cannot be read; leaving it untouched"
+            fallback_read_failed=true
+          fi
+          fresh=""
+          if ! fresh="$(read_object "$fresh_uri")"; then
+            if [ -n "$markers" ]; then
+              printf '%s\n' "$markers" | uv run python scripts/resolve_error_groups.py --write-checkpoint "${PWD}/.ge-error-group-commit" --fixing "$(date +%s)" --retry
+              gcloud storage cp "${PWD}/.ge-error-group-commit" "gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-commit-${COMMIT}.txt" 2>/dev/null || true
+            fi
+            echo "::warning title=Error group not resolved::the fresh checkpoint cannot be read; this release's markers were saved separately"
+            exit 0
+          fi
+          commit_lines=""
+          commit_uris=()
+          if commit_listing="$(gcloud storage ls "gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-commit-*.txt" 2>/dev/null)"; then
+            while IFS= read -r uri; do
+              [ -n "$uri" ] || continue
+              if part="$(gcloud storage cat "$uri")"; then
+                commit_lines+="$part"$'\n'
+                commit_uris+=("$uri")
+              else
+                echo "::warning title=Error group not resolved::a saved release checkpoint cannot be read"
+              fi
+            done <<< "$commit_listing"
+          fi
+          previous_new=""
+          new_state_read_failed=false
+          if ! previous_new="$(read_object "$new_state_uri")"; then
+            echo "::warning title=Error group not resolved::the secondary retry list cannot be read"
+            new_state_read_failed=true
+          fi
+          marker_lines=()
+          while IFS= read -r group; do
+            [ -n "$group" ] && marker_lines+=("$group")
+          done <<< "$markers"
+          prior_lines="${previous}${previous:+$'\n'}${previous_new}${previous_new:+$'\n'}${fallback}${fallback:+$'\n'}${fresh}${fresh:+$'\n'}${commit_lines}"
+          groups=("${marker_lines[@]}")
+          while IFS= read -r group; do
+            [ -n "$group" ] && groups+=("$group")
+          done <<< "$prior_lines"
+          if [ "${#groups[@]}" -eq 0 ]; then
+            echo "no Error-Group marker in the merged pull requests"
+            exit 0
+          fi
+          fix_time="$(date +%s)"
+          printf '%s\n' "${marker_lines[@]}" | uv run python scripts/resolve_error_groups.py --write-checkpoint "${PWD}/.ge-error-group-pending" --fixing "$fix_time"
+          if [ -n "$prior_lines" ]; then
+            printf '%s\n' "$prior_lines" >> "${PWD}/.ge-error-group-pending"
+          fi
+          gcloud storage cp "${PWD}/.ge-error-group-pending" "$fresh_uri" 2>/dev/null || true
+          project="$(gcloud config get-value project 2>/dev/null | tail -1)"
+          resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
+          if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
+            uv run python scripts/resolve_error_groups.py --mark-retry "${PWD}/.ge-error-group-pending"
+            if [ "$state_read_failed" != "true" ]; then
+              gcloud storage cp "${PWD}/.ge-error-group-pending" "$state_uri" 2>/dev/null || true
+            elif [ "$new_state_read_failed" != "true" ]; then
+              gcloud storage cp "${PWD}/.ge-error-group-pending" "$new_state_uri" 2>/dev/null || true
+            else
+              gcloud storage cp "${PWD}/.ge-error-group-pending" "$fallback_uri" 2>/dev/null || true
+            fi
+            echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver; groups saved for the next deploy"
+            exit 0
+          fi
+          failed_file="${PWD}/.ge-error-group-failed"
+          : > "$failed_file"
+          if ! GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py --checkpoint "${PWD}/.ge-error-group-pending" --failed-file "$failed_file"; then
+            printf '%s\n' "${groups[@]}" | sort -u | gcloud storage cp - "$state_uri" 2>/dev/null || true
+            echo "::warning title=Error group not resolved::the resolver aborted; groups saved for the next deploy"
+            exit 0
+          fi
+          if [ -s "$failed_file" ]; then
+            gcloud storage cp "$failed_file" "$fresh_uri" 2>/dev/null || true
+            if [ "$state_read_failed" != "true" ]; then
+              sort -u "$failed_file" | gcloud storage cp - "$state_uri" 2>/dev/null \
+                || echo "::warning title=Error group not resolved::the failed groups cannot be saved for the next deploy"
+            elif [ "$new_state_read_failed" != "true" ]; then
+              sort -u "$failed_file" | gcloud storage cp - "$new_state_uri" 2>/dev/null \
+                || echo "::warning title=Error group not resolved::the failed groups cannot be saved separately"
+            else
+              sort -u "$failed_file" | gcloud storage cp - "$fallback_uri" 2>/dev/null \
+                || echo "::warning title=Error group not resolved::the failed groups cannot be saved at all"
+            fi
+          else
+            if [ "$state_read_failed" != "true" ]; then
+              gcloud storage rm "$state_uri" 2>/dev/null || true
+            fi
+            if [ "$new_state_read_failed" != "true" ]; then
+              gcloud storage rm "$new_state_uri" 2>/dev/null || true
+            fi
+            if [ "$fallback_read_failed" != "true" ]; then
+              gcloud storage rm "$fallback_uri" 2>/dev/null || true
+            fi
+            gcloud storage rm "$fresh_uri" 2>/dev/null || true
+            for uri in "${commit_uris[@]}"; do
+              gcloud storage rm "$uri" 2>/dev/null || true
+            done
+          fi
 
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''

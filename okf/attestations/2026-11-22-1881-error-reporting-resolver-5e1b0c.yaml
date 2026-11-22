@@ -1,0 +1,126 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:13:19Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver-account paragraph against alert_triage.tf's deployer grant, finish.error_group_marker, scripts/resolve_error_groups.py and the deploy.yml step; the rest was not re-read."
+  details: "T55 #1881 PR 2: Deploy's post-release step resolves the group a merged fix names via the marker, read-modify-write status only, warning on failure."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:13:21Z"
+  kind: reread
+  status: pass
+  method: "Read the Deploy table row against .github/workflows/deploy.yml's new step, scripts/resolve_error_groups.py and the alert_triage.tf deployer grant; the rest of the runbook was not re-read."
+  details: "T55 #1881 PR 2: after the image prune, Deploy resolves the merged fix's Error Reporting group status-only, warning on any failure."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:19:11Z"
+  kind: reread
+  status: pass
+  method: "Read the alert-triage IAM paragraph against alert_triage.tf's reader role set and alert_triage.tftest.hcl; the rest was not re-read."
+  details: "T55 #1881 PR 1: the alert-triage reader gains roles/errorreporting.viewer; the note now names four reader roles and the test pin."
+- note: "okf/architectures/capacity-model.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:20:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for alert-triage, errorreporting, reader and alert_triage; no matching claim. Not re-read."
+  details: "Named only because gcp-control-plane.md changed its alert-triage reader role list; neither note describes that account."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T05:20:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for alert-triage, errorreporting, reader and alert_triage; no matching claim. Not re-read."
+  details: "Named only because gcp-control-plane.md changed its alert-triage reader role list; neither note describes that account."
+- note: "okf/architectures/alert-triage.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T06:59:02Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver and Deploy paragraphs against alert_triage.tf's deployer secret grant, the trusted-pull filter in resolve_error_groups.py and deploy.yml's identity and edit-history reads; the rest was not re-read."
+  details: "T55 #1881 PR 2: the deployer reads the plugin's OAuth secret to derive the author identity and accepts markers only from PRs the plugin opened and only the plugin edited."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T06:59:02Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver and Deploy paragraphs against alert_triage.tf's deployer secret grant, the trusted-pull filter in resolve_error_groups.py and deploy.yml's identity and edit-history reads; the rest was not re-read."
+  details: "T55 #1881 PR 2: the deployer reads the plugin's OAuth secret to derive the author identity and accepts markers only from PRs the plugin opened and only the plugin edited."
+- note: "okf/architectures/alert-triage.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T07:07:53Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver and Deploy paragraphs against deploy.yml's repository-owner identity, the trusted-pull filter in resolve_error_groups.py and alert_triage.tf's remaining grants; the rest was not re-read."
+  details: "T55 #1881 PR 2: the marker author identity is the target repository owner, a non-secret value both the plugin and Deploy carry; no plugin OAuth secret is granted to the deployer."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T07:07:53Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver and Deploy paragraphs against deploy.yml's repository-owner identity, the trusted-pull filter in resolve_error_groups.py and alert_triage.tf's remaining grants; the rest was not re-read."
+  details: "T55 #1881 PR 2: the marker author identity is the target repository owner, a non-secret value both the plugin and Deploy carry; no plugin OAuth secret is granted to the deployer."
+- note: "okf/architectures/alert-triage.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T08:18:38Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver paragraph against alert_triage.tf, its tftest, deploy.yml's unresolved-group variable retry and the trusted marker script; the rest was not re-read."
+  details: "T55 #1881 PR 2: only the deployer mints the resolver; failed groups are saved in a repository variable for the next deploy."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T08:18:38Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver paragraph against alert_triage.tf, its tftest, deploy.yml's unresolved-group variable retry and the trusted marker script; the rest was not re-read."
+  details: "T55 #1881 PR 2: only the deployer mints the resolver; failed groups are saved in a repository variable for the next deploy."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T09:24:17Z"
+  kind: reread
+  status: pass
+  method: "Read the in-app docs rule and the Plugins guide's Error Reporting period sentence against tools.py and settings-plugins.json; the rest was not re-read."
+  details: "T55 #1881 PR 2: the guide states the API period, event clipping and the uncovered marker."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T09:35:27.341319Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugins guide's Error Reporting query sentence against tools.py's period selection and event clip; the rest was not re-read."
+  details: "T55 #1881 PR 2: the guide says query window, not retention."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T09:39:32.787862Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugins guide's Error Reporting count/event sentence against tools.py's period and window clip; the rest was not re-read."
+  details: "T55 #1881 PR 2: counts cover the query period, events are clipped."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T09:44:35.808493Z"
+  kind: reread
+  status: pass
+  method: "Read the Plugins guide's post-deploy resolution sentence against deploy.yml's author/editor check and retry paths; the rest was not re-read."
+  details: "T55 #1881 PR 2: the guide explains trusted author/editors and retry."
+- note: "okf/runbooks/main-vm.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T10:10:35.079566Z"
+  kind: reread
+  status: pass
+  method: "Read the Deploy table row against deploy.yml's recurrence cutoff and the resolver's lastSeen read; the rest was not re-read."
+  details: "T55 #1881 PR 2: a retry skips a group last seen after the fixing deploy."
+- note: "okf/architectures/alert-triage.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T12:42:39.328692Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver role and permission counts against alert_triage.tf and its tftest; the rest was not re-read."
+  details: "T55 #1881 PR 2: the resolver holds four permissions including errorreporting.groups.list."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T12:42:39.328692Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver role and permission counts against alert_triage.tf and its tftest; the rest was not re-read."
+  details: "T55 #1881 PR 2: the resolver holds four permissions including errorreporting.groups.list."

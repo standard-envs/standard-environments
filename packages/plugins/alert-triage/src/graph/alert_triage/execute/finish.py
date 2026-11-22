@@ -4,6 +4,7 @@ ended. Run as `python -m alert_triage.execute.finish publish|report` by the exec
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -15,6 +16,7 @@ from ..evidence import Printer, emit, run_streamed
 from ..layout import OUTCOME, PASSED_TO_CHILD
 from ..redact import redact
 from ..targets import Target, load_target
+from ..triage.gate import ERROR_GROUPS_FILE
 from .worktree import commit_all, git, start_branch
 
 TAIL_LINES = 20
@@ -59,6 +61,23 @@ def _gh(repo: Path, *args: str, stdin: str | None = None) -> subprocess.Complete
     return subprocess.run(["gh", *args], cwd=repo, env=_child_env(), input=stdin, capture_output=True, text=True)
 
 
+def error_group_marker(out: Path) -> str | None:
+    """The deploy's one `Error-Group:` line, read from the code-written evidence; None for no or many groups.
+    The triage agent cannot write that file, so the marker names a group this run actually read."""
+    path = out / ERROR_GROUPS_FILE
+    if not path.is_file():
+        return None
+    try:
+        kept = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(kept, dict):
+        return None
+    shape = re.compile(r"projects/[^/]+/(?:locations/[^/]+/)?groups/[^/]+")
+    names = [name for name in kept if shape.fullmatch(name)]
+    return f"Error-Group: {names[0]}" if len(names) == 1 else None
+
+
 def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body: str) -> str:
     """The branch's open pull request, opened now when it has none; its URL."""
     found = _gh(
@@ -82,6 +101,13 @@ def publish(
     open its pull request. Every later push in the review rounds runs the same hook."""
     # The body quotes the alert email, so both are masked as every outcome text is.
     title, body = redact(title), redact(body)
+    lines = body.splitlines(keepends=True)
+    kept = [line for line in lines if not re.fullmatch(r"[ \t]*Error-Group:[^\n]*\n?", line)]
+    body = "".join(kept)
+    if len(kept) != len(lines):
+        body = re.sub(r"\n{3,}", "\n\n", body)
+    if marker := error_group_marker(out):
+        body = f"{body.rstrip()}\n\n{marker}\n"
     git(repo, "checkout", "-q", "-B", branch)
     # A session may commit its own change (its headless review needs a clean tree), so "no change"
     # means nothing uncommitted and nothing beyond the default branch.
