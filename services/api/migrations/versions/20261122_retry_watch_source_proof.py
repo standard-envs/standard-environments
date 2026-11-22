@@ -6,7 +6,7 @@ import re
 from alembic import op
 
 revision = "4b8e2c1d9a70"
-down_revision = "0fe4b2a49b67"
+down_revision = "541e119e77a0"
 branch_labels = None
 depends_on = None
 
