@@ -110,3 +110,10 @@
   status: pass
   method: "Read the operator Regrade budget paragraph against _retry_run_group_failures' replacement loop in run_group_retries.py after replacing the per-source trial lookup with one batched read"
   details: "The paragraph now says which unbudgeted Batch sources kept a trial is read once, as one array, when the first of them still has a slot."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2503-regrade-read-once"
+  at: "2026-11-22T18:53:12.251550Z"
+  kind: reread
+  status: pass
+  method: "Read the operator Regrade slot-budget sentences against _retry_run_group_failures: the replacement_limit skip before any trial lookup, and the one Trial.job_id read over unbudgeted_batch at the first such source with a slot."
+  details: "Said the one trial query runs under the retry lock and also covers later unbudgeted Batch sources the limit then skips, which the earlier wording left out."

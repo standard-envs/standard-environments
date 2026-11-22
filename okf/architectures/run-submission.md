@@ -1148,10 +1148,10 @@ since in production they were mostly quotas that reset hours later.
   replacement loop's order. That budget is the caller's existing replacement limit,
   not a separate cap. A Batch source outside that read stays outside it, including
   when an earlier source is refused and spends no slot, because reading the tree
-  then would hold the retry lock. A source the limit already excludes is skipped
-  before its trial lookup, so that lookup does not run under the retry lock. Which
-  of those Batch sources kept a trial is read in one query, when the first of them
-  still has a slot.
+  then would hold the retry lock. A source the limit already excludes when the loop
+  reaches it is skipped before any trial lookup. Which of those Batch sources kept a
+  trial is read in one query under the retry lock, when the first of them still has a
+  slot, and that query also covers later ones the limit then skips.
   A source graded from its trial follows the unspent
   slot budget, so that refusal does not block it. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.

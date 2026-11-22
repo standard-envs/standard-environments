@@ -217,6 +217,9 @@ async def test_regrade_prefetch_reads_only_the_selected_reason(
     assert reads == [source.job_id] * expected_reads
 
 
+# Review finding shown invalid (split these cases out): they test which sources the
+# provenance prefetch reads, this module's subject, through its `source_bundle`
+# fixture and the `_retain_attested_agent_phase` helper `batch_source_case` uses.
 async def test_regrade_prefetch_reads_only_sources_the_slot_budget_keeps(
     client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
 ) -> None:
@@ -540,11 +543,23 @@ async def test_a_refused_batch_trial_leaves_its_slot_to_a_later_batch_trial(
     probes: list[str] = []
 
     def capture(conn, cursor, statement, parameters, context, executemany) -> None:
-        """Record a trial-exists lookup bound to one later source's id alone."""
-        if " ".join(statement.split()).startswith(
-            "SELECT EXISTS (SELECT * FROM trials WHERE trials.job_id = $"
-        ) and any(str(source.job_id) in repr(parameters) for source in (unread, kept)):
-            probes.append(statement)
+        """Record which later sources each trial lookup binds, per source or batched."""
+        sql = " ".join(statement.split())
+        lookup = sql.startswith(
+            ("SELECT DISTINCT trials.job_id FROM trials", "SELECT trials.job_id FROM")
+        ) or (
+            sql.startswith(
+                "SELECT EXISTS (SELECT * FROM trials WHERE trials.job_id = $"
+            )
+            and "ANY" not in sql
+        )
+        bound = [
+            name
+            for name, source in (("unread", unread), ("kept", kept))
+            if str(source.job_id) in repr(parameters)
+        ]
+        if lookup and bound:
+            probes.append(" and ".join(bound))
 
     bind = session.sync_session.bind
     sa.event.listen(bind, "before_cursor_execute", capture)
@@ -567,7 +582,8 @@ async def test_a_refused_batch_trial_leaves_its_slot_to_a_later_batch_trial(
     replacement = await session.get(JobSubmission, UUID(body["replacement_job_ids"][0]))
     assert replacement is not None
     assert replacement.retry_of_trial_id == trial.trial_id
-    assert probes == []
+    # One lookup for both later sources, where a per-source read binds each alone.
+    assert probes == ["unread and kept"]
 
 
 async def test_a_source_outside_the_read_set_does_not_become_unavailable(
