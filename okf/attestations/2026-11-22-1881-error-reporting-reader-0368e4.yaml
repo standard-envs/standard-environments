@@ -19,3 +19,24 @@
   status: pass
   method: "Read the reader-account paragraph against infra/control-plane/dev/alert_triage.tf's reader roles, reader_token.SCOPES, the new Error Reporting client and the error_group tool; the rest of the note was not re-read."
   details: "T55 #1881 PR 1: the reader account gains roles/errorreporting.viewer and triage's error_group tool reads the Cloud Run alert's Error Reporting group, its stats and events."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881"
+  at: "2026-11-22T05:22:15Z"
+  kind: reread
+  status: pass
+  method: "Read the alert-triage IAM paragraph against alert_triage.tf's reader role set and alert_triage.tftest.hcl; the rest was not re-read."
+  details: "T55 #1881 PR 1: the alert-triage reader gains roles/errorreporting.viewer; the note now names four reader roles and the test pin."
+- note: "okf/architectures/capacity-model.md"
+  by: "deepseek/lane6-1881"
+  at: "2026-11-22T05:23:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for alert-triage, errorreporting, reader and alert_triage; no matching claim. Not re-read."
+  details: "Named only because gcp-control-plane.md changed its alert-triage reader role list; neither note describes that account."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "deepseek/lane6-1881"
+  at: "2026-11-22T05:23:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for alert-triage, errorreporting, reader and alert_triage; no matching claim. Not re-read."
+  details: "Named only because gcp-control-plane.md changed its alert-triage reader role list; neither note describes that account."
