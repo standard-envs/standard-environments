@@ -1,20 +1,7 @@
 """A case's frozen inputs: what GE Analyze stages for one run group, named in the content store.
 
-Runs the app's own staging (`ge_api.plugin_inputs.stage_plugin_run`) for a target, as the
-principal the app would read it as, so the case holds exactly what the plugin reads in production.
-The target is a recorded analysis's (its launcher reads it, and its report becomes the case's
-solution), a run group's (its submitter reads it; `--report` names a recorded analysis of that
-group to replay) or a set of named jobs' (`--jobs`, read as their one submitter); `--previous`
-stages an earlier analysis's recommendations, which the app allows only for a different run group.
-Run once per case from a checkout holding the root `.env`. It writes the pointer to the staged
-files (`inputs.cas.toml`), what they hold (`scan.json`), the skill's plan for them (`plan.json`:
-which agents run, so the task's steps) and `case.toml`, all committed, plus the files themselves
-in `inputs/` for local runs (gitignored). `--criteria` adds the principal's notes on the recorded
-report as the case's own rubric rows (`criteria.toml`); `--replan <case>` records the plan of a
-case snapshotted before plans were recorded.
-
-    uv run python packages/plugins/run-analysis/evals/generator/snapshot.py \
-        --analysis 183ea869 --out packages/plugins/run-analysis/evals/generator/cases/<slug>
+Runs the app's own staging for a target and writes the case's pointer, scan, plan and `case.toml`;
+`okf/architectures/run-analysis-evals.md` (Cases and their inputs) says what each flag stages.
 """
 
 from __future__ import annotations

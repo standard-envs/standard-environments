@@ -508,8 +508,8 @@ def test_an_attempts_own_score_rating_and_worst_tier_reach_the_csv_and_the_numbe
 
 
 def test_an_analysis_that_leaves_out_its_issues_and_realism_is_held_back_and_finish_still_runs(analyzed, out, capsys):
-    """Review (Sonnet, PR B, then round 5): the check names an absent `issues` or `realism` list, so
-    finish never reads such an analysis and can read both lists by key without a KeyError."""
+    """Review (Sonnet, PR B, then Devin on #2608): the check names an absent `issues` or `realism` list,
+    so the app's finish (`--partial`) records the task as not analyzed and exits 0 without a KeyError."""
     block = block_for(analyzed, TASK_PASSED_ONCE)
     for entry in block["executions"]:
         entry.pop("issues")
@@ -518,7 +518,9 @@ def test_an_analysis_that_leaves_out_its_issues_and_realism_is_held_back_and_fin
     problems = " ".join(p for _, found in ra_check.check_all(out, analyzed).values() for p in found)
     assert "issues must be a list" in problems and "realism must be a list" in problems
     write_all_reports(out, capsys)
-    report("finish", out, capsys)
+    code, printed = report("finish", out, capsys, "--partial")
+    assert code == 0 and printed["problems"] == []
+    assert printed["unanalyzed"] == [summary_of(analyzed, TASK_PASSED_ONCE)]
     found = json.loads((out / "findings.json").read_text(encoding="utf-8"))
     assert [row for row in found["issues"] + found["realism"] if row["task_id"] == TASK_PASSED_ONCE] == []
 

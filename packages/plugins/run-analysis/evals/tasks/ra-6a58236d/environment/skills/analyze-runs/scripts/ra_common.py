@@ -6,6 +6,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -75,12 +76,12 @@ def load_config(name: str) -> dict[str, Any]:
 
 def diagnosis() -> dict[str, Any]:
     """The Task QA registry of issue #2341 that the briefs render and ra_check holds each block to, refused
-    when no rating is flagged `refused_on_false_pass` (rule 2) or the last rating cannot take a gap of 1."""
+    when no rating is flagged `refused_on_false_pass` (rule 2) or the last rating's `max_gap` is not inf."""
     registry = load_config("diagnosis.toml")
     ratings = list(registry["ratings"].values())
     if not any(row.get("refused_on_false_pass") for row in ratings):
         raise Fatal("diagnosis.toml flags no rating `refused_on_false_pass`; the method's rule 2 needs one")
-    if ratings[-1]["max_gap"] < 1:
+    if ratings[-1]["max_gap"] != math.inf:
         raise Fatal("diagnosis.toml's last rating must take any gap (`max_gap = inf`), or a wide gap has none")
     return registry
 

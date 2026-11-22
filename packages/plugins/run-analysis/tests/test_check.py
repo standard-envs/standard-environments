@@ -320,12 +320,13 @@ def test_a_grader_left_unrated_is_named_and_only_an_explicit_null_passes():
     assert ra_check.check_grader({"grader": {"rating": None, "missed": []}}, 0.3, 0.9, diagnosis) == []
 
 
-def test_a_registry_whose_last_rating_leaves_a_gap_uncovered_is_refused(monkeypatch):
-    """Review (Sonnet, PR B round 5): with a finite last `max_gap`, a wider gap left `best_rating`
-    nothing to return and the check stopped on a bare StopIteration instead of naming the registry."""
+@pytest.mark.parametrize("last_gap", [0.5, 1.0])
+def test_a_registry_whose_last_rating_leaves_a_gap_uncovered_is_refused(monkeypatch, last_gap):
+    """Review (Sonnet, then Devin on #2608): a finite last `max_gap`, 1.0 included since a recorded
+    reward has no upper bound, left a wider gap no rating and `best_rating` a bare StopIteration."""
     real = ra_common.load_config
     registry = real("diagnosis.toml")
-    registry["ratings"]["poor"]["max_gap"] = 0.5
+    registry["ratings"]["poor"]["max_gap"] = last_gap
     monkeypatch.setattr(ra_common, "load_config", lambda name: registry if name == "diagnosis.toml" else real(name))
 
     with pytest.raises(ra_common.Fatal, match="max_gap"):
