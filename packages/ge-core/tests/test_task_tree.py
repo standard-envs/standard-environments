@@ -459,7 +459,6 @@ async def test_bytes_already_held_count_against_the_view_before_any_transfer(
             storage,  # type: ignore[arg-type]
             digest,
             ["tests/*.py"],
-            expand=lambda _files: set(),
             held_bytes=100,
         )
 

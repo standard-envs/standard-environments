@@ -619,7 +619,7 @@ async def load_manifest_tree(
         entries,
         _matcher(patterns),
         caps,
-        prior={} if expand is not None else None,
+        prior={} if expand is not None or held_bytes else None,
         read=read,
         held_bytes=held_bytes,
     )
