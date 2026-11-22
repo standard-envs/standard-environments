@@ -205,6 +205,12 @@ jobs:
           workload_identity_provider: ${{ env.GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ env.GCP_DEPLOYER_SERVICE_ACCOUNT }}
 
+      - name: Record the previous successful release
+        if: env.SUPERSEDED != 'true'
+        run: |
+          previous="$(infra/main-vm/last-release.sh sha 2>/dev/null || true)"
+          echo "PREVIOUS_RELEASE_SHA=$previous" >> "$GITHUB_ENV"
+
       # zero-cache serves every older client and refuses a newer one, so a fresh build's Zero
       # runs before its web (#1195); a rollback moves Zero after the web, below.
       - name: Release Zero first and wait for its report
@@ -348,10 +354,23 @@ jobs:
             echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver"
             exit 0
           fi
-          if ! bodies="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${COMMIT}/pulls" --jq '.[].body')"; then
-            echo "::warning title=Error group not resolved::the merged pull request lookup failed"
-            exit 0
+          if [ -n "${PREVIOUS_RELEASE_SHA:-}" ] && [ "$PREVIOUS_RELEASE_SHA" != "$COMMIT" ]; then
+            if ! commits="$(uv run python scripts/resolve_error_groups.py --commits "$PREVIOUS_RELEASE_SHA" "$COMMIT")"; then
+              echo "::warning title=Error group not resolved::the release range cannot be read"
+              exit 0
+            fi
+          else
+            commits="$COMMIT"
           fi
+          bodies=""
+          while read -r sha; do
+            [ -n "$sha" ] || continue
+            if ! body="$(gh api "repos/${GITHUB_REPOSITORY}/commits/${sha}/pulls" --jq '.[].body')"; then
+              echo "::warning title=Error group not resolved::the pull request lookup for $sha failed"
+              exit 0
+            fi
+            bodies+="$body"$'\n'
+          done <<< "$commits"
           if ! markers="$(printf '%s' "$bodies" | uv run python scripts/resolve_error_groups.py --markers)"; then
             echo "::warning title=Error group not resolved::the marker lookup failed"
             exit 0
@@ -366,7 +385,8 @@ jobs:
           fi
           args=()
           for group in "${groups[@]}"; do args+=(--group "$group"); done
-          GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py "${args[@]}"
+          GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py "${args[@]}" \
+            || echo "::warning title=Error group not resolved::a group update was refused"
 
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''

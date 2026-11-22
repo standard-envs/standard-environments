@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import subprocess
 
 import httpx
 import pytest
 
-from scripts.resolve_error_groups import main, marker_groups, resolve
+from scripts.resolve_error_groups import main, marker_groups, release_commits, resolve
 
 GROUP = "projects/p/groups/abc123"
 BODY = {
@@ -26,6 +28,49 @@ def test_only_full_group_markers_are_read_once_in_order():
         f"Error-Group: {GROUP}\nnot Error-Group: projects/p/groups/nope\n",
     ]
     assert marker_groups(texts) == [GROUP, "projects/p/groups/def456"]
+
+
+def test_release_commits_covers_every_merge_after_the_last_successful_deployment(
+    tmp_path,
+):
+    """A marker on the first of two merged commits in one release must be read too."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    env = {
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_AUTHOR_NAME": "a",
+        "GIT_AUTHOR_EMAIL": "a@x",
+        "GIT_COMMITTER_NAME": "a",
+        "GIT_COMMITTER_EMAIL": "a@x",
+    }
+    subprocess.run(
+        ["git", "init", "-q"], cwd=repo, env={**os.environ, **env}, check=True
+    )
+    hashes = []
+    for name in ("a", "b", "c"):
+        (repo / name).write_text(name)
+        subprocess.run(
+            ["git", "add", name], cwd=repo, env={**os.environ, **env}, check=True
+        )
+        subprocess.run(
+            ["git", "commit", "-qm", name],
+            cwd=repo,
+            env={**os.environ, **env},
+            check=True,
+        )
+        hashes.append(
+            subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                cwd=repo,
+                env={**os.environ, **env},
+                check=True,
+                capture_output=True,
+                text=True,
+            ).stdout.strip()
+        )
+    assert release_commits(hashes[0], hashes[2], repo) == [hashes[1], hashes[2]]
+    assert release_commits("", hashes[2], repo) == [hashes[2]]
 
 
 def test_markers_mode_prints_one_group_per_line(capsys, monkeypatch):

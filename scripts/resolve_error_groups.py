@@ -10,8 +10,10 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Iterable, Sequence
+from pathlib import Path
 
 import httpx
 
@@ -19,6 +21,21 @@ BASE = "https://clouderrorreporting.googleapis.com"
 TOKEN_ENV = "GE_ERROR_REPORTING_TOKEN"
 #: A full resource name; the plugin appends it from its code-written evidence.
 MARKER = re.compile(r"^\s*Error-Group:\s*(projects/[^/\s]+/groups/[^/\s]+)\s*$", re.M)
+
+
+def release_commits(previous: str, current: str, repo: Path) -> list[str]:
+    """Commits in (previous, current], oldest first; current when none."""
+    if not previous or previous == current:
+        return [current]
+    done = subprocess.run(
+        ["git", "-C", str(repo), "rev-list", "--reverse", f"{previous}..{current}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode:
+        raise RuntimeError(done.stderr.strip() or "the release range cannot be read")
+    return done.stdout.split()
 
 
 def marker_groups(texts: Iterable[str]) -> list[str]:
@@ -60,10 +77,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--markers", action="store_true", help="print the groups in stdin's PR bodies"
     )
     parser.add_argument(
+        "--commits",
+        nargs=2,
+        metavar=("PREVIOUS", "CURRENT"),
+        help="print the release's commits",
+    )
+    parser.add_argument(
         "--group", action="append", default=[], help="projects/<p>/groups/<id>"
     )
     parser.add_argument("--base", default=BASE, help="the Error Reporting API host")
     args = parser.parse_args(argv)
+    if args.commits:
+        print("\n".join(release_commits(args.commits[0], args.commits[1], Path.cwd())))
+        return 0
     if args.markers:
         print("\n".join(marker_groups([sys.stdin.read()])))
         return 0
