@@ -60,7 +60,6 @@ def _service(
         ),
         runner=runner,
         runners={},
-        kind_runners={},
     )
     return instance
 

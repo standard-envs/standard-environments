@@ -133,35 +133,6 @@ async def test_a_decoder_that_cannot_run_is_not_blamed_on_the_ref(
         await session.flush()
 
 
-async def test_a_creation_kind_with_no_reader_is_named_not_blamed_on_its_ref(
-    session, monkeypatch
-) -> None:
-    """A registered kind the guard cannot read fails naming that gap, not its ref."""
-    from ge_core.plugins import registry
-
-    unread = registry.TaskCreationPlugin(
-        plugin_id="unread",
-        title="Unread",
-        job_kind="a_kind_with_no_reader",
-        environment="gcpbatch",
-        attribution_url="",
-        owns_native_auth=False,
-        runner_factory=lambda *_: None,
-    )
-    monkeypatch.setattr(registry, "task_creation_plugins", lambda: (unread,))
-    job_id = uuid4()
-    session.add(
-        _row(
-            job_id=job_id,
-            environment="gcpbatch",
-            kind="a_kind_with_no_reader",
-            external_ref=batch_handle_json(job_id),
-        )
-    )
-    with pytest.raises(pytest.fail.Exception, match="no gcpbatch ref reader"):
-        await session.flush()
-
-
 def test_a_fake_runner_ref_is_a_handle_on_gcpbatch_and_a_pid_elsewhere() -> None:
     """The shared fake-runner ref decodes as production's handle only on gcpbatch."""
     from ge_core.adapters.gcp_batch_runner import _parse_handle

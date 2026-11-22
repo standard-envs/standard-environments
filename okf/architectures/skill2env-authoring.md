@@ -1036,8 +1036,8 @@ Until the tables are dropped, these stay:
 - the content-store sweep's hold on generation evidence;
 - the receipt checks in `generated_task_receipts.py`.
 
-The code that looks up a creation plugin (`kind_runners`, `task_creation_plugins` and
-`plugin_for`) also stays, with no plugin registered.
+The creation-plugin lookup seam was removed; these retained tables, topic, evidence
+hold and receipt checks no longer depend on runner registration.
 
 ## Hosted runner operations
 

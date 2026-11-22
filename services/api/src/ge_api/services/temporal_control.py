@@ -385,7 +385,6 @@ def configure_runner_publications(services: Services) -> None:
     for runner in [
         services.runner,
         *services.runners.values(),
-        *getattr(services, "kind_runners", {}).values(),
     ]:
         # VM adapters declare this capability as None; ordinary runners omit it.
         # False skips unsupported runners and preserves any supplied verifier.
