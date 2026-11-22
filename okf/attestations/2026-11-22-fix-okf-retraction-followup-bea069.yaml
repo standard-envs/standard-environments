@@ -12,3 +12,9 @@
   status: pass
   method: "Re-read the Attestation files section against the required CLI options, UTC timestamp parser, microsecond writer, simple timestamp-span guard, and current tests; no other section was re-read."
   details: "Retraction preserves CLI-created details, rejects tagged or multiline timestamp spans without writing, and distinguishes same-second rereads."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/agent6"
+  at: "2026-11-22T07:37:35.129804Z"
+  kind: reread
+  status: pass
+  method: "Re-read the attestation-file and impact paragraphs against the CLI, attestation parser, and regression tests."

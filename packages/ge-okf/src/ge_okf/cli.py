@@ -4,21 +4,18 @@ from __future__ import annotations
 
 import json
 import subprocess
-from dataclasses import asdict, replace
+from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated
 
 import typer
-import yaml
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
-from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 from ge_okf import attestations
 from ge_okf.attestations import (
-    CONFIRMING,
     DEPENDENCY_PREFIX,
     AttestationRecord,
     attestation_path,
@@ -430,6 +427,7 @@ def attest_cmd(
     }
     lines = []
     note_names = []
+    recorded_at = datetime.now(UTC) if retract_time is None else None
     for note in notes:
         if (
             not note.resolve().is_file()
@@ -443,10 +441,11 @@ def attest_cmd(
         note_name = note.resolve().relative_to(workspace).as_posix()
         note_names.append(note_name)
         if retract_time is None:
+            assert recorded_at is not None
             record = AttestationRecord(
                 note=note_name,
                 by=by,
-                at=datetime.now(UTC),
+                at=recorded_at,
                 kind=kind,
                 status=verdict,
                 method=text,
@@ -454,102 +453,32 @@ def attest_cmd(
                 source_file="",
             )
             lines.append(render_record(record))
+    source = target.relative_to(root.parent).as_posix()
+    if retract_time is not None and not target.is_file():
+        err_console.print(
+            "[bold red]error:[/bold red] no prior reread file to retract from."
+        )
+        raise typer.Exit(code=2)
+    try:
+        held = target.read_text(encoding="utf-8") if target.exists() else ""
+    except (OSError, UnicodeDecodeError) as exc:
+        err_console.print(
+            f"[bold red]error:[/bold red] cannot read attestation file {source}: {exc}."
+        )
+        raise typer.Exit(code=2) from None
     if retract_time is not None:
-        if not target.is_file():
-            err_console.print(
-                "[bold red]error:[/bold red] no prior reread file to retract from."
-            )
+        assert retract_at is not None
+        updated, problem = attestations.retract_records(
+            held, source, note_names, by, retract_time, retract_at, method, details
+        )
+        if problem:
+            err_console.print(f"[bold red]error:[/bold red] {problem}")
             raise typer.Exit(code=2)
-        held = target.read_text(encoding="utf-8")
-        source = target.relative_to(root.parent).as_posix()
-        records, problems = attestations.parse_records(held, source)
-        if problems:
-            err_console.print(
-                "[bold red]error:[/bold red] cannot retract from invalid file "
-                f"{source}."
-            )
-            raise typer.Exit(code=2)
-        document = yaml.compose(held)
-        canonical_source = held
-        canonical_format = False
-        if isinstance(document, SequenceNode) and len(document.value) == len(records):
-            canonical_format = True
-            for entry, record in reversed(
-                list(zip(document.value, records, strict=True))
-            ):
-                at_nodes = (
-                    [
-                        value
-                        for key, value in entry.value
-                        if isinstance(key, ScalarNode) and key.value == "at"
-                    ]
-                    if isinstance(entry, MappingNode)
-                    else []
-                )
-                at_node = at_nodes[0] if len(at_nodes) == 1 else None
-                if not isinstance(at_node, ScalarNode) or not (
-                    entry.start_mark.index
-                    <= at_node.start_mark.index
-                    < at_node.end_mark.index
-                    <= entry.end_mark.index
-                ):
-                    canonical_format = False
-                    break
-                raw_at = held[at_node.start_mark.index : at_node.end_mark.index]
-                simple_at = (at_node.style is None and raw_at == at_node.value) or (
-                    at_node.style in ('"', "'")
-                    and at_node.start_mark.line == at_node.end_mark.line
-                    and raw_at.startswith(at_node.style)
-                    and raw_at.endswith(at_node.style)
-                )
-                if not simple_at:
-                    canonical_format = False
-                    break
-                rendered_at = json.dumps(attestations.format_timestamp(record.at))
-                canonical_source = (
-                    canonical_source[: at_node.start_mark.index]
-                    + rendered_at
-                    + canonical_source[at_node.end_mark.index :]
-                )
-        if not canonical_format or canonical_source != "".join(
-            render_record(record) for record in records
-        ):
-            err_console.print(
-                "[bold red]error:[/bold red] cannot safely retract from "
-                f"non-canonical attestation file {source}."
-            )
-            raise typer.Exit(code=2)
-        updated = list(records)
-        for note_name in dict.fromkeys(note_names):
-            matches = [
-                index
-                for index, record in enumerate(records)
-                if record.note == note_name
-                and record.by == by
-                and record.at == retract_time
-                and record.kind == "reread"
-            ]
-            if len(matches) != 1 or records[matches[0]].status not in CONFIRMING:
-                err_console.print(
-                    f"[bold red]error:[/bold red] no unique confirming reread for "
-                    f"{note_name} at {retract_at}."
-                )
-                raise typer.Exit(code=2)
-            index = matches[0]
-            record = records[index]
-            reason = f"Retraction: {method}"
-            if details and details.strip():
-                reason = f"{reason}\n{details.strip()}"
-            updated[index] = replace(
-                record,
-                status="unknown",
-                details="\n".join(part for part in (record.details, reason) if part),
-            )
-        _write_output(target, "".join(render_record(record) for record in updated))
+        assert updated is not None
+        _write_output(target, updated)
         console.print(f"Retracted {len(set(note_names))} reread record(s) in {source}")
         return
     folder.mkdir(parents=True, exist_ok=True)
-    held = target.read_text(encoding="utf-8") if target.exists() else ""
     separator = "" if not held or held.endswith("\n") else "\n"
     _write_output(target, held + separator + "".join(lines))
     console.print(
