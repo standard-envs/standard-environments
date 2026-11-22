@@ -298,7 +298,7 @@ def web_readers(paths: list[str]) -> list[str]:
 
 def run(command: list[str], **options: Any) -> None:
     """Run *command* through `Popen` with *options*, raising on a non-zero exit; `input`
-    feeds stdin, and the runner owns the command's process group."""
+    feeds stdin, and inside a gate scope the runner owns the command's process group."""
     data = options.pop("input", None)
     # Inside a gate scope the runner owns the command's group: it records it and signals
     # it, so a caller cannot keep a group the gate would then have to guess about.
