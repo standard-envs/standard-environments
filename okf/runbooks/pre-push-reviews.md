@@ -571,7 +571,7 @@ folder is gone goes with it; a folder a live owner still holds is kept, a dead f
 this root goes whichever clone registered its tree, and only a folder outside this root
 is left to the clone that owns it; on a signal an earlier Python handler stops the children that write into
 the folder and the context manager's own exit removes it afterwards, a stop sent to the gate alone
-reaches each command group once and only after that child's marker exists, a signal nobody
+reaches each command group the gate named once and only after that child's marker exists, a signal nobody
 handles reaps every open scope first, an ignored signal leaves them in use, and a run
 records its gate root so a scope opened after stepping into the pushed tree still
 lands under it, and the bounded suite takes that root too; a folder still being built

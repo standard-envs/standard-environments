@@ -1022,8 +1022,14 @@ def test_a_callers_own_group_is_left_to_the_caller(tmp_path, monkeypatch) -> Non
             [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=-1
         )
 
-        assert seen and seen[0].get("process_group") == -1
+        assert seen[0].get("process_group") == -1
         assert recorded == [], "a caller's own group was recorded"
+
+        run_touched_tests.run(
+            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=0
+        )
+
+        assert recorded, "a caller's child-led group was not recorded"
 
 
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
@@ -1318,9 +1324,11 @@ def test_an_in_memory_child_with_a_stale_identity_reads_dead(tmp_path) -> None:
     folder.mkdir()
     gate_temp.record_child(folder, os.getpid())
     (folder / gate_temp.CHILDREN_DIR / str(os.getpid())).unlink()
-    gate_temp._CHILDREN[str(folder)] = {os.getpid(): "0" * 16}
     try:
-        assert not gate_temp._children_alive(folder)
+        # No marker: only the in-memory record can answer, and it must.
+        assert gate_temp._children_alive(folder)
+        gate_temp._CHILDREN[str(folder)] = {os.getpid(): "0" * 16}
+        assert not gate_temp._children_alive(folder), "a reused pid kept the folder"
     finally:
         gate_temp.forget_child(folder, os.getpid())
 
