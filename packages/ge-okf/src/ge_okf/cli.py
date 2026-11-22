@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+import yaml
 from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
+from yaml.nodes import MappingNode, ScalarNode, SequenceNode
 
 from ge_okf import attestations
 from ge_okf.attestations import (
@@ -340,7 +342,7 @@ def attest_cmd(
     retract_at: Annotated[
         str | None,
         typer.Option(
-            "--retract-at", help="Exact ISO timestamp of the reread to retract."
+            "--retract-at", help="Exact ISO date or time of the reread to retract."
         ),
     ] = None,
     details: Annotated[str | None, typer.Option(help="What changed.")] = None,
@@ -391,16 +393,10 @@ def attest_cmd(
         raise typer.Exit(code=2)
     retract_time = None
     if retract_at is not None:
-        try:
-            retract_time = datetime.fromisoformat(retract_at.replace("Z", "+00:00"))
-        except ValueError:
+        retract_time = attestations.parse_timestamp(retract_at)
+        if retract_time is None:
             err_console.print(
-                "[bold red]error:[/bold red] --retract-at needs an ISO timestamp."
-            )
-            raise typer.Exit(code=2) from None
-        if retract_time.tzinfo is None:
-            err_console.print(
-                "[bold red]error:[/bold red] --retract-at needs a timezone."
+                "[bold red]error:[/bold red] --retract-at needs an ISO date or time."
             )
             raise typer.Exit(code=2)
         retract_time = retract_time.astimezone(UTC)
@@ -471,6 +467,50 @@ def attest_cmd(
             err_console.print(
                 "[bold red]error:[/bold red] cannot retract from invalid file "
                 f"{source}."
+            )
+            raise typer.Exit(code=2)
+        document = yaml.compose(held)
+        canonical_source = held
+        canonical_format = False
+        if isinstance(document, SequenceNode) and len(document.value) == len(records):
+            canonical_format = True
+            for entry, record in reversed(
+                list(zip(document.value, records, strict=True))
+            ):
+                at_nodes = (
+                    [
+                        value
+                        for key, value in entry.value
+                        if isinstance(key, ScalarNode) and key.value == "at"
+                    ]
+                    if isinstance(entry, MappingNode)
+                    else []
+                )
+                if (
+                    len(at_nodes) != 1
+                    or not isinstance(at_nodes[0], ScalarNode)
+                    or not (
+                        entry.start_mark.index
+                        <= at_nodes[0].start_mark.index
+                        < at_nodes[0].end_mark.index
+                        <= entry.end_mark.index
+                    )
+                ):
+                    canonical_format = False
+                    break
+                at_node = at_nodes[0]
+                rendered_at = json.dumps(attestations.format_timestamp(record.at))
+                canonical_source = (
+                    canonical_source[: at_node.start_mark.index]
+                    + rendered_at
+                    + canonical_source[at_node.end_mark.index :]
+                )
+        if not canonical_format or canonical_source != "".join(
+            render_record(record) for record in records
+        ):
+            err_console.print(
+                "[bold red]error:[/bold red] cannot safely retract from "
+                f"non-canonical attestation file {source}."
             )
             raise typer.Exit(code=2)
         updated = list(records)

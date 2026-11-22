@@ -44,8 +44,8 @@ class AttestationProblem:
     message: str
 
 
-def _when(value: Any) -> datetime | None:
-    """A record's `at` as an aware datetime, or None when it is not a date."""
+def parse_timestamp(value: Any) -> datetime | None:
+    """A record timestamp as an aware datetime, assuming UTC when it has no zone."""
     if isinstance(value, str):
         try:
             value = datetime.fromisoformat(value.replace("Z", "+00:00"))
@@ -56,6 +56,11 @@ def _when(value: Any) -> datetime | None:
     if isinstance(value, date):
         return datetime.combine(value, datetime.min.time(), tzinfo=UTC)
     return None
+
+
+def format_timestamp(value: datetime) -> str:
+    """An aware timestamp as ISO UTC text, retaining fractional seconds."""
+    return value.astimezone(UTC).isoformat(timespec="auto").replace("+00:00", "Z")
 
 
 def _text(entry: dict[str, Any], key: str) -> str:
@@ -76,7 +81,7 @@ def _faults(entry: dict[str, Any]) -> list[str]:
         _text(entry, "status"),
         _text(entry, "method"),
     )
-    if _when(entry.get("at")) is None:
+    if parse_timestamp(entry.get("at")) is None:
         faults.append("needs `at` as an ISO date or time")
     if kind not in KINDS:
         faults.append(f"`kind` must be one of {', '.join(KINDS)}")
@@ -122,7 +127,7 @@ def parse_records(
                 AttestationRecord(
                     _text(entry, "note"),
                     _text(entry, "by"),
-                    _when(entry["at"]) or datetime.now(UTC),
+                    parse_timestamp(entry["at"]) or datetime.now(UTC),
                     _text(entry, "kind"),
                     _text(entry, "status"),
                     _text(entry, "method"),
@@ -178,7 +183,7 @@ def attestation_path(okf_dir: Path, name: str, today: date | None = None) -> Pat
 
 def render_record(record: AttestationRecord) -> str:
     """One record as YAML list lines, strings double-quoted (JSON strings are YAML)."""
-    at = record.at.astimezone(UTC).isoformat(timespec="auto").replace("+00:00", "Z")
+    at = format_timestamp(record.at)
     lines = [
         f"- note: {json.dumps(record.note)}",
         f"  by: {json.dumps(record.by)}",

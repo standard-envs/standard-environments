@@ -26,6 +26,13 @@ PASS = """- note: okf/architectures/service.md
   status: pass
   method: "Read the passage against service.py."
 """
+RETRACTABLE = """- note: "okf/architectures/service.md"
+  by: "codex/a"
+  at: "2026-10-12T10:00:00Z"
+  kind: reread
+  status: pass
+  method: "Read the service note."
+"""
 DEPENDENCY = """- note: okf/architectures/service.md
   by: claude/b
   at: "2026-10-12T11:00:00Z"
@@ -616,6 +623,185 @@ def test_attest_retraction_preserves_fractional_timestamps(tmp_path: Path) -> No
         (123456, "unknown"),
         (654321, "pass"),
     ]
+
+
+@pytest.mark.parametrize(
+    "timestamp,expected",
+    [
+        ("2026-10-12", "2026-10-12T00:00:00Z"),
+        ("2026-10-12T10:00:00", "2026-10-12T10:00:00Z"),
+    ],
+)
+def test_attest_retracts_a_date_or_timezone_free_timestamp(
+    tmp_path: Path, timestamp: str, expected: str
+) -> None:
+    """Retraction accepts the same date and timezone-free values as stored rows."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    source = _attest(
+        okf,
+        RETRACTABLE.replace('"2026-10-12T10:00:00Z"', f'"{timestamp}"'),
+        attestation_path(okf, "a").name,
+    )
+
+    retraction = runner.invoke(
+        app,
+        [
+            "attest",
+            str(note),
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+            "--by",
+            "codex/a",
+            "--method",
+            "The earlier review was incomplete.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            timestamp,
+        ],
+    )
+
+    assert retraction.exit_code == 0, retraction.output
+    assert f'at: "{expected}"' in source.read_text(encoding="utf-8")
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert len(records) == 1
+    assert (records[0].status, records[0].at.isoformat()) == (
+        "unknown",
+        expected.replace("Z", "+00:00"),
+    )
+
+
+def test_attest_retraction_refuses_to_drop_unmodeled_yaml(tmp_path: Path) -> None:
+    """Retraction refuses comments or fields that its record renderer would drop."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    source = _attest(
+        okf,
+        "# Keep this hand-written note.\n"
+        + RETRACTABLE.replace(
+            '  method: "Read the service note."',
+            '  method: "Read the service note."\n  source: "manual"',
+        ),
+        attestation_path(okf, "a").name,
+    )
+    original = source.read_text(encoding="utf-8")
+
+    retraction = runner.invoke(
+        app,
+        [
+            "attest",
+            str(note),
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+            "--by",
+            "codex/a",
+            "--method",
+            "The earlier review was incomplete.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            "2026-10-12T10:00:00Z",
+        ],
+    )
+
+    assert retraction.exit_code == 2, retraction.output
+    assert source.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize(
+    "record_text,by,retract_at",
+    [
+        (RETRACTABLE, "codex/a", "2026-10-13T10:00:00Z"),
+        (RETRACTABLE + RETRACTABLE, "codex/a", "2026-10-12T10:00:00Z"),
+        (
+            RETRACTABLE.replace('by: "codex/a"', 'by: "codex/b"'),
+            "codex/a",
+            "2026-10-12T10:00:00Z",
+        ),
+        (
+            RETRACTABLE.replace("status: pass", "status: unknown"),
+            "codex/a",
+            "2026-10-12T10:00:00Z",
+        ),
+        ("not: [valid", "codex/a", "2026-10-12T10:00:00Z"),
+    ],
+    ids=("missing", "ambiguous", "wrong-author", "already-unknown", "invalid-file"),
+)
+def test_attest_refuses_retraction_targets_without_changing_file(
+    tmp_path: Path, record_text: str, by: str, retract_at: str
+) -> None:
+    """Missing or unsafe retraction targets leave their source file unchanged."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    source = _attest(okf, record_text, attestation_path(okf, "a").name)
+    original = source.read_text(encoding="utf-8")
+
+    retraction = runner.invoke(
+        app,
+        [
+            "attest",
+            str(note),
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+            "--by",
+            by,
+            "--method",
+            "The earlier review was incomplete.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            retract_at,
+        ],
+    )
+
+    assert retraction.exit_code == 2, retraction.output
+    assert source.read_text(encoding="utf-8") == original
+
+
+def test_attest_refuses_a_partial_multi_note_retraction(tmp_path: Path) -> None:
+    """A failed target leaves earlier records in a multi-note request untouched."""
+    okf = _bundle(tmp_path)
+    first_note = tmp_path / NOTE
+    second_note = tmp_path / "okf/architectures/other.md"
+    second_note.write_text(
+        "---\ntype: architecture\ntitle: Other\ndescription: Another note.\n"
+        "status: stable\n---\n# Other\n",
+        encoding="utf-8",
+    )
+    source = _attest(okf, RETRACTABLE, attestation_path(okf, "a").name)
+    original = source.read_text(encoding="utf-8")
+
+    retraction = runner.invoke(
+        app,
+        [
+            "attest",
+            str(first_note),
+            str(second_note),
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+            "--by",
+            "codex/a",
+            "--method",
+            "The earlier review was incomplete.",
+            "--status",
+            "unknown",
+            "--retract-at",
+            "2026-10-12T10:00:00Z",
+        ],
+    )
+
+    assert retraction.exit_code == 2, retraction.output
+    assert source.read_text(encoding="utf-8") == original
 
 
 @pytest.mark.parametrize(
