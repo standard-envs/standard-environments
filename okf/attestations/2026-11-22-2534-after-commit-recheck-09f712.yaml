@@ -33,3 +33,10 @@
   status: pass
   method: "Read the Backfill paragraph again against drain_beside's loop and the recheck chain in recheck_replacements and the db/session.py listener. Did not re-read the rest of the note."
   details: "Review round: the Backfill paragraph gains the sentence that the backfill command's drain waits for the whole recheck chain before the process exits."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T06:17:10Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence against stop_beside's cancel of every running task and against the recheck's lack of a row that keeps its work. Did not re-read the rest of the note."
+  details: "Second review round: the Backfill paragraph now says a recheck is also dropped when stop_beside cancels it at a graceful shutdown, with the same rerun as the repair."

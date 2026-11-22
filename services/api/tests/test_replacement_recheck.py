@@ -109,24 +109,39 @@ async def _run(work: list) -> None:
         await coroutine
 
 
+async def _ingest_while_the_source_fails(
+    factory, held: list, monkeypatch, source_id: UUID, job_id: UUID
+) -> tuple[UUID, list]:
+    """Ingest a score whose source read misses the failure the backfill commits just
+    after it; returns the trial id and only the work ingest's own commit asked for."""
+    read = results._regrade_source_failure
+    backfill_work: list = []
+
+    async def read_then_fail_the_source(*args, **kwargs):
+        """Read as ingest does; the first time, let the backfill commit the failure."""
+        failure = await read(*args, **kwargs)
+        if not backfill_work:
+            backfill_work.extend(await _fail_source(factory, source_id, held))
+        return failure
+
+    monkeypatch.setattr(results, "_regrade_source_failure", read_then_fail_the_source)
+    replacement_id, work = await _ingest(factory, job_id, held)
+    asked = [item for item in work if item not in backfill_work]
+    assert backfill_work and len(asked) == 1
+    return replacement_id, asked
+
+
 @pytest.mark.parametrize("shape", SHAPES)
 async def test_a_source_failed_after_ingest_read_it_fails_the_replacement(
     isolated_engine, held, monkeypatch, shape
 ) -> None:
     """The backfill commits the source's failure between ingest's read and its write:
-    ingest's recheck after its own commit errors the score it wrote."""
+    ingest's own recheck, run alone, errors the score it wrote."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     source_id, job_id = await _world(factory, shape)
-    read = results._regrade_source_failure
-
-    async def read_then_fail_the_source(*args, **kwargs):
-        """Read as ingest does, then let the backfill commit the failure."""
-        failure = await read(*args, **kwargs)
-        await _fail_source(factory, source_id, held)
-        return failure
-
-    monkeypatch.setattr(results, "_regrade_source_failure", read_then_fail_the_source)
-    replacement_id, asked = await _ingest(factory, job_id, held)
+    replacement_id, asked = await _ingest_while_the_source_fails(
+        factory, held, monkeypatch, source_id, job_id
+    )
     assert await _statuses(factory, replacement_id) == {"scored"}
 
     await _run(asked)
@@ -280,16 +295,9 @@ async def test_a_retry_of_a_retry_scored_before_the_source_failure_is_failed(
     async with factory() as seed:
         second_job = await _batch_job(seed, retry_of_trial_id=first_id)
         await seed.commit()
-    read = results._regrade_source_failure
-
-    async def read_then_fail_the_root(*args, **kwargs):
-        """Read as ingest does, then let the backfill fail the root and its retry."""
-        failure = await read(*args, **kwargs)
-        await _fail_source(factory, source_id, held)
-        return failure
-
-    monkeypatch.setattr(results, "_regrade_source_failure", read_then_fail_the_root)
-    second_id, asked = await _ingest(factory, second_job, held)
+    second_id, asked = await _ingest_while_the_source_fails(
+        factory, held, monkeypatch, source_id, second_job
+    )
     assert await _statuses(factory, first_id) == {"errored"}
     assert await _statuses(factory, second_id) == {"scored"}
 

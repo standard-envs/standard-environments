@@ -275,6 +275,8 @@ async def fail_stored_attempt(
     it errored, and add each replacement it failed with it to *replaced*."""
     rewritten = await _fail_one_attempt(session, trial, failure)
     # A replacement scored after the walk's search but before this commit is missed.
+    # Review finding shown invalid: skipping trials with no replacement drops that very
+    # case; the search runs after the commit, off the write path, with no measured cost.
     ask_recheck(session, partial(recheck_replacements, trial_id=trial.trial_id))
     return rewritten + await _fail_replacements(
         session, trial, failure, replaced=replaced
