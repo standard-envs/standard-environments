@@ -310,7 +310,9 @@ async def _void_rerun_pairs(
             JobSubmission.status == RunStatus.SUCCEEDED,
             JobSubmission.purged_at.is_(None),
             JobSubmission.cancel_requested_at.is_(None),
-            JobSubmission.job_id.in_(job_ids) if job_ids is not None else sa.true(),
+            JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+            if job_ids is not None
+            else sa.true(),
         )
         .order_by(
             RunGroupAttemptSlot.sample_ordinal.desc(),
@@ -329,7 +331,8 @@ async def _void_rerun_pairs(
         job_id: config_agent_entries(config)
         for job_id, config in await session.execute(
             sa.select(JobSubmission.job_id, JobSubmission.harbor_job_config).where(
-                JobSubmission.job_id.in_({job_id for job_id, _ in free})
+                JobSubmission.job_id
+                == sa.any_(uuid_array({job_id for job_id, _ in free}))
             )
         )
     }
@@ -339,7 +342,7 @@ async def _void_rerun_pairs(
     owed = await session.execute(
         sa.select(Trial.trial_id, Trial.job_id, Trial.harbor_payload["config"]["agent"])
         .where(
-            Trial.job_id.in_(list(agents)),
+            Trial.job_id == sa.any_(uuid_array(agents)),
             rerunnable_trial(Trial),
             authoritative_trial(Trial),
             ~replaced,
@@ -454,7 +457,11 @@ async def settled_failed_or_void_tasks(
             .join(Task, Task.task_id == RunGroupAttemptExecution.task_id)
             .where(
                 RunGroupAttemptExecution.group_id == group.group_id,
-                sa.or_(failed, RunGroupAttemptCurrentExecution.slot_id.in_(void)),
+                sa.or_(
+                    failed,
+                    RunGroupAttemptCurrentExecution.slot_id
+                    == sa.any_(uuid_array(void)),
+                ),
             )
         )
     ]
@@ -529,7 +536,7 @@ async def newer_version_task_ids(
             .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
             .where(
                 RunGroup.launch_request["rerun_of"].astext == str(group.group_id),
-                RunGroupTask.task_id.in_(wanted),
+                RunGroupTask.task_id == sa.any_(uuid_array(wanted)),
             )
         )
     )
@@ -540,7 +547,7 @@ async def newer_version_task_ids(
                 .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
                 .where(
                     CampaignTask.campaign_id == group.campaign_id,
-                    CampaignTask.task_id.in_(wanted),
+                    CampaignTask.task_id == sa.any_(uuid_array(wanted)),
                     CampaignTask.state == "open",
                     Campaign.status.in_(LIVE_STATUSES),
                 )
@@ -1432,7 +1439,8 @@ async def read_run_group_operator_retry_state(
     failed_retryable = sa.and_(_operator_retry_candidates(group), runnable)
     void_pairs = await _void_rerun_pairs(session, group)
     void_rerun = sa.and_(
-        RunGroupAttemptCurrentExecution.slot_id.in_(list(void_pairs)), runnable
+        RunGroupAttemptCurrentExecution.slot_id == sa.any_(uuid_array(void_pairs)),
+        runnable,
     )
     retryable = sa.or_(failed_retryable, void_rerun)
     row = (
@@ -1491,7 +1499,7 @@ async def read_run_group_operator_retry_state(
             load_only(JobSubmission.estimated_usd, JobSubmission.harbor_job_config),
             selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
         )
-        .where(JobSubmission.job_id.in_(slots))
+        .where(JobSubmission.job_id == sa.any_(uuid_array(slots)))
     )
     return GroupOperatorRetryStateRead(
         can_run_again=await _can_run_again(session, group, principal),
@@ -1526,7 +1534,7 @@ async def replacement_estimates(
             JobSubmission.submitted_by,
             sa.func.sum(sa.func.coalesce(JobSubmission.estimated_usd, 0.0)),
         )
-        .where(JobSubmission.job_id.in_(job_ids))
+        .where(JobSubmission.job_id == sa.any_(uuid_array(job_ids)))
         .group_by(JobSubmission.submitted_by)
     )
     return [(submitter, float(total or 0.0)) for submitter, total in rows.tuples()]
@@ -1766,7 +1774,9 @@ async def _prefetch_source_provenance(
     if storage is None or not job_ids:
         return {}
     sources = await session.scalars(
-        sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+        sa.select(JobSubmission).where(
+            JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+        )
     )
     states: dict[UUID, _SourceProvenanceState] = {}
     for source in sources:
@@ -2993,7 +3003,7 @@ async def _operator_source_snapshots(
                     .where(
                         RunGroupAttemptSlot.group_id == group_id,
                         _operator_regrade_candidates(visible_group),
-                        JobSubmission.job_id.in_(job_ids)
+                        JobSubmission.job_id == sa.any_(uuid_array(job_ids))
                         if job_ids is not None
                         else sa.true(),
                     )
@@ -3163,13 +3173,15 @@ async def _retry_run_group_failures(
                             # still holds for the principal (revoked shares included).
                             sa.or_(
                                 _operator_retry_candidates(group),
-                                RunGroupAttemptSlot.slot_id.in_(list(void_pairs)),
+                                RunGroupAttemptSlot.slot_id
+                                == sa.any_(uuid_array(void_pairs)),
                             )
                             if regrade is None
                             else _operator_regrade_candidates(group)
                         ),
                         (
-                            RunGroupAttemptCurrentExecution.job_id.in_(job_ids)
+                            RunGroupAttemptCurrentExecution.job_id
+                            == sa.any_(uuid_array(job_ids))
                             if job_ids is not None
                             else sa.true()
                         ),
@@ -3436,7 +3448,7 @@ async def _still_due_sources(
     due = set(
         await session.scalars(
             sa.select(JobSubmission.job_id).where(
-                JobSubmission.job_id.in_(candidates),
+                JobSubmission.job_id == sa.any_(uuid_array(candidates)),
                 automatic_retry_due(),
             )
         )
@@ -3468,14 +3480,16 @@ async def schedule_automatic_run_group_retries(
         raise ValueError("automatic retry batch limit must be between 1 and 100")
     named = source_job_ids is not None
     scope: list[sa.ColumnElement[bool]] = (
-        [JobSubmission.job_id.in_(list(source_job_ids))]
+        [JobSubmission.job_id == sa.any_(uuid_array(source_job_ids))]
         if source_job_ids is not None
         else []
     )
     if deployment is not None:
         scope.append(JobSubmission.deployment == deployment)
     if exclude_source_job_ids:
-        scope.append(JobSubmission.job_id.not_in(exclude_source_job_ids))
+        scope.append(
+            JobSubmission.job_id != sa.all_(uuid_array(exclude_source_job_ids))
+        )
     source_job_ids = tuple(
         await session.scalars(
             sa.select(JobSubmission.job_id)
@@ -3512,7 +3526,10 @@ async def schedule_automatic_run_group_retries(
                     RunGroupAttemptSlot.slot_id
                     == RunGroupAttemptCurrentExecution.slot_id,
                 )
-                .where(RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids))
+                .where(
+                    RunGroupAttemptCurrentExecution.job_id
+                    == sa.any_(uuid_array(source_job_ids))
+                )
                 .distinct()
             )
         )
@@ -3525,7 +3542,7 @@ async def schedule_automatic_run_group_retries(
     locked_group_ids = set(
         await session.scalars(
             sa.select(RunGroup.group_id)
-            .where(RunGroup.group_id.in_(candidate_group_ids))
+            .where(RunGroup.group_id == sa.any_(uuid_array(candidate_group_ids)))
             .order_by(RunGroup.group_id)
             .with_for_update(skip_locked=not named)
         )
@@ -3575,7 +3592,8 @@ async def schedule_automatic_run_group_retries(
                     ),
                 )
                 .where(
-                    RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids),
+                    RunGroupAttemptCurrentExecution.job_id
+                    == sa.any_(uuid_array(source_job_ids)),
                     RunGroupAttemptExecution.automatic_retry_decision.is_(None),
                 )
                 .group_by(RunGroupAttemptCurrentExecution.job_id)
@@ -3619,7 +3637,8 @@ async def schedule_automatic_run_group_retries(
                     .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
                     .where(
                         RunGroupAttemptExecution.automatic_retry_decision.is_(None),
-                        RunGroupAttemptCurrentExecution.job_id.in_(source_job_ids),
+                        RunGroupAttemptCurrentExecution.job_id
+                        == sa.any_(uuid_array(source_job_ids)),
                         JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
                     )
                     .order_by(
@@ -3659,7 +3678,7 @@ async def schedule_automatic_run_group_retries(
             sa.select(Trial.job_id)
             .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
             .where(
-                Trial.job_id.in_(source_job_ids),
+                Trial.job_id == sa.any_(uuid_array(source_job_ids)),
                 sa.not_(sa.func.coalesce(after_trial, sa.false())),
             )
             .distinct()
@@ -3680,7 +3699,7 @@ async def schedule_automatic_run_group_retries(
         await session.scalars(
             sa.select(JobSubmission.job_id)
             .where(
-                JobSubmission.job_id.in_(complete_source_ids),
+                JobSubmission.job_id == sa.any_(uuid_array(complete_source_ids)),
                 _automatic_retryable_source(),
             )
             .order_by(JobSubmission.job_id)
@@ -3706,7 +3725,7 @@ async def schedule_automatic_run_group_retries(
             await session.execute(
                 sa.update(RunGroupAttemptExecution)
                 .where(
-                    RunGroupAttemptExecution.slot_id.in_(slot_ids),
+                    RunGroupAttemptExecution.slot_id == sa.any_(uuid_array(slot_ids)),
                     RunGroupAttemptExecution.job_id == source_job_id,
                     RunGroupAttemptExecution.automatic_retry_decision.is_(None),
                 )
@@ -3758,7 +3777,7 @@ async def schedule_automatic_run_group_retries(
         await session.execute(
             sa.update(RunGroupAttemptExecution)
             .where(
-                RunGroupAttemptExecution.slot_id.in_(slot_ids),
+                RunGroupAttemptExecution.slot_id == sa.any_(uuid_array(slot_ids)),
                 RunGroupAttemptExecution.job_id == source_job_id,
                 RunGroupAttemptExecution.automatic_retry_decision.is_(None),
             )

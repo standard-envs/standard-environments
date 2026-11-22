@@ -37,6 +37,7 @@ from ge_api.services.platform_catalogs import (
     StoredPlatformCatalog,
     store_platform_catalog,
 )
+from ge_api.services.run_group_retries import settled_failed_or_void_tasks
 from ge_api.testing import as_user, statement_log, worker_sessions
 from ge_core.adapters.model_catalogs import GatewayCatalogSource
 from ge_core.models.model_providers import MODEL_PROVIDERS
@@ -1560,6 +1561,26 @@ async def test_a_failure_the_run_cancel_let_finish_offers_no_newer_version(
     assert refused.json()["detail"] == (
         "no failed task of this run has a newer version in its benchmark"
     )
+
+
+async def test_retry_failed_reads_more_void_slots_than_asyncpg_binds(
+    client, session, users
+) -> None:
+    """Retry failed's newer-version read binds its void slots as one array, so more of
+    them than asyncpg's 32767 parameters still find the group's failed slot."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "retry-binds")
+    [(task_id, job_id)] = (await _jobs(first)).items()
+    await _fail(session, job_id)
+    group = await session.get(RunGroup, UUID(first["group_id"]))
+    task = await session.get(Task, task_id)
+    assert group is not None and task is not None
+    void_pairs = {uuid4(): uuid4() for _ in range(32_768)}
+
+    settled = await settled_failed_or_void_tasks(session, group, void_pairs)
+
+    # One row per failed slot, and the launch runs both its attempts in that one job.
+    assert set(settled) == {(task.org, task.name, task.version)}
 
 
 async def test_a_reopened_run_offers_a_rerun_that_failed_after_the_reopen(

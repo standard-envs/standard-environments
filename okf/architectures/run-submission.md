@@ -1437,7 +1437,10 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   replacement stores it (`_estimated_slot_spend` through `float`), the sum rounded up
   to 8 places and serialised as fixed point, covering every retryable slot, also past
   one request's replacement limit. The runs table shows it beside the button, rounded
-  up to cents on the decimal string.
+  up to cents on the decimal string. Every id list the retry service binds (the
+  void-rerun slots and their jobs, the priced slots, the newer-version task ids, the
+  press's and the automatic scheduler's job and slot ids) is one array parameter, so a
+  group with more slots than asyncpg's 32767-parameter limit still reads and retries.
 - **A model's own failure is retryable too** (principal, 2026-09-18: "models are non
   deterministic one fail today might be one that passes in 5 mins"). `agent_execution`
   and `model_execution` are operator-selectable as `platform_failure` like any other

@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Searched this note for retry-and-rerun, group Regrade, regrade_skipped_details, no task and withheld; none appear. Did not read the rest of the note or the editor code."
   details: "retry-and-rerun.json's group Regrade paragraph now lists a run no longer failed and a kept trial whose task is gone; guide format and seeding are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T13:44:05.025430Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-state paragraph against read_run_group_operator_retry_state, _void_rerun_pairs, settled_failed_or_void_tasks, newer_version_task_ids, replacement_estimates, _retry_run_group_failures and schedule_automatic_run_group_retries in run_group_retries.py, after binding their id lists as arrays"
+  details: "The retry-state paragraph now says every id list the retry service binds is one array parameter, so a group past asyncpg's 32767 parameters still reads and retries."
