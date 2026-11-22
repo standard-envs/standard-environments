@@ -14,6 +14,7 @@ from harbor.trial.container_state import write_record
 from run_groups_api_support import (
     USER,
     _benchmark,
+    _digest,
     _request,
     _request_with_retry,
     _retry_policy,
@@ -28,10 +29,13 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
+    Task,
     Trial,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.run_group_retries import _operator_retry_request_digest
+from ge_api.services.run_group_retries import (
+    _operator_retry_request_digest,
+)
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION
 from ge_api.testing import as_user, local_trial_dir, ship_local_run, write_bundle
@@ -2014,3 +2018,257 @@ async def test_automatic_cas_regrade_withholds_an_unknown_source_agent(
             policy=_retry_policy(3, "5.00"),
             now=datetime.now(UTC),
         )
+
+
+async def _two_regraded_slots(client, session, tmp_path, archive, storage, key: str):
+    """A two-slot group whose grader failures each got a regrade: its tasks, its
+    first jobs, their kept trials and the regrade jobs, in task order."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=2, key=key, archive=archive
+    )
+    roots = []
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        roots.append(await _keep_trial(session, job, task, tmp_path, storage))
+    await session.flush()
+    first = await _regrade(client, group_id, f"{key}-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 2
+    by_root = {}
+    for job_id in first.json()["replacement_job_ids"]:
+        job = await session.get(JobSubmission, UUID(job_id))
+        by_root[job.retry_of_trial_id] = job
+    return group_id, tasks, jobs, roots, [by_root[root.trial_id] for root in roots]
+
+
+async def test_regrade_withholds_a_cancelled_regrade_a_partial_reopen_left(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """Retry cancelled group capped at one replacement leaves the other slot's cancelled
+    regrade, which the press refuses, so the panel names it and offers none."""
+    group_id, *_, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-reopen"
+    )
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    for job in regrades:  # The scheduler stops each queued regrade the cancel marked.
+        await session.refresh(job)
+        job.status, job.finished_at = RunStatus.CANCELLED, datetime.now(UTC)
+    await session.flush()
+    reopened = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "regrade-reopen-retry", "max_replacements": 1},
+        headers=as_user(USER),
+    )
+    assert reopened.status_code == 202, reopened.text
+    assert reopened.json()["created_count"] == 1, reopened.text
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-reopen-again")
+
+    withheld = {"only an unpurged terminal failed execution can be replaced": 1}
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0, response.text
+    assert response.json()["skipped_details"] == withheld
+    assert state["regradable_count"] == 0
+    assert state["regrade_skipped_details"] == withheld
+
+
+async def test_regrade_withholds_a_cyclic_lineage_as_the_press_refuses_it(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """Two jobs that regrade each other's trials leave a slot the press refuses as
+    cyclic, so the panel names that refusal beside the slot it offers."""
+    group_id, tasks, jobs, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-cycle"
+    )
+    for regrade in regrades:
+        _fail(regrade, stage="grader", reason="grader_transport")
+    looped = await _keep_trial(session, regrades[0], tasks[0], tmp_path, bundle_storage)
+    # The first run now regrades its own regrade's trial, as in the jobs API case.
+    jobs[0].retry_of_trial_id = looped.trial_id
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-cycle-again")
+
+    withheld = {"regrade lineage is cyclic; this trial cannot be regraded": 1}
+    assert state["regradable_count"] == 1
+    assert state["regrade_skipped_details"] == withheld
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
+    queued = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert queued.retry_of_trial_id == roots[1].trial_id
+
+
+async def test_regrade_withholds_a_trial_indexed_under_no_task(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A kept trial with no task id has no version to grade, which the press refuses
+    as `no task None`, so the panel names that refusal beside the slot it offers."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=2, key="regrade-no-task", archive=stored_bundle
+    )
+    roots = []
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        roots.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    roots[0].task_id = None
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-no-task-again")
+
+    withheld = {"no task None": 1}
+    assert state["regradable_count"] == 1
+    assert state["regrade_skipped_details"] == withheld
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
+    queued = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert queued.retry_of_trial_id == roots[1].trial_id
+
+
+async def test_regrade_offers_a_failed_regrade_whose_own_trial_has_no_task(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A failed regrade whose own trial recorded no task still regrades its lineage
+    root's version, as the press does, so the panel offers it and names no refusal."""
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-task"
+    )
+    kept = []
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        kept.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    kept[0].task_id = None
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-root-task-again")
+
+    assert state["regrade_skipped_details"] == {}
+    assert state["regradable_count"] == 2
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 2, response.text
+    queued = [
+        await session.get(JobSubmission, UUID(job_id))
+        for job_id in response.json()["replacement_job_ids"]
+    ]
+    assert {job.retry_of_trial_id for job in queued} == {
+        root.trial_id for root in roots
+    }
+
+
+async def test_regrade_withholds_a_taskless_regrade_whose_root_task_is_hidden(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A failed regrade whose own trial has no task grades its root's newest version the
+    owner may run, so with none the panel names the press's `no task <root's task>`."""
+    group_id, tasks, _, _, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-hidden"
+    )
+    kept = []
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        kept.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    kept[0].task_id = None
+    tasks[0].visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-root-hidden-again")
+
+    withheld = {f"no task {tasks[0].task_id}": 1}
+    assert state["regrade_skipped_details"] == withheld
+    assert state["regradable_count"] == 1
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
+
+
+async def test_regrade_reads_an_in_place_root_record_against_its_chosen_version(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A taskless regrade whose root's run graded in place is read as the press reads
+    it: the root's record against the version picked for it, a step that file lacks."""
+    group_id, tasks, jobs, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-toml"
+    )
+    kept = []
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        kept.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    kept[0].task_id = None
+    jobs[0].sandbox_graded_in_place = True  # the agent job's lane graded in place
+    # Only the root's record names a step the stored task.toml lacks.
+    roots[0].harbor_payload = {
+        "step_results": [{"step_name": "solve", "agent_result": {"completed": True}}]
+    }
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-root-toml-again")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert state["regradable_count"] == 1
+    assert state["regrade_skipped_details"] == response.json()["skipped_details"] != {}
+
+
+@pytest.mark.parametrize("own", ["taskless", "newer", "taskless root"])
+async def test_regrade_withholds_another_version_than_its_root_as_the_press_does(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, own
+) -> None:
+    """The group press admits no other version than its root's and finds none for a
+    taskless root, so a regrade the newer version would grade is withheld in both."""
+    key = f"regrade-other-{own.replace(' ', '-')}"
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, key
+    )
+    kept = []
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        kept.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    first = tasks[0]
+    newer = Task(
+        org=first.org,
+        name=first.name,
+        version=first.version + 1,
+        digest=_digest(key),
+        archive_digest=first.archive_digest,
+        contributor_id=first.contributor_id,
+        title=first.title,
+        domain=first.domain,
+        state=first.state,
+        provenance=first.provenance,
+        visibility=first.visibility,
+    )
+    session.add(newer)
+    await session.flush()
+    withheld = {
+        "a regrade against another task version or lane needs lane admission": 1
+    }
+    if own == "taskless":
+        kept[0].task_id = None
+    elif own == "newer":
+        kept[0].task_id = newer.task_id
+    else:
+        roots[0].task_id = None
+        withheld = {f"no task {first.task_id}": 1}
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, f"{key}-again")
+
+    assert state["regrade_skipped_details"] == withheld
+    assert state["regradable_count"] == 1
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld

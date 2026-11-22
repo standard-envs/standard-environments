@@ -1386,13 +1386,29 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   refusal to slot count, in the press's `skipped_details` wording (issue 2436: Regrade
   vanished with no reason; a source-only regrade takes the press's own
   `_source_only_refusal`, a root whose regrade is queued or running is named as
-  `_trial_regrade_job` refuses it, and a slot whose own job was purged is named first,
-  as `_create_run_group_attempt_replacement` refuses it). A trial whose version the job's
-  owner (else the viewer) can no longer see is named `no task <id>`, as
-  `retry_grading_job` refuses it for that owner. One `visible_to` read per owner decides
-  this before any task.toml is read, so no viewer sees a hidden version's step names or
-  TOML errors. The runs table shows each reason as an `n × reason` status line in
-  the warn color, also when no slot is left and the button is gone. A run that kept a trial is regraded by the
+  `_trial_regrade_job` refuses it, and a slot whose own job was purged, or is no longer
+  failed, is named first, as `_create_run_group_attempt_replacement` refuses it, such as
+  the cancelled regrades that a Retry cancelled group capped below the group's size leaves
+  current). A trial whose version the job's owner (else the viewer) can no
+  longer see is named `no task <id>`, as `retry_grading_job` refuses it for that owner,
+  and so is a trial whose task row is gone, or that has no task id when the trial it
+  regrades has none either (`no task None`). A failed regrade whose own trial has no task
+  id takes the newest version of its lineage root's task that the owner may run
+  (`latest_regrade_choice`), and with none it is named `no task <root's task id>`; one
+  whose root has no task id is named `no task <its own task id>`. The group press passes
+  `retry_grading_job` no lane admission, so a slot that would grade another version than
+  its root's (that newest version, or the one its own trial graded) is named `a regrade
+  against another task version or lane needs lane admission` (`VERSION_NEEDS_ADMISSION`)
+  when the task's own reasons pass. Those reasons, Harbor's task.toml rule and recorded
+  verdicts, are read on the lineage root's record, as the press reads them, and the
+  task.toml is read only when the root's run graded in place or the slot grades another
+  version. One
+  `visible_to` read per owner decides this before any task.toml is read, so no viewer
+  sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
+  its lineage walk included, binds its ids as one array, so the preview still loads for a
+  group with more slots than asyncpg's 32767-parameter limit. The runs table shows each
+  reason as an `n × reason` status line in the warn color, also when no slot is left and
+  the button is gone. A run that kept a trial is regraded by the
   task page's own `retry_grading_job`, under every refusal it applies (task regrade
   eligibility, task digest, missing agent result, retained evidence), so every lane that
   regrade serves is served here; a Batch run that kept only its output ref takes
@@ -1432,7 +1448,10 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   replacement stores it (`_estimated_slot_spend` through `float`), the sum rounded up
   to 8 places and serialised as fixed point, covering every retryable slot, also past
   one request's replacement limit. The runs table shows it beside the button, rounded
-  up to cents on the decimal string.
+  up to cents on the decimal string. Every id list the retry service binds (the
+  void-rerun slots and their jobs, the priced slots, the newer-version task ids, the
+  press's and the automatic scheduler's job and slot ids) is one array parameter, so a
+  group with more slots than asyncpg's 32767-parameter limit still reads and retries.
 - **A model's own failure is retryable too** (principal, 2026-09-18: "models are non
   deterministic one fail today might be one that passes in 5 mins"). `agent_execution`
   and `model_execution` are operator-selectable as `platform_failure` like any other

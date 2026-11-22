@@ -10,8 +10,9 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.db.tables.harbor import Job, Trial
 from ge_api.db.tables.jobs import JobSubmission, RunnerHandle
@@ -127,12 +128,11 @@ async def recorded_source_failures(
     trials = {trial_id for _, trial_id in wanted}
     rows = await session.execute(
         sa.select(Trial.job_id, Trial.trial_id, Trial.harbor_payload).where(
-            Trial.job_id.in_(jobs),
+            Trial.job_id == sa.any_(uuid_array(jobs)),
             sa.or_(
-                Trial.trial_id.in_(trials),
-                Trial.harbor_payload["config"]["source_trial"]["trial_id"].astext.in_(
-                    {str(trial_id) for trial_id in trials}
-                ),
+                Trial.trial_id == sa.any_(uuid_array(trials)),
+                Trial.harbor_payload["config"]["source_trial"]["trial_id"].astext
+                == sa.any_(text_array(str(trial_id) for trial_id in trials)),
             ),
             *([~(Trial.trial_id == sa.any_(uuid_array(cleared)))] if cleared else []),
         )
@@ -291,7 +291,9 @@ async def source_agent_trial_payloads(
         return {}
     records: dict[UUID, list[Mapping[str, Any]]] = {}
     rows = await session.execute(
-        sa.select(Trial.job_id, Trial.harbor_payload).where(Trial.job_id.in_(job_ids))
+        sa.select(Trial.job_id, Trial.harbor_payload).where(
+            Trial.job_id == sa.any_(uuid_array(job_ids))
+        )
     )
     for job_id, payload in rows:
         if job_id is not None:
@@ -309,7 +311,7 @@ async def source_job_trial_counts(
         return {}
     rows = await session.execute(
         sa.select(Trial.job_id, sa.func.count())
-        .where(Trial.job_id.in_(list(job_ids)))
+        .where(Trial.job_id == sa.any_(uuid_array(job_ids)))
         .group_by(Trial.job_id)
     )
     counts = {job_id: int(count) for job_id, count in rows if job_id is not None}
@@ -317,14 +319,14 @@ async def source_job_trial_counts(
         job_id: int(total)
         for job_id, total in await session.execute(
             sa.select(Job.job_id, Job.n_total_trials).where(
-                Job.job_id.in_(list(job_ids))
+                Job.job_id == sa.any_(uuid_array(job_ids))
             )
         )
         if job_id is not None
     }
     routes = await session.execute(
         sa.select(JobGatewayRoute.job_id, JobGatewayRoute.judge_model).where(
-            JobGatewayRoute.job_id.in_(list(job_ids))
+            JobGatewayRoute.job_id == sa.any_(uuid_array(job_ids))
         )
     )
     shared = {
@@ -433,7 +435,9 @@ async def resolve_regrade_roots(
             {
                 job.job_id: job
                 for job in await session.scalars(
-                    sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+                    sa.select(JobSubmission).where(
+                        JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+                    )
                 )
             }
             if job_ids
@@ -448,7 +452,9 @@ async def resolve_regrade_roots(
             {
                 trial.trial_id: trial
                 for trial in await session.scalars(
-                    sa.select(Trial).where(Trial.trial_id.in_(parent_ids))
+                    sa.select(Trial).where(
+                        Trial.trial_id == sa.any_(uuid_array(parent_ids))
+                    )
                 )
             }
             if parent_ids
@@ -490,7 +496,7 @@ async def resolve_regrade_roots(
                 job.job_id: job
                 for job in await session.scalars(
                     sa.select(JobSubmission).where(
-                        JobSubmission.job_id.in_(root_job_ids)
+                        JobSubmission.job_id == sa.any_(uuid_array(root_job_ids))
                     )
                 )
             }
@@ -634,7 +640,7 @@ async def regrade_refusals(
         sa.select(JobSubmission.retry_of_trial_id, Trial)
         .join(Trial, Trial.job_id == JobSubmission.job_id)
         .where(
-            JobSubmission.retry_of_trial_id.in_(trial_ids),
+            JobSubmission.retry_of_trial_id == sa.any_(uuid_array(trial_ids)),
             # Review (2026-10-27): Harbor writes RegradeError only to the trial's own
             # exception_info, multi-step included (trial/regrade.py at the pinned
             # commit), never to a step; production holds 44 top-level and 0 step ones.
@@ -767,20 +773,32 @@ async def regrade_task_choices(
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
+async def latest_runnable_versions(
+    session: AsyncSession, task_ids: Collection[UUID], principal: Principal
+) -> dict[UUID, Task]:
+    """The newest version of each given task's lineage the principal may run; a View
+    grant reads a version but cannot run it, so that author's verifier stays out."""
+    if not task_ids:
+        return {}
+    given = aliased(Task)
+    rows = await session.execute(
+        sa.select(given.task_id, Task)
+        .join(Task, sa.and_(Task.org == given.org, Task.name == given.name))
+        .where(given.task_id == sa.any_(uuid_array(task_ids)), runnable_to(principal))
+        .order_by(given.task_id, Task.version.desc())
+        .distinct(given.task_id)
+    )
+    return {task_id: task for task_id, task in rows.tuples()}
+
+
 async def latest_task_versions(
     session: AsyncSession, tasks: Iterable[Task], principal: Principal
 ) -> dict[tuple[str, str], int]:
-    """The newest version of each task the principal may run, by org and name; a View
-    grant reads a version but cannot run it, so that author's verifier stays out."""
-    names = list({(task.org, task.name) for task in tasks})
-    if not names:
-        return {}
-    rows = await session.execute(
-        sa.select(Task.org, Task.name, sa.func.max(Task.version))
-        .where(sa.tuple_(Task.org, Task.name).in_(names), runnable_to(principal))
-        .group_by(Task.org, Task.name)
+    """The newest version of each task the principal may run, by org and name."""
+    newest = await latest_runnable_versions(
+        session, {task.task_id for task in tasks}, principal
     )
-    return {(org, name): version for org, name, version in rows.tuples()}
+    return {(task.org, task.name): task.version for task in newest.values()}
 
 
 async def latest_regrade_choice(

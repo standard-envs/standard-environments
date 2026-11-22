@@ -9,6 +9,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import JobSubmission, RunGroupAttemptExecution, Trial, TrialReward
 from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
 from ge_api.services.trial_policy import (
@@ -62,7 +63,7 @@ async def regraded_unrecorded(
         sa.select(replacement.retry_of_trial_id, Trial.evaluation_config_unrecorded)
         .join(Trial, Trial.job_id == replacement.job_id)
         .where(
-            replacement.retry_of_trial_id.in_(list(trial_ids)),
+            replacement.retry_of_trial_id == sa.any_(uuid_array(trial_ids)),
             replacement.replaces_grade,
             replacement.status == RunStatus.SUCCEEDED,
             replacement.purged_at.is_(None),
@@ -94,7 +95,7 @@ async def void_trials_by_job(
             regradable_trial(Trial),
             ~authoritative_trial(Trial),
         )
-        .where(Trial.job_id.in_(jobs), missing_trial(Trial))
+        .where(Trial.job_id == sa.any_(uuid_array(jobs)), missing_trial(Trial))
         .order_by(Trial.job_id, Trial.finished_at.asc().nulls_last(), Trial.trial_id)
     )
     voids: dict[UUID, list[VoidTrialRead]] = {job_id: [] for job_id in jobs}
@@ -128,7 +129,7 @@ async def regraded_no_answers(
             sa.select(replacement.retry_of_trial_id)
             .join(Trial, Trial.job_id == replacement.job_id)
             .where(
-                replacement.retry_of_trial_id.in_(list(trial_ids)),
+                replacement.retry_of_trial_id == sa.any_(uuid_array(trial_ids)),
                 replacement.replaces_grade,
                 replacement.status == RunStatus.SUCCEEDED,
                 replacement.purged_at.is_(None),
@@ -168,7 +169,9 @@ async def read_job_trial_outcomes(
         job_id: count
         for job_id, count in await session.execute(
             sa.select(RunGroupAttemptExecution.job_id, sa.func.count())
-            .where(in_group, RunGroupAttemptExecution.job_id.in_(jobs))
+            .where(
+                in_group, RunGroupAttemptExecution.job_id == sa.any_(uuid_array(jobs))
+            )
             .group_by(RunGroupAttemptExecution.job_id)
         )
     }
@@ -176,7 +179,7 @@ async def read_job_trial_outcomes(
     counted: dict[UUID, dict[str, int]] = {job_id: {} for job_id in jobs}
     for job_id, label, count in await session.execute(
         sa.select(Trial.job_id, outcome, sa.func.count())
-        .where(Trial.job_id.in_(jobs))
+        .where(Trial.job_id == sa.any_(uuid_array(jobs)))
         .group_by(Trial.job_id, outcome)
     ):
         counted[job_id][label] = count

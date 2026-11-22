@@ -1,0 +1,112 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T13:25:13.083744Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview paragraph against _RegradeEvidence.withheld, _RegradeEvidence.read and _withheld_regrades in run_group_retries.py, resolve_regrade_roots, recorded_source_failures, source_agent_trial_payloads and regrade_refusals in regrade.py, replacement_gradings in jobs.py and the _UNREPLACEABLE_EXECUTION check in _create_run_group_attempt_replacement"
+  details: "The paragraph now says a slot whose job is no longer failed (a cancelled regrade a capped Retry cancelled group left) is named first, a trial whose task row is gone or has no task id is named no task, and every batched read and the lineage walk bind ids as one array past asyncpg's 32767 parameters."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T13:25:14.671871Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, regrade_skipped_details, no task, unpurged terminal, 32767, uuid_array, replacement_gradings, regrade_refusals, resolve_regrade_roots, recorded_source_failures and source_agent_trial_payloads; its only hits are unrelated uses of no task. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade preview paragraph gained the no-longer-failed and taskless refusals and the array binds; no text here describes them."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T13:25:16.255153Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, regrade_skipped_details, no task, unpurged terminal, 32767, uuid_array, replacement_gradings, regrade_refusals, resolve_regrade_roots, recorded_source_failures and source_agent_trial_payloads; its only hits are unrelated uses of no task. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade preview paragraph gained the no-longer-failed and taskless refusals and the array binds; no text here describes them."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T13:25:17.825920Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, regrade_skipped_details, no task, unpurged terminal, 32767, uuid_array, replacement_gradings, regrade_refusals, resolve_regrade_roots, recorded_source_failures and source_agent_trial_payloads; its only hits are unrelated uses of no task. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade preview paragraph gained the no-longer-failed and taskless refusals and the array binds; no text here describes them."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T13:25:19.362731Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, regrade_skipped_details, no task, unpurged terminal, 32767, uuid_array, replacement_gradings, regrade_refusals, resolve_regrade_roots, recorded_source_failures and source_agent_trial_payloads; its only hits are unrelated uses of no task. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade preview paragraph gained the no-longer-failed and taskless refusals and the array binds; no text here describes them."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T13:25:20.932276Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, regrade_skipped_details, no task, unpurged terminal, 32767, uuid_array, replacement_gradings, regrade_refusals, resolve_regrade_roots, recorded_source_failures and source_agent_trial_payloads; its only hits are unrelated uses of no task. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade preview paragraph gained the no-longer-failed and taskless refusals and the array binds; no text here describes them."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T13:25:22.494114Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for retry-and-rerun, group Regrade, regrade_skipped_details, no task and withheld; none appear. Did not read the rest of the note or the editor code."
+  details: "retry-and-rerun.json's group Regrade paragraph now lists a run no longer failed and a kept trial whose task is gone; guide format and seeding are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T13:44:05.025430Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-state paragraph against read_run_group_operator_retry_state, _void_rerun_pairs, settled_failed_or_void_tasks, newer_version_task_ids, replacement_estimates, _retry_run_group_failures and schedule_automatic_run_group_retries in run_group_retries.py, after binding their id lists as arrays"
+  details: "The retry-state paragraph now says every id list the retry service binds is one array parameter, so a group past asyncpg's 32767 parameters still reads and retries."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T14:23:07.643043Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview paragraph against _RegradeEvidence.withheld and _replaceable_execution in run_group_retries.py and retry_grading_job in jobs.py after narrowing the no-task refusal to a trial whose lineage root has no task either"
+  details: "The preview paragraph now says a failed regrade whose own trial has no task id is offered, because retry_grading_job grades its lineage root's latest version; only a trial with no task id whose root has none either is named no task None."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T15:06:27.446745Z"
+  kind: reread
+  status: pass
+  method: "Read the measured-cost authority paragraph against retained_trial_cost_totals in services/api/src/ge_api/services/runs.py and its two callers (_run_group_reads in run_groups.py, _trial_evidence_by_job in runs.py). The rest of the note was not re-read."
+  details: "The measured-cost paragraph now says run totals read every job's measured trial cost in one query whose job ids are one array parameter, so a run group past asyncpg's 32767-parameter limit still totals; the read was an expanding IN before."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T15:08:47.676722Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-outcome-classification.md changed. Searched the note for retained_trial_cost, measured-cost, cost authority, array and run totals: no matches. The note was not read in full."
+  details: "No change: the dependency's edit adds one sentence that run totals bind their job ids as one array parameter, which this reward-scoring survey does not describe."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T15:44:39.902058Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview's no-task sentences against _RegradeEvidence.read, version and withheld in run_group_retries.py, latest_runnable_versions and latest_regrade_choice in regrade.py, and retry_grading_job in jobs.py (lines 2085-2123)."
+  details: "The preview paragraph now says a failed regrade whose own trial has no task id is read against the newest version of its lineage root's task the owner may run, the version retry_grading_job grades, and is named no task <root's task id> when there is none; before, it was offered whenever the root had a task id."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T16:27:34.885275Z"
+  kind: reread
+  status: pass
+  method: "Read the run totals sentence against _run_group_reads in run_groups.py (the cost, void-trial and regrade reads after retained_jobs and retained_outcomes) and every read in group_trial_outcomes.py."
+  details: "Run totals now also read their jobs' void trials (void_trials_by_job) and the regrades that replaced them (regraded_no_answers, regraded_unrecorded) with one array parameter, as the cost read already did, so the sentence names those reads."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T16:27:36.531607Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for test_run_groups_api.py; it names the module only for its two request-digest emulations (lines 215 and 240), which this change does not touch. The rest of the ADR was not re-read."
+  details: "test_run_groups_api.py gained one test that calls the run totals reads with 32768 ids; explicit-credential retry is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T16:27:38.087252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for test_run_groups_api.py, cost totals, void trials and asyncpg; it lists the module only as a source. The note's body was not re-read."
+  details: "test_run_groups_api.py gained one test of the run totals reads past asyncpg's bind limit; skill2env authoring is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup"
+  at: "2026-11-22T16:40:54.094031Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview sentences against _RegradeEvidence.version, source, reads_toml and withheld and _withheld_regrades in run_group_retries.py, and retry_grading_job in jobs.py (the lineage swap, latest_regrade_choice, the runnable check and the VERSION_NEEDS_ADMISSION refusal for a version other than the root's)."
+  details: "The preview now reads Harbor's task.toml rule and recorded verdicts on the lineage root's record, reads the task.toml when the root's run graded in place or the slot grades another version, names VERSION_NEEDS_ADMISSION for a version other than the root's, and names no task <own id> for a taskless root; the paragraph says so and no longer says a taskless trial is always graded at the newest version."

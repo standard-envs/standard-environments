@@ -49,6 +49,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.adapters.harbor_roster import native_agent_definitions, native_key_provider
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
@@ -285,6 +286,9 @@ OTHERS_RUN_OWN_VERSION = (
 )
 GRADING_OUTPUTS_UNAVAILABLE = "retained agent outputs are unavailable"
 RETAINED_AGENT_RESULT_MISSING = "retained trial has no successful agent result"
+VERSION_NEEDS_ADMISSION = (
+    "a regrade against another task version or lane needs lane admission"
+)
 
 
 def no_task_refusal(task_id: UUID | None) -> str:
@@ -2150,9 +2154,7 @@ async def retry_grading_job(
     }
     if task.task_id != trial.task_id or switched:
         if admit_version is None:
-            raise JobSubmissionRefused(
-                "a regrade against another task version or lane needs lane admission"
-            )
+            raise JobSubmissionRefused(VERSION_NEEDS_ADMISSION)
         selection = {"provider": lane} if switched else source_lane_selection(grading)
         admitted, hold = await admit_version(task, selection)
         columns = sandbox_columns(admitted)
@@ -2714,7 +2716,7 @@ def replacement_gradings(*trial_ids: UUID) -> sa.Select[tuple[JobSubmission]]:
     return (
         sa.select(JobSubmission)
         .where(
-            JobSubmission.retry_of_trial_id.in_(trial_ids),
+            JobSubmission.retry_of_trial_id == sa.any_(uuid_array(trial_ids)),
             JobSubmission.replaces_grade,
         )
         .order_by(*grading_replacement_order())

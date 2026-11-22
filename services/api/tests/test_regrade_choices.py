@@ -252,7 +252,8 @@ async def test_the_version_harbor_already_refused_names_that_refusal(monkeypatch
     assert own.refusal.startswith("task cannot be regraded: Harbor already refused")
     assert "trajectory.json: collection failed" in own.refusal
     assert other.refusal is None
+    # The newest version the owner may run, as the lineage read returns it by task id.
     session.execute.return_value = MagicMock(
-        **{"tuples.return_value": [("team", "task", own.task.version)]}
+        **{"tuples.return_value": [(own.task.task_id, own.task)]}
     )
     assert await regrade.latest_regrade_choice(session, [own, other], principal) is own
