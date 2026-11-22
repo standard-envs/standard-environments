@@ -76,6 +76,7 @@ from ge_api.services.jobs import (
     RETAINED_AGENT_RESULT_MISSING,
     JobSubmissionRefused,
     grading_evidence_refusal,
+    grading_replacement_is_active,
     regrade_root_trial,
     replacement_gradings,
     replacement_hold,
@@ -797,13 +798,12 @@ async def _withheld_regrades(
         if candidate.trial is not None
     }
     # `_trial_regrade_job` refuses a root whose regrade is already queued or running.
-    in_flight = replacement_gradings(*roots).where(
-        JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
-    )
     active = frozenset(
         job.retry_of_trial_id
-        for job in (await session.scalars(in_flight) if roots else ())
-        if job.retry_of_trial_id is not None
+        for job in (
+            await session.scalars(replacement_gradings(*roots)) if roots else ()
+        )
+        if job.retry_of_trial_id is not None and grading_replacement_is_active(job)
     )
     evidence = _RegradeEvidence(
         resolved=resolved_roots,
@@ -2260,11 +2260,13 @@ async def _trial_regrade_job(
                 .where(Trial.trial_id == root.trial_id)
                 .with_for_update(key_share=True)
             )
-        if root is not None and await session.scalar(
-            replacement_gradings(root.trial_id)
-            .where(JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)))
-            .limit(1)
-        ):
+        # Active first, as the task page reads it (`retry_grading_job`).
+        replacement = (
+            await session.scalar(replacement_gradings(root.trial_id).limit(1))
+            if root is not None
+            else None
+        )
+        if replacement is not None and grading_replacement_is_active(replacement):
             # The task page hands that job back; a slot takes only a job made for it.
             raise RunGroupRefused(_REGRADE_ALREADY_ACTIVE)
         # Review note: the task-wide active-job gate inside does not block a second

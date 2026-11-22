@@ -1609,7 +1609,13 @@ it("prices the retry from the retry-state and shows each refusal in its own word
   expect(JSON.parse(retryBodies[0] ?? "{}")).not.toHaveProperty("spend_ceiling_usd");
 });
 
-it("names each run Regrade withholds, also when none is left to regrade", async () => {
+it.each([
+  { regradable: 0, offered: false },
+  { regradable: 1, offered: true },
+])("names each run Regrade withholds with $regradable left to regrade", async ({
+  regradable,
+  offered,
+}) => {
   vi.stubGlobal(
     "fetch",
     vi.fn((input: RequestInfo | URL) => {
@@ -1624,7 +1630,7 @@ it("names each run Regrade withholds, also when none is left to regrade", async 
               unavailable_count: 0,
               recoverable_count: 0,
               retryable_estimated_usd: "0.66",
-              regradable_count: 0,
+              regradable_count: regradable,
               regrade_skipped_details: { "retained source agent outcome is unavailable": 2 },
             }),
             { status: 200, headers: { "content-type": "application/json" } },
@@ -1646,7 +1652,12 @@ it("names each run Regrade withholds, also when none is left to regrade", async 
 
   const withheld = await screen.findByText("2 × retained source agent outcome is unavailable");
   expect(withheld).toHaveAttribute("role", "status");
-  expect(screen.queryByRole("button", { name: "Regrade" })).not.toBeInTheDocument();
+  // The withheld lines show beside the button when some runs remain, and alone without.
+  if (offered) {
+    expect(screen.getByRole("button", { name: "Regrade" })).toBeInTheDocument();
+  } else {
+    expect(screen.queryByRole("button", { name: "Regrade" })).not.toBeInTheDocument();
+  }
 });
 
 it("offers Regrade beside Retry failed with its own count, request and result", async () => {
