@@ -70,3 +70,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by run-submission.md's requires after a sentence was added beside its one-trial rule; not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "lane8/2436b-followup"
+  at: "2026-11-22T21:17:45.605916Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the rebase onto 2640's array binds; its one-trial rule now names the shared-judge exclusion the helper matches."
