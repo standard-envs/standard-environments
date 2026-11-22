@@ -736,8 +736,10 @@ class _RegradeEvidence:
             else {}
         )
         candidates = dict(root_trials)
-        # A slot with no lineage is walked too, as the press walks every trial, so each
-        # record's root carries its job's trial count (`RegradeRoot.trial_count`).
+        # Review (PR 2646): a slot with no lineage is walked too, as the press walks
+        # every trial, so each root carries its count (`RegradeRoot.trial_count`). Plain
+        # runs alone pay one batched job read for it; beside a lineage their ids join
+        # the walk's job read, and a separate count read would cost three more queries.
         candidates.update(
             {
                 candidate.trial.trial_id: candidate.trial
