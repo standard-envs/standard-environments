@@ -144,31 +144,16 @@ def _clean_all() -> None:
             owned.clean()
 
 
-def _marker_group(marker: Path) -> int | None:
-    """The group a child marker names, or None for a pid-only record the runner may not
-    signal: the caller, not the gate, owns that group."""
-    try:
-        fields = marker.read_text(encoding="utf-8").strip().split()
-    except OSError:
-        return None
-    if len(fields) < 3:
-        return None
-    try:
-        return int(fields[2])
-    except ValueError:
-        return None
-
-
 def _signal_children(number: int) -> None:
-    """Forward *number* once to each child group this process recorded and owns, so a
-    wrapper such as make passes it to the recipes that write into its folder."""
+    """Forward *number* once to each child group this process recorded, so a wrapper
+    such as make passes it to the recipes that write into its folder."""
     signalled: set[int] = set()
     for folder_text, pids in list(_CHILDREN.items()):
         for pid in list(pids):
             if pid in signalled:
                 continue
             marker = Path(folder_text) / CHILDREN_DIR / str(pid)
-            if _marker_group(marker) != pid or not _marker_alive(marker):
+            if not _marker_alive(marker):
                 continue
             signalled.add(pid)
             with contextlib.suppress(ProcessLookupError, PermissionError):

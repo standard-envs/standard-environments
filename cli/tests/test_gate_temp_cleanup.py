@@ -993,51 +993,29 @@ def test_an_interrupt_kills_a_command_that_ignores_the_stop(
             os.kill(pid, 0)
 
 
-def test_a_callers_own_group_is_recorded_but_never_signalled(
-    tmp_path, monkeypatch
-) -> None:
-    """A caller's own `process_group` keeps its group, and its folder rests on the pid
-    alone: the runner never signals a group it did not create."""
+def test_the_runner_refuses_a_callers_own_group(tmp_path, monkeypatch) -> None:
+    """The runner owns the command's group: a caller asking for another group or its own
+    session is refused before anything starts."""
     from scripts import run_touched_tests
 
     root = _gate_root(tmp_path)
-    seen: list[dict] = []
+    started: list[int] = []
     real_popen = run_touched_tests.subprocess.Popen
 
     def watched(command, **options):
-        """Note the options, then start the real command."""
-        seen.append(dict(options))
+        """Note any started command; none should get here."""
+        started.append(1)
         return real_popen(command, **options)
 
-    recorded: list[tuple[int, int | None]] = []
-    real_record = run_touched_tests.record_child_in_scopes
-
-    def record(pid: int, group: int | None = None) -> None:
-        """Note a recorded child and its group, then record it as the runner does."""
-        recorded.append((pid, group))
-        real_record(pid, group)
-
     monkeypatch.setattr(run_touched_tests.subprocess, "Popen", watched)
-    monkeypatch.setattr(run_touched_tests, "record_child_in_scopes", record)
     with gate_temp_dir("ge-prepush-tree-", root=root):
-        run_touched_tests.run(
-            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=-1
-        )
+        for option in ({"process_group": -1}, {"start_new_session": True}):
+            with pytest.raises(ValueError, match="run owns the command"):
+                run_touched_tests.run(
+                    [sys.executable, "-c", "import sys; sys.exit(0)"], **option
+                )
 
-        assert seen[0].get("process_group") == -1
-        assert [group for _pid, group in recorded] == [None], recorded
-
-        run_touched_tests.run(
-            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=None
-        )
-
-        assert recorded[-1][1] is None, recorded
-
-        run_touched_tests.run(
-            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=0
-        )
-
-        assert recorded[-1][1] == recorded[-1][0], recorded
+    assert started == [], started
 
 
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
@@ -1325,44 +1303,6 @@ def test_a_raising_handler_does_not_stop_the_other_held_stops(tmp_path) -> None:
         signal.signal(signal.SIGHUP, previous_hup)
 
     assert sorted(seen) == [signal.SIGHUP, signal.SIGTERM], seen
-
-
-def test_signal_children_skips_a_pid_only_record(tmp_path, monkeypatch) -> None:
-    """A folder's pid-only record protects it but owns no group: only the child the
-    runner named a group for takes the forwarded stop."""
-    root = _gate_root(tmp_path)
-    folder = root / "ge-prepush-tree-pid-only"
-    folder.mkdir()
-    (folder / OWNER_FILE).write_text("999999999\n")
-    first = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
-    )
-    second = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
-    )
-    sent: list[int] = []
-    real = gate_temp.os.killpg
-
-    def watched(pgid: int, number: int) -> None:
-        """Note each group signal, then send it."""
-        sent.append(pgid)
-        real(pgid, number)
-
-    try:
-        with gate_temp_dir("ge-prepush-tree-", root=root):
-            gate_temp.record_child(folder, first.pid)
-            gate_temp.record_child(folder, second.pid, second.pid)
-            gate_temp.os.killpg = watched
-            try:
-                gate_temp._signal_children(signal.SIGTERM)
-            finally:
-                gate_temp.os.killpg = real
-
-            assert sent == [second.pid], sent
-    finally:
-        for child in (first, second):
-            child.kill()
-            child.wait()
 
 
 def test_an_in_memory_child_with_a_stale_identity_reads_dead(tmp_path) -> None:
