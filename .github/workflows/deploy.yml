@@ -429,7 +429,7 @@ jobs:
           fresh=""
           if ! fresh="$(read_object "$fresh_uri")"; then
             if [ -n "$markers" ]; then
-              printf '%s\n' "$markers" | uv run python scripts/resolve_error_groups.py --write-checkpoint "${PWD}/.ge-error-group-commit" --fixing "$(date +%s)" --retry 1
+              printf '%s\n' "$markers" | uv run python scripts/resolve_error_groups.py --write-checkpoint "${PWD}/.ge-error-group-commit" --fixing "$(date +%s)" --retry
               gcloud storage cp "${PWD}/.ge-error-group-commit" "gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-commit-${COMMIT}.txt" 2>/dev/null || true
             fi
             echo "::warning title=Error group not resolved::the fresh checkpoint cannot be read; this release's markers were saved separately"
