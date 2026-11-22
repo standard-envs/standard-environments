@@ -55,6 +55,7 @@ import {
 import {
   ApiRequestError,
   fetchCredentialModels,
+  nextPickerReadSequence,
   type CredentialModelListing,
 } from "@/data/client";
 import { ModelSamplingForm } from "@/components/model-sampling-form";
@@ -536,6 +537,8 @@ interface ListingRecord {
   readonly loadedAt: number;
   /** Page-local recovery marker that asks once for the complete live list. */
   readonly rosterRecovered?: true;
+  /** Refresh a full live list while keeping it visible. */
+  readonly refreshAfterRoster?: true;
   /** The API's `Retry-After` on a refused request; the window otherwise. */
   readonly retryAfterMs?: number;
 }
@@ -735,6 +738,7 @@ export function AgentSelector({
   const [clock, setClock] = useState(() => Date.now());
   const inFlightRef = useRef<Map<string, AbortController>>(new Map());
   const inFlightRosterRef = useRef<Map<string, string | undefined>>(new Map());
+  const credentialReadSequence = useRef(new Map<string, number>());
   useEffect(() => {
     const inFlight = inFlightRef.current;
     const inFlightRoster = inFlightRosterRef.current;
@@ -768,7 +772,7 @@ export function AgentSelector({
       if (inFlight.has(id)) return false;
       const record = listingRecords.get(id);
       if (!record) return true;
-      if (record.rosterRecovered) return true;
+      if (record.rosterRecovered || record.refreshAfterRoster) return true;
       const expiresAt = listingExpiresAt(record);
       if (expiresAt === undefined) return false;
       const remaining = expiresAt - now;
@@ -792,6 +796,7 @@ export function AgentSelector({
     for (const credentialId of missing) {
       const controller = new AbortController();
       inFlight.set(credentialId, controller);
+      credentialReadSequence.current.set(credentialId, nextPickerReadSequence());
       inFlightRosterRef.current.set(credentialId, rosterObservedAt(rows.values(), credentialId));
       credentialFetcher(credentialId, controller.signal)
         .then(
@@ -833,10 +838,19 @@ export function AgentSelector({
   const askedAfterRoster = useRef(new Map<string, string>());
   useEffect(() => {
     let cancelled = false;
+    const refresh: Array<[string, ListingRecord]> = [];
     for (const [id, controller] of inFlightRef.current) {
+      const sequences = [...rows.values()].flatMap((row) =>
+        row.clientReadSequence !== undefined && row.modelRoutes?.some(
+          (route) => isByokRoute(route) && route.credentialId === id && route.catalog.freshness === "fresh",
+        ) ? [row.clientReadSequence] : [],
+      );
+      const newest = sequences.length ? sequences.reduce((latest, value) => Math.max(latest, value)) : undefined;
       const before = inFlightRosterRef.current.get(id);
       const seen = rosterObservedAt(rows.values(), id);
-      if (!before || !seen || Date.parse(seen) <= Date.parse(before)) continue;
+      if (newest !== undefined) {
+        if (newest <= (credentialReadSequence.current.get(id) ?? 0)) continue;
+      } else if (!before || !seen || Date.parse(seen) <= Date.parse(before)) continue;
       controller.abort();
       inFlightRef.current.delete(id);
       inFlightRosterRef.current.delete(id);
@@ -847,9 +861,13 @@ export function AgentSelector({
       if (!seen || !record.listing || askedAfterRoster.current.get(id) === seen) return false;
       if (!rosterReadAfter(seen, record.listing)) return false;
       askedAfterRoster.current.set(id, seen);
+      if (record.listing.liveAccountCatalog === true) {
+        refresh.push([id, record]);
+        return false;
+      }
       return true;
     });
-    if (dropped.length === 0 && !cancelled) return;
+    if (dropped.length === 0 && refresh.length === 0 && !cancelled) return;
     // A read already asking again began before this roster read: it is replaced, not awaited.
     for (const [id] of dropped) {
       inFlightRef.current.get(id)?.abort();
@@ -859,6 +877,7 @@ export function AgentSelector({
     setListingRecords((current) => {
       const next = new Map(current);
       for (const [id, record] of dropped) if (next.get(id) === record) next.delete(id);
+      for (const [id, record] of refresh) if (next.get(id) === record) next.set(id, { ...record, refreshAfterRoster: true });
       return next;
     });
   }, [rows, listingRecords]);
@@ -925,23 +944,35 @@ export function AgentSelector({
       for (const wait of waits.values()) wait.abort();
     };
   }, []);
-  /** A raw live account success clears the held failure and the parent's launch overlay. */
+  /** A newer roster read replaces an older credential read or live failure. */
   async function onLoadAgentModels(...args: Parameters<typeof loadAgentModels>) {
+    const calledAt = nextPickerReadSequence();
     const row = await loadAgentModels(...args);
     if (unmounted.current || row.state !== "available") return row;
+    const sequence = row.clientReadSequence ?? calledAt;
+    const newer = new Set<string>();
+    for (const route of row.modelRoutes ?? []) {
+      if (!isByokRoute(route) || route.catalog.freshness !== "fresh") continue;
+      const previous = credentialReadSequence.current.get(route.credentialId);
+      if (previous === undefined || sequence <= previous) continue;
+      newer.add(route.credentialId);
+      inFlightRef.current.get(route.credentialId)?.abort();
+      inFlightRef.current.delete(route.credentialId);
+      inFlightRosterRef.current.delete(route.credentialId);
+    }
+    if (newer.size === 0) return row;
     const settledAt = Date.now();
-    // Settlement order can accept an earlier-issued read that answers after a failure;
-    // the next read or submit revalidates, and this recovery is held only on the page.
     setListingRecords((current) => {
       const next = new Map(current);
-      for (const route of row.modelRoutes ?? []) {
-        if (!isByokRoute(route) || route.catalog.freshness !== "fresh") continue;
-        const record = current.get(route.credentialId);
-        if (
-          record?.listing?.freshness === "unavailable" &&
-          record.listing.liveAccountCatalog === true &&
-          settledAt > record.loadedAt
-        ) next.set(route.credentialId, { loadedAt: settledAt, rosterRecovered: true });
+      for (const id of newer) {
+        // A later credential request wins even if it started before this update ran.
+        if ((credentialReadSequence.current.get(id) ?? 0) >= sequence) continue;
+        const record = current.get(id);
+        if (!record || (record.listing?.freshness === "unavailable" && record.listing.liveAccountCatalog === true)) {
+          next.set(id, { loadedAt: settledAt, rosterRecovered: true });
+        } else if (record.listing?.freshness === "fresh" && record.listing.liveAccountCatalog === true) {
+          next.set(id, { ...record, refreshAfterRoster: true });
+        }
       }
       return [...next].some(([id, record]) => current.get(id) !== record) ? next : current;
     });

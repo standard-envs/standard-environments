@@ -2010,4 +2010,5 @@ async def test_one_users_outage_does_not_delay_other_users(
             listing.run_listing_consumer(sessions, drain, stop), HANG_GUARD
         )
     assert attempts == {secrets[0]: 2, secrets[1]: 2, secrets[2]: 1}
+    assert set(calls[:3]) == set(secrets)
     assert retry_leases == {"retry-user-0": 1.0, "retry-user-1": 1.0}

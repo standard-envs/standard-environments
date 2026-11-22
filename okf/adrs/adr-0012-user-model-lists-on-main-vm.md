@@ -109,7 +109,8 @@ keeps no state on its host and Harbor already installs the picked release per tr
    Downgrade restores the newest good live list and each key's authoritative refusal.
    A retryable provider failure remains visible while the drain retries and after
    it gives up, unless a later attempt crashes without a saved list, which shows
-   `listing_timed_out`; a later Refresh can try again.
+   `listing_timed_out`; a later Refresh can try again. With no saved models, a new
+   request after the failure reads `listing` until its attempt records a result.
 2. **The main VM maintains shared stored lists.** Its CLI listing consumer, enabled by
    `GE_CLI_MODEL_LISTING_ENABLED` (production only), runs vendor CLIs or calls a
    provider's models API. An isolated local `ge_test_dev_<user>` database runs its own
@@ -117,7 +118,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
    paid admission checks separately. Page reads use the key's stored direct-provider
    list without a page-time provider call. Credential-list responses identify a
    configured live account read separately from a stored or unknown source; this
-   describes read mode, not whether a retry is queued. A later successful live roster clears a held failure and asks for the full account list once; reopening run setup also retries a live list. A roster with a newer observation cancels and replaces an older in-flight credential read.
+   describes read mode, not whether a retry is queued. A later-issued successful live roster clears an older held failure and asks for the full account list once; a fresh full list stays available while that refresh runs. Reopening run setup also retries a live list. A newer roster request cancels an older in-flight credential read, while an older roster response cannot clear a newer credential result. An account model keeps the bare or qualified ID the roster already offered.
    No laptop or `mise` task installs a vendor CLI.
    An HTTP catalog response containing the credential sent to the provider is
    rejected as `invalid_response` before any of its models can be stored.

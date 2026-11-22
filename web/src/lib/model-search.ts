@@ -2,6 +2,7 @@ import type { AgentCatalogModel, AgentRosterEntry, CatalogFreshness } from "@/co
 import type { CredentialModelListing } from "@/data/client";
 import {
   OWNER_KEYS_PROVIDER,
+  catalogModelMatchesId,
   catalogModelProvider,
   gatewayModelId,
   isByokRoute,
@@ -196,12 +197,8 @@ export function byokModelOptions(
   });
 }
 
-/** Overlays a live per-credential listing onto the roster's id-only BYOK
- *  choices (ticket 424). A listing names models by `harborModelName`, the
- *  same prefixed id the roster's `choices` carry and the run submits, so the
- *  option keeps its id and gains the listing's metadata; an unavailable
- *  listing is the credential's own verdict and drops its rows, and a fresh
- *  listing drops the rows it no longer names. */
+/** Overlay credential listings on BYOK choices while preserving roster IDs;
+ *  unavailable listings remove choices, and fresh listings replace them. */
 export function byokModelOptionsWithListings(
   agent: AgentRosterEntry,
   listings: ReadonlyMap<string, CredentialModelListing>,
@@ -211,9 +208,7 @@ export function byokModelOptionsWithListings(
     const listing = listings.get(option.credentialId);
     if (!listing) return [option];
     if (listing.freshness === "unavailable") return [];
-    const priced = listing.items.find(
-      (model) => model.harborModelName === option.providerModelId,
-    );
+    const priced = listing.items.find((model) => catalogModelMatchesId(model, option.providerModelId));
     // A fresh listing is the whole account: a roster model missing from it
     // is gone (Codex r2); a stale one keeps the id-only fallback.
     if (!priced) return listing.freshness === "fresh" ? [] : [option];
@@ -246,7 +241,7 @@ export function byokModelOptionsWithListings(
     if (listing?.freshness !== "fresh") return [];
     const credentialId = route.credentialId;
     return listing.items
-      .filter((model) => !named.has(`${credentialId}\u0000${model.harborModelName}`))
+      .filter((model) => !named.has(`${credentialId}\u0000${model.harborModelName}`) && !named.has(`${credentialId}\u0000${model.providerModelId}`))
       .map((model) => ({
         ...catalogModelToOption(model, "byo_api_key", listing.freshness),
         providerModelId: model.harborModelName,

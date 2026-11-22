@@ -2,6 +2,13 @@ import { humanPreferenceWireSchema } from "@/lib/human-preference";
 import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
 import { detailMessage } from "./request-detail";
+
+let pickerReadSequence = 0;
+
+/** Order actual picker reads, including roster requests shared by the query cache. */
+export function nextPickerReadSequence(): number {
+  return ++pickerReadSequence;
+}
 /**
  * The API seam.
  *

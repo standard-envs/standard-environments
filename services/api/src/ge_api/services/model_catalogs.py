@@ -25,6 +25,7 @@ from ge_api.services.user_cli_models import (
     ListingGroup,
     ListingVersionRefused,
     group_entries,
+    last_attempt,
     legacy_request_sign_ins,
     listing_key,
     listing_sign_in,
@@ -106,14 +107,21 @@ async def _group_queued(
     row: UserCliModels | None,
     credential: UserCredential,
     provider: ModelProvider,
+    *,
+    after: datetime | None = None,
 ) -> bool:
-    """True when `credential`'s group has a pending request, group-shaped or legacy."""
+    """True when the group has a pending request, optionally newer than `after`."""
     if row is None or not row.requested:
         return False
+    requests = [
+        request
+        for request in row.requested
+        if after is None or datetime.fromisoformat(request["requested_at"]) > after
+    ]
     group = _group_of(provider, credential)
-    if any(request_covers(pending, group) for pending in row.requested):
+    if any(request_covers(pending, group) for pending in requests):
         return True
-    legacy = legacy_request_sign_ins(row.requested)
+    legacy = legacy_request_sign_ins(requests)
     if not legacy:
         return False
     if credential.credential_id in legacy:
@@ -206,6 +214,10 @@ async def listed_catalog(
     failure = entry.get("checked_reason") or entry["reason"]
     transient = failure is not None and CatalogUnavailableReason(failure).transient
     if transient and not entry["models"]:
+        if queued and await _group_queued(
+            session, row, credential, provider, after=last_attempt(entry)
+        ):
+            return unavailable(CatalogUnavailableReason.LISTING)
         return unavailable(CatalogUnavailableReason(failure))
     if entry["reason"] is not None and not transient:
         return unavailable(

@@ -42,7 +42,11 @@ from ge_api.services.user_cli_models import (
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReason
-from ge_worker.cli_model_listing import ListingDeps, run_listing_sweep
+from ge_worker.cli_model_listing import (
+    ListingDeps,
+    ListingProviderUnavailable,
+    run_listing_sweep,
+)
 
 http = listing_doubles.http
 sessions = listing_doubles.sessions
@@ -663,15 +667,20 @@ async def test_a_failure_with_no_release_of_its_own_is_stored_at_one_a_try_repor
     reply = httpx.MockTransport(lambda request: httpx.Response(503, json={}))
 
     async with httpx.AsyncClient(transport=reply) as token_endpoint:
-        await run_listing_sweep(
-            _deps(isolated_engine, store, tmp_path, cli, token_endpoint), limit=2
-        )
+        with pytest.raises(ListingProviderUnavailable) as failed:
+            await run_listing_sweep(
+                _deps(isolated_engine, store, tmp_path, cli, token_endpoint), limit=2
+            )
     async with sessions() as session, session.begin():
         row = await read_listing(session, user_id="lister", harness="codex")
         stored = {
             version: groups["oauth_subscription"]["reason"]
             for version, groups in row.versions.items()
         }
+        assert len(failed.value.claims) == 1
+        assert len(row.requested) == 1
+        assert row.requested[0]["version"] == "0.159.3"
+        assert row.requested[0]["last_failure"] == "provider_unavailable"
         queued = await request_unlisted_groups(session, baked={"codex": "0.160.0"})
 
     assert stored == {"0.160.0": "provider_unavailable"}

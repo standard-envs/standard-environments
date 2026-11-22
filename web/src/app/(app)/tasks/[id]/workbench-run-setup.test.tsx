@@ -265,7 +265,7 @@ describe("workbench run actions", () => {
     const credentialId = base.satisfyingCredentialId!;
     const routed = { ...base, credentialProvider: undefined, satisfyingCredentialId: undefined, satisfyingCredentialSource: undefined,
       modelCatalog: { state: "gateway_proven" as const, choices: [] },
-      modelRoutes: [{ provider: "openrouter" as const, credentialId, credentialLabel: "Own key", gateway: "litellm" as const, catalog: { ...base.modelCatalog, choices: (base.modelCatalog.models ?? []).map((model) => model.harborModelName) } }] };
+      modelRoutes: [{ provider: "openrouter" as const, credentialId, credentialLabel: "Own key", gateway: "litellm" as const, catalog: { state: "gateway_proven" as const, choices: ["vendor/model"], freshness: "fresh" as const } }] };
     const task: Task = {
       canRun: true, id: taskId, org: "acme", name: "live-recovery", version: "1", digest: `sha256:${"a".repeat(64)}`,
       title: "Live recovery", instruction: "Complete the task.", domain: "finance", state: "accepted", harborVersion: "1.4",
@@ -287,10 +287,13 @@ describe("workbench run actions", () => {
     const user = userEvent.setup();
     render(<Workbench taskId={taskId} />, { wrapper: Wrapper });
     await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
+    expect(screen.getByText("vendor/model", { selector: '[data-entity-kind="model"]' })).toBeInTheDocument();
     await waitFor(() => expect(listing).toHaveBeenCalledTimes(1));
     await waitFor(() => { for (const button of screen.getAllByRole("button", { name: "▸ Run" })) expect(button).toBeDisabled(); });
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "goose");
     await waitFor(() => { for (const button of screen.getAllByRole("button", { name: "▸ Run" })) expect(button).toBeEnabled(); });
+    expect(screen.getByText("vendor/model", { selector: '[data-entity-kind="model"]' })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "goose model" })).toBeEnabled();
     expect(screen.queryAllByText(/provider is unavailable/i)).toHaveLength(0);
     expect(listing).toHaveBeenCalledTimes(2);
   });
