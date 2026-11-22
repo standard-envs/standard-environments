@@ -6659,7 +6659,9 @@ class JobService:
             if row is None or row.workflow_run_id != run_id:
                 return
             # After the ack committed: a backfill that failed the last counted trial
-            # first saw a job still running and left it, so this catches it up.
+            # first saw a job still running and left it, so this catches it up. Review
+            # (2026-11-22): it shares this transaction's reads; a failure retries the
+            # activity, and the `release_gateway` step still revokes the keys.
             await demote_failed_jobs(session, [job_id])
             await self._release_gateway_route(row)
             # Flush first: the sweep locks a job's route row before its judge's, so this

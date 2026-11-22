@@ -561,9 +561,9 @@ whose grader attested `batch_grader_incomplete`, which ingest fails as
 `verifier_not_scored`, also stays failed. A rewardless split grade always carries that
 reason, so this pass never writes a 0. It is not paged by
 `--limit`: the outcome cursor never visits failed attempts. A job flips to succeeded only
-when a trial counts (and not every attempt failed) and its `last_error` and `terminal_error` are empty or repeat a
-rescored attempt's own failure message; both passes lock submissions in job UUID order
-before trial rows. The timeout repair also clears a one-machine trial's stored
+when a trial counts (and not every attempt failed) and its `last_error` and
+`terminal_error` are empty or repeat a rescored attempt's own failure message; both
+passes lock submissions in job UUID order before trial rows. The timeout repair also clears a one-machine trial's stored
 `AgentSafetyRefusalError` column and leaves a stored `NonZeroAgentExitCodeError` one. Ingest deleted the criterion rows of every attempt it
 failed, so an applied run then runs the verifier-details backfill on exactly the trials
 both passes rescored (`backfill_verifier_details(trial_ids=...)`), reading the criteria back
@@ -704,7 +704,8 @@ Rules that keep it honest:
   `harbor_run` job already holding a stored failed attempt
   (`jobs_with_stored_failures`), so a backfill stopped between its trial commit and
   its demotion heals on the next run (`--job-id` limits that to the one job); a dry
-  run demotes nothing. The demotion fails a
+  run demotes nothing. The command schedules no automatic run-group retry for a job
+  it demotes; only the worker's `finish` does. The demotion fails a
   still-`succeeded` job whose trials all failed with the terminal pass's own
   classification (`attempts_failure`, else `stored_trials_failure`), and writes
   `status`, `terminal_status`, the error columns and `failure_*`, all watched by the

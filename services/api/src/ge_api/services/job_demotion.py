@@ -192,7 +192,9 @@ async def demote_failed_jobs(
         job.failure_retryable = failure.retryable
     await session.flush()
     # The write waits for a repair holding the row, so one that committed first shows
-    # here; one that runs later sees the job failed and promotes it.
+    # here; one that runs later sees the job failed and promotes it. Review
+    # (2026-11-22): `with_for_update(key_share=True)` emits FOR NO KEY UPDATE, which
+    # this UPDATE conflicts with; the race test fails without the reread.
     again = await _attempt_outcomes(session, [job.job_id for job in failed])
     for job in failed:
         if not all_attempts_failed(again[job.job_id]):

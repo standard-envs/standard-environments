@@ -786,6 +786,9 @@ async def _promote_graded_jobs(
             )
         )
     )
+    # Review (2026-11-22): a job with one counted trial and other failed attempts is
+    # succeeded by the worker's own rule (not every attempt failed), so promoting it
+    # here is the ruling, not a gap; demotion reads this same rule.
     failed = await jobs_with_every_attempt_failed(session, eligible)
     for identifier in eligible:
         if identifier not in counted or identifier in failed:
