@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/agent6-t18-fu"
+  at: "2026-11-22T08:44:04.041961Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only for the changed test path: searched the ADR body for ModelEndpoint, endpoint revocation, orphan sweep, SecretStore and credentials gc; the ADR retry rules do not describe secret sweeping, and the body was not re-read against code."
+  details: "T18-fu adds only a revoked ModelEndpoint secret-sweep regression test; retry behavior is unchanged."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/agent6-t18-fu"
+  at: "2026-11-22T08:44:05.098269Z"
+  kind: reread
+  status: pass
+  method: "Read the orphan-sweep passage about retired refs and the resumable PluginRunGatewayRoute exception against _SECRET_REFERENCE_COLUMNS, _SECRET_OWNER_RETIRED, _SECRET_OWNER_REVIVABLE, _referenced_secret_refs and collect_orphaned_secrets; the new test checks a revoked endpoint ref is deleted while a live endpoint ref remains readable."
+  details: "Added regression coverage for revoked ModelEndpoint secret sweeping; runtime behavior is unchanged."

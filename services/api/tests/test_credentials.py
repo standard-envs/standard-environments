@@ -1252,6 +1252,45 @@ async def test_the_sweep_reaps_material_only_a_released_gateway_route_names(
     assert swept == [gateway_ref]
 
 
+async def test_the_sweep_reaps_material_only_a_revoked_model_endpoint_names(
+    session: AsyncSession, users: dict[str, str], secret_store: LocalFileSecretStore
+) -> None:
+    """A retired endpoint ref is swept while another live endpoint ref remains."""
+    from ge_api.db.tables import ModelEndpoint
+    from ge_api.services.credentials import collect_orphaned_secrets
+    from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
+
+    revoked_ref = await secret_store.put("revoked endpoint connector material")
+    live_ref = await secret_store.put("live endpoint connector material")
+    session.add_all(
+        [
+            ModelEndpoint(
+                user_id=users["contributor"],
+                label="Revoked endpoint",
+                access=EndpointAccess.RELAY,
+                connector_secret_ref=revoked_ref,
+                status=EndpointStatus.REVOKED,
+                revoked_at=datetime.now(UTC),
+            ),
+            ModelEndpoint(
+                user_id=users["contributor"],
+                label="Live endpoint",
+                access=EndpointAccess.RELAY,
+                connector_secret_ref=live_ref,
+                status=EndpointStatus.PENDING,
+            ),
+        ]
+    )
+    await session.flush()
+
+    swept = await collect_orphaned_secrets(session, secret_store)
+
+    assert swept == [revoked_ref]
+    with pytest.raises(SecretNotFound):
+        await secret_store.get(revoked_ref)
+    assert await secret_store.get(live_ref) == "live endpoint connector material"
+
+
 async def test_the_sweep_keeps_a_blob_a_revoked_row_and_a_live_row_both_name(
     session: AsyncSession, users: dict[str, str], secret_store: LocalFileSecretStore
 ) -> None:
