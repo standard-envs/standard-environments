@@ -117,6 +117,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--group", action="append", default=[], help="projects/<p>/groups/<id>"
     )
+    parser.add_argument(
+        "--failed-file",
+        help="write the groups whose update was refused, for the next deploy",
+    )
     parser.add_argument("--base", default=BASE, help="the Error Reporting API host")
     args = parser.parse_args(argv)
     if args.commits:
@@ -148,6 +152,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not groups:
         print("no Error-Group marker in the merged pull requests")
         return 0
+    failed = []
     with httpx.Client(
         base_url=args.base, headers={"Authorization": f"Bearer {token}"}, timeout=30.0
     ) as client:
@@ -155,10 +160,13 @@ def main(argv: Sequence[str] | None = None) -> int:
             try:
                 print(f"{group}: {resolve(client, group)}")
             except Exception as error:  # a warning line keeps the deploy green
+                failed.append(group)
                 print(
                     f"::warning title=Error group not resolved::{group}: {error}",
                     file=sys.stderr,
                 )
+    if args.failed_file:
+        Path(args.failed_file).write_text("\n".join(failed))
     return 0
 
 

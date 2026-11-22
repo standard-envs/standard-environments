@@ -85,8 +85,4 @@ resource "google_service_account_iam_member" "deployer_mints_alert_triage_resolv
   member             = "serviceAccount:${each.value.email}"
 }
 
-resource "google_service_account_iam_member" "plugin_run_mints_alert_triage_resolver" {
-  service_account_id = google_service_account.alert_triage_resolver.name
-  role               = "roles/iam.serviceAccountTokenCreator"
-  member             = local.plugin_run_member
-}
+

@@ -120,15 +120,6 @@ run "resolving_an_error_group_is_an_account_and_a_role_of_its_own" {
 
   assert {
     condition = (
-      google_service_account_iam_member.plugin_run_mints_alert_triage_resolver.role == "roles/iam.serviceAccountTokenCreator"
-      && google_service_account_iam_member.plugin_run_mints_alert_triage_resolver.member == "serviceAccount:ge-dev-plugin-run@test.iam.gserviceaccount.com"
-      && google_service_account_iam_member.plugin_run_mints_alert_triage_resolver.service_account_id == "projects/test/serviceAccounts/alert-triage-resolver@test.iam.gserviceaccount.com"
-    )
-    error_message = "Only the job's account mints the resolver's tokens, and only that account's."
-  }
-
-  assert {
-    condition = (
       alltrue([
         for grant in google_service_account_iam_member.deployer_mints_alert_triage_resolver :
         grant.role == "roles/iam.serviceAccountTokenCreator"

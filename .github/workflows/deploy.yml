@@ -17,7 +17,7 @@ on:
         required: true
 
 permissions:
-  actions: read
+  actions: write
   contents: read
   deployments: write
   id-token: write
@@ -406,18 +406,28 @@ jobs:
             echo "::warning title=Error group not resolved::the marker lookup failed"
             exit 0
           fi
+          previous="$(gh variable get ALERT_TRIAGE_UNRESOLVED_GROUPS --json value -q .value 2>/dev/null || true)"
           groups=()
           while IFS= read -r group; do
             [ -n "$group" ] && groups+=("$group")
-          done <<< "$markers"
+          done <<< "${markers}${markers:+$'\n'}${previous}"
           if [ "${#groups[@]}" -eq 0 ]; then
             echo "no Error-Group marker in the merged pull requests"
             exit 0
           fi
           args=()
           for group in "${groups[@]}"; do args+=(--group "$group"); done
-          GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py "${args[@]}" \
+          failed_file="${PWD}/.ge-error-group-failed"
+          : > "$failed_file"
+          GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py "${args[@]}" --failed-file "$failed_file" \
             || echo "::warning title=Error group not resolved::a group update was refused"
+          if [ -s "$failed_file" ]; then
+            if ! gh variable set ALERT_TRIAGE_UNRESOLVED_GROUPS --body "$(sort -u "$failed_file")"; then
+              echo "::warning title=Error group not resolved::the failed groups cannot be saved for the next deploy"
+            fi
+          else
+            gh variable delete ALERT_TRIAGE_UNRESOLVED_GROUPS 2>/dev/null || true
+          fi
 
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''
