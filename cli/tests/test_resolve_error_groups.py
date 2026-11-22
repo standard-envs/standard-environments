@@ -11,6 +11,7 @@ import httpx
 import pytest
 
 from scripts.resolve_error_groups import (
+    checkpoint,
     main,
     marker_groups,
     release_commits,
@@ -236,3 +237,38 @@ def test_trusted_markers_ignore_a_marker_in_quoted_alert_text():
         }
     ]
     assert trusted_markers(pulls, "plugin") == []
+
+
+def test_checkpoint_marks_plain_groups_as_retries():
+    """Old checkpoint lines are retries; a current line carries its fixing epoch."""
+    rows = checkpoint(
+        "projects/p/groups/a\nprojects/p/groups/b\t100\t0\nprojects/p/groups/c\t90\t1\n"
+    )
+    assert rows == [
+        ("projects/p/groups/a", 0, True),
+        ("projects/p/groups/b", 100, False),
+        ("projects/p/groups/c", 90, True),
+    ]
+
+
+def test_a_retry_skips_a_group_seen_after_the_fixing_deploy():
+    """A recurrence keeps the group open; the retry must not mark it resolved."""
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if request.url.path.endswith("/groupStats"):
+            return httpx.Response(
+                200,
+                json={"errorGroupStats": [{"lastSeenTime": "2026-11-22T00:00:00Z"}]},
+            )
+        return httpx.Response(200, json={"name": GROUP, "resolutionStatus": "OPEN"})
+
+    client = httpx.Client(
+        base_url="https://e.test", transport=httpx.MockTransport(handler)
+    )
+    assert (
+        resolve(client, GROUP, fixing=1, retry=True)
+        == "skipped: the group was seen after the fixing deploy"
+    )
+    assert all(method == "GET" for method, _ in calls)

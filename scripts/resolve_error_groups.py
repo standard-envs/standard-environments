@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Iterable, Sequence
+from datetime import datetime
 from pathlib import Path
 
 import httpx
@@ -77,6 +78,34 @@ def trusted_markers(pulls: Iterable[dict], author: str) -> list[str]:
     ]
 
 
+def checkpoint(text: str) -> list[tuple[str, int, bool]]:
+    """Read `group<TAB>fixing-epoch<TAB>retry` lines; plain groups are old retries."""
+    rows: list[tuple[str, int, bool]] = []
+    for line in text.splitlines():
+        parts = line.split("\t")
+        if not parts or not MARKER.fullmatch(f"Error-Group: {parts[0]}"):
+            continue
+        fixing = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+        retry = len(parts) == 1 or (len(parts) > 2 and parts[2] == "1")
+        rows.append((parts[0], fixing, retry))
+    return list(dict.fromkeys(rows))
+
+
+def _last_seen(client: httpx.Client, group: str) -> int | None:
+    """The group's newest `lastSeenTime` as an epoch from its stats."""
+    parent, _, group_id = group.rpartition("/groups/")
+    response = client.get(
+        f"/v1beta1/{parent}/groupStats",
+        params={"groupId": group_id, "timeRange.period": "PERIOD_30_DAYS"},
+    )
+    if response.is_error:
+        return None
+    for row in response.json().get("errorGroupStats") or ():
+        if value := row.get("lastSeenTime"):
+            return int(datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
+    return None
+
+
 def _failure(response: httpx.Response) -> str:
     """The API's error message, else the body and status of a non-JSON answer."""
     try:
@@ -86,10 +115,18 @@ def _failure(response: httpx.Response) -> str:
         return response.text or str(response.status_code)
 
 
-def resolve(client: httpx.Client, group: str) -> str:
+def resolve(
+    client: httpx.Client, group: str, fixing: int = 0, retry: bool = False
+) -> str:
     """Read the group, change only `resolutionStatus`, and put it back."""
     if not MARKER.fullmatch(f"Error-Group: {group}"):
         raise ValueError(f"not an Error Reporting group: {group}")
+    if retry:
+        seen = _last_seen(client, group)
+        if seen is None:
+            raise RuntimeError("the group's last seen time cannot be read")
+        if fixing and seen > fixing:
+            return "skipped: the group was seen after the fixing deploy"
     response = client.get(f"/v1beta1/{group}")
     if response.is_error:
         raise RuntimeError(_failure(response))
@@ -129,6 +166,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--failed-file",
         help="write the groups whose update was refused, for the next deploy",
     )
+    parser.add_argument(
+        "--checkpoint", help="read group, fixing epoch and retry flag lines"
+    )
     parser.add_argument("--base", default=BASE, help="the Error Reporting API host")
     args = parser.parse_args(argv)
     if args.commits:
@@ -156,19 +196,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 0
-    groups = list(dict.fromkeys(args.group))
-    if not groups:
+    rows = (
+        checkpoint(Path(args.checkpoint).read_text())
+        if args.checkpoint
+        else [(group, 0, False) for group in dict.fromkeys(args.group)]
+    )
+    if not rows:
         print("no Error-Group marker in the merged pull requests")
         return 0
-    failed = []
+    failed: list[str] = []
     with httpx.Client(
         base_url=args.base, headers={"Authorization": f"Bearer {token}"}, timeout=30.0
     ) as client:
-        for group in groups:
+        for group, fixing, retry in rows:
             try:
-                print(f"{group}: {resolve(client, group)}")
+                print(f"{group}: {resolve(client, group, fixing, retry)}")
             except Exception as error:  # a warning line keeps the deploy green
-                failed.append(group)
+                failed.append(f"{group}\t{fixing}\t1")
                 print(
                     f"::warning title=Error group not resolved::{group}: {error}",
                     file=sys.stderr,

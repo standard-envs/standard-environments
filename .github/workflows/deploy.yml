@@ -420,7 +420,13 @@ jobs:
               fallback_read_failed=true
             fi
           fi
-          fresh="$(gcloud storage cat "$fresh_uri" 2>/dev/null || true)"
+          fresh=""
+          if gcloud storage ls "$fresh_uri" >/dev/null 2>&1; then
+            if ! fresh="$(gcloud storage cat "$fresh_uri")"; then
+              echo "::warning title=Error group not resolved::the fresh checkpoint cannot be read; leaving all retry state untouched"
+              exit 0
+            fi
+          fi
           previous_new=""
           new_state_read_failed=false
           if gcloud storage ls "$new_state_uri" >/dev/null 2>&1; then
@@ -429,15 +435,27 @@ jobs:
               new_state_read_failed=true
             fi
           fi
-          groups=()
+          marker_lines=()
+          while IFS= read -r group; do
+            [ -n "$group" ] && marker_lines+=("$group")
+          done <<< "$markers"
+          prior_lines="${previous}${previous:+$'\n'}${previous_new}${previous_new:+$'\n'}${fallback}${fallback:+$'\n'}${fresh}"
+          groups=("${marker_lines[@]}")
           while IFS= read -r group; do
             [ -n "$group" ] && groups+=("$group")
-          done <<< "${markers}${markers:+$'\n'}${previous}${previous:+$'\n'}${previous_new}${previous_new:+$'\n'}${fallback}${fallback:+$'\n'}${fresh}"
+          done <<< "$prior_lines"
           if [ "${#groups[@]}" -eq 0 ]; then
             echo "no Error-Group marker in the merged pull requests"
             exit 0
           fi
-          printf '%s\n' "${groups[@]}" | sort -u > "${PWD}/.ge-error-group-pending"
+          fix_time="$(git show -s --format=%ct "$COMMIT")"
+          : > "${PWD}/.ge-error-group-pending"
+          for group in "${marker_lines[@]}"; do
+            printf '%s\t%s\t0\n' "$group" "$fix_time" >> "${PWD}/.ge-error-group-pending"
+          done
+          if [ -n "$prior_lines" ]; then
+            printf '%s\n' "$prior_lines" >> "${PWD}/.ge-error-group-pending"
+          fi
           gcloud storage cp "${PWD}/.ge-error-group-pending" "$fresh_uri" 2>/dev/null || true
           project="$(gcloud config get-value project 2>/dev/null | tail -1)"
           resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
@@ -452,16 +470,15 @@ jobs:
             echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver; groups saved for the next deploy"
             exit 0
           fi
-          args=()
-          for group in "${groups[@]}"; do args+=(--group "$group"); done
           failed_file="${PWD}/.ge-error-group-failed"
           : > "$failed_file"
-          if ! GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py "${args[@]}" --failed-file "$failed_file"; then
+          if ! GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py --checkpoint "${PWD}/.ge-error-group-pending" --failed-file "$failed_file"; then
             printf '%s\n' "${groups[@]}" | sort -u | gcloud storage cp - "$state_uri" 2>/dev/null || true
             echo "::warning title=Error group not resolved::the resolver aborted; groups saved for the next deploy"
             exit 0
           fi
           if [ -s "$failed_file" ]; then
+            gcloud storage cp "$failed_file" "$fresh_uri" 2>/dev/null || true
             if [ "$state_read_failed" != "true" ]; then
               sort -u "$failed_file" | gcloud storage cp - "$state_uri" 2>/dev/null \
                 || echo "::warning title=Error group not resolved::the failed groups cannot be saved for the next deploy"
