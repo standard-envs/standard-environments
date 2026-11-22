@@ -369,14 +369,9 @@ jobs:
           else
             commits="$COMMIT"
           fi
-          if ! plugin_token="$(gcloud secrets versions access latest --secret=alert-triage-github-oauth-token 2>/dev/null)"; then
-            echo "::warning title=Error group not resolved::the plugin's GitHub identity cannot be read"
-            exit 0
-          fi
-          if ! plugin_login="$(GH_TOKEN="$plugin_token" gh api user --jq .login)"; then
-            echo "::warning title=Error group not resolved::the plugin's GitHub identity cannot be read"
-            exit 0
-          fi
+          # The plugin opens its pull requests as the target repository's owner, a non-secret
+          # setting both sides already carry; a PR from any other login is warned about and skipped.
+          plugin_login="${GITHUB_REPOSITORY_OWNER}"
           pulls_file="$(mktemp)"
           while read -r sha; do
             [ -n "$sha" ] || continue

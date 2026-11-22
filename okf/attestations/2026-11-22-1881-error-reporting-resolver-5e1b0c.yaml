@@ -47,3 +47,17 @@
   status: pass
   method: "Read the resolver and Deploy paragraphs against alert_triage.tf's deployer secret grant, the trusted-pull filter in resolve_error_groups.py and deploy.yml's identity and edit-history reads; the rest was not re-read."
   details: "T55 #1881 PR 2: the deployer reads the plugin's OAuth secret to derive the author identity and accepts markers only from PRs the plugin opened and only the plugin edited."
+- note: "okf/architectures/alert-triage.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T07:07:53Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver and Deploy paragraphs against deploy.yml's repository-owner identity, the trusted-pull filter in resolve_error_groups.py and alert_triage.tf's remaining grants; the rest was not re-read."
+  details: "T55 #1881 PR 2: the marker author identity is the target repository owner, a non-secret value both the plugin and Deploy carry; no plugin OAuth secret is granted to the deployer."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881-resolver"
+  at: "2026-11-22T07:07:53Z"
+  kind: reread
+  status: pass
+  method: "Read the resolver and Deploy paragraphs against deploy.yml's repository-owner identity, the trusted-pull filter in resolve_error_groups.py and alert_triage.tf's remaining grants; the rest was not re-read."
+  details: "T55 #1881 PR 2: the marker author identity is the target repository owner, a non-secret value both the plugin and Deploy carry; no plugin OAuth secret is granted to the deployer."
