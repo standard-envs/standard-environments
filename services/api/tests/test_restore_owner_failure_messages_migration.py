@@ -3,6 +3,7 @@ replacement stored cut (`20261122_restore_owner_failure_messages.py`)."""
 
 from __future__ import annotations
 
+import copy
 import importlib.util
 from pathlib import Path
 from uuid import UUID
@@ -19,8 +20,9 @@ from test_replacement_failure_messages_migration import (
     _stored,
 )
 
-from ge_api.db.tables import User
+from ge_api.db.tables import Trial, User
 from ge_api.testing import temporary_migrated_database
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
 from ge_core.ports.identity import Role
 
 BEFORE = "5d2c8e1a7b94"
@@ -44,7 +46,8 @@ def _migration():
 
 def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
     """Store A's failed runs, B's cut replacements of them and retries of those, as the
-    owner rule left them; returns the ids by name and what each text must end as."""
+    owner rule left them, each marked; returns the ids by name and what each text must
+    end as."""
     ids: dict[str, UUID] = {}
     with Session(engine) as session:
         for name in ("a", "b"):
@@ -102,6 +105,18 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
         session.commit()
     ids["refusal"] = refusal
     ids["graded"] = graded
+    with Session(engine) as session:
+        for trial_id in ids.values():
+            session.execute(
+                sa.update(Trial)
+                .where(Trial.trial_id == trial_id)
+                .values(
+                    harbor_payload=Trial.harbor_payload.op("||")(
+                        {"marker": str(trial_id)}
+                    )
+                )
+            )
+        session.commit()
     expected: dict[str, object] = {
         "source": TEXT,
         "middle": "<absent>",
@@ -125,9 +140,27 @@ def _stored_messages(engine, ids: dict[str, UUID]) -> dict[str, object]:
     }
 
 
+def _payloads(engine, ids: dict[str, UUID]) -> dict[str, dict]:
+    """Each seeded trial's payload but its failure text, which the migration may set."""
+    with Session(engine) as session:
+        rows = {
+            trial_id: payload
+            for trial_id, payload in session.execute(
+                sa.select(Trial.trial_id, Trial.harbor_payload).where(
+                    Trial.trial_id.in_(ids.values())
+                )
+            )
+        }
+    kept = {name: copy.deepcopy(rows[trial_id]) for name, trial_id in ids.items()}
+    for payload in kept.values():
+        payload[ATTEMPT_FAILURE_KEY].pop("message", None)
+    return kept
+
+
 def test_the_upgrade_restores_only_the_owners_cut_copies(database_url) -> None:
     """A retry of the submitter's own failed run gets the root's text back, and nothing
-    else changes: another user's copy, a different code, a text of its own."""
+    else changes: another user's copy, a different code, a text of its own, and every
+    other key of every payload."""
     with temporary_migrated_database(database_url, purpose="restore-owner") as url:
         config = _alembic_config(url)
         command.downgrade(config, BEFORE)
@@ -135,11 +168,13 @@ def test_the_upgrade_restores_only_the_owners_cut_copies(database_url) -> None:
         try:
             ids, expected = _seed(engine)
             before = _stored_messages(engine, ids)
+            payloads = _payloads(engine, ids)
 
             command.upgrade(config, "head")
 
             assert before == expected | {"back": "<absent>", "graded_back": CUT}
             assert _stored_messages(engine, ids) == expected
+            assert _payloads(engine, ids) == payloads
         finally:
             engine.dispose()
 
@@ -153,6 +188,7 @@ def test_a_restore_pass_changes_each_row_once_across_batches(database_url) -> No
         migration = _migration()
         try:
             ids, expected = _seed(engine)
+            payloads = _payloads(engine, ids)
             after, changed, rounds = UUID(int=0), 0, 0
             with engine.connect().execution_options(
                 isolation_level="AUTOCOMMIT"
@@ -169,5 +205,6 @@ def test_a_restore_pass_changes_each_row_once_across_batches(database_url) -> No
             assert rounds > 2
             assert changed == 2
             assert _stored_messages(engine, ids) == expected
+            assert _payloads(engine, ids) == payloads
         finally:
             engine.dispose()
