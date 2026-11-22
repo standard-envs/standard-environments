@@ -83,8 +83,9 @@ image build (`platform_hosts`) that lists one also reaches that
 harness's setup hosts, minus the shared installer hosts and the bucket hosts in
 `SHARED_STORAGE_HOSTS`, today `storage.googleapis.com` (`_with_installer_hosts` in
 `source_network.py`), so a new CLI or bucket host needs only a registry line.
-The rows live in `reviewed_hosts.py`, which imports nothing that loads code: the batch runner
-image imports `source_network`, and `runner_contract` refuses a code loader in that closure.
+The rows live in `reviewed_hosts.py`, which imports nothing that loads code. Source builds
+read them through `source_network` in the API and worker, and in the Batch runner's per-job
+ge-core code; the runner image carries no ge-core, so its recipe omits this registry.
 `antigravity.google`, `claude.ai` and `cursor.com` are listed today, adding one host each:
 the agy installer's manifest on the
 `antigravity-cli-auto-updater-974169037036.us-central1.run.app` updater (refused in job
