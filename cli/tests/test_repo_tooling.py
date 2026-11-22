@@ -967,6 +967,7 @@ def test_a_ge_core_fixture_does_not_write_into_the_checkout(tmp_path: Path) -> N
     repo = tmp_path / "repo"
     repo.mkdir()
     _copy_ge_core(repo)
+    assert not (repo / "packages/ge-core").is_symlink()
     copied = next((repo / "packages/ge-core/src").rglob("*.py"))
     real = GE_CORE_SRC / copied.relative_to(repo / "packages/ge-core/src")
     original = real.read_bytes()
@@ -974,7 +975,6 @@ def test_a_ge_core_fixture_does_not_write_into_the_checkout(tmp_path: Path) -> N
     copied.write_bytes(b"VALUE = 1\n")
 
     assert real.read_bytes() == original
-    assert not (repo / "packages/ge-core").is_symlink()
 
 
 def _hook_make_calls_for_change(
