@@ -467,7 +467,9 @@ def test_the_bare_gate_interpreter_prunes_through_the_entry_point(tmp_path) -> N
         capture_output=True,
         text=True,
         timeout=180,
-        env=_bare_env(),
+        # A TMPDIR that is itself a gate root would be inherited as the run's root;
+        # this run owns the folder named for its own tree.
+        env=_bare_env(TMPDIR=str(tmp_path / "plain")),
     )
     gone = not stale.exists()
     shutil.rmtree(stale, ignore_errors=True)
@@ -1542,6 +1544,9 @@ def test_a_standalone_suite_prunes_the_checkouts_own_root(
     lane.chmod(0o755)
     monkeypatch.delenv("GATE_TEMP_ROOT", raising=False)
     monkeypatch.setattr(bounded_suite, "gate_root", lambda *_: root)
+    # A gate's own pytest tmp lives under ~/.cache, so the caller branch of
+    # `_suite_root` must not see this TMPDIR there: a home of its own keeps them apart.
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("TMPDIR", str(tmp_path / "plain"))
 
     code = bounded_suite.run(
