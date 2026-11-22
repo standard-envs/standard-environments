@@ -1,4 +1,4 @@
-"""Skill2Env's conversion code was removed on 2026-11-21 and stays removed."""
+"""Skill2Env's conversion code stays removed."""
 
 from pathlib import Path
 

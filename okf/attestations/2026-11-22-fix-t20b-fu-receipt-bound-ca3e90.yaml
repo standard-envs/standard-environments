@@ -1,0 +1,21 @@
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent6"
+  at: "2026-11-22T10:13:34.157167Z"
+  kind: reread
+  status: pass
+  method: "Read the lockfile table and the npm, floor-helper and Node-hook passages against git ls-files, test_aikido_dependency_floors.py and NODE_PACKAGES in scripts/run_touched_tests.py; only those passages were re-read."
+  details: "Removed stale Skill2Env-lock references from the npm cooldown, floor-helper and Node test guidance; kept the current services/zero lock and Node package mapping."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent6"
+  at: "2026-11-22T10:29:25.081804Z"
+  kind: reread
+  status: pass
+  method: "Re-read section 2 and the npm, floor-helper, and Node-hook guidance; compared the complete uv/pnpm/npm lockfile inventory from git ls-files with the polling-parser root in okf/runbooks/pre-push-reviews.md and PARSER_PACKAGE in scripts/run_touched_tests.py. Did not reread advisory examples or unrelated sections."
+  details: "Removed the stale Skill2Env date parenthetical and added the tracked polling-parser pnpm lock; retained the services/zero npm lock."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "agent6"
+  at: "2026-11-22T10:32:56.739550Z"
+  kind: reread
+  status: pass
+  method: "Re-read the section 2 lockfile table, section 3 pnpm cooldown rule, section 4 root override list, and section 5 floor-test guidance against tracked lockfiles, scripts/polling_guard/parser/package.json and pnpm-workspace.yaml, and the parser-root inventory in okf/runbooks/pre-push-reviews.md. Did not reread advisory examples or unrelated remediation details."
+  details: "Added the tracked polling-parser pnpm lock to the inventory and parser root to pnpm override guidance; removed the stale Skill2Env creator-lock parenthetical."
