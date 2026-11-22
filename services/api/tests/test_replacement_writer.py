@@ -743,6 +743,7 @@ async def test_a_retry_below_anothers_replacement_follows_the_source_submitter(
 
     assert (await _shown_to(factory, middle_id, OTHER)).get("message") is None
     shown = await _shown_to(factory, last_id, who)
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
     assert shown.get("message") == (SOURCE_FAILURE.message if kept else None)
 
 
