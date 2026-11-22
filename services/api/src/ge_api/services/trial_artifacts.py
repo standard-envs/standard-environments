@@ -1504,6 +1504,7 @@ def _fold_stream(
     projector: IncrementalProjector, opened: _Opened, *, max_bytes: int | None = None
 ) -> tuple[Projection, list[dict[str, Any]]] | None:
     """Fold a raw transcript line by line (181); None when the file changed.
+    Prepared display passes a budget; the projected endpoint is the any-size path."
     Strict UTF-8, and "\n" is the only delimiter: U+2028/2029 is data."""
     # Legacy artifact responses retain whole steps; prepared reads supply a byte cap.
     steps: list[dict[str, Any]] = []

@@ -1521,8 +1521,6 @@ async def get_trial_projected_transcript(
 ) -> ProjectedTranscriptRead:
     """A retained trial's raw transcript re-folded when the sealed trajectory is
     one agent step (181): its stored row (SN-U7b), else projected once and stored."""
-    from ge_api.services.trial_display import MAX_PLAYBACK_BYTES
-
     known, projected = await _stored_trial_projection(session, principal, trial_id)
     # Stored rows are masked on read too: a row an earlier first view kept had only
     # the shape-based scrub.
@@ -1562,10 +1560,7 @@ async def get_trial_projected_transcript(
                     resolved,
                     lambda artifacts: transcript_projection.masked_projection(
                         project_single_step_transcript(
-                            artifacts.trial_dir,
-                            artifacts.agent_name,
-                            artifacts.tree,
-                            max_bytes=MAX_PLAYBACK_BYTES,
+                            artifacts.trial_dir, artifacts.agent_name, artifacts.tree
                         ),
                         scrubber,
                     ),
@@ -1573,11 +1568,13 @@ async def get_trial_projected_transcript(
         finally:
             await resolved.aclose()
         # The request's session commits this when the response is sent.
-        await transcript_projection.record_projection(session, trial_id, projected)
+        if projected is not None:
+            await transcript_projection.record_projection(session, trial_id, projected)
     if projected is None:
         stale = await transcript_projection.stale_projection(session, trial_id)
         if stale is not None:
             return await transcript_projection.masked_off_loop(stale, scrubber)
+        await transcript_projection.record_projection(session, trial_id, None)
         await session.commit()
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
