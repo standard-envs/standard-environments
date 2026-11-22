@@ -8,7 +8,7 @@ from pathlib import Path
 import httpx
 from alert_triage.advisories import OSVClient
 from alert_triage.masking import MaskToolResults
-from alert_triage.monitoring import MonitoringClient
+from alert_triage.monitoring import ErrorReportingClient, MonitoringClient
 from alert_triage.monitoring.iam import IamClient
 from alert_triage.monitoring.logs import LoggingClient
 from alert_triage.triage.locked import LockedCopy
@@ -42,6 +42,7 @@ def _tools(routes: dict[str, str], run_dir: Path = Path("unused"), repo_dir: Pat
     tools = read_tools(
         monitoring=MonitoringClient("p", token=lambda: "t", base_url="https://m.test", transport=transport),
         logs=LoggingClient("p", token=lambda: "t", base_url="https://l.test", transport=transport),
+        error_reports=ErrorReportingClient("p", token=lambda: "t", base_url="https://e.test", transport=transport),
         iam=IamClient("p", token=lambda: "t", base_url="https://i.test", transport=transport),
         osv=OSVClient(base_url="https://o.test", transport=transport),
         repo_dir=repo_dir,
@@ -58,6 +59,7 @@ def test_the_agent_gets_read_tools_only():
         "gcp_alerts",
         "metric_summary",
         "log_records",
+        "error_group",
         "locked_copies",
         "git_history",
         "iam_policy",
@@ -84,6 +86,25 @@ def test_gcp_alerts_keeps_each_alerts_state_as_evidence(tmp_path):
     kept = json.loads((tmp_path / "evidence" / "gcp-alerts.json").read_text())
     row = kept["projects/general-envs-poc-20260824/alerts/0.oel5p6ajwc2u"]
     assert row["state"] == "CLOSED" and row["policy"].startswith("projects/general-envs-poc-20260824/alertPolicies/")
+
+
+def test_error_group_opens_the_group_the_mail_links_and_keeps_evidence(tmp_path):
+    """The console link names the group; its stats and events are returned and kept by code."""
+    tools = _tools(
+        {
+            "/groupStats": "errorreporting/group-stats.json",
+            "/events": "errorreporting/events.json",
+            "/groups/abc123": "errorreporting/group.json",
+        },
+        run_dir=tmp_path,
+    )
+    out = json.loads(tools["error_group"].invoke({"group": "https://console.cloud.google.com/errors/abc123?project=p"}))
+    assert out["group"]["id"] == "abc123"
+    assert out["group"]["resolution_status"] == "OPEN"
+    assert out["count"] == 3
+    assert [event["message"] for event in out["events"]] == ["upstream refused"]
+    kept = json.loads((tmp_path / "evidence" / "error-groups.json").read_text())
+    assert kept["projects/p/groups/abc123"]["events"][0]["service"] == "ge-litellm-poc"
 
 
 def test_metric_summary_reports_counts_extremes_and_false_samples():
@@ -131,6 +152,7 @@ def test_a_credential_in_a_log_line_never_reaches_the_agent():
         for t in read_tools(
             monitoring=MonitoringClient("p", token=lambda: "t", base_url="https://m.test", transport=transport),
             logs=logs,
+            error_reports=ErrorReportingClient("p", token=lambda: "t", base_url="https://e.test", transport=transport),
             iam=IamClient("p", token=lambda: "t", base_url="https://i.test", transport=transport),
             osv=OSVClient(base_url="https://o.test", transport=transport),
             repo_dir=ROOT,
@@ -259,6 +281,7 @@ def test_url_status_keeps_each_answer_as_evidence(run_dir):
         for t in read_tools(
             monitoring=MonitoringClient("p", token=lambda: "t", base_url="https://m.test", transport=unused),
             logs=LoggingClient("p", token=lambda: "t", base_url="https://l.test", transport=unused),
+            error_reports=ErrorReportingClient("p", token=lambda: "t", base_url="https://e.test", transport=unused),
             iam=IamClient("p", token=lambda: "t", base_url="https://i.test", transport=unused),
             osv=OSVClient(base_url="https://o.test", transport=unused),
             repo_dir=ROOT,

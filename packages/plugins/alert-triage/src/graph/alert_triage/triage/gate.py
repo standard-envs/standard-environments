@@ -15,6 +15,8 @@ LOCKED_COPIES_FILE = "evidence/locked-copies.json"
 URL_CHECKS_FILE = "evidence/url-checks.json"
 #: Each Google Cloud alert `gcp_alerts` listed, by its name: state, open and close time.
 GCP_ALERTS_FILE = "evidence/gcp-alerts.json"
+#: The Error Reporting group `error_group` read, by its resource name: status, counts and events.
+ERROR_GROUPS_FILE = "evidence/error-groups.json"
 #: The state of the one row a later alert of a policy seen in the window leaves in that file.
 AFTER_WINDOW = "FIRED_AGAIN_AFTER_WINDOW"
 

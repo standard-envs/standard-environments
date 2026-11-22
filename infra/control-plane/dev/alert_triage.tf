@@ -32,7 +32,12 @@ resource "google_service_account" "alert_triage_reader" {
 }
 
 resource "google_project_iam_member" "alert_triage_reader_reads" {
-  for_each = toset(["roles/monitoring.viewer", "roles/logging.viewer", "roles/browser"])
+  for_each = toset([
+    "roles/monitoring.viewer",
+    "roles/logging.viewer",
+    "roles/errorreporting.viewer",
+    "roles/browser",
+  ])
   project  = var.project_id
   role     = each.value
   member   = "serviceAccount:${google_service_account.alert_triage_reader.email}"

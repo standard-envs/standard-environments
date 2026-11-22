@@ -199,6 +199,7 @@ def test_the_plugins_clients_complete_the_cases_reads_and_the_world_keeps_no_sec
         "gmail",
         "monitoring",
         "logging",
+        "error-reporting",
         "resource_manager",
         "github-rest",
         "github-git",
@@ -412,6 +413,15 @@ def test_a_commit_the_source_does_not_hold_is_refused_with_what_the_fetch_said(t
     folder.mkdir()
     with pytest.raises(ValueError, match="cannot be fetched from .*: .+"):
         world_builder.build(_case(tmp_path, COMMIT, "0" * 39 + "1"), folder, REPO_ROOT)
+
+
+def test_the_error_reporting_case_serves_its_group(tmp_path):
+    """The Error Reporting case builds a world whose fake opens the group its mail links."""
+    world = world_builder.build(CASE.parent / "error-reporting-group", tmp_path, REPO_ROOT)
+
+    groups = world.state()["error-reporting"]["groups"]
+    assert list(groups) == ["projects/general-envs-poc-20260824/groups/abc123"]
+    assert groups[next(iter(groups))]["resolutionStatus"] == "OPEN"
 
 
 def test_the_jobs_key_file_is_the_owners_alone(tmp_path):

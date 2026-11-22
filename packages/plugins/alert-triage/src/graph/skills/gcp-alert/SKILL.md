@@ -23,7 +23,9 @@ description: Triage a Google Cloud Monitoring alert email (metric threshold, log
    repository defines it (search `/repo/infra/` for the metric name), then read the matching
    records with `log_records` over the window. The records say what actually failed: a
    `job failed` line ends with `error="..."`, the attempt's stored failure message.
-5. Find what caused it before deciding: read `log_records` around the start for a restart, a
+5. If the mail links `console.cloud.google.com/errors/<id>`, call `error_group` with that link:
+   it returns the group's `resolutionStatus`, counts and recent events. Never change the group.
+   Find what caused it before deciding: read `log_records` around the start for a restart, a
    release or an error, and search pull requests for the policy name and the failing component.
    Read any that match. For an alert about access or grants, compare the live policy from
    `iam_policy` with what `/repo/infra/` declares. If you find no cause, say so in `reason`.

@@ -15,13 +15,28 @@ from langchain_core.tools import BaseTool, ToolException, tool
 from .._time import utc
 from ..advisories import OSVClient, OSVError, lowest_clear_version
 from ..monitoring import MonitoringClient, MonitoringError, Series
+from ..monitoring.error_reporting import ErrorReportingClient, ErrorReportingError
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
 from ..web import WebClient, WebError
-from .gate import AFTER_WINDOW, GCP_ALERTS_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
+from .gate import (
+    AFTER_WINDOW,
+    ERROR_GROUPS_FILE,
+    GCP_ALERTS_FILE,
+    LOCKED_COPIES_FILE,
+    URL_CHECKS_FILE,
+)
 from .locked import locked_copies as find_locked_copies
 
-_REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError, WebError)
+_REPORTED = (
+    ValueError,
+    MonitoringError,
+    LoggingError,
+    IamError,
+    ErrorReportingError,
+    OSVError,
+    WebError,
+)
 
 
 def _reported(body: Callable[..., str]) -> Callable[..., str]:
@@ -87,6 +102,7 @@ def read_tools(
     *,
     monitoring: MonitoringClient,
     logs: LoggingClient,
+    error_reports: ErrorReportingClient,
     iam: IamClient,
     osv: OSVClient,
     repo_dir: Path,
@@ -171,6 +187,44 @@ def read_tools(
 
     @tool
     @_reported
+    def error_group(group: str) -> str:
+        """Read an Error Reporting group by its id or console link: status, counts and recent events.
+        Never changes the group; the link in a Cloud Run alert mail names it."""
+        found = error_reports.group(group)
+        stats = next(
+            (row for row in error_reports.group_stats() if row.group.name == found.name),
+            None,
+        )
+        events = error_reports.events(found.name)
+        payload = {
+            "group": {
+                "id": found.group_id,
+                "name": found.name,
+                "resolution_status": found.resolution_status,
+            },
+            "count": stats.count if stats else None,
+            "affected_users": stats.affected_users if stats else None,
+            "first_seen": stats.first_seen.isoformat() if stats and stats.first_seen else None,
+            "last_seen": stats.last_seen.isoformat() if stats and stats.last_seen else None,
+            "events": [
+                {
+                    "time": event.event_time.isoformat() if event.event_time else None,
+                    "service": event.service,
+                    "message": event.message,
+                }
+                for event in events
+            ],
+        }
+        with evidence_lock:
+            evidence = run_dir / ERROR_GROUPS_FILE
+            kept = json.loads(evidence.read_text()) if evidence.exists() else {}
+            kept[found.name] = payload
+            evidence.parent.mkdir(parents=True, exist_ok=True)
+            evidence.write_text(json.dumps(kept, indent=1))
+        return json.dumps(payload)
+
+    @tool
+    @_reported
     def iam_policy(member: str) -> str:
         """List the live project IAM bindings (role, members, condition) whose members contain `member`, e.g.
         `alert-triage-reader@` or `serviceAccount:ge-batch-worker@`; an empty `member` lists every binding."""
@@ -234,6 +288,7 @@ def read_tools(
         gcp_alerts,
         metric_summary,
         log_records,
+        error_group,
         iam_policy,
         locked_copies,
         git_history,

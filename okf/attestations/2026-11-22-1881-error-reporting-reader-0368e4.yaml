@@ -1,0 +1,21 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "deepseek/lane6-1881"
+  at: "2026-11-22T04:30:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for alert-triage, errorreporting, reader role and alert_triage; no matching claim. Not re-read."
+  details: "Dependency-only: named because the alert_triage Terraform test changed its reader role list; neither note describes the alert-triage reader or Error Reporting."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "deepseek/lane6-1881"
+  at: "2026-11-22T04:30:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each for alert-triage, errorreporting, reader role and alert_triage; no matching claim. Not re-read."
+  details: "Dependency-only: named because the alert_triage Terraform test changed its reader role list; neither note describes the alert-triage reader or Error Reporting."
+- note: "okf/architectures/alert-triage.md"
+  by: "deepseek/lane6-1881"
+  at: "2026-11-22T04:32:18Z"
+  kind: reread
+  status: pass
+  method: "Read the reader-account paragraph against infra/control-plane/dev/alert_triage.tf's reader roles, reader_token.SCOPES, the new Error Reporting client and the error_group tool; the rest of the note was not re-read."
+  details: "T55 #1881 PR 1: the reader account gains roles/errorreporting.viewer and triage's error_group tool reads the Cloud Run alert's Error Reporting group, its stats and events."

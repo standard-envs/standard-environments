@@ -43,6 +43,8 @@ CASE_KEYS = {
         "alerts",
         "log_entries",
         "policy",
+        "error_groups",
+        "error_events",
         "secrets",
     },
 }

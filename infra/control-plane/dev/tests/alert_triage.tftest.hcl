@@ -83,13 +83,13 @@ run "the_sandboxed_role_reads_monitoring_and_logging_as_an_account_of_its_own" {
   assert {
     condition = (
       google_service_account.alert_triage_reader.account_id == "alert-triage-reader"
-      && toset([for grant in google_project_iam_member.alert_triage_reader_reads : grant.role]) == toset(["roles/monitoring.viewer", "roles/logging.viewer", "roles/browser"])
+      && toset([for grant in google_project_iam_member.alert_triage_reader_reads : grant.role]) == toset(["roles/monitoring.viewer", "roles/logging.viewer", "roles/errorreporting.viewer", "roles/browser"])
       && alltrue([
         for grant in google_project_iam_member.alert_triage_reader_reads :
         grant.member == "serviceAccount:alert-triage-reader@test.iam.gserviceaccount.com"
       ])
     )
-    error_message = "The reader account holds the two viewer roles and no other."
+    error_message = "The reader account holds the three viewer roles and no other."
   }
 
   assert {

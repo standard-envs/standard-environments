@@ -33,7 +33,7 @@ from .execute.prompt import executor_prompt
 from .execute.worktree import create_worktree
 from .github import github_server, github_tools
 from .layout import EVENT, EXECUTOR_PROMPT, GRADES, OUTCOME, REPO, RUN_FILE, TRIAGE
-from .monitoring import MonitoringClient
+from .monitoring import ErrorReportingClient, MonitoringClient
 from .monitoring.iam import IamClient
 from .monitoring.logs import LoggingClient
 from .redact import redact_json, remember
@@ -100,6 +100,7 @@ class TriageRun:
         tools = read_tools(
             monitoring=MonitoringClient(run["project"], token=lambda: run["google"]),
             logs=LoggingClient(run["project"], token=lambda: run["google"]),
+            error_reports=ErrorReportingClient(run["project"], token=lambda: run["google"]),
             iam=IamClient(run["project"], token=lambda: run["google"]),
             osv=OSVClient(),
             repo_dir=repo,

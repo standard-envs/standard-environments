@@ -17,6 +17,7 @@ from typing import Any
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from exchange import Log
+from fake_error_reporting import ErrorReporting
 from fake_github_git import GithubGit
 from fake_github_rest import GithubRest
 from fake_gmail import Gmail
@@ -35,6 +36,8 @@ GRANT = PLUGIN.parents[2] / "infra" / "control-plane" / "dev" / "alert_triage.tf
 GMAIL = "https://www.googleapis.com/auth/gmail.modify"
 MONITORING = "https://www.googleapis.com/auth/monitoring.read"
 LOGGING = "https://www.googleapis.com/auth/logging.read"
+#: Error Reporting's only documented OAuth scope; the reader account's IAM role is the bound.
+ERRORREPORTING = "https://www.googleapis.com/auth/cloud-platform"
 #: The world's one GitHub App and its installation; the plugin reads both from the App's secret.
 APP_ID, INSTALLATION = "1", 1
 #: What fills each secret a case names under `[world.secrets]`.
@@ -125,7 +128,11 @@ def inputs(case: Path) -> list[Path]:
     raw = _toml(case / "case.toml")
     recorded = [
         raw["alert"]["email"],
-        *(raw["world"][key] for key in ("alerts", "log_entries", "policy") if key in raw["world"]),
+        *(
+            raw["world"][key]
+            for key in ("alerts", "log_entries", "policy", "error_groups", "error_events")
+            if key in raw["world"]
+        ),
     ]
     settings = PLUGIN / "src" / "config" / "settings.toml"
     target = [PLUGIN / "src" / "graph" / "targets" / f"{_toml(settings)['target']}.toml"] if settings.is_file() else []
@@ -163,6 +170,8 @@ def build(case: Path, folder: Path, source: Path) -> World:
     # A case with no alert or log line behind it (an Aikido mail) names neither, and those fakes hold nothing.
     alerts = _recorded(wanted["alerts"])["alerts"] if "alerts" in wanted else []
     entries = _recorded(wanted["log_entries"])["entries"] if "log_entries" in wanted else []
+    error_groups = _recorded(wanted["error_groups"])["groups"] if "error_groups" in wanted else []
+    error_events = _recorded(wanted["error_events"])["events"] if "error_events" in wanted else {}
     names = _needed(wanted, "secrets", case)
     policy = _recorded(_needed(wanted, "policy", case))
     mail = _recorded(alert["email"])
@@ -227,8 +236,15 @@ def build(case: Path, folder: Path, source: Path) -> World:
     logs = Logging(
         log, project=project, authorized=lambda token: sign_in.allows(token, LOGGING, account=reader), entries=entries
     )
-    # Not shown against Google: whether Resource Manager takes the reader's token, which carries
-    # no cloud-platform scope (`evals/world/resource-manager.md`). The world lets its holder read.
+    error_reports = ErrorReporting(
+        log,
+        project=project,
+        authorized=lambda token: sign_in.allows(token, ERRORREPORTING, account=reader),
+        groups=error_groups,
+        events=error_events,
+    )
+    # Not shown against Google: Resource Manager is read-only here; the world lets the reader's
+    # account read, as the IAM policy check does (`evals/world/resource-manager.md`).
     resource_manager = ResourceManager(
         log,
         project=project,
@@ -261,6 +277,7 @@ def build(case: Path, folder: Path, source: Path) -> World:
         "gmail": gmail,
         "monitoring": monitoring,
         "logging": logs,
+        "error-reporting": error_reports,
         "resource_manager": resource_manager,
         "github-rest": rest,
         "github-git": git,

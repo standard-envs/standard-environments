@@ -163,7 +163,7 @@ def test_a_policy_with_no_bindings_reads_as_none(tmp_path):
 
 
 def test_the_world_decides_which_token_reads_the_policy(tmp_path):
-    """The fake takes the world's check: here a token with `cloud-platform` reads and the reader's two scopes do not."""
+    """The fake takes the world's check: `cloud-platform` reads, and the reader's documented scopes now include it."""
     tokens = sign_in.GoogleSignIn(
         Log(tmp_path / "sign-in.jsonl"), clients={}, refresh_tokens={}, service_accounts={}, minters={}
     )
@@ -172,7 +172,7 @@ def test_the_world_decides_which_token_reads_the_policy(tmp_path):
     wide = tokens.issue("job@p.iam.gserviceaccount.com", [platform])
     reader = tokens.issue("alert-triage-reader@p.iam.gserviceaccount.com", step_module("step.reader_token").SCOPES)
 
-    assert [wired.post(header=f"Bearer {token}").status for token in (wide, reader)] == [200, 401]
+    assert [wired.post(header=f"Bearer {token}").status for token in (wide, reader)] == [200, 200]
 
 
 def test_the_fake_answers_only_for_the_host_its_contract_names():
