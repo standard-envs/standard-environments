@@ -117,3 +117,10 @@
   status: pass
   method: "reread"
   details: "Reread the Pinned tasks bullet against _match_members and _family_rank after the one-to-one family pairing fix: a second listed version gets its own tile, and dropping one of two versions deletes only its tile."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T02:02:43Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Pinned-tasks and Closing bullets against campaigns.py (_end, cancel_campaign_groups, close_campaigns, cancel_emptied_campaigns) and campaign_cells.py (emptied_campaigns, follow_members, _match_members) after the round-3 fix: an emptied benchmark's live campaigns end as a close ends them, groups cancelled before marks, tiles kept."

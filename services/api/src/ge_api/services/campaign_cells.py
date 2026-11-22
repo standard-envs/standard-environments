@@ -275,6 +275,26 @@ async def follow_new_versions(
         )
 
 
+def emptied_campaigns(benchmark_ids: Collection[UUID]) -> sa.Select[tuple[Campaign]]:
+    """The live campaigns on these benchmarks whose benchmark now lists no task."""
+    return (
+        sa.select(Campaign)
+        .where(
+            Campaign.custom_benchmark_id == sa.any_(uuid_array(benchmark_ids)),
+            Campaign.status.in_(LIVE_STATUSES),
+            ~_lists_a_task(),
+        )
+        .order_by(Campaign.campaign_id)
+    )
+
+
+def _lists_a_task() -> sa.Exists:
+    """Whether the campaign's benchmark lists at least one task."""
+    return sa.exists().where(
+        CustomBenchmarkTask.benchmark_id == Campaign.custom_benchmark_id
+    )
+
+
 async def follow_members(
     session: AsyncSession,
     benchmark_ids: Collection[UUID],
@@ -285,7 +305,7 @@ async def follow_members(
     # Review finding shown invalid: these import late because the campaign service
     # imports this module at load; moving `adopt_scored` here would move the setup
     # readers it shares with a start and a join.
-    from ge_api.services.campaigns import adopt_scored
+    from ge_api.services.campaigns import adopt_scored, close_campaigns
     from ge_api.services.comparison_verdicts import follow_comparisons
 
     pinned = sa.select(Campaign.campaign_id).where(
@@ -297,6 +317,10 @@ async def follow_members(
     campaigns = list(
         await session.scalars(pinned.order_by(Campaign.campaign_id).with_for_update())
     )
+    # One whose benchmark lost every member ends as a closed benchmark's does, tiles and
+    # all; `cancel_emptied_campaigns` cancelled its groups before the marks.
+    if emptied := list(await session.scalars(emptied_campaigns(benchmark_ids))):
+        await close_campaigns(session, emptied)
     # Review finding shown invalid: no savepoint, as `repoint_members` moves tiles; a
     # skipped rewrite would leave a removed task claimable, so a fault fails the edit.
     if campaigns:
@@ -309,13 +333,15 @@ async def follow_members(
 
 async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set[UUID]:
     """Pair tiles with members by family, drop each unpaired tile, open one per unpaired
-    member, renumber, set totals and end one left with none; returns those that grew."""
+    member, renumber and set totals; returns the campaigns that grew."""
     ids = uuid_array(campaign_ids)
-    # A start between its reserve and its pin has no tiles, and its pin copies the list.
+    # A start between its reserve and its pin has no tiles, and its pin copies the list;
+    # an emptied benchmark's campaigns keep theirs, as a closed benchmark's do.
     tiled_ids = list(
         await session.scalars(
             sa.select(CampaignTask.campaign_id)
-            .where(CampaignTask.campaign_id == sa.any_(ids))
+            .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+            .where(CampaignTask.campaign_id == sa.any_(ids), _lists_a_task())
             .distinct()
         )
     )
@@ -473,20 +499,11 @@ async def _match_members(session: AsyncSession, campaign_ids: list[UUID]) -> set
         .where(CampaignTask.campaign_id == Campaign.campaign_id)
         .scalar_subquery()
     )
-    # One whose benchmark lost every member ends, as a closed benchmark's do, keeping
-    # the total its tiles last had; its in-flight runs land on no tile.
-    await session.execute(
-        sa.update(Campaign)
-        .where(Campaign.campaign_id == sa.any_(tiled), total == 0)
-        .values(status="ended", ended_at=sa.func.now(), updated_at=sa.func.now())
-        .execution_options(**sync)
-    )
     await session.execute(
         sa.update(Campaign)
         .where(
             Campaign.campaign_id == sa.any_(tiled),
             Campaign.task_total != total,
-            total > 0,
         )
         .values(task_total=total, updated_at=sa.func.now())
         .execution_options(**sync)
