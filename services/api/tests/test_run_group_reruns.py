@@ -18,6 +18,7 @@ from test_run_groups_custom_source import OWNER, STRANGER, _custom_benchmark, _r
 
 from ge_api.db.clock import database_now
 from ge_api.db.tables import (
+    CustomBenchmark,
     CustomBenchmarkTask,
     Job,
     JobGatewayRoute,
@@ -1781,6 +1782,66 @@ async def test_an_own_key_latest_rerun_replays_a_group_created_during_preflight(
     assert winner.json()["group_id"] == replay.json()["group_id"]
     assert (len(account_requests), len(gateway.asked)) == after_winner
     assert await _reruns_holding(factory, source, fixed) == 1
+
+
+async def test_an_own_key_rerun_replays_after_concurrent_benchmark_access_withdrawal(
+    client, api_app, isolated_engine, monkeypatch, tmp_path
+) -> None:
+    """A matching in-flight request replays the winner after access is withdrawn."""
+    from ge_api.services import run_group_reruns
+
+    factory = await _committed_api(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
+        source, task, _, gateway, account_requests = await _own_key_rerun_source(
+            client, api_app, seed, tmp_path
+        )
+        benchmark_id = await seed.scalar(
+            sa.select(CustomBenchmarkTask.benchmark_id).where(
+                CustomBenchmarkTask.task_id == task.task_id
+            )
+        )
+        benchmark = await seed.get(CustomBenchmark, benchmark_id)
+        assert benchmark is not None
+        benchmark.owner_id = ADMIN
+        share = CustomBenchmarkShare(
+            benchmark_id=benchmark.benchmark_id,
+            user_id=OWNER,
+            can_edit=True,
+            granted_by=ADMIN,
+        )
+        seed.add(share)
+        await _finish(seed, source)
+        await store_platform_catalog(
+            seed, "openrouter", _catalog(await database_now(seed), "acme/alpha")
+        )
+        await seed.commit()
+
+        at_preview, access_withdrawn = asyncio.Event(), asyncio.Event()
+        select_tasks = run_group_reruns.select_tasks
+
+        async def pause_first_selection(*args, **kwargs):
+            """Pause after the initial replay lookup and before the real task read."""
+            if not at_preview.is_set():
+                at_preview.set()
+                await access_withdrawn.wait()
+            return await select_tasks(*args, **kwargs)
+
+        monkeypatch.setattr(run_group_reruns, "select_tasks", pause_first_selection)
+        async with asyncio.timeout(60):
+            async with asyncio.TaskGroup() as requests:
+                waiting = requests.create_task(_rerun(client, source, "shared-key"))
+                await at_preview.wait()
+                winner = await _rerun(client, source, "shared-key")
+                assert winner.status_code == 202, winner.text
+                after_winner = len(account_requests), len(gateway.asked)
+                await seed.delete(share)
+                await seed.commit()
+                access_withdrawn.set()
+
+    replay = waiting.result()
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == winner.json()["group_id"]
+    assert (len(account_requests), len(gateway.asked)) == after_winner
 
 
 async def _overlapping(isolated_engine, monkeypatch, held: str, first, second):
