@@ -745,6 +745,37 @@ async def test_a_retry_the_source_submitter_ingests_below_anothers_keeps_the_mes
     )
 
 
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_a_walk_started_below_anothers_replacement_keeps_the_owners_message(
+    isolated_engine, held, shape
+) -> None:
+    """When B's replacement stores A's failure cut, the walk below it still hands A's
+    own retry the root's whole failure, as the walk from the root does."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id, last_id) = await _world(
+        factory, shape, retries=2, owner=OTHER
+    )
+    async with factory() as seed:
+        job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert job is not None
+        await _hand_to(seed, "dev-admin", job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, source_id, SOURCE_FAILURE)
+    cut = inherited_by(SOURCE_FAILURE, OTHER, "dev-admin")
+
+    async with factory() as session:
+        middle = await session.get(Trial, middle_id)
+        assert middle is not None
+        await fail_stored_attempt(session, middle, cut)
+        await session.commit()
+
+    assert (await _shown_to(factory, middle_id, OTHER)).get("message") is None
+    shown = await _shown_to(factory, last_id, "dev-admin")
+    assert shown["message"] == SOURCE_FAILURE.message
+
+
 @pytest.mark.parametrize(
     ("who", "kept"), [("dev-admin", True), (OTHER, False), ("dev-c", False)]
 )

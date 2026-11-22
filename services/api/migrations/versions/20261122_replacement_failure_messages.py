@@ -20,8 +20,8 @@ depends_on: str | Sequence[str] | None = None
 #: job's 60-minute timeout, okf/runbooks/approved-database-migrations.md).
 BATCH = 500
 
-#: The exception types whose reward Harbor counts: the graded repair reads each back from
-#: a stored message, so a replacement keeps that type name and none of the text after it.
+#: The exception types whose reward Harbor counts: the graded repair reads each back
+#: from a stored message, so a replacement keeps that type name and none of its text.
 # Review finding shown invalid: this runs once, at this deploy, and the repair reads the
 # same registry, so a later policy change moves what each keeps together.
 GRADED = sorted(GRADED_AGENT_ERROR_TYPES)
