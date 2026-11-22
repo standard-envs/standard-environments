@@ -788,11 +788,10 @@ async def test_a_trial_gets_no_offer_when_only_another_family_moved(
     assert detail.json()["latest_version_rerun"] is None
 
 
-async def test_a_shared_reader_gets_no_trial_rerun_offer(
-    client, session, users
+async def test_a_submitter_who_cannot_read_the_group_gets_no_trial_rerun_offer(
+    client, session, users, monkeypatch
 ) -> None:
-    """The benchmark owner may read a lab-run trial but cannot rerun the lab's group,
-    so the detail carries no group or newer task id to act on."""
+    """The offer exists for the submitter until the group read itself is refused."""
     first, forks = await _lab_run(client, session, count=1)
     job_id = (await _jobs(first))[forks[0].task_id]
     session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
@@ -804,12 +803,16 @@ async def test_a_shared_reader_gets_no_trial_rerun_offer(
     _share_with_lab(session, fixed)
     await session.commit()
 
-    lab_detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(LAB))
-    assert lab_detail.status_code == 200, lab_detail.text
-    assert lab_detail.json()["latest_version_rerun"] is not None
-    detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
-    assert detail.status_code == 200, detail.text
-    assert detail.json()["latest_version_rerun"] is None
+    allowed = await client.get(f"/trials/{trial.trial_id}", headers=as_user(LAB))
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["latest_version_rerun"] is not None
+    monkeypatch.setattr(
+        "ge_api.services.trial_projection.can_read_run_group",
+        lambda group, principal: False,
+    )
+    refused = await client.get(f"/trials/{trial.trial_id}", headers=as_user(LAB))
+    assert refused.status_code == 200, refused.text
+    assert refused.json()["latest_version_rerun"] is None
 
 
 async def test_no_agent_output_trial_offers_its_groups_newer_runnable_versions(
