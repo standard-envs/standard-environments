@@ -20,6 +20,7 @@ from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
 )
+from ge_api.services.payload_patch import patch_payload
 from ge_api.services.retained_agent_metadata import _effort_scan
 from ge_api.services.trial_artifacts import (
     Resolve,
@@ -239,9 +240,6 @@ async def _store(session: AsyncSession, row: Any, levels: list[str]) -> None:
     trial = await session.get(Trial, row.trial_id)
     if trial is None:
         return
-    trial.harbor_payload = {
-        **trial.harbor_payload,
-        RETAINED_REASONING_EFFORTS_KEY: levels,
-    }
+    await patch_payload(session, trial, {RETAINED_REASONING_EFFORTS_KEY: levels})
     if levels and row.evaluation_config_digest:
         await record_observed_efforts(session, row.evaluation_config_digest, levels)

@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, Trial
+from ge_api.services.payload_patch import patched
 from ge_api.services.retained_agent_metadata import atif_count, atif_number
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.trajectory_metrics import (
@@ -161,7 +162,6 @@ async def project_retained_job_metrics(
     expected_trials: int,
     n_unreadable: int,
     quarantined: Sequence[Any],
-    payload: dict[str, Any],
     trial_candidates: Sequence[_TrialCandidate],
     reported_cost: float | None,
     previous_cost: float | None,
@@ -305,7 +305,9 @@ async def project_retained_job_metrics(
                     summary = with_recorded_job_cost(summary, recorded_cost)
                     assert summary is not None
                 aggregate_values: dict[str, Any] = {
-                    "harbor_payload": {**payload, RETAINED_METRICS_KEY: summary}
+                    "harbor_payload": patched(
+                        Job.harbor_payload, {RETAINED_METRICS_KEY: summary}
+                    )
                 }
                 for index, harbor_field in enumerate(
                     ("n_input_tokens", "n_cache_tokens", "n_output_tokens", "cost_usd"),

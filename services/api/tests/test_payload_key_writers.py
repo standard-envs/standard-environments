@@ -1,0 +1,141 @@
+"""A trial or job payload writer sets or clears only its own keys, so a key another
+writer commits between its read and its write survives."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_attempt_outcome_backfill import _trial
+from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
+
+from ge_api.db.tables import Job, Trial, User
+from ge_api.services.cli_run_import import _set_one_trial_stats
+from ge_api.services.evaluation_config import RETAINED_REASONING_EFFORTS_KEY
+from ge_api.services.payload_patch import patch_payload
+from ge_api.services.reasoning_effort_backfill import _store
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.ports.identity import Role
+from ge_core.ports.runner import RunStatus
+
+
+def _identity(model):
+    """The column that names one row of *model*."""
+    return Trial.trial_id if model is Trial else Job.job_id
+
+
+async def _commit_a_key(factory, model, row_id: UUID) -> None:
+    """Another writer commits the key `added` to the row's payload."""
+    async with factory() as other:
+        await other.execute(
+            sa.update(model)
+            .where(_identity(model) == row_id)
+            .values(harbor_payload=model.harbor_payload.op("||")({"added": 7}))
+        )
+        await other.commit()
+
+
+async def _stored(factory, model, row_id: UUID) -> dict:
+    """The row's stored payload."""
+    async with factory() as session:
+        return dict(
+            await session.scalar(
+                sa.select(model.harbor_payload).where(_identity(model) == row_id)
+            )
+        )
+
+
+async def test_a_trial_key_set_keeps_a_key_committed_since_the_row_was_read(
+    isolated_engine,
+) -> None:
+    """The effort backfill writes to a trial read before another writer's commit: it
+    sets its key and the other writer's key stays."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    trial = _trial(412)
+    async with factory() as seed:
+        seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
+        await seed.flush()
+        seed.add(trial)
+        await seed.commit()
+    async with factory() as session:
+        # Held, since the session's identity map drops a row nothing references.
+        held = await session.get(Trial, trial.trial_id)
+        await _commit_a_key(factory, Trial, trial.trial_id)
+        row = SimpleNamespace(trial_id=trial.trial_id, evaluation_config_digest=None)
+
+        await _store(session, row, ["high"])
+        await session.commit()
+        assert held is not None and held.harbor_payload["added"] == 7
+
+    payload = await _stored(factory, Trial, trial.trial_id)
+    assert payload["added"] == 7
+    assert payload[RETAINED_REASONING_EFFORTS_KEY] == ["high"]
+
+
+async def test_a_job_key_set_keeps_a_key_committed_since_the_row_was_read(
+    isolated_engine,
+) -> None:
+    """The CLI import copies a trial's retained metrics onto a job read before another
+    writer's commit: the job gains them and keeps the other writer's key."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
+        await seed.flush()
+        job_id = await _batch_job(seed)
+        trial = await _scored_in(
+            seed, _trial(412, payload_extra={RETAINED_METRICS_KEY: {"n": 1}}), job_id
+        )
+        await seed.commit()
+    async with factory() as session:
+        # Held, since the session's identity map drops a row nothing references.
+        held = await session.get(Job, job_id)
+        await _commit_a_key(factory, Job, job_id)
+
+        await _set_one_trial_stats(session, job_id, RunStatus.SUCCEEDED, trial.trial_id)
+        await session.commit()
+        assert held is not None and held.harbor_payload["added"] == 7
+
+    payload = await _stored(factory, Job, job_id)
+    assert payload["added"] == 7
+    assert payload[RETAINED_METRICS_KEY] == {"n": 1}
+
+
+@pytest.mark.parametrize("model", [Trial, Job])
+async def test_patch_payload_sets_and_clears_by_key_on_a_row_read_before_a_commit(
+    isolated_engine, model
+) -> None:
+    """A set and a clear on a trial or job read before another writer's commit change
+    only their keys in the stored payload, and the row carries that payload after."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
+        await seed.flush()
+        if model is Trial:
+            seed.add(row := _trial(412, payload_extra={"dropped": 1}))
+            row_id = row.trial_id
+        else:
+            row_id = await _batch_job(seed)
+            await seed.execute(
+                sa.update(Job)
+                .where(Job.job_id == row_id)
+                .values(harbor_payload={"dropped": 1})
+            )
+        await seed.commit()
+    async with factory() as session:
+        held = await session.get(model, row_id)
+        assert held is not None
+        await _commit_a_key(factory, model, row_id)
+
+        assert await patch_payload(
+            session, held, {RETAINED_METRICS_KEY: {"n": 1}}, clear=("dropped",)
+        )
+        await session.commit()
+        carried = dict(held.harbor_payload)
+
+    stored = await _stored(factory, model, row_id)
+    assert stored == carried
+    assert stored["added"] == 7 and "dropped" not in stored
+    assert stored[RETAINED_METRICS_KEY] == {"n": 1}

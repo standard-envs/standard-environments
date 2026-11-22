@@ -21,6 +21,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.job_demotion import jobs_with_every_attempt_failed
+from ge_api.services.payload_patch import patch_payload, patched
 from ge_api.services.replacement_failure import (
     fail_replacements,
     fail_stored_attempt,
@@ -294,7 +295,7 @@ async def _stamp_score_reason(
             Trial.trial_id == trial.trial_id, Trial.harbor_payload == payload, clause
         )
         .values(
-            harbor_payload=Trial.harbor_payload.op("||")({SCORE_REASON_KEY: reason})
+            harbor_payload=patched(Trial.harbor_payload, {SCORE_REASON_KEY: reason})
         )
         .returning(Trial.trial_id)
         .execution_options(synchronize_session=False)
@@ -682,7 +683,9 @@ async def _rescore_failed_graded_agent_errors(
                 row.status = RewardStatus.SCORED.value
                 row.error = None
                 row.kind = None
-            trial.harbor_payload = view
+            await patch_payload(
+                session, trial, clear=(ATTEMPT_OUTCOME_KEY, ATTEMPT_FAILURE_KEY)
+            )
             rescored.append(trial.trial_id)
             if trial.job_id is not None:
                 failures.setdefault(trial.job_id, set()).add(
@@ -770,8 +773,7 @@ async def _backfill_graded_agent_errors(
                         status=RewardStatus.SCORED,
                     )
                 )
-                payload[TIMEOUT_ZERO_KEY] = True
-                trial.harbor_payload = payload
+                await patch_payload(session, trial, {TIMEOUT_ZERO_KEY: True})
             elif (
                 not rewards
                 or any(
@@ -785,8 +787,7 @@ async def _backfill_graded_agent_errors(
                 continue
             if trial.exception_type in GRADED_AGENT_ERROR_TYPES:
                 trial.exception_type = None
-                payload.pop(SCORE_REASON_KEY, None)
-                trial.harbor_payload = payload
+                await patch_payload(session, trial, clear=(SCORE_REASON_KEY,))
                 repaired.append(trial.trial_id)
             if trial.job_id is not None:
                 # A graded timeout adds no failure message, so a job error blocks

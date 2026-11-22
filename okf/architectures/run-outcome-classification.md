@@ -1380,6 +1380,18 @@ grading-only agent failures whose submitter did not submit the agent run to that
 name when it is a counted one, else removes it, except the `source_agent_outcome_unknown`
 code, one UPDATE per key-ordered batch; a test runs the repair over a migrated row.
 
+Every other writer of a stored trial or job `harbor_payload` patches it by key the same
+way, in one UPDATE (`patch_payload`, which takes a `Trial` or a `Job`; `patched` for an
+update that also sets other columns): the graded-error and failed-attempt rescore
+passes, the score-reason stamp, the soft-refusal repair (which clears the keys it
+replaces and sets the ones its rewrite owns), the retained-metrics and reasoning-effort
+backfills, the receipt replay, the CLI import's job totals and the job's retained
+metrics. A key another writer commits after the writer read the row survives, and the
+row carries the stored payload afterwards. The named exceptions are ingest's two
+upserts, which store the document they were given, the dataset rows' manifests, and the
+response objects that copy a payload; `test_payload_writers_are_key_patches.py` fails
+for a new write outside that list.
+
 `--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
 no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,
 and a stored primary `reward` row scored 0 with no errored row (`_stored_refusal_zero`,

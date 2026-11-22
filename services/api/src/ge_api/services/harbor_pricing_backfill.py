@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Trial
 from ge_api.services.cost_metrics_backfill import sync_cost_attribution
+from ge_api.services.payload_patch import patch_payload
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     with_measured_trial_cost,
@@ -55,15 +56,13 @@ class HarborPricingBackfillReport:
     summaries_repaired: int = 0
 
 
-def _stamp_summary(trial: Trial) -> None:
+async def _stamp_summary(session: AsyncSession, trial: Trial) -> None:
     """Record the trial's cost in its usage summary, as ingestion does, so readers
     that trust the summary see the same cost as the trial row."""
     summary = trial.harbor_payload.get(RETAINED_METRICS_KEY)
     if isinstance(summary, dict) and trial.cost_usd is not None:
-        trial.harbor_payload = {
-            **trial.harbor_payload,
-            RETAINED_METRICS_KEY: with_measured_trial_cost(summary, trial.cost_usd),
-        }
+        stamped = with_measured_trial_cost(summary, trial.cost_usd)
+        await patch_payload(session, trial, {RETAINED_METRICS_KEY: stamped})
 
 
 async def _repair_stale_summaries(
@@ -93,7 +92,7 @@ async def _repair_stale_summaries(
     )
     if not dry_run:
         for trial in stale:
-            _stamp_summary(trial)
+            await _stamp_summary(session, trial)
     return len(stale)
 
 
@@ -161,7 +160,7 @@ async def backfill_harbor_pricing(
             continue
         trial.cost_usd = cost
         trial.cost_measurement_source = CostMeasurementSource.HARBOR_CONTEXT
-        _stamp_summary(trial)
+        await _stamp_summary(session, trial)
         await sync_cost_attribution(session, trial)
         report.updated += 1
     return report

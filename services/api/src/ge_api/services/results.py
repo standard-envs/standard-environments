@@ -102,6 +102,7 @@ from ge_api.services.evaluation_config_lineage import (
     source_agent_quantization,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
+from ge_api.services.payload_patch import patch_payload
 from ge_api.services.regrade import (
     has_provenance_decision,
     proven_source_identity,
@@ -974,10 +975,9 @@ async def _receipt_replay_outcome(
             # Pre-anchor rows may gain only the keyed identity. Exact equality of
             # the already-scrubbed projection prevents this repair from storing
             # bytes hidden by a changed credential set.
-            existing_job.harbor_payload = {
-                **existing_job.harbor_payload,
-                _EVIDENCE_JOB_HMAC: job_replay_hmac,
-            }
+            await patch_payload(
+                session, existing_job, {_EVIDENCE_JOB_HMAC: job_replay_hmac}
+            )
     else:
         # Conflict evidence has no replay authenticator. The stored platform HMAC
         # keeps this fail-closed without comparing current raw credential bytes.
@@ -1131,11 +1131,11 @@ async def _backfill_replayed_usage(
             catalog_cache=catalog_cache,
             provider=trial.model_provider,
         )
-        payload = {**trial.harbor_payload, RETAINED_METRICS_KEY: summary}
+        owned: dict[str, Any] = {RETAINED_METRICS_KEY: summary}
         # A trial that already has metrics skips this; the effort backfill reads its
         # logs, since it selects on the missing levels alone.
         if candidate.evidence.reasoning_efforts:
-            payload[RETAINED_REASONING_EFFORTS_KEY] = list(
+            owned[RETAINED_REASONING_EFFORTS_KEY] = list(
                 candidate.evidence.reasoning_efforts
             )
             await record_default_efforts(
@@ -1144,7 +1144,7 @@ async def _backfill_replayed_usage(
                 trial.evaluation_config_digest,
                 candidate.evidence.reasoning_efforts,
             )
-        trial.harbor_payload = payload
+        await patch_payload(session, trial, owned)
         attribution = await session.get(CostAttribution, trial.trial_id)
         preserve_routed_null = (
             attribution is not None
@@ -1196,7 +1196,7 @@ async def _backfill_replayed_usage(
     if job.cost_usd is not None and job.cost_usd > 0 and not copied_estimate:
         summary = with_recorded_job_cost(summary, job.cost_usd)
     if summary is not None:
-        job.harbor_payload = {**job.harbor_payload, RETAINED_METRICS_KEY: summary}
+        await patch_payload(session, job, {RETAINED_METRICS_KEY: summary})
 
 
 async def _agent_route_of(
@@ -1603,7 +1603,6 @@ async def ingest_job_result(
         expected_trials=values["n_total_trials"],
         n_unreadable=n_unreadable,
         quarantined=quarantined,
-        payload=payload,
         trial_candidates=trial_candidates,
         reported_cost=reported_cost,
         previous_cost=previous_cost,

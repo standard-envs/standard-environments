@@ -1,0 +1,13 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-22T16:47:07.735421Z"
+  kind: reread
+  status: pass
+  method: "Reread the added paragraph on every other payload writer against payload_patch.py (patch_payload takes a Trial or a Job, patched), the seven ALLOWED entries in test_payload_writers_are_key_patches.py (ingest's two upserts, the two dataset-row manifests, the three response-object copies), and the call sites in attempt_outcome_backfill.py, soft_refusal_backfill.py, results.py, reasoning_effort_backfill.py, harbor_pricing_backfill.py, retained_job_metrics.py and cli_run_import.py. The rest of the note was not re-read."
+  details: "Every other trial and job harbor_payload writer patches by key; the guard test fails for a new whole-payload write outside its list."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-22T16:47:09.784948Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because cli_run_import.py changed: its job totals now write the retained-metrics key with patch_payload. Searched the note body for retained_metrics, _set_one_trial_stats and job payload claims; the only hits are in the attestation history, no claim in the body names the write. The note was not re-read otherwise."

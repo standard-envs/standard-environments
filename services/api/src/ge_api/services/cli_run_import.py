@@ -49,6 +49,7 @@ from ge_api.services.cli_run_artifacts import (
     _scored_error,
     _validate_completed_grade,
 )
+from ge_api.services.payload_patch import patch_payload
 from ge_api.services.results import (
     _TrialEvidence,
     ingest_job_result,
@@ -955,10 +956,9 @@ async def _set_one_trial_stats(
     job.n_output_tokens = trial.n_output_tokens
     job.cost_usd = trial.cost_usd
     if trial.retained_metrics is not None:
-        job.harbor_payload = {
-            **job.harbor_payload,
-            RETAINED_METRICS_KEY: trial.retained_metrics,
-        }
+        await patch_payload(
+            session, job, {RETAINED_METRICS_KEY: trial.retained_metrics}
+        )
     job.started_at = trial.started_at
     job.finished_at = trial.finished_at
     job.updated_at = trial.finished_at
