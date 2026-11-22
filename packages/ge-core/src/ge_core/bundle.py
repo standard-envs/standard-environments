@@ -170,9 +170,8 @@ async def open_bundle(
     held_bytes: int = 0,
     skip_over_cap: bool = False,
 ) -> AsyncIterator[OpenedBundle]:
-    """The bundle as an in-memory tree: the files matching *patterns* and those *expand*
-    names, each under its cap, with *held_bytes* counted in the view; *skip_over_cap*
-    leaves a file over its cap out instead of refusing."""
+    """The bundle as an in-memory tree of the files *patterns* and *expand* name, with
+    *held_bytes* in the view; *skip_over_cap* leaves a file over its cap out."""
     if await storage.get_prefix(archive_digest, 1) != b"{":
         raise LegacyTarballBundle(archive_digest)
     try:

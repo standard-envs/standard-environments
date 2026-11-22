@@ -466,13 +466,14 @@ async def test_an_over_cap_rubric_file_refuses_a_no_judge_launch(
 async def test_a_no_judge_task_past_the_view_budget_with_its_scripts_still_launches(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
-    """With no judge the key is dropped: scripts that push the view past its budget
-    are left unread, and the launch goes on."""
+    """With no judge the key is dropped: a script that pushes the view past its budget
+    is left unread, even one reading the key, and the launch goes on."""
     monkeypatch.setattr(
         "ge_core.task_tree.MAX_EXPANDED_VIEW_BYTES", len(_rubric_toml(None)) + 60
     )
+    reading = 'import os\nkey = os.environ["ANTHROPIC_API_KEY"]\n'
     job, runner, _ = await _launch_task_default_judge(
-        session, bundle_storage, tmp_path, monkeypatch, None, script="#" * 100
+        session, bundle_storage, tmp_path, monkeypatch, None, script=reading
     )
 
     await session.refresh(job)
