@@ -1310,9 +1310,10 @@ like every other caller's demotion), so a job whose every other attempt had alre
 failed, once a recheck fails its last counted one, ends failed with no further command;
 a stored attempt with no failure record and no exception keeps it succeeded. A process
 that stops between a commit and its recheck, by a crash or by `stop_beside` cancelling
-it at a graceful shutdown, or a recheck that raises (logged as `replacement source
-recheck failed` with the error's class only, since a database error repeats its bound
-values, while the command still exits 0), loses that recheck. The other side's
+it at a graceful shutdown, or a recheck that raises (logged as `post-commit <callback>
+failed: <error class>`, for example `post-commit recheck_replacements failed` or
+`post-commit _demote_jobs failed`, with the error's class only, since a database error
+repeats its bound values, while the command still exits 0), loses that recheck. The other side's
 recheck repairs the replacement only if it sees the commit, so when the lost one was
 the one that would have, the replacement stays scored until
 `--include-stored-failures` is rerun; no timer repairs it. Pages are keyed on `trial_id`: a bounded run
