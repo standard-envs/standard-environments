@@ -4,7 +4,7 @@ would have failed it (166): one batched rule for every later failure path."""
 from __future__ import annotations
 
 from types import SimpleNamespace
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -337,18 +337,18 @@ async def test_the_command_demotes_the_jobs_a_refusal_pass_failed_before_it_stop
     session, users, monkeypatch
 ) -> None:
     """The refusal pass stops the command on an unread candidate, so its own demotion
-    call must fail the jobs it did fail; only their ids, not a stamp, name this job."""
+    call must fail the jobs it did fail; `--job-id` scopes the stranded sweep away from
+    this one, so only the pass's ids name it."""
     from ge_api import cli
     from ge_api.services.verifier_details_backfill import GraderRefusalBackfillReport
 
     job_id, (trial,) = await _job_with(session, 1)
-    trial.exception_type = "RuntimeError"
-    await session.flush()
 
     async def refusals(*_args, **_kwargs) -> GraderRefusalBackfillReport:
-        """A pass that failed this job's trial and left one candidate unread."""
+        """A pass that failed this job's trial as production does; one stays unread."""
+        jobs = await _fail(session, trial)
         return GraderRefusalBackfillReport(
-            failed_trial_ids=[trial.trial_id], failed_job_ids=[job_id]
+            failed_trial_ids=[trial.trial_id], failed_job_ids=sorted(jobs)
         )
 
     monkeypatch.setattr(cli, "backfill_grader_refusals", refusals)
@@ -357,5 +357,11 @@ async def test_the_command_demotes_the_jobs_a_refusal_pass_failed_before_it_stop
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
 
-    assert await _run_command(session, monkeypatch, include_grader_refusals=True) == 1
+    other = uuid4()  # scopes the stranded sweep away from this job
+    assert (
+        await _run_command(
+            session, monkeypatch, include_grader_refusals=True, job_id=other
+        )
+        == 1
+    )
     assert await _status(session, job_id) == RunStatus.FAILED
