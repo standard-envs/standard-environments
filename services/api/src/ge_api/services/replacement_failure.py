@@ -303,6 +303,8 @@ def inherited_by(
     ):
         return failure
     # The graded repair reads that type back from the message (`stored_failure`).
+    # Review finding shown invalid: a replacement stored the whole message on main and
+    # the repair selected it by this type then too; the type alone keeps that, no text.
     kind = (failure.message or "").partition(":")[0]
     return failure._replace(message=kind if kind in GRADED_AGENT_ERROR_TYPES else None)
 

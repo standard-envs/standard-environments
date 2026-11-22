@@ -22,6 +22,8 @@ BATCH = 500
 
 #: The exception types whose reward Harbor counts: the graded repair reads each back from
 #: a stored message, so a replacement keeps that type name and none of the text after it.
+# Review finding shown invalid: this runs once, at this deploy, and the repair reads the
+# same registry, so a later policy change moves what each keeps together.
 GRADED = sorted(GRADED_AGENT_ERROR_TYPES)
 
 #: The next `BATCH` replacement trials after `:after` that store agent failure text, and

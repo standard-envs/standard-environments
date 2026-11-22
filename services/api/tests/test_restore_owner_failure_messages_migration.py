@@ -1,0 +1,173 @@
+"""The migration that gives an owner back the failure text a retry below another user's
+replacement stored cut (`20261122_restore_owner_failure_messages.py`)."""
+
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+from uuid import UUID
+
+import sqlalchemy as sa
+from alembic import command
+from sqlalchemy.orm import Session
+from test_migrations import _alembic_config
+from test_replacement_failure_messages_migration import (
+    REFUSAL,
+    TEXT,
+    _job,
+    _messages,
+    _stored,
+)
+
+from ge_api.db.tables import User
+from ge_api.testing import temporary_migrated_database
+from ge_core.ports.identity import Role
+
+BEFORE = "5d2c8e1a7b94"
+CUT = "AgentSafetyRefusalError"
+_PATH = (
+    Path(__file__).parents[1]
+    / "migrations"
+    / "versions"
+    / "20261122_restore_owner_failure_messages.py"
+)
+
+
+def _migration():
+    """The migration module, loaded from its file as Alembic loads it."""
+    spec = importlib.util.spec_from_file_location("restore_owner_messages", _PATH)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
+    """Store A's failed runs, B's cut replacements of them and retries of those, as the
+    owner rule left them; returns the ids by name and what each text must end as."""
+    ids: dict[str, UUID] = {}
+    with Session(engine) as session:
+        for name in ("a", "b"):
+            session.add(User(user_id=name, role=Role.CONTRIBUTOR, display_name=name))
+        session.flush()
+        source_job = _job(session, "a")
+        ids["source"] = _stored(session, source_job, "a")
+        ids["middle"] = _stored(
+            session,
+            _job(session, "b", retry_of_trial_id=ids["source"]),
+            "b",
+            text=None,
+        )
+        # A's own retry of B's replacement of A's failed run: the bug's row.
+        ids["back"] = _stored(
+            session,
+            _job(session, "a", retry_of_trial_id=ids["middle"]),
+            "a",
+            text=None,
+        )
+        # B's retry of B's replacement stays cut: B never ran the agent.
+        ids["other"] = _stored(
+            session,
+            _job(session, "b", retry_of_trial_id=ids["middle"]),
+            "b",
+            text=None,
+        )
+        # A refusal keeps its type name when cut, and the text returns whole.
+        refusal = _stored(session, _job(session, "a"), "a", text=REFUSAL)
+        graded = _stored(
+            session, _job(session, "b", retry_of_trial_id=refusal), "b", text=CUT
+        )
+        ids["graded_back"] = _stored(
+            session, _job(session, "a", retry_of_trial_id=graded), "a", text=CUT
+        )
+        # A different code is another failure, so the root's text is not its text.
+        other_code = _stored(session, _job(session, "a"), "a", code="agent_timeout")
+        ids["code"] = _stored(
+            session,
+            _job(session, "a", retry_of_trial_id=other_code),
+            "a",
+            text=None,
+        )
+        # A row with a text of its own is not a cut copy.
+        ids["own"] = _stored(
+            session,
+            _job(session, "a", retry_of_trial_id=ids["middle"]),
+            "a",
+            text="ValueError: its own",
+        )
+        # A source job's agent trial is named by no chain, so such a row stays as is.
+        ids["job_back"] = _stored(
+            session, _job(session, "a", source_agent_job_id=source_job), "a", text=None
+        )
+        session.commit()
+    ids["refusal"] = refusal
+    ids["graded"] = graded
+    expected: dict[str, object] = {
+        "source": TEXT,
+        "middle": "<absent>",
+        "back": TEXT,
+        "other": "<absent>",
+        "graded_back": REFUSAL,
+        "graded": CUT,
+        "refusal": REFUSAL,
+        "code": "<absent>",
+        "own": "ValueError: its own",
+        "job_back": "<absent>",
+    }
+    return ids, expected
+
+
+def _stored_messages(engine, ids: dict[str, UUID]) -> dict[str, object]:
+    """Each seeded trial's failure text, with a stored null read as absent."""
+    return {
+        name: "<absent>" if text is None else text
+        for name, text in _messages(engine, ids).items()
+    }
+
+
+def test_the_upgrade_restores_only_the_owners_cut_copies(database_url) -> None:
+    """A retry of the submitter's own failed run gets the root's text back, and nothing
+    else changes: another user's copy, a different code, a text of its own."""
+    with temporary_migrated_database(database_url, purpose="restore-owner") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            ids, expected = _seed(engine)
+            before = _stored_messages(engine, ids)
+
+            command.upgrade(config, "head")
+
+            assert before == expected | {"back": "<absent>", "graded_back": CUT}
+            assert _stored_messages(engine, ids) == expected
+        finally:
+            engine.dispose()
+
+
+def test_a_restore_pass_changes_each_row_once_across_batches(database_url) -> None:
+    """Stepping the statement two trials at a time restores the same rows as one pass."""
+    with temporary_migrated_database(database_url, purpose="restore-batches") as url:
+        config = _alembic_config(url)
+        command.downgrade(config, BEFORE)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        migration = _migration()
+        try:
+            ids, expected = _seed(engine)
+            after, changed, rounds = UUID(int=0), 0, 0
+            with engine.connect().execution_options(
+                isolation_level="AUTOCOMMIT"
+            ) as conn:
+                while True:
+                    last, count = conn.execute(
+                        sa.text(migration._RESTORE),
+                        {"after": after, "size": 2, "graded": migration.GRADED},
+                    ).one()
+                    if last is None:
+                        break
+                    after, changed, rounds = last, changed + count, rounds + 1
+
+            assert rounds > 2
+            assert changed == 2
+            assert _stored_messages(engine, ids) == expected
+        finally:
+            engine.dispose()

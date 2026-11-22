@@ -709,6 +709,50 @@ async def test_a_returning_submitter_keeps_the_message_past_anothers_replacement
     assert shown["message"] == SOURCE_FAILURE.message
 
 
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_a_retry_the_source_submitter_ingests_below_anothers_keeps_the_message(
+    isolated_engine, held, shape
+) -> None:
+    """A's own retry of B's replacement of A's failed source stores A's text on its
+    ingest, though B's replacement between them holds none."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id,) = await _world(factory, shape, owner=OTHER)
+    await _fail_the_source(factory, source_id)
+    async with factory() as seed:
+        job = await _batch_job(seed, retry_of_trial_id=middle_id)
+        await seed.commit()
+
+    last_id, _ = await _ingest_replacement(factory, job, held)
+
+    assert (await _shown_to(factory, middle_id, OTHER)).get("message") is None
+    assert (await _shown_to(factory, last_id, "dev-admin"))["message"] == (
+        SOURCE_FAILURE.message
+    )
+
+
+@pytest.mark.parametrize(
+    ("who", "kept"), [("dev-admin", True), (OTHER, False), ("dev-c", False)]
+)
+async def test_a_retry_below_a_source_only_regrade_follows_the_source_jobs_owner(
+    isolated_engine, held, who, kept
+) -> None:
+    """A retry of another user's source-only regrade shows the text to the user who
+    submitted the source job, not to the regrader or anyone else."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (regrade_id,) = await _world(factory, "source-job", owner=OTHER)
+    await _fail_the_source(factory, source_id)
+    async with factory() as seed:
+        job = await _batch_job(seed, retry_of_trial_id=regrade_id)
+        await _hand_to(seed, who, job, None)
+        await seed.commit()
+
+    retry_id, _ = await _ingest_replacement(factory, job, held, who)
+
+    shown = await _shown_to(factory, retry_id, who)
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == (SOURCE_FAILURE.message if kept else None)
+
+
 def test_a_reward_counted_exceptions_type_is_kept_for_every_submitter() -> None:
     """Another submitter's replacement keeps the type name of an exception whose reward
     Harbor counts, which the graded repair reads back, and none of its text."""
