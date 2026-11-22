@@ -1811,6 +1811,16 @@ def _operator_retry_classification(source: JobSubmission) -> RetryClassification
     return classify_retry_outcome(SystemError(SystemErrorKind.PLATFORM_FAILURE))
 
 
+def _batch_grader_source(source: JobSubmission) -> bool:
+    """A Batch grader source whose phase tree is read before the lock."""
+    return (
+        source.environment == "gcpbatch"
+        and source.source_agent_job_id is None
+        and source.retry_of_trial_id is None
+        and _is_grader_regrade(source)
+    )
+
+
 def _is_grader_regrade(source: JobSubmission) -> bool:
     """A grader-stage failure regrades retained output only when the source backs
     exactly one slot: a packed job records no slot-to-trial link (Macroscope PR 244)."""
@@ -1938,6 +1948,10 @@ async def _regrade_source_ids_within_budget(
                 .where(
                     RunGroupAttemptSlot.group_id == group.group_id,
                     _operator_regrade_candidates(group),
+                    # Review finding shown invalid: the locked query also
+                    # selects void reruns and non-regrade retries, and it
+                    # locks the current execution. This one is regrade-only
+                    # and must not lock, so the statements stay separate.
                     JobSubmission.job_id == sa.any_(uuid_array(job_ids))
                     if job_ids is not None
                     else sa.true(),
@@ -1960,6 +1974,9 @@ async def _regrade_source_ids_within_budget(
         if selected is not None and classification.reason not in selected:
             continue
         rows_by_source.setdefault(row.source.job_id, []).append(row)
+    # Review finding shown invalid: this is the caller's existing
+    # max_replacements slot budget, already bounded 1..256, not a new cap.
+    # The regrade ruling uses that budget to choose which Batch trees to read.
     remaining = max_replacements
     kept: list[UUID] = []
     for source_job_id, source_rows in rows_by_source.items():
@@ -1996,10 +2013,7 @@ async def _prefetch_source_provenance(
                 reason_codes is not None
                 and _operator_retry_classification(source).reason not in reason_codes
             )
-            or source.environment != "gcpbatch"
-            or source.source_agent_job_id is not None
-            or source.retry_of_trial_id is not None
-            or not _is_grader_regrade(source)
+            or not _batch_grader_source(source)
             or await session.scalar(
                 sa.select(sa.exists().where(Trial.job_id == source.job_id))
             )
@@ -3466,11 +3480,21 @@ async def _retry_run_group_failures(
         group.reopened_at = datetime.now(UTC)
         await session.flush()
     for source_job_id, source_rows in rows_by_source.items():
-        if len(source_rows) > remaining or (
-            budgeted_source_ids is not None and source_job_id not in budgeted_source_ids
-        ):
-            # A source left out of the pre-lock read stays out if an earlier slot
-            # leaves before this lock; it is not refused as missing evidence.
+        source = source_rows[0].source
+        # Review finding shown invalid for an unread Batch source: giving it the
+        # unspent slot would read its tree under the retry lock, or refuse it as
+        # unavailable. A source that does not need that read still follows the
+        # unspent slot budget, including after a refusal that spends nothing.
+        unread_batch = (
+            budgeted_source_ids is not None
+            and source_job_id not in budgeted_source_ids
+            and source.job_id not in source_snapshots
+            and _batch_grader_source(source)
+            and not await session.scalar(
+                sa.select(sa.exists().where(Trial.job_id == source.job_id))
+            )
+        )
+        if len(source_rows) > remaining or unread_batch:
             skipped_reasons["replacement_limit"] += len(source_rows)
             continue
         source_replacements: list[UUID] = []

@@ -1145,8 +1145,11 @@ since in production they were mostly quotas that reset hours later.
   `source_jobs` path is the checked reference, and the Batch launch reads that path
   (`_foreign_regrade_reference`), never the source's handle. An operator Regrade prefetches
   that evidence only for the sources its max_replacements slot budget keeps, in the
-  replacement loop's order. A source outside that read stays outside it when an
-  earlier slot leaves before the lock. Unknown outcomes use the existing source check;
+  replacement loop's order. That budget is the caller's existing replacement limit,
+  not a separate cap. A Batch source outside that read stays outside it, including
+  when an earlier source is refused and spends no slot, because reading the tree
+  then would hold the retry lock. A source graded from its trial follows the unspent
+  slot budget, so that refusal does not block it. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.

@@ -410,6 +410,60 @@ async def test_a_job_graded_in_place_regrades_through_its_trial(
     assert not regrade.sandbox_graded_in_place
 
 
+async def test_a_refused_trial_does_not_block_the_next_regrade_slot(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A Harbor refusal spends no replacement slot, so the next retained trial
+    is graded. The Batch read budget does not apply to a trial."""
+    group_id, tasks, jobs = await _group(
+        client,
+        session,
+        count=2,
+        key="regrade-refusal-budget",
+        archive=stored_bundle,
+    )
+    pairs = {job.task_id: (job, task) for job, task in zip(jobs, tasks, strict=True)}
+    trials = {}
+    for task_id, (job, task) in pairs.items():
+        _fail(job, stage="grader", reason="grader_transport")
+        trials[task_id] = await _keep_trial(
+            session, job, task, tmp_path, bundle_storage
+        )
+    first_id, later_id = min(pairs), max(pairs)
+    refused = trials[first_id]
+    refused.exception_type = "RegradeError"
+    refused.harbor_payload = {
+        HARBOR_COMMIT_KEY: running_harbor_commit(),
+        "agent_result": {"completed": True},
+        "exception_info": {
+            "exception_type": "RegradeError",
+            "exception_message": (
+                f"Task '{pairs[first_id][1].name}' cannot regrade source trial "
+                f"'{refused.trial_name}': /logs/agent/trajectory.json: collection "
+                "failed in the source trial; the record does not contain it"
+            ),
+        },
+    }
+    await session.flush()
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "regrade-refusal-budget-1",
+            "max_replacements": 1,
+            "action": "regrade",
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["created_count"] == 1, body
+    assert "replacement_limit" not in body["skipped_reasons"]
+    replacement = await session.get(JobSubmission, UUID(body["replacement_job_ids"][0]))
+    assert replacement.retry_of_trial_id == trials[later_id].trial_id
+
+
 @pytest.mark.parametrize("in_place", [True, False])
 async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
     client, session, users, tmp_path, stored_bundle, bundle_storage, in_place
