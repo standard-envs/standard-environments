@@ -208,7 +208,11 @@ jobs:
       - name: Record the previous successful release
         if: env.SUPERSEDED != 'true'
         run: |
-          previous="$(infra/main-vm/last-release.sh sha 2>/dev/null || true)"
+          if ! previous="$(infra/main-vm/last-release.sh sha 2>&1)"; then
+            echo "::warning title=Error group not resolved::the previous release cannot be read"
+            echo "PREVIOUS_RELEASE_LOOKUP=failed" >> "$GITHUB_ENV"
+            exit 0
+          fi
           echo "PREVIOUS_RELEASE_SHA=$previous" >> "$GITHUB_ENV"
 
       # zero-cache serves every older client and refuses a newer one, so a fresh build's Zero
@@ -352,6 +356,9 @@ jobs:
           resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
           if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
             echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver"
+            exit 0
+          fi
+          if [ "${PREVIOUS_RELEASE_LOOKUP:-}" = "failed" ]; then
             exit 0
           fi
           if [ -n "${PREVIOUS_RELEASE_SHA:-}" ] && [ "$PREVIOUS_RELEASE_SHA" != "$COMMIT" ]; then
