@@ -1,6 +1,7 @@
 """The triage agent's read-only tools over Monitoring, Logging, IAM, OSV.dev and the repository."""
 
 import functools
+import ipaddress
 import json
 import re
 import subprocess
@@ -99,12 +100,28 @@ SIGNED_URL = re.compile(
 
 
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\b", re.I)
+IP = re.compile(
+    r"\b(?:\d{1,3}\.){3}\d{1,3}\b|"
+    r"(?<![\w:])(?:[0-9a-f]{1,4}:){1,7}:?[0-9a-f]{0,4}(?![\w:])",
+    re.I,
+)
+
+
+def _mask_ip(match: re.Match[str]) -> str:
+    """Mask a token only when it parses as an IP address, never a clock time or stack address."""
+    try:
+        ipaddress.ip_address(match[0])
+    except ValueError:
+        return match[0]
+    return "[redacted:ip]"
 
 
 def _safe_text(text: str) -> str:
     """A string without signed URLs, emails or IP addresses before the agent or evidence sees it."""
-    return IP.sub("[redacted:ip]", EMAIL.sub("[redacted:email]", SIGNED_URL.sub("[redacted:signed-url]", text)))
+    return IP.sub(
+        _mask_ip,
+        EMAIL.sub("[redacted:email]", SIGNED_URL.sub("[redacted:signed-url]", text)),
+    )
 
 
 def _safe_context(value: Any) -> Any:

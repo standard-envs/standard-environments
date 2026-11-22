@@ -428,3 +428,12 @@ def test_url_status_keeps_each_answer_as_evidence(run_dir):
     kept = json.loads((run_dir / "evidence/url-checks.json").read_text())
     assert kept["http://standardenvs.com/"]["location"] == "https://standardenvs.com/"
     assert kept["https://standardenvs.com/"]["canonical"] == "https://standardenvs.com/"
+
+
+def test_safe_text_keeps_times_and_masks_real_ipv6():
+    """A stack frame's time and ports stay readable; a full or compressed IPv6 address is masked."""
+    from alert_triage.triage.tools import _safe_text
+
+    assert _safe_text("failed at 19:01:18 in app.js:123:45") == "failed at 19:01:18 in app.js:123:45"
+    assert _safe_text("from 2001:db8:0:0:0:0:0:1") == "from [redacted:ip]"
+    assert _safe_text("from 2001:db8::1") == "from [redacted:ip]"
