@@ -534,6 +534,8 @@ const PRICE_TTL_MS = 24 * 60 * 60 * 1000;
 interface ListingRecord {
   readonly listing?: CredentialModelListing;
   readonly loadedAt: number;
+  /** Page-local recovery marker, never a pending retry; a listing event clears it. */
+  readonly rosterRecovered?: true;
   /** The API's `Retry-After` on a refused request; the window otherwise. */
   readonly retryAfterMs?: number;
 }
@@ -552,6 +554,7 @@ function publishedListing(record: ListingRecord, now: number): CredentialModelLi
 }
 
 function listingExpiresAt(record: ListingRecord): number | undefined {
+  if (record.rosterRecovered) return undefined;
   const { listing, loadedAt } = record;
   const window = loadedAt + (record.retryAfterMs ?? LISTING_RETRY_MS);
   if (!listing) return window;
@@ -601,7 +604,7 @@ export function AgentSelector({
   pickHarnessVersions = false,
   ownRoutesOnly = false,
   targetLocked = false,
-  onLoadAgentModels,
+  onLoadAgentModels: loadAgentModels,
   rows,
   rowErrors = NO_ROW_ERRORS,
   unreadable = NO_UNREADABLE,
@@ -904,6 +907,28 @@ export function AgentSelector({
       for (const wait of waits.values()) wait.abort();
     };
   }, []);
+  /** A raw live account success clears the held failure and the parent's launch overlay. */
+  async function onLoadAgentModels(...args: Parameters<typeof loadAgentModels>) {
+    const row = await loadAgentModels(...args);
+    if (unmounted.current || row.state !== "available") return row;
+    const settledAt = Date.now();
+    // Settlement order can accept an earlier-issued read that answers after a failure;
+    // the next read or submit revalidates, and this recovery is held only on the page.
+    setListingRecords((current) => {
+      const next = new Map(current);
+      for (const route of row.modelRoutes ?? []) {
+        if (!isByokRoute(route) || route.catalog.freshness !== "fresh") continue;
+        const record = current.get(route.credentialId);
+        if (
+          record?.listing?.freshness === "unavailable" &&
+          record.listing.liveAccountCatalog === true &&
+          settledAt > record.loadedAt
+        ) next.set(route.credentialId, { loadedAt: settledAt, rosterRecovered: true });
+      }
+      return [...next].some(([id, record]) => current.get(id) !== record) ? next : current;
+    });
+    return row;
+  }
   // Rows picks resolved, for a sibling pick landing before `rows` catches up.
   const resolvedRows = useRef(new Map<string, AgentRosterEntry>());
   const { switchingCredential, switchCredential, pickByokRoute } = useCredentialSwitch({

@@ -141,7 +141,10 @@ from ge_api.services.follow_origin import (
     read_user_follow_origin,
     write_user_follow_origin,
 )
-from ge_api.services.model_catalogs import credential_models_catalog
+from ge_api.services.model_catalogs import (
+    credential_live_account_catalog,
+    credential_models_catalog,
+)
 from ge_api.services.platform_catalogs import (
     PlatformCatalogUnavailable,
     gateway_providers,
@@ -690,12 +693,16 @@ async def get_credential_models(
                 ),
             ) from exc
         catalog = await credential_models_catalog(session, catalogs, credential)
+        live_account_catalog = credential_live_account_catalog(
+            session, catalogs, credential
+        )
     return CredentialModelsRead(
         items=[
             AgentCatalogModelRead.model_validate(model, from_attributes=True)
             for model in catalog.models
         ],
         total=len(catalog.models),
+        live_account_catalog=live_account_catalog,
         freshness=catalog.freshness,
         reason=catalog.reason,
         observed_at=catalog.observed_at,

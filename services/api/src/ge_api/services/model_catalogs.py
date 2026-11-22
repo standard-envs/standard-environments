@@ -63,6 +63,7 @@ __all__ = [
     "user_listed_catalog",
     "enumeration_credential",
     "credential_models_catalog",
+    "credential_live_account_catalog",
     "credential_ref",
     "credential_scope",
     "provider_for_credential",
@@ -536,6 +537,24 @@ def provider_for_credential(
     direct = [provider for provider in matching if provider.id in HTTP_CATALOG_ADAPTERS]
     chosen = direct or matching
     return chosen[0] if chosen else None
+
+
+def credential_live_account_catalog(
+    session: AsyncSession, service: ModelCatalogService, credential: UserCredential
+) -> bool:
+    """Whether this credential reads a configured live account source.
+    Read mode is independent of a pending retry or a successful response."""
+    provider = provider_for_credential(service, credential)
+    if provider is None or provider.catalog_source is not CatalogSource.LIVE_ENUMERATED:
+        return False
+    service = service.reading(StoredAccountCatalogs(session))
+    own_key = (
+        litellm_byok_provider(credential.provider, service.providers.values())
+        is provider
+    )
+    return service.can_read_account_catalog(
+        provider.id, own_key=own_key
+    ) and not service.reads_stored_account(provider.id)
 
 
 async def credential_models_catalog(

@@ -283,6 +283,15 @@ class ModelCatalogService:
             getattr(self._sources.get(provider_id), "has_stored_account", False)
         )
 
+    def can_read_account_catalog(
+        self, provider_id: str, *, own_key: bool = False
+    ) -> bool:
+        """Whether a source serves accounts; own-key routes also use list_models."""
+        source = self._sources.get(provider_id)
+        return source is not None and (
+            own_key or getattr(source, "list_account_models", None) is not None
+        )
+
     def reading(self, stored_account: StoredAccountCatalog) -> ModelCatalogService:
         """This service with a credential's page read taken from *stored_account*."""
         view = copy.copy(self)
@@ -456,7 +465,7 @@ class ModelCatalogService:
             raise KeyError(f"no provider row named {provider_id!r}")
         source = self._sources.get(provider_id)
         list_account = getattr(source, "list_account_models", None)
-        if source is None or list_account is None:
+        if not self.can_read_account_catalog(provider_id) or list_account is None:
             return unavailable_catalog(
                 provider,
                 provider.id,

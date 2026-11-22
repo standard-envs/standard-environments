@@ -7421,6 +7421,11 @@
             "title": "Items",
             "type": "array"
           },
+          "live_account_catalog": {
+            "default": false,
+            "title": "Live Account Catalog",
+            "type": "boolean"
+          },
           "observed_at": {
             "anyOf": [
               {

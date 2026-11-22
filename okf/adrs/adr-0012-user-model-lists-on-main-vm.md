@@ -115,7 +115,9 @@ keeps no state on its host and Harbor already installs the picked release per tr
    provider's models API. An isolated local `ge_test_dev_<user>` database runs its own
    consumer; local stacks using a shared database do not. Gateway-only keys get a mandatory provider check at save;
    paid admission checks separately. Page reads use the key's stored direct-provider
-   list without a page-time provider call.
+   list without a page-time provider call. Credential-list responses identify a
+   configured live account read separately from a stored or unknown source; this
+   describes read mode, not whether a retry is queued.
    No laptop or `mise` task installs a vendor CLI.
    An HTTP catalog response containing the credential sent to the provider is
    rejected as `invalid_response` before any of its models can be stored.

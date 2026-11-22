@@ -107,10 +107,12 @@ no rows. The picker (`listingExpiresAt` in `agent-selector.tsx`) marks a held cr
 listing stale at its earliest future price or freshness deadline without reading it again.
 A listing event triggers the next read. A newer roster observation also drops a held
 credential listing and asks again once per roster read, when that listing is fresh and
-timestamped and a route was observed after it (`rosterObservedAt`); listings returned
-stale or unavailable wait for an event. This replaces a read already asking again
-that began before it, and `rosterWithListings` leaves such a route to the roster until
-then. A `listings:{viewer}` frame (a sweep or Refresh models
+timestamped and a route was observed after it (`rosterObservedAt`). This replaces a read
+already asking again that began before it, and `rosterWithListings` leaves that route to
+the roster until then. Stored or unknown stale and unavailable listings wait for an
+event. For an unavailable live-account listing, a later-settled successful raw roster
+read clears the held failure; an older request that settles late can temporarily clear
+it too, until the next read or submit. A `listings:{viewer}` frame (a sweep or Refresh models
 storing a group list, or a refresh queued or claimed) drops every held listing and aborts
 the reads in flight, as does a reconnect or resync, which may have missed one; the first
 ready replay of the subject is neither (`LiveEvents.heardRevision`, a place in one sequence of

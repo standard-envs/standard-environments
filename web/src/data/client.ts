@@ -1445,6 +1445,7 @@ export async function fetchOpenRouterModelSearch(
 const credentialModelsWireSchema = z.object({
   items: z.array(agentCatalogModelWireSchema),
   total: z.number().int().nonnegative(),
+  live_account_catalog: z.boolean().optional(),
   freshness: z.enum(["fresh", "stale", "unavailable"]).nullable().optional(),
   reason: catalogReasonWireSchema.nullable().optional(),
   observed_at: z.string().datetime({ offset: true }).nullable().optional(),
@@ -1455,6 +1456,7 @@ const credentialModelsWireSchema = z.object({
 export interface CredentialModelListing {
   readonly items: readonly AgentCatalogModel[];
   readonly total: number;
+  readonly liveAccountCatalog?: boolean;
   readonly freshness?: CatalogFreshness;
   readonly reason?: CatalogUnavailableReason;
   readonly observedAt?: string;
@@ -1485,6 +1487,7 @@ export async function fetchCredentialModels(
   return {
     items: wire.items.map(catalogModelFromWire),
     total: wire.total,
+    ...(wire.live_account_catalog !== undefined ? { liveAccountCatalog: wire.live_account_catalog } : {}),
     ...(wire.freshness ? { freshness: wire.freshness } : {}),
     ...(wire.reason ? { reason: wire.reason } : {}),
     ...(wire.observed_at ? { observedAt: wire.observed_at } : {}),

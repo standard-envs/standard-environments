@@ -259,6 +259,40 @@ describe("workbench run actions", () => {
     expect(judge.parentElement).toHaveClass("flex-wrap");
   });
 
+  it("clears the workbench launch overlay after a later raw harness read (2594)", async () => {
+    const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
+    const base = openRouterAgent("aider", "vendor/model");
+    const credentialId = base.satisfyingCredentialId!;
+    const routed = { ...base, credentialProvider: undefined, satisfyingCredentialId: undefined, satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven" as const, choices: [] },
+      modelRoutes: [{ provider: "openrouter" as const, credentialId, credentialLabel: "Own key", gateway: "litellm" as const, catalog: base.modelCatalog }] };
+    const task: Task = {
+      canRun: true, id: taskId, org: "acme", name: "live-recovery", version: "1", digest: `sha256:${"a".repeat(64)}`,
+      title: "Live recovery", instruction: "Complete the task.", domain: "finance", state: "accepted", harborVersion: "1.4",
+      contributorId: "dev-contributor", updatedAt: "2026-08-31T12:00:00Z", apps: [], gate: [], gatePassed: false,
+      authorRunStatus: "not_applicable", provenance: "benchmark_reference",
+    };
+    vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue({ task, criteria: { aggregation: "weighted_mean", criteria: [] } });
+    vi.spyOn(datasetApi, "fetchTaskRuns").mockResolvedValue({ items: [] });
+    vi.spyOn(api, "resolveLaunchTaskId").mockResolvedValue(taskId);
+    vi.spyOn(api, "fetchActiveJob").mockResolvedValue(null);
+    stubAgentRoster({ items: [routed, { ...routed, name: "goose" }] });
+    vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([{ id: credentialId, provider: "openrouter", kind: "api_key", label: "Test key", fingerprint: "test", hint: "test", credentialSource: "byo_api_key", health: "valid", usable: true, isDefault: true, createdAt: "2026-10-01T00:00:00Z" }]);
+    const listing = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({ items: [], total: 0, freshness: "unavailable", reason: "provider_unavailable", liveAccountCatalog: true });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    const Wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+    const user = userEvent.setup();
+    render(<Workbench taskId={taskId} />, { wrapper: Wrapper });
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
+    await waitFor(() => expect(listing).toHaveBeenCalledTimes(1));
+    await waitFor(() => { for (const button of screen.getAllByRole("button", { name: "▸ Run" })) expect(button).toBeDisabled(); });
+    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "goose");
+    await waitFor(() => { for (const button of screen.getAllByRole("button", { name: "▸ Run" })) expect(button).toBeEnabled(); });
+    expect(screen.queryAllByText(/provider is unavailable/i)).toHaveLength(0);
+    expect(listing).toHaveBeenCalledTimes(1);
+  });
+
   it.each([false, true])("respects task execution permission on both run actions: %s", async (canRun) => {
     const taskId = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
     const model = "vendor/model";
