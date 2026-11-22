@@ -57,9 +57,9 @@ async def _run(engine: AsyncEngine, rechecks: list[Recheck]) -> None:
                 asked = session.sync_session.info.pop(RECHECK_KEY, None)
                 await session.commit()
         except Exception as exc:  # noqa: BLE001 -- the stored-failures rerun repairs it
-            logger.warning(
-                "replacement source recheck failed: %s: %s", type(exc).__name__, exc
-            )
+            # A database error repeats the values bound to its statement, so only its
+            # class is logged.
+            logger.warning("replacement source recheck failed: %s", type(exc).__name__)
             continue
         if asked:
             queue.extend(asked[1])

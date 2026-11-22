@@ -2886,6 +2886,9 @@ async def ingest_trial_result(
         )
         costed = True
 
+    # Review finding shown invalid: live ingest of a source failure walks no replacement
+    # before or after this ask, so the gap is not an ordering this ask could close; the
+    # two writers it pairs are this ingest and the backfills' `fail_stored_attempt`.
     if grading_only and lineage is not None and attempt_failure is None:
         # The source's failure may commit after the read above, so read it again once
         # this score has committed (#2534).

@@ -61,3 +61,10 @@
   status: pass
   method: "Reread the changed sentence against the soundness argument in the same paragraph (at least one of r1, r2 sees the other commit) and against _run in replacement_recheck.py: a lost recheck repairs nothing, and the other side's recheck repairs only what it sees. Did not re-read the rest of the note."
   details: "Review round 3: the Backfill paragraph says a lost recheck (crash, shutdown or a raise) leaves the replacement scored only when it was the recheck that would have caught it, since the other side's recheck can repair it if it sees the commit."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T09:16:22Z"
+  kind: reread
+  status: pass
+  method: "Reread both changed sentences against the code: results.py mentions replacements only in _recheck_replacement and its ask, and the two callers of fail_stored_attempt outside it are the attempt-outcome and verifier-details backfills; _run in replacement_recheck.py now logs type(exc).__name__ only. Did not re-read the rest of the note."
+  details: "Review round 4: the Backfill paragraph says live ingest of a source's own failure walks no replacement, and that a failing recheck's warning carries the error's class only."

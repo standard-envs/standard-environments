@@ -295,7 +295,28 @@ async def test_a_failing_recheck_leaves_the_rechecks_asked_after_it(
     await _run(held[before:])
 
     assert await _statuses(factory, replacement_id) == {"errored"}
-    assert "database restarting" in caplog.text
+    assert "ConnectionError" in caplog.text
+
+
+async def test_a_failing_recheck_logs_its_error_class_and_no_bound_values(
+    isolated_engine, held, caplog
+) -> None:
+    """A database error repeats the values bound to its statement, which can hold a
+    trial's payload, so the warning names only the error's class."""
+
+    async def breaks(session) -> None:
+        """A recheck whose statement the database rejects, with a value bound to it."""
+        await session.execute(
+            sa.text("select cast(:payload as integer)"),
+            {"payload": "trial-payload-marker"},
+        )
+
+    start_rechecks((isolated_engine, [breaks]))
+
+    await _run(held)
+
+    assert "replacement source recheck failed" in caplog.text
+    assert "trial-payload-marker" not in caplog.text
 
 
 async def test_a_replacement_that_failed_on_its_own_keeps_that_failure(
