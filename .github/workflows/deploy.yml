@@ -425,8 +425,11 @@ jobs:
           for group in "${groups[@]}"; do args+=(--group "$group"); done
           failed_file="${PWD}/.ge-error-group-failed"
           : > "$failed_file"
-          GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py "${args[@]}" --failed-file "$failed_file" \
-            || echo "::warning title=Error group not resolved::a group update was refused"
+          if ! GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py "${args[@]}" --failed-file "$failed_file"; then
+            printf '%s\n' "${groups[@]}" | sort -u | gcloud storage cp - "$state_uri" 2>/dev/null || true
+            echo "::warning title=Error group not resolved::the resolver aborted; groups saved for the next deploy"
+            exit 0
+          fi
           if [ -s "$failed_file" ]; then
             sort -u "$failed_file" | gcloud storage cp - "$state_uri" 2>/dev/null \
               || echo "::warning title=Error group not resolved::the failed groups cannot be saved for the next deploy"

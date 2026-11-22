@@ -1,8 +1,6 @@
 """Resolve the Error Reporting groups a merged fix names, status-only, after a deploy.
 
-The deploy step reads merged pull request bodies for `Error-Group:` lines, impersonates
-the alert-triage resolver account, and calls this script. A failure is a GitHub warning,
-never a failed deploy.
+The deploy step reads trusted markers and impersonates the resolver; failures warn.
 """
 
 from __future__ import annotations
