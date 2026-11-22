@@ -411,6 +411,39 @@ async def test_a_judge_stored_without_its_wrapper_withholds_the_source_proof(
     assert source.job_id not in counts
 
 
+async def test_a_cheaperinference_judge_withholds_the_source_proof(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """A CheaperInference judge alias is stored without `openai/` too; the shared
+    gateway still withholds the job's calls."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.db.tables.gateway_routes import JobGatewayRoute
+    from ge_api.services.regrade import source_job_trial_counts
+
+    _, source, task, _, _, _ = batch_source_case
+    await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    await session.flush()
+    session.add(
+        JobGatewayRoute(
+            job_id=source.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=str(source.job_id),
+            model="openai/gpt-5",
+            secret_ref=f"secret://gateway/{source.job_id}",
+            judge_model="cheaperinference/harbor-judge",
+        )
+    )
+    await session.flush()
+
+    counts = await source_job_trial_counts(session, [source.job_id])
+
+    assert source.job_id not in counts
+
+
 async def test_a_planned_two_trial_job_withholds_the_source_provenance(
     session,
     tmp_path,

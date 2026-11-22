@@ -372,17 +372,6 @@ def source_agent_trial_refusal(
     )
 
 
-def job_gateway_requests(
-    payloads: Sequence[Mapping[str, Any]],
-) -> int | None:
-    """The job's answered calls when *payloads* is all of a one-trial job's trials."""
-    return (
-        source_agent_requests(payloads[0], len(payloads))
-        if len(payloads) == 1
-        else None
-    )
-
-
 def source_agent_trial_failure(
     payloads: Sequence[Mapping[str, Any]],
     *,
