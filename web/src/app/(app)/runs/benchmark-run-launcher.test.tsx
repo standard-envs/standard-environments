@@ -733,20 +733,12 @@ describe("BenchmarkRunLauncher", () => {
       judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
     ]);
     const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     const user = userEvent.setup();
-    render(
-      <QueryClientProvider client={client}>
-        <BenchmarkRunLauncher
-          source={datasetSource(DATASET_ID)}
-          devUserId="dev-contributor"
-          taskSelection={{ mode: "subset", taskIds: [task(1).id] }}
-          selectedTaskCount={1}
-          totalTaskCount={1}
-        />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      taskSelection: { mode: "subset", taskIds: [task(1).id] },
+      selectedTaskCount: 1,
+      totalTaskCount: 1,
+    });
     await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "muse-code");
     const model = await screen.findByRole("textbox", { name: "muse-code model" });
     expect(model.closest('[data-launch-step="model"]')).toHaveTextContent("meta/");
@@ -780,20 +772,12 @@ describe("BenchmarkRunLauncher", () => {
     vi.spyOn(runGroupsApi, "submitRunGroup").mockRejectedValue(
       new api.ApiRequestError(detail, 409),
     );
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     const user = userEvent.setup();
-    render(
-      <QueryClientProvider client={client}>
-        <BenchmarkRunLauncher
-          source={datasetSource(DATASET_ID)}
-          devUserId="dev-contributor"
-          taskSelection={{ mode: "subset", taskIds: [task(1).id] }}
-          selectedTaskCount={1}
-          totalTaskCount={1}
-        />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(await screen.findByRole("radio", { name: "Local Docker" }));
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      taskSelection: { mode: "subset", taskIds: [task(1).id] },
+      selectedTaskCount: 1,
+      totalTaskCount: 1,
+    });
     await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "muse-code");
     await user.type(await screen.findByRole("textbox", { name: "muse-code model" }), "Not A Slug");
     await user.click(screen.getByRole("button", { name: "Launch run group" }));
