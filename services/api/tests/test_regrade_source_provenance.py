@@ -49,6 +49,17 @@ async def source_bundle(session, users, bundle_storage, tmp_path) -> str:
     return result.task.archive_digest
 
 
+def _trial_lookup(statement: str) -> bool:
+    """Whether a statement asks which sources kept a trial, per source or batched."""
+    sql = " ".join(statement.split())
+    return sql.startswith(
+        ("SELECT DISTINCT trials.job_id FROM trials", "SELECT trials.job_id FROM")
+    ) or (
+        sql.startswith("SELECT EXISTS (SELECT * FROM trials WHERE trials.job_id = $")
+        and "ANY" not in sql
+    )
+
+
 async def _retain_attested_agent_phase(
     session, source, task, phase_dir: Path, bundle_storage
 ) -> tuple[UUID, GcpBatchHandle]:
@@ -317,13 +328,8 @@ async def test_a_spent_regrade_slot_does_not_query_the_next_batch_source(
     probes: list[str] = []
 
     def capture(conn, cursor, statement, parameters, context, executemany) -> None:
-        """Record a trial-exists lookup of the source the budget already skipped."""
-        rendered = f"{statement} {parameters!r}"
-        if (
-            str(later.job_id) in rendered
-            and "exists" in statement.lower()
-            and "any (" not in statement.lower()
-        ):
+        """Record a trial lookup that binds the source the budget already skipped."""
+        if _trial_lookup(statement) and str(later.job_id) in repr(parameters):
             probes.append(statement)
 
     bind = session.sync_session.bind
@@ -544,21 +550,12 @@ async def test_a_refused_batch_trial_leaves_its_slot_to_a_later_batch_trial(
 
     def capture(conn, cursor, statement, parameters, context, executemany) -> None:
         """Record which later sources each trial lookup binds, per source or batched."""
-        sql = " ".join(statement.split())
-        lookup = sql.startswith(
-            ("SELECT DISTINCT trials.job_id FROM trials", "SELECT trials.job_id FROM")
-        ) or (
-            sql.startswith(
-                "SELECT EXISTS (SELECT * FROM trials WHERE trials.job_id = $"
-            )
-            and "ANY" not in sql
-        )
         bound = [
             name
             for name, source in (("unread", unread), ("kept", kept))
             if str(source.job_id) in repr(parameters)
         ]
-        if lookup and bound:
+        if _trial_lookup(statement) and bound:
             probes.append(" and ".join(bound))
 
     bind = session.sync_session.bind
