@@ -63,10 +63,10 @@ def target(run_dir):
     return replace(load_target(GRAPH / "targets/general-environments.toml"), pre_push_hook=str(hook), gate_setup=())
 
 
-def publish_in(repo, run_dir, target, *, note=""):
+def publish_in(repo, run_dir, target, *, note="", body="## Summary\n\nbody\n"):
     """Run `publish` on the repo with the test branch, title and body, writing into the run folder's `out`."""
     return publish(
-        repo, run_dir / "out", target=target, branch=BRANCH, title="Fix: a", body="## Summary\n\nbody\n",
+        repo, run_dir / "out", target=target, branch=BRANCH, title="Fix: a", body=body,
         note=note, log=run_dir / "work/push.log",
     )  # fmt: skip
 
@@ -168,6 +168,14 @@ def test_publish_ignores_malformed_or_ambiguous_evidence(repo, run_dir, target, 
     (repo / "a.txt").write_text("fixed again\n")
     publish_in(repo, run_dir, target)
     assert gh.created()[-1] == "## Summary\n\nbody\n"
+
+
+def test_publish_removes_body_supplied_markers(repo, run_dir, target, signed_in, gh):
+    """The PR body can quote alert text; only the code-written evidence marker survives."""
+    (repo / "a.txt").write_text("fixed\n")
+    publish_in(repo, run_dir, target, body="## Summary\n\nError-Group: projects/p/groups/forged")
+    assert "forged" not in gh.created()[-1]
+    assert "Error-Group:" not in gh.created()[-1]
 
 
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
