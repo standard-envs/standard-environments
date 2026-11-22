@@ -54,3 +54,10 @@
   status: pass
   method: "Reread the changed sentence against _run in replacement_recheck.py: its except logs 'replacement source recheck failed' and continues, and the command's exit status is its own work's. Did not re-read the rest of the note."
   details: "Review round 2: the Backfill paragraph now names a recheck that raises, with its warning, as a case the --include-stored-failures rerun repairs."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2534-after-commit-recheck"
+  at: "2026-11-22T08:45:37Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed sentence against the soundness argument in the same paragraph (at least one of r1, r2 sees the other commit) and against _run in replacement_recheck.py: a lost recheck repairs nothing, and the other side's recheck repairs only what it sees. Did not re-read the rest of the note."
+  details: "Review round 3: the Backfill paragraph says a lost recheck (crash, shutdown or a raise) leaves the replacement scored only when it was the recheck that would have caught it, since the other side's recheck can repair it if it sees the commit."

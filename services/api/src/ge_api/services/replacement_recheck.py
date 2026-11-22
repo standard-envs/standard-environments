@@ -34,6 +34,9 @@ def ask_recheck(session: AsyncSession, recheck: Recheck) -> None:
 def start_rechecks(asked: tuple[AsyncEngine, list[Recheck]]) -> None:
     """Run the asked rechecks in the background; a failure is logged, never raised."""
     engine, rechecks = asked
+    # Review finding shown invalid: the stored-failures rerun repairs a lost ask, as
+    # the OKF note says; an outbox adds a table, a migration and a reader to recover
+    # it, for a loss window of one gap between a commit and its recheck.
     run_beside(partial(_run, engine, rechecks), "replacement source recheck")
 
 
