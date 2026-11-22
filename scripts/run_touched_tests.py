@@ -300,14 +300,13 @@ def run(command: list[str], **options: Any) -> None:
     """Run *command* through `Popen` with *options*, raising on a non-zero exit; `input`
     feeds stdin, and an open scope records it and its group until its marker exists."""
     data = options.pop("input", None)
-    # Only a command we name the group of gets recorded: a caller's own `process_group`
-    # is the caller's to signal, and with no scope there is no marker to hold.
-    isolated = (
-        options.get("process_group") in (None, 0)
-        and not options.get("start_new_session")
-        and has_open_scope()
-    )
-    if isolated:
+    # A scope records every command it starts: the group for one the runner named, and
+    # only the pid for a group the caller chose, which the runner never signals.
+    explicit = options.get("process_group")
+    scope = has_open_scope()
+    owned = explicit is None and not options.get("start_new_session")
+    isolated = (owned or explicit == 0) and scope
+    if owned and scope:
         options.setdefault("process_group", 0)
     if data is not None:
         options.setdefault("stdin", subprocess.PIPE)
@@ -319,6 +318,7 @@ def run(command: list[str], **options: Any) -> None:
             child = subprocess.Popen(command, **options)
             if isolated:
                 group = child.pid
+            if scope:
                 record_child_in_scopes(child.pid, group)
         if data is not None:
             child.communicate(data)

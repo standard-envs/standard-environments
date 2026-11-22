@@ -993,9 +993,11 @@ def test_an_interrupt_kills_a_command_that_ignores_the_stop(
             os.kill(pid, 0)
 
 
-def test_a_callers_own_group_is_left_to_the_caller(tmp_path, monkeypatch) -> None:
-    """A caller that names its own `process_group` is not recorded or re-grouped: the
-    runner cannot know whether that group is shared with the caller's own work."""
+def test_a_callers_own_group_is_recorded_but_never_signalled(
+    tmp_path, monkeypatch
+) -> None:
+    """A caller's own `process_group` keeps its group, and its folder rests on the pid
+    alone: the runner never signals a group it did not create."""
     from scripts import run_touched_tests
 
     root = _gate_root(tmp_path)
@@ -1007,12 +1009,12 @@ def test_a_callers_own_group_is_left_to_the_caller(tmp_path, monkeypatch) -> Non
         seen.append(dict(options))
         return real_popen(command, **options)
 
-    recorded: list[int] = []
+    recorded: list[tuple[int, int | None]] = []
     real_record = run_touched_tests.record_child_in_scopes
 
     def record(pid: int, group: int | None = None) -> None:
-        """Note a recorded child, then record it as the runner does."""
-        recorded.append(pid)
+        """Note a recorded child and its group, then record it as the runner does."""
+        recorded.append((pid, group))
         real_record(pid, group)
 
     monkeypatch.setattr(run_touched_tests.subprocess, "Popen", watched)
@@ -1023,13 +1025,13 @@ def test_a_callers_own_group_is_left_to_the_caller(tmp_path, monkeypatch) -> Non
         )
 
         assert seen[0].get("process_group") == -1
-        assert recorded == [], "a caller's own group was recorded"
+        assert [group for _pid, group in recorded] == [None], recorded
 
         run_touched_tests.run(
             [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=0
         )
 
-        assert recorded, "a caller's child-led group was not recorded"
+        assert recorded[-1][1] == recorded[-1][0], recorded
 
 
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
