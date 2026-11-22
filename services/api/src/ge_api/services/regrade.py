@@ -12,7 +12,8 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables.harbor import Trial
+from ge_api.db.tables.gateway_routes import JobGatewayRoute
+from ge_api.db.tables.harbor import Job, Trial
 from ge_api.db.tables.jobs import JobSubmission, RunnerHandle
 from ge_api.db.tables.tasks import Task
 from ge_api.services.task_runtime import verifier_environment_mode
@@ -39,6 +40,11 @@ from ge_core.harbor.regrade_policy import (
     recorded_regrade_refusal,
     source_agent_failure_refusal,
     source_agent_refusal,
+    source_gateway_requests,
+)
+from ge_core.models.model_shapes import (
+    is_cheaperinference_judge_route,
+    is_self_hosted_judge_route,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
@@ -194,7 +200,9 @@ async def source_agent_provenance(
         # Review: platform Docker cannot write host-attestation files (#2472);
         # its trials use the unknown path. Batch in-place tests cover this branch.
         if payload.get("_ge_evidence_authority") in {"host_attested", "batch_attested"}:
-            failure = source_agent_trial_failure([payload])
+            failure = source_agent_trial_failure(
+                [payload], gateway_requests=job_gateway_requests([payload])
+            )
             outcome = (
                 "succeeded"
                 if failure is None
@@ -291,23 +299,93 @@ async def source_agent_trial_payloads(
     return records
 
 
+# A quarantined trial's savepoint rolls its row back, so the count is admitted trials;
+# a job whose judge shares the agent's gateway is left out of the count.
+async def source_job_trial_counts(
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> dict[UUID, int]:
+    """How many admitted trials each of *job_ids* has, in one batched query."""
+    if not job_ids:
+        return {}
+    rows = await session.execute(
+        sa.select(Trial.job_id, sa.func.count())
+        .where(Trial.job_id.in_(list(job_ids)))
+        .group_by(Trial.job_id)
+    )
+    counts = {job_id: int(count) for job_id, count in rows if job_id is not None}
+    planned = {
+        job_id: int(total)
+        for job_id, total in await session.execute(
+            sa.select(Job.job_id, Job.n_total_trials).where(
+                Job.job_id.in_(list(job_ids))
+            )
+        )
+        if job_id is not None
+    }
+    routes = await session.execute(
+        sa.select(JobGatewayRoute.job_id, JobGatewayRoute.judge_model).where(
+            JobGatewayRoute.job_id.in_(list(job_ids))
+        )
+    )
+    shared = {
+        job_id
+        for job_id, judge_model in routes
+        if isinstance(judge_model, str)
+        and (
+            is_self_hosted_judge_route(judge_model)
+            or is_cheaperinference_judge_route(judge_model)
+        )
+    }
+    return {
+        job_id: count
+        for job_id, count in counts.items()
+        if job_id not in shared and planned.get(job_id) in (None, 1)
+    }
+
+
+def source_agent_requests(
+    payload: Mapping[str, Any], trial_count: int | None
+) -> int | None:
+    """The source's answered gateway calls, only when its job ran exactly one trial:
+    a multi-trial job's calls are shared and prove nothing about one trial."""
+    return source_gateway_requests(payload) if trial_count == 1 else None
+
+
 def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | None:
-    """Refuse an unknown, ambiguous or failed source agent before regrading."""
-    return source_agent_failure_refusal(source_agent_trial_failure(payloads))
+    """Refuse an unknown, ambiguous or failed source agent before regrading; *payloads*
+    is the source job's whole set, so one of them is a one-trial job's own usage."""
+    return source_agent_failure_refusal(
+        source_agent_trial_failure(
+            payloads, gateway_requests=job_gateway_requests(payloads)
+        )
+    )
+
+
+def job_gateway_requests(
+    payloads: Sequence[Mapping[str, Any]],
+) -> int | None:
+    """The job's answered calls when *payloads* is all of a one-trial job's trials."""
+    return (
+        source_agent_requests(payloads[0], len(payloads))
+        if len(payloads) == 1
+        else None
+    )
 
 
 def source_agent_trial_failure(
     payloads: Sequence[Mapping[str, Any]],
     *,
+    gateway_requests: int | None = None,
     agent_record: Mapping[str, Any] | None = None,
     require_output: bool = True,
 ) -> AttemptFailure | None:
-    """Resolve a source failure, allowing ingest's retained record as fallback."""
+    """Resolve a source failure, allowing ingest's retained record as fallback; the
+    caller supplies *gateway_requests* only when the source job ran one trial."""
     if len(payloads) == 1:
         payload = payloads[0]
         if failure := recorded_agent_failure(payload):
             return failure
-        if not source_agent_refusal(payload) and (
+        if not source_agent_refusal(payload, gateway_requests) and (
             not require_output or agent_outputs_recorded(payload)
         ):
             return None
@@ -433,10 +511,26 @@ async def resolve_regrade_roots(
             is not None
         }
         source_failures = await recorded_source_failures(session, identities)
+        root_counts = await source_job_trial_counts(
+            session,
+            {
+                root.trial.job_id
+                for root in resolved.values()
+                if not root.cyclic and root.trial.job_id is not None
+            },
+        )
         for start_id, root in resolved.items():
+            root_requests = source_agent_requests(
+                root.trial.harbor_payload,
+                root_counts.get(root.trial.job_id)
+                if root.trial.job_id is not None
+                else None,
+            )
             if root.source_agent_job_id is None and not root.cyclic:
                 failure = source_agent_trial_failure(
-                    [root.trial.harbor_payload], require_output=False
+                    [root.trial.harbor_payload],
+                    gateway_requests=root_requests,
+                    require_output=False,
                 )
                 if failure is not None:
                     resolved[start_id] = RegradeRoot(root.trial, None, failure)
@@ -464,14 +558,19 @@ async def resolve_regrade_roots(
                 record = (
                     agent_records.get(start_id) if agent_records is not None else None
                 )
+                source_payloads = payloads.get(root.source_agent_job_id, [])
                 failure = source_agent_trial_failure(
-                    payloads.get(root.source_agent_job_id, []), agent_record=record
+                    source_payloads,
+                    gateway_requests=job_gateway_requests(source_payloads),
+                    agent_record=record,
                 )
                 # This runs only after the source passes, so it can add a failure
                 # from the retained trial but cannot clear a source failure.
                 if failure is None:
                     failure = source_agent_trial_failure(
-                        [root.trial.harbor_payload], require_output=False
+                        [root.trial.harbor_payload],
+                        gateway_requests=root_requests,
+                        require_output=False,
                     )
                 resolved[start_id] = RegradeRoot(
                     root.trial, root.source_agent_job_id, failure

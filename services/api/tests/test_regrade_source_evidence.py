@@ -274,3 +274,105 @@ async def test_backfilled_source_failure_errors_a_replacement_graded_earlier(
     )
     await session.flush()
     assert await statuses() == {"errored"}
+
+
+def test_a_multi_trial_sources_gateway_usage_proves_nothing() -> None:
+    """The gateway logs per job key, so only a job that ran exactly one trial can own
+    the calls that prove its agent ran."""
+    from ge_api.services.regrade import source_agent_requests
+
+    payload = {
+        "_ge_gateway_usage": {"requests": 3, "failed_requests": 1, "scope": "job"}
+    }
+
+    assert source_agent_requests(payload, 1) == 2
+    assert source_agent_requests(payload, 2) is None
+    assert source_agent_requests(payload, None) is None
+
+
+def test_a_single_trial_from_a_multi_trial_job_proves_nothing() -> None:
+    """A one-element payload list is not proof of a one-trial job: only the caller's
+    trial count admits a zero-counter source."""
+    from ge_api.services.regrade import source_agent_trial_failure
+    from ge_core.harbor.regrade_policy import SOURCE_AGENT_OUTCOME_UNKNOWN
+
+    payload = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {"requests": 3, "failed_requests": 1, "scope": "job"},
+    }
+
+    failure = source_agent_trial_failure([payload])
+
+    assert failure is not None and failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN
+    assert source_agent_trial_failure([payload], gateway_requests=2) is None
+
+
+async def test_a_one_trial_root_with_answered_calls_resolves_as_a_success(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """An original zero-counter trial whose job ran one trial and whose gateway
+    answered calls has no source failure; a second trial makes the calls shared."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.services.regrade import resolve_regrade_roots
+
+    _, source, task, _, _, _ = batch_source_case
+    trial = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {"requests": 2, "failed_requests": 0, "scope": "job"},
+    }
+    await session.flush()
+
+    roots = await resolve_regrade_roots(session, [trial])
+
+    assert roots[trial.trial_id].source_failure is None
+
+
+async def test_a_judge_on_the_agents_gateway_withholds_the_source_proof(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """A job whose judge calls the agent's own gateway mixes judge traffic into the
+    job-scoped usage, so its trial count proves nothing."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.db.tables.gateway_routes import JobGatewayRoute
+    from ge_api.services.regrade import source_job_trial_counts
+
+    _, source, task, _, _, _ = batch_source_case
+    await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    await session.flush()
+    assert source.job_id in await source_job_trial_counts(session, [source.job_id])
+
+    session.add(
+        JobGatewayRoute(
+            job_id=source.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=str(source.job_id),
+            model="openai/gpt-5",
+            secret_ref=f"secret://gateway/{source.job_id}",
+            judge_model="openai/sh-0a1b2c3d-ownjudge",
+        )
+    )
+    await session.flush()
+
+    counts = await source_job_trial_counts(session, [source.job_id])
+
+    assert source.job_id not in counts

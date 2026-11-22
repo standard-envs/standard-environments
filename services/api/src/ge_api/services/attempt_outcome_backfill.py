@@ -50,6 +50,7 @@ from ge_core.harbor.attempt_outcome import (
     AGENT_ENVIRONMENT_ERROR,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    GATEWAY_USAGE_KEY,
     GRADED_AGENT_ERROR_TYPES,
     NO_ANSWER,
     REFUSAL,
@@ -75,8 +76,6 @@ from ge_core.scrubber import scrub as shape_scrub
 
 #: The ingest authorities whose retained evidence a backfill may read.
 ATTESTED_AUTHORITIES = frozenset({"host_attested", "batch_attested"})
-
-GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 
 
 @dataclass(frozen=True, slots=True)

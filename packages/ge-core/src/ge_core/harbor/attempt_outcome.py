@@ -43,6 +43,8 @@ from ge_core.task_tree import TaskPath
 
 #: Payload keys the platform writes; raw copies arriving from Harbor are stripped.
 ATTEMPT_OUTCOME_KEY = "_ge_attempt_outcome"
+#: The gateway's own counts for the job a trial belongs to, copied into each trial.
+GATEWAY_USAGE_KEY = "_ge_gateway_usage"
 #: Why a scored attempt scored the way it did, when the verifier said so (166).
 SCORE_REASON_KEY = "_ge_score_reason"
 NO_ANSWER = "no_answer"

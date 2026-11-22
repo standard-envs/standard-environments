@@ -443,3 +443,221 @@ def test_a_refusal_binds_only_while_the_harbor_that_recorded_it_runs() -> None:
     assert recorded_regrade_refusal(old, fixed) is None
     assert recorded_regrade_refusal({"exception_info": info}, fixed) is None
     assert recorded_regrade_refusal({**old, HARBOR_COMMIT_KEY: fixed}, None) is None
+
+
+def _one_trial_source(**extra: object) -> dict[str, object]:
+    """A source trial's stored shape: zero counters, a finished agent and job usage."""
+    return {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {
+            "requests": 3,
+            "failed_requests": 1,
+            "scope": "job",
+        },
+        **extra,
+    }
+
+
+def test_source_gateway_requests_counts_answered_calls_only() -> None:
+    """A refused request reached no model, so only answered calls prove one."""
+    from ge_core.harbor.regrade_policy import source_gateway_requests
+
+    payload = _one_trial_source()
+    assert source_gateway_requests(payload) == 2
+    payload["_ge_gateway_usage"] = {"requests": 4, "scope": "job"}
+    assert source_gateway_requests(payload) == 4
+    payload["_ge_gateway_usage"] = {"requests": 1, "failed_requests": 3, "scope": "job"}
+    assert source_gateway_requests(payload) == 0
+    payload["_ge_gateway_usage"] = {"requests": 4, "failed_requests": 0}
+    assert source_gateway_requests(payload) is None
+    payload["_ge_gateway_usage"] = {"requests": "4", "scope": "job"}
+    assert source_gateway_requests(payload) is None
+
+
+def test_a_zero_counter_agent_with_answered_calls_is_admitted() -> None:
+    """Zero recorded usage plus calls the gateway answered admits the source; without
+    those calls the same payload stays withheld."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source()
+    assert source_agent_refusal(payload, 2) is None
+    assert (
+        source_agent_refusal(payload, 0)
+        == "retained source agent outcome is unavailable"
+    )
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
+def test_answered_calls_without_a_finished_execution_stay_refused() -> None:
+    """A positive count only proves the agent ran when its execution finished."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        agent_execution={}, exception_info={"exception_type": "VerifierTimeoutError"}
+    )
+    assert (
+        source_agent_refusal(payload, 2)
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_a_markerless_verifier_timeout_with_answered_calls_is_admitted() -> None:
+    """A grading-only exception is admitted when answered calls prove the agent ran,
+    and refused when they do not."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        exception_info={"exception_type": "VerifierTimeoutError"}
+    )
+    assert source_agent_refusal(payload, 2) is None
+    assert (
+        source_agent_refusal(payload, 0)
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_answered_calls_do_not_admit_a_recorded_agent_failure() -> None:
+    """A recorded agent-phase failure is refused whatever the gateway answered."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        _ge_attempt_failure={"phase": "agent", "code": "agent_error"}
+    )
+    assert source_agent_refusal(payload, 2) == "source agent failed; rerun the agent"
+
+
+def test_a_step_agent_failure_still_refuses_a_graded_grader_exception() -> None:
+    """A top-level grader exception with answered calls does not hide a step's own
+    agent failure."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        exception_info={"exception_type": "VerifierTimeoutError"},
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 0},
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            }
+        ],
+    )
+    assert (
+        source_agent_refusal(payload, 2)
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_a_step_verifier_timeout_with_proof_is_grading_only() -> None:
+    """A step's grader exception with answered calls does not withhold the source."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        step_results=[
+            {
+                "agent_result": {
+                    "n_input_tokens": 0,
+                    "n_cache_tokens": 0,
+                    "n_output_tokens": 0,
+                },
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "exception_info": {"exception_type": "VerifierTimeoutError"},
+            }
+        ]
+    )
+    assert source_agent_refusal(payload, 2) is None
+
+
+def test_a_verifier_marker_does_not_hide_a_step_agent_failure() -> None:
+    """A verifier marker plus proof still refuses a step's own agent failure."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        _ge_attempt_failure={"phase": "verifier"},
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 0},
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "exception_info": {"exception_type": "AgentTimeoutError"},
+            }
+        ],
+    )
+    assert (
+        source_agent_refusal(payload, 2)
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_a_finished_multi_step_source_with_answered_calls_is_admitted() -> None:
+    """Every step's agent output recorded and execution finished is the multi-step
+    proof; answered calls admit it."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    step = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+    }
+    payload = _one_trial_source(step_results=[step, {**step}])
+    assert source_agent_refusal(payload, 2) is None
+    assert (
+        source_agent_refusal(payload, 0)
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_an_agent_shared_quota_error_is_not_grading_only() -> None:
+    """ApiUsageLimitError can come from the agent phase, so proof that the agent ran
+    does not make it a grading-only exception."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(exception_info={"exception_type": "ApiUsageLimitError"})
+    assert (
+        source_agent_refusal(payload, 2)
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_an_unproven_step_timeout_is_refused() -> None:
+    """A step's timeout without proof or a recorded call is not grading-only."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 0},
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "exception_info": {"exception_type": "VerifierTimeoutError"},
+            }
+        ]
+    )
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
+def test_a_step_whose_agent_never_finished_is_refused() -> None:
+    """Recorded tokens do not prove a step whose agent execution never finished."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 10},
+                "agent_execution": {},
+                "exception_info": {"exception_type": "VerifierTimeoutError"},
+            }
+        ]
+    )
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )

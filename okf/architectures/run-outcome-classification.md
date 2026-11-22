@@ -312,9 +312,12 @@ trial linked to it has an agent failure; an absent source trial does not undo pr
 An agent-phase exception whose reward Harbor may count is recorded as unknown; the
 existing source check and grading evidence determine whether a replacement grade counts.
 On those lanes, a verifier-failed source whose completed agent steps record zero
-tokens and no cost is withheld; a source-only replacement with the same record is
-not counted unless trusted agent-call evidence establishes calls. #2436 tracks
-source-specific gateway evidence for admission.
+tokens and no cost is withheld unless its job's answered gateway calls prove the agent
+ran: the job ran exactly one trial, at least one request was answered (requests minus
+failed), every agent output was recorded and every agent execution finished. A grader
+exception with that proof counts as grading only. A multi-trial job's calls are shared
+and prove nothing, so its source stays withheld, as do a failed agent and an unknown or
+legacy outcome.
 
 ## Stored Claude Code soft refusals (2026-11-16)
 
