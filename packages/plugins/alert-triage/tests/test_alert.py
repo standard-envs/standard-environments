@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from alert_triage.alert import alert_for
+from alert_triage.alert import alert_for, error_group_ref
 
 SEARCH_CONSOLE = {
     "gmail_message_id": "19a6c2f0d1e2b3a4",
@@ -48,3 +48,10 @@ def test_a_link_reference_keeps_only_the_links_naming_it() -> None:
     }
     text = alert_for(event).text
     assert "issues/52083655" in text and "aikido.dev/blog" not in text
+
+
+def test_the_error_group_is_read_from_the_console_link() -> None:
+    """The mail's own console link, not the model, names the group the tool may read."""
+    text = "Error group https://console.cloud.google.com/errors/detail/abc123?project=p fired"
+    assert error_group_ref(text) == "abc123"
+    assert error_group_ref("no link") is None

@@ -9,13 +9,14 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
 from langchain_core.tools import BaseTool, ToolException, tool
 
 from .._time import utc
 from ..advisories import OSVClient, OSVError, lowest_clear_version
 from ..monitoring import MonitoringClient, MonitoringError, Series
-from ..monitoring.error_reporting import ErrorReportingClient, ErrorReportingError
+from ..monitoring.error_reporting import ErrorReportingClient, ErrorReportingError, group_name
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
 from ..redact import redact_json
@@ -84,11 +85,21 @@ def _inside(window: tuple[datetime, datetime], start: str, end: str | None = Non
 def _error_period(window: tuple[datetime, datetime]) -> str:
     """The broadest Error Reporting period the API offers that reaches this alert's window."""
     age = datetime.now(UTC) - window[0]
+    if age > timedelta(days=30):
+        raise ValueError("Error Reporting keeps only the last 30 days; this incident is older")
     if age <= timedelta(days=1):
         return "PERIOD_1_DAY"
     if age <= timedelta(days=7):
         return "PERIOD_1_WEEK"
     return "PERIOD_30_DAYS"
+
+
+def _safe_context(context: dict[str, Any]) -> dict[str, Any]:
+    """Event context without the request URL: a signed URL there is a credential."""
+    request = dict(context.get("httpRequest") or {})
+    request.pop("url", None)
+    kept = {name: value for name, value in context.items() if name != "httpRequest"}
+    return {**kept, **({"httpRequest": request} if request else {})}
 
 
 def _summary(series: Series) -> dict[str, object]:
@@ -114,6 +125,7 @@ def read_tools(
     monitoring: MonitoringClient,
     logs: LoggingClient,
     error_reports: ErrorReportingClient,
+    alert_group: str | None = None,
     iam: IamClient,
     osv: OSVClient,
     repo_dir: Path,
@@ -201,7 +213,12 @@ def read_tools(
     def error_group(group: str) -> str:
         """Read an Error Reporting group by its id or console link: status, counts and recent events.
         Never changes the group; the link in a Cloud Run alert mail names it."""
-        found = error_reports.group(group)
+        if alert_group is None:
+            raise ValueError("this alert names no Error Reporting group")
+        wanted = group_name(error_reports.project, alert_group)
+        if group_name(error_reports.project, group) != wanted:
+            raise ValueError("this alert names a different Error Reporting group")
+        found = error_reports.group(wanted)
         period = _error_period(window)
         stats = next(
             (
@@ -235,7 +252,7 @@ def read_tools(
                         "time": event.event_time.isoformat() if event.event_time else None,
                         "service": event.service,
                         "message": event.message,
-                        "context": event.context,
+                        "context": _safe_context(event.context),
                     }
                     for event in events
                 ],

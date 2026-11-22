@@ -2,17 +2,19 @@ import json
 import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import alert_triage.triage.tools as tools_module
 import httpx
+import pytest
 from alert_triage.advisories import OSVClient
 from alert_triage.masking import MaskToolResults
 from alert_triage.monitoring import ErrorReportingClient, MonitoringClient
 from alert_triage.monitoring.iam import IamClient
 from alert_triage.monitoring.logs import LoggingClient
 from alert_triage.triage.locked import LockedCopy
-from alert_triage.triage.tools import read_tools
+from alert_triage.triage.tools import _error_period, read_tools
 from at_support import DATA, GRAPH
 from langchain_core.messages import ToolMessage
 
@@ -41,6 +43,7 @@ def _tools(
     run_dir: Path = Path("unused"),
     repo_dir: Path = ROOT,
     error_transport: httpx.BaseTransport | None = None,
+    alert_group: str | None = "abc123",
 ) -> dict:
     """The read tools by name, built over clients that answer from the recorded `routes`."""
     transport = _serve(routes)
@@ -53,6 +56,7 @@ def _tools(
             base_url="https://e.test",
             transport=error_transport or transport,
         ),
+        alert_group=alert_group,
         iam=IamClient("p", token=lambda: "t", base_url="https://i.test", transport=transport),
         osv=OSVClient(base_url="https://o.test", transport=transport),
         repo_dir=repo_dir,
@@ -115,6 +119,53 @@ def test_error_group_opens_the_group_the_mail_links_and_keeps_evidence(tmp_path)
     assert [event["message"] for event in out["events"]] == ["upstream refused"]
     kept = json.loads((tmp_path / "evidence" / "error-groups.json").read_text())
     assert kept["projects/p/groups/abc123"]["events"][0]["service"] == "ge-litellm-poc"
+
+
+def test_error_group_refuses_a_group_this_alert_does_not_name():
+    """The reader is project-wide, so code binds the tool to the mail's one group."""
+    tools = _tools({})
+    result = tools["error_group"].invoke({"group": "projects/p/groups/other"})
+    assert "different Error Reporting group" in str(result)
+
+
+def test_error_period_covers_the_window_or_refuses_an_old_one(monkeypatch):
+    """A retry older than the API's 30-day retention is refused, not reported as no events."""
+
+    class Fixed(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 11, 6, tzinfo=UTC)
+
+    monkeypatch.setattr(tools_module, "datetime", Fixed)
+    now = Fixed.now()
+    assert _error_period((now - timedelta(hours=1), now)) == "PERIOD_1_DAY"
+    assert _error_period((now - timedelta(days=2), now)) == "PERIOD_1_WEEK"
+    assert _error_period((now - timedelta(days=8), now)) == "PERIOD_30_DAYS"
+    with pytest.raises(ValueError, match="only the last 30 days"):
+        _error_period((now - timedelta(days=31), now))
+
+
+def test_error_group_drops_a_request_url_that_could_be_a_signed_url(tmp_path):
+    """An event's request URL can carry a signed-URL credential; it never reaches the agent."""
+    secret = "https://storage.test/object?X-Goog-Signature=abcdef"
+    events = json.loads((PROBES / "errorreporting/events.json").read_text())
+    events["errorEvents"][1]["context"] = {
+        "httpRequest": {"method": "GET", "url": secret},
+        "user": "someone@example.test",
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/groupStats"):
+            return httpx.Response(200, json=json.loads((PROBES / "errorreporting/group-stats.json").read_text()))
+        if request.url.path.endswith("/events"):
+            return httpx.Response(200, json=events)
+        return httpx.Response(200, json=json.loads((PROBES / "errorreporting/group.json").read_text()))
+
+    tools = _tools({}, run_dir=tmp_path, error_transport=httpx.MockTransport(handler))
+    result = tools["error_group"].invoke({"group": "abc123"})
+    evidence = (tmp_path / "evidence" / "error-groups.json").read_text()
+    assert secret not in result and secret not in evidence
+    assert "X-Goog-Signature" not in result and "X-Goog-Signature" not in evidence
 
 
 def test_error_group_masks_a_credential_before_the_agent_or_evidence_sees_it(tmp_path):

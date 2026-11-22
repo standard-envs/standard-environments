@@ -1,1 +1,1 @@
-{"errorEvents": [{"eventTime": "2026-11-05T19:30:00Z", "serviceContext": {"service": "ge-litellm-poc"}, "message": "upstream refused"}]}
+{"errorEvents": [{"eventTime": "2026-10-01T00:00:00Z", "serviceContext": {"service": "ge-litellm-poc"}, "message": "before window"}, {"eventTime": "2026-11-05T19:30:00Z", "serviceContext": {"service": "ge-litellm-poc"}, "message": "upstream refused"}, {"eventTime": "2026-12-01T00:00:00Z", "serviceContext": {"service": "ge-litellm-poc"}, "message": "after window"}]}

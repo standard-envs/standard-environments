@@ -156,3 +156,19 @@ def test_an_unauthorized_reader_is_refused(wired):
     """Another token reads nothing."""
     with wired.client("other") as client, pytest.raises(ErrorReportingError, match="authentication"):
         client.group_stats()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v1beta1/projects/other/groupStats?groupId=abc123",
+        "/v1beta1/projects/other/events?groupId=abc123",
+        "/v1beta1/projects/other/groups/abc123",
+    ],
+)
+def test_a_reader_token_cannot_cross_into_another_project(wired, path):
+    """The reader is project-scoped in production; the fake refuses another project too."""
+    with httpx.Client(transport=httpx.MockTransport(wired.handler)) as client:
+        response = client.get(f"https://{HOST}{path}", headers={"Authorization": f"Bearer {TOKEN}"})
+    assert response.status_code == 403
+    assert "PERMISSION_DENIED" in response.text

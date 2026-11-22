@@ -124,6 +124,11 @@ class ErrorReportingClient:
         self._http = httpx.Client(base_url=base_url, transport=transport, timeout=30.0)
 
     @property
+    def project(self) -> str:
+        """The project this client reads."""
+        return self._project
+
+    @property
     def closed(self) -> bool:
         """Whether the HTTP connection pool has been released."""
         return self._http.is_closed

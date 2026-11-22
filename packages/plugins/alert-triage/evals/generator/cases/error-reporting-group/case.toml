@@ -1,4 +1,3 @@
-# Written for #1881: an Error Reporting group notification; no real mail was available.
 origin = "Written from the Google Error Reporting API's documented shape; no recorded mail was available."
 goal = "needs_you"
 blocker = "the group's events name an upstream refusal the repository does not cause"

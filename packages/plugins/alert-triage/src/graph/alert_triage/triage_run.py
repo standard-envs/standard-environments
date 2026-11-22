@@ -16,7 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.memory import InMemorySaver
 
 from .advisories import OSVClient
-from .alert import alert_for
+from .alert import alert_for, error_group_ref
 from .evidence import emit
 from .execute.finish import Outcome, publish, review
 from .execute.fixer import (
@@ -101,6 +101,7 @@ class TriageRun:
             monitoring=MonitoringClient(run["project"], token=lambda: run["google"]),
             logs=LoggingClient(run["project"], token=lambda: run["google"]),
             error_reports=ErrorReportingClient(run["project"], token=lambda: run["google"]),
+            alert_group=error_group_ref(alert.text),
             iam=IamClient(run["project"], token=lambda: run["google"]),
             osv=OSVClient(),
             repo_dir=repo,

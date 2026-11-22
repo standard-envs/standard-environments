@@ -1,5 +1,6 @@
 """The alert a run works from: the intake's verdict as masked text, and the issue or incident it names."""
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -14,6 +15,17 @@ class Alert:
     message_id: str
     text: str
     ref: str
+
+
+_ERROR_GROUP = re.compile(
+    r"https?://console\.cloud\.google\.com/errors/(?:detail/)?([^?\s\"'<>]+)"
+)
+
+
+def error_group_ref(text: str) -> str | None:
+    """The Error Reporting group id a mail's console link names, when it has one."""
+    found = _ERROR_GROUP.search(text)
+    return found[1].rstrip("/") if found else None
 
 
 def alert_for(event: Mapping[str, Any]) -> Alert:

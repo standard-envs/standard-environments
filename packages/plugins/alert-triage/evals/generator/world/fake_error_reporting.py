@@ -21,12 +21,7 @@ def _stats(group: dict[str, Any], events: Sequence[dict[str, Any]]) -> dict[str,
     """One group's stats from its group object and events, as the API returns them."""
     times = [event.get("eventTime", "") for event in events if event.get("eventTime")]
     return {
-        "group": {
-            "name": group["name"],
-            "groupId": group["groupId"],
-            "resolutionStatus": group.get("resolutionStatus", "OPEN"),
-            "trackingIssues": group.get("trackingIssues", []),
-        },
+        "group": _group_body(group),
         "count": str(len(events)),
         "affectedUsersCount": str(
             len({user for event in events if (user := (event.get("context") or {}).get("user"))})
