@@ -1114,10 +1114,23 @@ describe("fetchAgentModels", () => {
   });
 
   it("maps the catalog prefix the server attaches to a shape-admitted harness's own credential", async () => {
+    const wire = agentRosterWire("muse-code");
     const row = {
-      ...agentRosterWire("muse-code"),
+      ...wire,
       credential_provider: "meta",
       credential_kinds: ["api_key"],
+      satisfying_credential_id: "c8a1f3d0-5b7e-4f0a-9d63-2b4e1a7c9e10",
+      satisfying_credential_source: "byo_api_key",
+      routing: {
+        ...wire.routing,
+        classification: "shared-routing",
+        routing_mechanism: "resolved_model_connection",
+        accepted_providers: ["meta"],
+        model_name_separator: "/",
+        credential_channel: "model_connection",
+        gateway_blocker:
+          "muse-code speaks Meta's API through MUSE_CODE_BASE_URL; no retained smoke run proves the platform gateway yet.",
+      },
       model_catalog: { state: "runtime_default", choices: [], prefix: "meta" },
     };
     vi.stubGlobal(
