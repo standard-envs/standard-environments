@@ -381,10 +381,13 @@ async def test_download_fails_closed_on_duplicate_key_credential_objects(
     assert "someone@example.com" not in response.text
 
 
+@pytest.mark.parametrize(
+    "draft3_last", [False, True], ids=["draft3-first", "draft3-last"]
+)
 async def test_download_keeps_duplicate_schema_declarations_strict(
-    client, api_app, session, users, tmp_path
+    client, api_app, session, users, tmp_path, draft3_last: bool
 ) -> None:
-    """A late duplicate `$schema` cannot enable the Draft 3 dependency exception."""
+    """Duplicate `$schema` declarations cannot enable the Draft 3 exception."""
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
 
     saved_login = {
@@ -410,11 +413,16 @@ async def test_download_keeps_duplicate_schema_declarations_strict(
         {"type": "function", "function": {"name": "billing", "parameters": None}}
     ]
     serialized = json.dumps(document)
+    draft3_declaration = '"$schema":"http://json-schema.org/draft-03/schema#"'
+    draft7_declaration = '"$schema":"http://json-schema.org/draft-07/schema#"'
+    first_schema, last_schema = (
+        (draft7_declaration, draft3_declaration)
+        if draft3_last
+        else (draft3_declaration, draft7_declaration)
+    )
     parameters = (
-        '{"$schema":"http://json-schema.org/draft-03/schema#",'
-        f'"description":{json.dumps("x" * (span + 500))},'
-        '"dependencies":{"credit_card":"billing_address"},'
-        '"$schema":"http://json-schema.org/draft-07/schema#"}'
+        "{" + first_schema + f',"description":{json.dumps("x" * (span + 500))},'
+        '"dependencies":{"credit_card":"billing_address"},' + last_schema + "}"
     )
     placeholder = '"parameters": null'
     assert serialized.count(placeholder) == 1
