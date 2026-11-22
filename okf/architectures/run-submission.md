@@ -1367,9 +1367,12 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `retry-state` returns that count as `regradable_count`, and the runs table shows a
   Regrade button with it beside Retry failed. A slot a press would refuse
   (`_withheld_regrades`) leaves that count and is returned in `regrade_skipped_details`,
-  refusal to slot count, in the press's `skipped_details` wording and length (issue 2436:
-  Regrade vanished with no reason; a source-only regrade takes the press's own
-  `_source_only_refusal`); the runs table shows each as an `n × reason` status line in
+  refusal to slot count, in the press's `skipped_details` wording (issue 2436: Regrade
+  vanished with no reason; a source-only regrade takes the press's own
+  `_source_only_refusal`, and a root whose regrade is queued or running is named as
+  `_trial_regrade_job` refuses it). It does not check the owner's task access, which the
+  press checks for the owner in `regrade_task_choices`, so an admin's count can hold a
+  run the press skips as `no task <id>`; the runs table shows each as an `n × reason` status line in
   the warn color, also when no slot is left and the button is gone. A run that kept a trial is regraded by the
   task page's own `retry_grading_job`, under every refusal it applies (task regrade
   eligibility, task digest, missing agent result, retained evidence), so every lane that
@@ -1389,8 +1392,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   counts each skipped slot under a code in `skipped_reasons`: a `RunGroupRetryExhausted`
   by its `RetryScheduleReason` value, `replacement_limit`, `credential_unavailable`, and
   any other refusal as `refused`. Since 2026-10-07 it also returns each refusal's own
-  text with its slot count in `skipped_details`, cut to 300 characters
-  (`_refusal_text`), and logs it at warning. The text can name an image or an endpoint;
+  text with its slot count in `skipped_details`, whole (issue 2436 removed the
+  300-character cut, which had no recorded incident), and logs it at warning. The text can name an image or an endpoint;
   the route admits only the group's submitter or an admin. Neither field is stored, so
   an idempotent replay returns both empty. A retry or regrade of the same task and lane
   probes no registry in its request: a replacement with images waits on

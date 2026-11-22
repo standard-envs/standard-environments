@@ -42,13 +42,6 @@
   status: unknown
   method: "Dependency-only: Searched this note for regradable, retry-state, regrade button, group regrade, skipped_details and _refused_regrades; it names none of the run-group retry state's Regrade fields. Did not read the rest of the note against code."
   details: "Dependency only: run-submission.md's Regrade paragraph gained the regrade_skipped_details sentence; no text here describes it."
-- note: "okf/architectures/docs-authoring.md"
-  by: "claude/2436-regrade-withheld"
-  at: "2026-11-22T04:16:44Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read the note's three sections (editor, review, initial guides); they cover how guides are stored and edited, not any guide's content. Did not read the editor code."
-  details: "Dependency only: retry-and-rerun.json gained one sentence in its group Regrade paragraph; guide format and seeding are unchanged."
 - note: "okf/architectures/run-submission.md"
   by: "claude/2436-regrade-withheld"
   at: "2026-11-22T04:54:47Z"
@@ -56,3 +49,24 @@
   status: pass
   method: "Re-read the Regrade paragraph after review round 1 against _source_only_refusal, _RegradeEvidence.withheld, _withheld_regrades and _refusal_text in run_group_retries.py"
   details: "Review round 1: the paragraph now says the reasons keep the press's wording and length and that a source-only regrade takes the press's own _source_only_refusal."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T05:23:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for retry-and-rerun, group Regrade, regrade_skipped_details, skipped_details and withheld; none appear. Its three regrade hits (the Retry agent and trial-guide sentences) are about the trial page, not a run group's Regrade count. Did not read the rest of the note or the editor code."
+  details: "retry-and-rerun.json's group Regrade paragraph now lists the checks behind the withheld list; guide format and seeding are unchanged."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T05:26:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for _refusal_text, skipped_details, 'cut to 300' and 'refusal text'; none appear in its body (one 'refusal text' hit is an old stamp's method in the front matter). Did not read the rest of the note."
+  details: "test_run_groups_api.py lost only its test of the 300-character refusal cut, which this PR removes; nothing this note states rests on that cut."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T05:27:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for _refusal_text, skipped_details, 'cut to 300' and 'refusal text'; none appear. Did not read the rest of the note."
+  details: "test_run_groups_api.py lost only its test of the 300-character refusal cut, which this PR removes; nothing this note states rests on that cut."

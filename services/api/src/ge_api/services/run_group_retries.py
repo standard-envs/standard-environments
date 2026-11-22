@@ -160,7 +160,7 @@ _RETRY_BASE_DELAY = timedelta(seconds=10)
 _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
-_REFUSAL_TEXT_LIMIT = 300
+_REGRADE_ALREADY_ACTIVE = "a regrade of this run's trial is already queued or running"
 #: A named decision waits this long per lock, then fails for its caller to retry
 #: (2026-10-27, main-vm.md "Lock pile-ups": timed-out `job_finish` attempts piled up).
 _DECISION_LOCK_TIMEOUT_SECONDS = 2
@@ -170,13 +170,6 @@ def _refusal_code(exc: RunGroupRefused) -> str:
     """A schedule refusal carries its registry reason. Any other is one fixed code:
     its text can name an image or an endpoint, and free text has no bound."""
     return exc.reason.value if isinstance(exc, RunGroupRetryExhausted) else "refused"
-
-
-def _refusal_text(text: str) -> str:
-    """A refusal in its own words for a retry response, cut to a fixed length."""
-    if len(text) <= _REFUSAL_TEXT_LIMIT:
-        return text
-    return text[: _REFUSAL_TEXT_LIMIT - 1] + "…"
 
 
 class RunGroupCredentialRefused(RunGroupRefused):
@@ -623,11 +616,16 @@ class _RegradeEvidence:
     trial_payloads: Mapping[UUID, list[Mapping[str, Any]]]
     proven_failures: Mapping[tuple[UUID, UUID], AttemptFailure]
     refusals: Mapping[UUID, list[Trial]]
+    active: frozenset[UUID]  # lineage roots with a regrade queued or running
+
+    def graded(self, candidate: _RegradeCandidate) -> Trial | None:
+        """The lineage root whose record a press would grade for *candidate*."""
+        root = self.root_trials.get(candidate.root_id) if candidate.root_id else None
+        return root or candidate.trial
 
     def regrades_of(self, candidate: _RegradeCandidate) -> list[Trial]:
         """The refused regrades of the record a press would grade for *candidate*."""
-        root = self.root_trials.get(candidate.root_id) if candidate.root_id else None
-        graded = root or candidate.trial
+        graded = self.graded(candidate)
         return self.refusals.get(graded.trial_id, []) if graded is not None else []
 
     def withheld(self, candidate: _RegradeCandidate) -> str | None:
@@ -654,6 +652,9 @@ class _RegradeEvidence:
             return GRADING_LINEAGE_CYCLIC
         if resolution is not None and resolution.source_failure is not None:
             return source_agent_failure_refusal(resolution.source_failure)
+        graded = self.graded(candidate)
+        if trial is not None and graded is not None and graded.trial_id in self.active:
+            return _REGRADE_ALREADY_ACTIVE  # `_trial_regrade_job` checks it next
         if root is not None or (trial is not None and candidate.task is not None):
             source_trial = self.root_trials.get(root) if root is not None else trial
             source_key = source_id or (source_trial.job_id if source_trial else None)
@@ -795,6 +796,15 @@ async def _withheld_regrades(
         for candidate in found
         if candidate.trial is not None
     }
+    # `_trial_regrade_job` refuses a root whose regrade is already queued or running.
+    in_flight = replacement_gradings(*roots).where(
+        JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING))
+    )
+    active = frozenset(
+        job.retry_of_trial_id
+        for job in (await session.scalars(in_flight) if roots else ())
+        if job.retry_of_trial_id is not None
+    )
     evidence = _RegradeEvidence(
         resolved=resolved_roots,
         root_trials=root_trials,
@@ -802,13 +812,14 @@ async def _withheld_regrades(
         trial_payloads=trial_payloads,
         proven_failures=proven_source_failures,
         refusals=await regrade_refusals(session, roots),
+        active=active,
     )
     withheld: Counter[str] = Counter()
     in_place: list[tuple[Trial, Task, list[Trial]]] = []
     for candidate in found:
         trial, task = candidate.trial, candidate.task
         if (reason := evidence.withheld(candidate)) is not None:
-            withheld[_refusal_text(reason)] += 1
+            withheld[reason] += 1
         elif candidate.graded_in_place and trial is not None and task is not None:
             in_place.append((trial, task, evidence.regrades_of(candidate)))
     # One concurrent read per distinct bundle, never one serial read per slot.
@@ -831,7 +842,7 @@ async def _withheld_regrades(
             raise text
         reasons = await task_toml_regrade_reasons(task, text, trial, regrades)
         if (refusal := task_regrade_refusal_reason(reasons)) is not None:
-            withheld[_refusal_text(refusal)] += 1
+            withheld[refusal] += 1
     return withheld
 
 
@@ -2255,9 +2266,7 @@ async def _trial_regrade_job(
             .limit(1)
         ):
             # The task page hands that job back; a slot takes only a job made for it.
-            raise RunGroupRefused(
-                "a regrade of this run's trial is already queued or running"
-            )
+            raise RunGroupRefused(_REGRADE_ALREADY_ACTIVE)
         # Review note: the task-wide active-job gate inside does not block a second
         # slot of the same task. `active_task_job` ignores a job that backs a run-group
         # execution, and each regrade is registered on its slot before the next call
@@ -3173,7 +3182,7 @@ async def _retry_run_group_failures(
         except RunGroupCredentialRefused as exc:
             credential_refusal = exc
             skipped_reasons[_CREDENTIAL_REFUSAL_PREFIX.rstrip(": ")] += len(source_rows)
-            skipped_details[_refusal_text(str(exc))] += len(source_rows)
+            skipped_details[str(exc)] += len(source_rows)
             await session.execute(
                 sa.update(RunGroupAttemptExecution)
                 .where(
@@ -3190,7 +3199,7 @@ async def _retry_run_group_failures(
         except RunGroupRefused as exc:
             logger.warning("operator retry skipped source %s: %s", source_job_id, exc)
             skipped_reasons[_refusal_code(exc)] += len(source_rows)
-            skipped_details[_refusal_text(str(exc))] += len(source_rows)
+            skipped_details[str(exc)] += len(source_rows)
             continue
         replacement_job_ids.extend(source_replacements)
         remaining -= len(source_replacements)

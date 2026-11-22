@@ -436,9 +436,9 @@ async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
     body = response.json()
     assert (body["created_count"], body["skipped_count"]) == (0, 1), body
     assert any("Harbor already refused" in text for text in body["skipped_details"])
-    # The panel names it in the press's words, cut to the same length (#2436).
+    # The panel names it in the press's words, whole however long (#2436).
     assert state["regrade_skipped_details"] == body["skipped_details"]
-    assert next(iter(body["skipped_details"])).endswith("…")
+    assert missing in next(iter(body["skipped_details"]))
 
 
 @pytest.mark.parametrize("recorded_by", ["d74ee938" + "0" * 32, None])
@@ -1060,6 +1060,7 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
     )
     assert standalone.status_code == 202, standalone.text
 
+    state = await _state(client, group_id)
     response = await _regrade(client, group_id, "regrade-taken-1")
 
     assert response.status_code == 202, response.text
@@ -1067,6 +1068,9 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
     assert response.json()["skipped_details"] == {
         "a regrade of this run's trial is already queued or running": 1
     }
+    # The panel offers none and names it as the press skips it (#2436).
+    assert state["regradable_count"] == 0
+    assert state["regrade_skipped_details"] == response.json()["skipped_details"]
     current = list(
         await session.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
     )
@@ -1515,10 +1519,17 @@ async def test_regrade_counts_only_replacements_whose_root_is_retained(
         }
     await session.flush()
 
-    assert (await _state(client, group_id))["regradable_count"] == 1
+    state = await _state(client, group_id)
+    assert state["regradable_count"] == 1
     response = await _regrade(client, group_id, f"regrade-root-{unavailable}-again")
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1, response.text
+    # The panel names the withheld root as the press skips it (#2436).
+    assert state["regrade_skipped_details"] == response.json()["skipped_details"]
+    if unavailable == "no-result":
+        assert state["regrade_skipped_details"] == {
+            "retained trial has no successful agent result": 1
+        }
     replacement = await session.get(
         JobSubmission, UUID(response.json()["replacement_job_ids"][0])
     )
