@@ -200,8 +200,12 @@ async def source_agent_provenance(
         # Review: platform Docker cannot write host-attestation files (#2472);
         # its trials use the unknown path. Batch in-place tests cover this branch.
         if payload.get("_ge_evidence_authority") in {"host_attested", "batch_attested"}:
+            counts = await source_job_trial_counts(session, [source.job_id])
             failure = source_agent_trial_failure(
-                [payload], gateway_requests=job_gateway_requests([payload])
+                [payload],
+                gateway_requests=source_agent_requests(
+                    payload, counts.get(source.job_id)
+                ),
             )
             outcome = (
                 "succeeded"
@@ -332,17 +336,22 @@ async def source_job_trial_counts(
     shared = {
         job_id
         for job_id, judge_model in routes
-        if isinstance(judge_model, str)
-        and (
-            is_self_hosted_judge_route(judge_model)
-            or is_cheaperinference_judge_route(judge_model)
-        )
+        if isinstance(judge_model, str) and _judge_shares_the_agent_gateway(judge_model)
     }
     return {
         job_id: count
         for job_id, count in counts.items()
         if job_id not in shared and planned.get(job_id) in (None, 1)
     }
+
+
+def _judge_shares_the_agent_gateway(judge_model: str) -> bool:
+    """A stored judge alias that spends the agent's own gateway: `_gateway_judge_intent`
+    stores the alias after stripping litellm's `openai/` wrapper, so match both."""
+    return any(
+        is_self_hosted_judge_route(value) or is_cheaperinference_judge_route(value)
+        for value in (judge_model, f"openai/{judge_model}")
+    )
 
 
 def source_agent_requests(
@@ -520,9 +529,11 @@ async def resolve_regrade_roots(
         root_counts = await source_job_trial_counts(
             session,
             {
-                root.trial.job_id
+                job_id
                 for root in resolved.values()
-                if not root.cyclic and root.trial.job_id is not None
+                if not root.cyclic
+                for job_id in (root.trial.job_id, root.source_agent_job_id)
+                if job_id is not None
             },
         )
         for start_id, root in resolved.items():
@@ -567,7 +578,12 @@ async def resolve_regrade_roots(
                 source_payloads = payloads.get(root.source_agent_job_id, [])
                 failure = source_agent_trial_failure(
                     source_payloads,
-                    gateway_requests=job_gateway_requests(source_payloads),
+                    gateway_requests=source_agent_requests(
+                        source_payloads[0],
+                        root_counts.get(root.source_agent_job_id),
+                    )
+                    if len(source_payloads) == 1
+                    else None,
                     agent_record=record,
                 )
                 # This runs only after the source passes, so it can add a failure

@@ -1,0 +1,24 @@
+- note: "okf/architectures/run-submission.md"
+  by: "lane8/2436b-followup"
+  at: "2026-11-22T20:07:45.019470Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against the changed regrade admission: the validated job trial count and shared-judge route now decide proof in provenance, resolve and ingest; the guide names the lane consequence."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane8/2436b-followup"
+  at: "2026-11-22T20:07:45.019470Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against the changed regrade admission: the validated job trial count and shared-judge route now decide proof in provenance, resolve and ingest; the guide names the lane consequence."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/2436b-followup"
+  at: "2026-11-22T20:08:39.200379Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against the changed run() docstring scope and the added guide sentence naming the Docker lane and the two attested authorities."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane8/2436b-followup"
+  at: "2026-11-22T20:08:39.200379Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against the changed run() docstring scope and the added guide sentence naming the Docker lane and the two attested authorities."

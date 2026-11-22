@@ -105,7 +105,6 @@ from ge_api.services.evaluation_config_lineage import (
 from ge_api.services.job_serving_providers import record_trial_serving_providers
 from ge_api.services.regrade import (
     has_provenance_decision,
-    job_gateway_requests,
     proven_source_identity,
     provenance_failure,
     recorded_source_failures,
@@ -1773,9 +1772,14 @@ async def _regrade_source_failure(
     if retry_of_trial_id is None and source_agent_job_id is not None:
         rows = await source_agent_trial_payloads(session, {source_agent_job_id})
         source_payloads = rows.get(source_agent_job_id, [])
+        counts = await source_job_trial_counts(session, [source_agent_job_id])
         failure = source_agent_trial_failure(
             source_payloads,
-            gateway_requests=job_gateway_requests(source_payloads),
+            gateway_requests=source_agent_requests(
+                source_payloads[0], counts.get(source_agent_job_id)
+            )
+            if len(source_payloads) == 1
+            else None,
             agent_record=agent.record,
         )
         if failure is None and agent.batch_tree:
@@ -2038,7 +2042,17 @@ async def ingest_trial_result(
                     session, {lineage.source_agent_job_id}
                 )
             ).get(lineage.source_agent_job_id, [])
-            source_requests = job_gateway_requests(source_payloads)
+            source_counts = await source_job_trial_counts(
+                session, [lineage.source_agent_job_id]
+            )
+            source_requests = (
+                source_agent_requests(
+                    source_payloads[0],
+                    source_counts.get(lineage.source_agent_job_id),
+                )
+                if len(source_payloads) == 1
+                else None
+            )
         elif lineage.source_payload is not None and lineage.source_job_id is not None:
             source_counts = await source_job_trial_counts(
                 session, [lineage.source_job_id]

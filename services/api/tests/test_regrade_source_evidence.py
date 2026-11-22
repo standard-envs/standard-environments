@@ -425,7 +425,14 @@ async def test_a_planned_two_trial_job_withholds_the_source_provenance(
     from ge_api.services.regrade import source_agent_provenance
 
     _, source, task, _, _, _ = batch_source_case
-    await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    trial = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    trial.harbor_payload = {
+        "agent_result": {"completed": True},
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_evidence_authority": "batch_attested",
+        "_ge_gateway_usage": {"requests": 3, "failed_requests": 1, "scope": "job"},
+        "exception_info": {"exception_type": "VerifierTransportError"},
+    }
     await session.flush()
     job = await session.get(Job, source.job_id)
     if job is None:
@@ -453,7 +460,14 @@ async def test_a_shared_judge_withholds_the_source_provenance(
     from ge_api.services.regrade import source_agent_provenance
 
     _, source, task, _, _, _ = batch_source_case
-    await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    trial = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    trial.harbor_payload = {
+        "agent_result": {"completed": True},
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_evidence_authority": "batch_attested",
+        "_ge_gateway_usage": {"requests": 3, "failed_requests": 1, "scope": "job"},
+        "exception_info": {"exception_type": "VerifierTransportError"},
+    }
     await session.flush()
     session.add(
         JobGatewayRoute(
