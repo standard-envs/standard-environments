@@ -372,6 +372,11 @@ async def _walk_origin(
 ) -> tuple[str | None, AttemptFailure | None]:
     """Who submitted the agent run *trial*'s lineage grades, and the failure its root
     stores; *trial*'s own submitter when it grades none."""
+    job = await session.get(JobSubmission, trial.job_id) if trial.job_id else None
+    if job is None or (
+        job.retry_of_trial_id is None and job.source_agent_job_id is None
+    ):
+        return trial.submitted_by, None
     root = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
     if root.cyclic:
         return None, None

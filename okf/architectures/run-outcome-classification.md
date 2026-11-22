@@ -1373,7 +1373,8 @@ replacement of an exception whose reward Harbor counts (`GRADED_AGENT_ERROR_TYPE
 refusal before issue 1863) keeps the exception's type name alone, with none of the text
 after it: `--include-graded-timeouts` selects a failed attempt by that type
 (`_rescore_failed_graded_agent_errors`, `_graded_failure_record`), and
-`_promote_graded_jobs` accepts a job error that opens with it (`_repeats_failure`).
+`_promote_graded_jobs` accepts a job error that opens with it, or that is the type alone
+where an attempt's stored message opens with it (`_repeats_failure`).
 A job's `last_error` is unchanged and public as above, so a replacement job already
 failed keeps the text it stored. Migration `5d2c8e1a7b94` cuts the message from stored
 grading-only agent failures whose submitter did not submit the agent run to that type
@@ -1386,8 +1387,10 @@ whole failure and the agent run's submitter from the same root (`_walk_origin`, 
 so the submitter of the agent run keeps the text on a nested retry. Migration `9e4b7a1c3d62` gives that text back to the retries stored cut before
 that read: each retry of the root agent run whose submitter also submitted it, with the
 same failure code and a message absent or reduced to the counted type name, one UPDATE
-per key-ordered batch. A retry whose root is a source job's trial is not restored: no
-chain names that job's agent trial.
+per key-ordered batch. A retry below a source-only regrade is not restored: its text sits
+on an agent trial only the source job's provenance record names, which the runtime
+resolves and the migration does not. `_walk_origin` resolves a lineage root only for a
+trial whose job regrades or retries another.
 
 `--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
 no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,
