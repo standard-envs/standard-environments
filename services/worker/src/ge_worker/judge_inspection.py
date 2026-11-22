@@ -66,10 +66,14 @@ async def task_default_judge_for(
     ]
     names: list[str | None] = []
     held: dict[str, int] = {}
+    # Review finding shown invalid: the script pass reopens the bundle, and so reparses
+    # its manifest, only for a saved key landing in a variable; no measured delay asks
+    # for a shared parse (Code rule 12).
     for raw in tasks:
         files = await _read(storage, raw, RUBRIC_GLOBS)
         held[raw] = sum(map(len, files.values()))
         names.extend(await asyncio.to_thread(rubric_judge_names, files))
+        del files  # a view is freed before the next read starts, so two never overlap
     selector = task_default_judge_selector(names, credential.provider.value)
     try:
         key_names = env_for(credential.provider, credential.kind, "-").env
@@ -96,4 +100,5 @@ async def task_default_judge_for(
                 "saved key never reaches task code, so this task cannot be "
                 "graded on a saved judge key"
             )
+        del files
     return selector

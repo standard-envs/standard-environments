@@ -441,6 +441,63 @@ async def test_an_over_cap_script_does_not_hide_a_key_read_in_another_no_judge_s
     assert "tests/grade.py reads ANTHROPIC_API_KEY itself" in (job.last_error or "")
 
 
+async def test_an_over_cap_rubric_file_refuses_a_no_judge_launch(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Rubric files are read before any judge is known and are never skipped: one over
+    the cap refuses the launch even when no rubric names a judge."""
+    job, runner, _ = await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        None,
+        script="#" * (2 * 1024 * 1024 + 1),
+        script_at="tests/big.toml",
+    )
+
+    await session.refresh(job)
+    assert runner.submissions == []
+    assert job.failure_reason == "credential_unusable"
+
+
+async def test_a_tasks_rubric_view_is_freed_before_its_script_read_starts(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Two views of one task never overlap in memory: the rubric files are released
+    before the script read begins."""
+    import weakref
+
+    from ge_worker import judge_inspection
+
+    class Held(dict):
+        """A dict a weak reference can follow."""
+
+    real = judge_inspection._read
+    refs: list[weakref.ref[Held]] = []
+    alive_at_start: list[bool] = []
+
+    async def spy(*args, **kwargs):
+        """Record whether the previous read's result is still alive, then read."""
+        if refs:
+            alive_at_start.append(refs[-1]() is not None)
+        result = Held(await real(*args, **kwargs))
+        refs.append(weakref.ref(result))
+        return result
+
+    monkeypatch.setattr(judge_inspection, "_read", spy)
+    await _launch_task_default_judge(
+        session,
+        bundle_storage,
+        tmp_path,
+        monkeypatch,
+        "anthropic/claude-opus-5-5",
+        script="print('graded by rubric')\n",
+    )
+
+    assert alive_at_start == [False]
+
+
 async def test_a_no_judge_task_whose_scripts_read_no_key_still_launches(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
