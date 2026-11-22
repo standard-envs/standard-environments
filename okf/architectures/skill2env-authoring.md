@@ -590,21 +590,9 @@ machine that authors and validates that task.
 
 ## Enablement and background checks
 
-The stack operator enables the tool with this line in the stack's `.env`, then
-restarts the API and worker:
-
-```dotenv
-GE_SKILL2ENV__ENABLED=true
-```
-
-This is the feature switch. Backend images and runtime configuration belong to
-[local setup](https://github.com/davidbzyk/general-environments/blob/f50570413aeb314614709d86d2435f0df024503a/packages/ge-core/src/ge_core/plugins/skill2env/README.md#local-conversion)
-and the [hosted runtime](#hosted-runner-operations).
-
-The worker checks creation-runner readiness only for a job waiting for admission
-on that tool's selected backend. An idle tool makes no readiness probe. Active
-conversion status checks collect progress and completion; closing the tile does
-not cancel that work. See [worker lifecycle integration](#worker-lifecycle-integration).
+Skill2Env conversion was removed on 2026-11-21. `GE_SKILL2ENV__ENABLED` is no
+longer a supported setting, and the readiness and progress checks described
+here do not run.
 
 ## NVIDIA package and creator contracts
 
@@ -1041,89 +1029,10 @@ hold and receipt checks no longer depend on runner registration.
 
 ## Hosted runner operations
 
-API startup configures publication verification for task-kind runners before
-capability probes, using the same trusted authority as request-time checks.
-
-For an already configured GCP/GCS deployment, enable conversion with
-`GE_SKILL2ENV__ENABLED=true` and restart its API/worker normally. Generation and
-packaging default to the ordinary `GE_GCPBATCH__RUNNER_IMAGE` and configured account.
-No separate creator-image deployment, phase accounts or Terraform resources are
-required. Optional existing phase image/account overrides retain converter
-entrypoint/publication checks; email syntax checks do not verify IAM. Isolation
-policy version 1 is the default. Readiness still needs the configured private
-Batch network/subnetwork, immutable sidecar, registry login, shared CAS, signed
-image preparation and worker-bound admission. Direct unbound runner factories
-cannot launch hosted conversions.
-When no worker image admission is bound, readiness reads each phase image's
-entrypoint and toolchain labels with one `metadata_for` call, which resolves a
-tag to one digest and reads that digest's config once, so a moved tag cannot pair
-one build's entrypoint with another build's labels (2026-11-21). Inspection
-(`inspect_runner_image`) makes the same single read. The resolver keeps no cache,
-so during a registry outage readiness now fails on a sidecar configured as a tag
-(a digest-pinned sidecar already failed) and on each phase image's config read.
-
-`GE_SKILL2ENV__GENERATOR_IMAGE` and `GE_SKILL2ENV__VALIDATION_IMAGE` may select
-existing pinned phase images; those images must start
-`ge_core.plugins.skill2env.runtime`. The worker supplies the ordinary runner's
-converter bootstrap when no override is set.
-
-`GE_SKILL2ENV__CODEX_IMAGE` optionally selects an immutable child authoring image;
-when unset, the execution host builds the bundled Dockerfile and lockfile. Images
-resolved by the production registry client must use Artifact Registry. Tests with
-an injected public-capable resolver do not establish production public-registry
-support. The sidecar and any Artifact Registry Codex override must match
-`GE_GCPBATCH__REGISTRY_HOST`, which the phase host uses for Docker authentication.
-
-Each phase VM's Batch job names `GE_GCPBATCH__EVENTS_TOPIC` when it is set, like the lane's own
-jobs, and the worker's event consumer maps `ge-s2e-<hex>-<phase>` to the conversion's row. The
-reconcile also looks at each running conversion once per pass, since the batch status sweep
-reads only `GcpBatchRunner` handles and a conversion's progress refreshes from that look.
-
-`GE_SKILL2ENV__GENERATION_SERVICE_ACCOUNT` and
-`GE_SKILL2ENV__VALIDATION_SERVICE_ACCOUNT` may select existing phase accounts.
-Both default to `GE_GCPBATCH__RUNNER_SERVICE_ACCOUNT` when unset.
-
-`GE_SKILL2ENV__GENERATION_ALLOWED_HOSTS` defaults to `chatgpt.com`,
-`auth.openai.com`, `api.openai.com`, `github.com`, `raw.githubusercontent.com`,
-`pypi.org`, `files.pythonhosted.org`, `registry.npmjs.org`, `docs.python.org` and
-`developer.nvidia.com`. `GE_SKILL2ENV__BUILD_ALLOWED_HOSTS` combines GE's Docker
-Hub transport hosts with Debian/Ubuntu package hosts, PyPI, npm and
-`snapshot.debian.org`. Settings accept JSON host arrays; `[]` keeps that phase
-offline. Additional public documentation hosts need an operator-reviewed entry.
-
-Defaults are four parallel creators, eight VM CPUs, 16 GiB RAM and a 24-hour
-deadline. Each creator receives proportional CPU/RAM and a 512-process cap.
-The shared memory calculation reserves 2 GiB for host/Docker plus two 256 MiB
-helpers and requires at least 6 MiB per creator. The fixed validator workload
-uses two CPUs and 4096 MiB and must fit with the host reserve. Declared limits
-cannot exceed the selected custom VM shape; locally unverifiable predefined and
-shared-core shapes are refused, while custom `-ext` shapes are supported.
-
-The phase archive includes bounded task trees, admitted source and a 64 KiB
-inventory; `MAX_HANDOFF_FILES`, `MAX_HANDOFF_BYTES` and the compressed bound in
-`runtime.py` define aggregate limits including tar/gzip overhead. Extraction
-rejects escaping paths, links, special files and excess entries/expanded bytes.
-Known inactive live jobs are cancelled through normal reconciliation. Provider
-terminal evidence uses final event time, or creation time when absent. Existing
-managed resources with unknown ownership are preserved for operator review.
-
-Before declaring hosted acceptance, confirm a fresh conversion, world packaging,
-private Postgres/CAS retention, normal solver execution, exact-version benchmark
-membership and owned terminal cleanup. Verify actual shared-CAS reads from the
-phase VM and compare the Batch `sha256/` inventory before/after. Do not provision
-permissions or delete that prefix as a test. Exercise cancellation/recovery and
-credential reconciliation separately where not covered by the happy-path run.
-
-Hosted acceptance also requires both phases alongside concurrent ordinary Batch jobs;
-generation and validation cancellation; uncertain-create recovery; worker restart;
-partial failure; and private edited-version revalidation. From the actual workload
-containers, probe private IPv4/IPv6 addresses, metadata, direct/proxy bypass,
-malicious archive links and source-build network denial. Verify login rotation
-updates only the unchanged owner credential, and result bundles, progress records,
-logs and Temporal payloads contain no login material. Confirm owned terminal and
-orphan cleanup. For phase-account overrides, verify actual IAM restrictions
-separately; shared runner accounts do not establish phase-scoped permissions.
-These are required acceptance checks, not claims that they have passed.
+Skill2Env hosted conversion was removed on 2026-11-21. Its former phase-image,
+service-account, event-topic and resource settings no longer configure live
+conversion jobs. Ordinary task-kind runner image verification remains on the
+shared worker path.
 
 ## Local validation evidence
 

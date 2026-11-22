@@ -70,6 +70,8 @@ class RunnerImageProfiles(RunnerImagePreparation, Protocol):
 
     def runner_image_profiles(self) -> Mapping[str, RunnerImagePreparation]:
         """Expose each configured phase to the deployment's control holder."""
+        # Review note: `build_services` registers no implementation of this
+        # protocol; this method is not on a current production path.
         ...
 
     def for_preparation(
