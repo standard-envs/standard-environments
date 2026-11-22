@@ -72,7 +72,7 @@ logger = logging.getLogger(__name__)
 
 # One version covers every harness, so raising it marks every stored projection stale
 # and the start pass re-extracts each one once, even where the extraction is unchanged.
-EXTRACTOR_VERSION = 9
+EXTRACTOR_VERSION = 8
 #: A bounded transcript fold for metrics; prepared display has its own budget.
 MAX_METRIC_FOLD_BYTES = 64 * 1024 * 1024
 #: Token counts a harness records only in a step's `metrics.extra`, by each harness's
@@ -964,8 +964,6 @@ async def _project_metrics(
         await resolved.aclose()
     missing_local_output = (
         _stale_projection(cached, revision, EXTRACTOR_VERSION)
-        and cached is not None
-        and cached.source_revision != revision
         and document is None
         and not limit_refused
         and resolved.tree is None
