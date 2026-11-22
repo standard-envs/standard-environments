@@ -122,21 +122,22 @@ def test_terraform_plugins_open_their_socket_under_a_long_tmpdir(
     assert set(result.stdout.splitlines()) == {str(default)}
 
 
+@pytest.mark.parametrize("via", ["environment", "command-line"])
 @pytest.mark.parametrize("target", TERRAFORM_TARGETS)
 def test_a_socket_folder_the_caller_names_is_kept(
-    target: str, plugin: Path, long_tmpdir: Path, home: Path
+    target: str, via: str, plugin: Path, long_tmpdir: Path, home: Path
 ) -> None:
-    """A folder the caller names is made and used, and the default is not made."""
+    """A folder the caller names, by environment or command line, is made and used."""
     own = home / "own sockets"
+    caller = {"PLUGIN_UNIX_SOCKET_DIR": str(own)} if via == "environment" else {}
+    settings = (f"PLUGIN_UNIX_SOCKET_DIR={own}",) if via == "command-line" else ()
 
     result = subprocess.run(
-        make_command(target, plugin),
+        make_command(target, plugin, *settings),
         cwd=ROOT,
         capture_output=True,
         text=True,
-        env=caller_env(
-            TMPDIR=str(long_tmpdir), HOME=str(home), PLUGIN_UNIX_SOCKET_DIR=str(own)
-        ),
+        env=caller_env(TMPDIR=str(long_tmpdir), HOME=str(home), **caller),
     )
 
     assert result.returncode == 0, result.stderr
