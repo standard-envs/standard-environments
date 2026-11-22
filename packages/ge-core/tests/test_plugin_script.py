@@ -95,7 +95,9 @@ def test_one_process_holds_each_plugins_snapshot() -> None:
     """One process holds each plugin's snapshot, none under the bare name."""
     review = load(REPO / "packages/plugins/code-review/generator/generate.py")
     score = load(REPO / "packages/plugins/run-analysis/evals/generator/score.py")
-    load(REPO / "packages/plugins/benchmark-builder/evals/generator/generate.py")
+    builder = load(
+        REPO / "packages/plugins/benchmark-builder/evals/generator/generate.py"
+    )
     built = load(
         REPO / "packages/plugins/benchmark-builder/evals/generator/snapshot.py"
     )
@@ -105,9 +107,19 @@ def test_one_process_holds_each_plugins_snapshot() -> None:
     assert hasattr(score.snapshot, "fetch_inputs")
     assert hasattr(review.snapshot, "build_case_repo")
     assert not hasattr(review.snapshot, "fetch_inputs")
+    # A sibling test registers its own checks module under that bare name.
+    # The clash is one of these loaded files sitting there.
+    loaded = (review, review.snapshot, score, score.snapshot, builder, built)
+    loaded_files = {
+        Path(module.__file__).resolve()
+        for module in loaded
+        if getattr(module, "__file__", None)
+    }
     for stem in _BARE_STEMS:
-        found = getattr(sys.modules.get(stem), "__file__", None)
-        assert found is None or "packages/plugins" not in Path(found).as_posix()
+        bare = sys.modules.get(stem)
+        found = getattr(bare, "__file__", None)
+        assert all(bare is not module for module in loaded)
+        assert found is None or Path(found).resolve() not in loaded_files
 
 
 def test_two_snapshot_files_stay_distinct(tmp_path: Path) -> None:
