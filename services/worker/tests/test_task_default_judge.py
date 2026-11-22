@@ -463,6 +463,23 @@ async def test_an_over_cap_rubric_file_refuses_a_no_judge_launch(
     assert job.failure_reason == "credential_unusable"
 
 
+async def test_a_no_judge_task_past_the_view_budget_with_its_scripts_still_launches(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """With no judge the key is dropped: scripts that push the view past its budget
+    are left unread, and the launch goes on."""
+    monkeypatch.setattr(
+        "ge_core.task_tree.MAX_EXPANDED_VIEW_BYTES", len(_rubric_toml(None)) + 60
+    )
+    job, runner, _ = await _launch_task_default_judge(
+        session, bundle_storage, tmp_path, monkeypatch, None, script="#" * 100
+    )
+
+    await session.refresh(job)
+    assert job.failure_reason != "credential_unusable"
+    assert len(runner.submissions) == 1
+
+
 async def test_a_tasks_rubric_view_is_freed_before_its_script_read_starts(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:
