@@ -331,7 +331,10 @@ def attest_cmd(
         typer.Option("--dependency-only", help="The note was named, not re-read."),
     ] = False,
     status: Annotated[
-        str, typer.Option(help="Verdict of a re-read: pass or warning.")
+        str,
+        typer.Option(
+            help="Verdict of a re-read: pass, warning, or unknown to retract a stamp."
+        ),
     ] = "pass",
     details: Annotated[str | None, typer.Option(help="What changed.")] = None,
     name: Annotated[
@@ -357,8 +360,10 @@ def attest_cmd(
     if not name or name == "HEAD":
         err_console.print("[bold red]error:[/bold red] name the file with --name.")
         raise typer.Exit(code=2)
-    if not dependency_only and status not in CONFIRMING:
-        err_console.print("[bold red]error:[/bold red] --status is pass or warning.")
+    if not dependency_only and status not in (*CONFIRMING, "unknown"):
+        err_console.print(
+            "[bold red]error:[/bold red] --status is pass, warning, or unknown."
+        )
         raise typer.Exit(code=2)
     kind = "dependency-only" if dependency_only else "reread"
     verdict = "unknown" if dependency_only else status

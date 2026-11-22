@@ -3255,7 +3255,12 @@ _ATIF_ARRAY_PATHS = frozenset(
 # 2026-11-21: full paths used about 257 MB for an 8,000-level,
 # 16,001-byte stream; only the known ATIF path depth is retained.
 _MAX_ATIF_PATH_DEPTH = max(map(len, _ATIF_OBJECT_PATHS | _ATIF_ARRAY_PATHS))
-_ATIF_DRAFT_3_SCHEMA_URIS = frozenset({"http://json-schema.org/draft-03/schema#"})
+_ATIF_DRAFT_3_SCHEMA_URIS = frozenset(
+    {
+        "http://json-schema.org/draft-03/schema#",
+        "http://json-schema.org/draft-03/schema",
+    }
+)
 
 
 def _draft3_schema_flags(opened: _Opened) -> list[bool]:

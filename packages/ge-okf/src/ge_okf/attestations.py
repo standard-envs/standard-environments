@@ -89,8 +89,8 @@ def _faults(entry: dict[str, Any]) -> list[str]:
         faults.append(
             f"a dependency-only record is `unknown` with a `{DEPENDENCY_PREFIX}` method"
         )
-    if kind == "reread" and status not in CONFIRMING:
-        faults.append("a reread record has `status: pass` or `warning`")
+    if kind == "reread" and status not in (*CONFIRMING, "unknown"):
+        faults.append("a reread record has `status: pass`, `warning`, or `unknown`")
     if kind == "reread" and method.startswith(DEPENDENCY_PREFIX):
         faults.append(f"a reread record's method does not start `{DEPENDENCY_PREFIX}`")
     return faults
