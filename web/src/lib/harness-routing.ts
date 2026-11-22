@@ -105,8 +105,8 @@ export function rosterReadAfter(
   seen: string | undefined,
   listing: CredentialModelListing,
 ): boolean {
-  // Review (PR 2594): stored retry success sends a listings event that clears
-  // a held failure; an un-timestamped failure cannot be ordered against a roster.
+  // Review (PR 2594): stored retry success clears failures through a listings event;
+  // live failures without timestamps use page settlement order in the picker.
   if (listing.freshness !== "fresh" || !seen || !listing.observedAt) return false;
   return Date.parse(seen) > Date.parse(listing.observedAt);
 }
