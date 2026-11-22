@@ -1303,8 +1303,14 @@ new key and replaces another calls-only row. It never changes a row that has
 token counts, so that row's calls and tokens still describe the same calls. A
 gateway row replaces a calls-only row. `cache_share_by_provider` reports a
 prompt-token total, like a cache count, only when every row in the group has
-one. Harbor's own LiteLLM client on a bring-your-own OpenRouter key (terminus-2
-and the other fork agents) still drops the provider, so those runs have no row.
+one. Harbor's own LiteLLM client (terminus-2, computer-1, dspy-rlm) is not a
+bypass: the pinned provider table accepts only `openai` for them, through an explicit
+endpoint that GE sets to its gateway, so the direct OpenRouter route cannot run them
+(`harness_accepts_provider`, `direct_openrouter_gateway.py`) and the gateway's spend log
+records their provider. The bypass is the direct OpenRouter route's nine CLI agents
+(cline-cli, deerflow, goose, grok-build, hermes, junie, kimi-cli, openclaw, trae-agent):
+each makes its own calls with the user's key, the job has a `JobModelRoute` and no
+gateway route, and none records a provider yet (#1610).
 
 Whether a model caches, and whether marking helps, is measured with the
 [prompt-cache probe](../runbooks/prompt-cache-probe.md). It is one manual command
