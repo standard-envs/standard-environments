@@ -5,3 +5,17 @@
   status: unknown
   method: "Dependency-only: searched capacity-model.md for promot, every_trial, _promote_graded, timeout_zero and jobs_with_every_attempt_failed and found no match; it covers lane capacity, not job status rules. The rest of the note was not read."
   details: "temporal-orchestration.md now says the worker's timeout-zero promotion needs a counted trial and not every attempt failed, not every trial counted."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/jobdemote-promote"
+  at: "2026-11-22T14:41:28.668403Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for promot, demot, every attempt, job_demotion and attempt_outcome; its only match is the link to run-outcome-classification.md about the reward mean, which this change does not touch. The rest was not read."
+  details: "run-outcome-classification.md now states the promotion and demotion rule for failed jobs; the survey cites that note only for how a reward is averaged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/jobdemote-promote"
+  at: "2026-11-22T14:41:30.341325Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for read-a-trial, promot, demot and every attempt and found no match; it covers how guides are authored and bound to pages, not the wording of one guide sentence. The rest was not read."
+  details: "read-a-trial.json gained a sentence on when a repaired run returns to succeeded, with its lanes and conditions; guide authoring rules are unchanged."
