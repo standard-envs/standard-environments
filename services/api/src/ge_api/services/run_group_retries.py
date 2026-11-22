@@ -681,7 +681,11 @@ class _RegradeEvidence:
                 and provenance_failure(provenance) is None
             )
             if not proven:
-                own_payloads = self.trial_payloads.get(source_trial.job_id, [])
+                own_payloads = (
+                    self.trial_payloads.get(source_trial.job_id, [])
+                    if source_trial.job_id is not None
+                    else []
+                )
                 refusal = source_agent_refusal(
                     source_trial.harbor_payload,
                     source_agent_requests(

@@ -611,7 +611,10 @@ async def _regradable(
             )
             or source_agent_refusal(
                 trial.harbor_payload,
-                source_agent_requests(trial.harbor_payload, counts.get(trial.job_id)),
+                source_agent_requests(
+                    trial.harbor_payload,
+                    counts.get(trial.job_id) if trial.job_id is not None else None,
+                ),
             )
             is None
         )

@@ -1750,12 +1750,17 @@ async def _regrade_source_failure(
                 root.trial.harbor_payload
             )
             if failure is None:
-                counts = await source_job_trial_counts(session, [root.trial.job_id])
+                job_id = root.trial.job_id
+                counts = (
+                    await source_job_trial_counts(session, [job_id])
+                    if job_id is not None
+                    else {}
+                )
                 if source_agent_refusal(
                     root.trial.harbor_payload,
                     source_agent_requests(
                         root.trial.harbor_payload,
-                        counts.get(root.trial.job_id) if root.trial.job_id else None,
+                        counts.get(job_id) if job_id is not None else None,
                     ),
                 ):
                     failure = unknown_source_agent_failure()
