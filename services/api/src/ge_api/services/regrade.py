@@ -11,7 +11,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables.gateway_routes import JobGatewayRoute
 from ge_api.db.tables.harbor import Job, Trial
 from ge_api.db.tables.jobs import JobSubmission, RunnerHandle
@@ -127,12 +127,11 @@ async def recorded_source_failures(
     trials = {trial_id for _, trial_id in wanted}
     rows = await session.execute(
         sa.select(Trial.job_id, Trial.trial_id, Trial.harbor_payload).where(
-            Trial.job_id.in_(jobs),
+            Trial.job_id == sa.any_(uuid_array(jobs)),
             sa.or_(
-                Trial.trial_id.in_(trials),
-                Trial.harbor_payload["config"]["source_trial"]["trial_id"].astext.in_(
-                    {str(trial_id) for trial_id in trials}
-                ),
+                Trial.trial_id == sa.any_(uuid_array(trials)),
+                Trial.harbor_payload["config"]["source_trial"]["trial_id"].astext
+                == sa.any_(text_array(str(trial_id) for trial_id in trials)),
             ),
             *([~(Trial.trial_id == sa.any_(uuid_array(cleared)))] if cleared else []),
         )
@@ -291,7 +290,9 @@ async def source_agent_trial_payloads(
         return {}
     records: dict[UUID, list[Mapping[str, Any]]] = {}
     rows = await session.execute(
-        sa.select(Trial.job_id, Trial.harbor_payload).where(Trial.job_id.in_(job_ids))
+        sa.select(Trial.job_id, Trial.harbor_payload).where(
+            Trial.job_id == sa.any_(uuid_array(job_ids))
+        )
     )
     for job_id, payload in rows:
         if job_id is not None:
@@ -433,7 +434,9 @@ async def resolve_regrade_roots(
             {
                 job.job_id: job
                 for job in await session.scalars(
-                    sa.select(JobSubmission).where(JobSubmission.job_id.in_(job_ids))
+                    sa.select(JobSubmission).where(
+                        JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+                    )
                 )
             }
             if job_ids
@@ -448,7 +451,9 @@ async def resolve_regrade_roots(
             {
                 trial.trial_id: trial
                 for trial in await session.scalars(
-                    sa.select(Trial).where(Trial.trial_id.in_(parent_ids))
+                    sa.select(Trial).where(
+                        Trial.trial_id == sa.any_(uuid_array(parent_ids))
+                    )
                 )
             }
             if parent_ids
@@ -490,7 +495,7 @@ async def resolve_regrade_roots(
                 job.job_id: job
                 for job in await session.scalars(
                     sa.select(JobSubmission).where(
-                        JobSubmission.job_id.in_(root_job_ids)
+                        JobSubmission.job_id == sa.any_(uuid_array(root_job_ids))
                     )
                 )
             }
@@ -634,7 +639,7 @@ async def regrade_refusals(
         sa.select(JobSubmission.retry_of_trial_id, Trial)
         .join(Trial, Trial.job_id == JobSubmission.job_id)
         .where(
-            JobSubmission.retry_of_trial_id.in_(trial_ids),
+            JobSubmission.retry_of_trial_id == sa.any_(uuid_array(trial_ids)),
             # Review (2026-10-27): Harbor writes RegradeError only to the trial's own
             # exception_info, multi-step included (trial/regrade.py at the pinned
             # commit), never to a step; production holds 44 top-level and 0 step ones.

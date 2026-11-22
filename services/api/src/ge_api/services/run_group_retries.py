@@ -611,6 +611,8 @@ class _RegradeCandidate:
     source_id: UUID | None
     provenance: dict[str, Any] | None
     purged_at: datetime | None  # the current job's own
+    status: RunStatus
+    terminal_status: RunStatus | None
     owner: str  # the user a press regrades as, and whose task access it applies
 
 
@@ -679,7 +681,9 @@ class _RegradeEvidence:
             {
                 trial.trial_id: trial
                 for trial in await session.scalars(
-                    sa.select(Trial).where(Trial.trial_id.in_(root_ids))
+                    sa.select(Trial).where(
+                        Trial.trial_id == sa.any_(uuid_array(root_ids))
+                    )
                 )
             }
             if root_ids
@@ -714,7 +718,10 @@ class _RegradeEvidence:
                 source.job_id: source
                 for source in await session.scalars(
                     sa.select(JobSubmission)
-                    .where(JobSubmission.job_id.in_(source_ids))
+                    .where(
+                        JobSubmission.job_id
+                        == sa.any_(uuid_array(filter(None, source_ids)))
+                    )
                     .options(selectinload(JobSubmission.provider_phases))
                 )
             }
@@ -764,10 +771,12 @@ class _RegradeEvidence:
         or None when a press would grade it."""
         trial, root, source_id = candidate.trial, candidate.root_id, candidate.source_id
         provenance = candidate.provenance
-        if candidate.purged_at is not None:
-            return (
-                _UNREPLACEABLE_EXECUTION  # the press refuses the slot before regrading
-            )
+        if candidate.purged_at is not None or RunStatus.FAILED not in (
+            candidate.status,
+            candidate.terminal_status,
+        ):
+            # The press replaces only an unpurged failed execution, before regrading.
+            return _UNREPLACEABLE_EXECUTION
         if root is None and source_id is not None:
             # The press checks a source-only regrade's trials before its record.
             identity = proven_source_identity(source_id, provenance)
@@ -790,7 +799,7 @@ class _RegradeEvidence:
         graded = self.graded(candidate)
         if trial is not None and graded is not None and graded.trial_id in self.active:
             return _REGRADE_ALREADY_ACTIVE  # `_trial_regrade_job` checks it next
-        if root is not None or (trial is not None and candidate.task is not None):
+        if root is not None or trial is not None:
             source_trial = self.root_trials.get(root) if root is not None else trial
             source_key = source_id or (source_trial.job_id if source_trial else None)
             source = self.sources.get(source_key) if source_key is not None else None
@@ -816,8 +825,11 @@ class _RegradeEvidence:
                 )
                 if refusal:
                     return refusal
-            if trial is not None and (candidate.owner, trial.task_id) in self.hidden:
-                # `retry_grading_job` checks the owner's task access next.
+            if trial is not None and (
+                candidate.task is None
+                or (candidate.owner, trial.task_id) in self.hidden
+            ):
+                # `retry_grading_job` finds no task the owner can see, or none at all.
                 return no_task_refusal(trial.task_id)
             if refusal := grading_evidence_refusal(source, source_trial):
                 return refusal
@@ -832,6 +844,9 @@ class _RegradeEvidence:
         return task_regrade_refusal_reason([refusal]) if refusal else None
 
 
+# Review (PR 2618): moving the Regrade preview into its own module is a separate
+# refactor (Git rule 3: one purpose per PR); it reads this module's candidate clause
+# and refusal constants, which a split would have to move or import back.
 async def _withheld_regrades(
     session: AsyncSession,
     group: RunGroup,
@@ -853,6 +868,8 @@ async def _withheld_regrades(
             JobSubmission.source_agent_job_id,
             JobSubmission.source_agent_provenance,
             JobSubmission.purged_at,
+            JobSubmission.status,
+            JobSubmission.terminal_status,
             # A press regrades as the job's owner, else as whoever pressed it.
             sa.func.coalesce(JobSubmission.submitted_by, principal.user_id),
         )
@@ -1488,9 +1505,8 @@ async def read_run_group_operator_retry_state(
         void_rerun_count=void_rerun_count,
         recoverable_count=recoverable_count,
         regradable_count=regradable_count,
-        # Review (PR 2618): only the submitter, or an admin on a group not owner-only,
-        # reads this (`can_read_run_group` above), the readers a press already shows
-        # these refusals to, so it reaches no reader the press does not.
+        # Read only by the submitter, whose access these reasons use, or an admin, who
+        # sees every task (`visible_to`), so none names a task its reader cannot see.
         regrade_skipped_details=dict(withheld),
         newer_version_task_ids=await newer_version_task_ids(
             session, group, principal, void_pairs

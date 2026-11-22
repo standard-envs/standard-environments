@@ -49,6 +49,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.adapters.harbor_roster import native_agent_definitions, native_key_provider
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     ADDITIONAL_GRADING,
     REPLACE_GRADING,
@@ -2714,7 +2715,7 @@ def replacement_gradings(*trial_ids: UUID) -> sa.Select[tuple[JobSubmission]]:
     return (
         sa.select(JobSubmission)
         .where(
-            JobSubmission.retry_of_trial_id.in_(trial_ids),
+            JobSubmission.retry_of_trial_id == sa.any_(uuid_array(trial_ids)),
             JobSubmission.replaces_grade,
         )
         .order_by(*grading_replacement_order())

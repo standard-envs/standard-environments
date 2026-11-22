@@ -5,6 +5,7 @@ from __future__ import annotations
 import tarfile
 from datetime import UTC, datetime
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -20,6 +21,7 @@ from run_groups_api_support import (
     create_run_group_attempt_replacement,
 )
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Job,
     JobGatewayRoute,
@@ -31,7 +33,12 @@ from ge_api.db.tables import (
     Trial,
 )
 from ge_api.services.bundles import ingest_bundle
-from ge_api.services.run_group_retries import _operator_retry_request_digest
+from ge_api.services.regrade import RegradeRoot, resolve_regrade_roots
+from ge_api.services.run_group_retries import (
+    _operator_retry_request_digest,
+    _RegradeCandidate,
+    _RegradeEvidence,
+)
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION
 from ge_api.testing import as_user, local_trial_dir, ship_local_run, write_bundle
@@ -2014,3 +2021,324 @@ async def test_automatic_cas_regrade_withholds_an_unknown_source_agent(
             policy=_retry_policy(3, "5.00"),
             now=datetime.now(UTC),
         )
+
+
+async def _two_regraded_slots(client, session, tmp_path, archive, storage, key: str):
+    """A two-slot group whose grader failures each got a regrade: its tasks, its
+    first jobs, their kept trials and the regrade jobs, in task order."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=2, key=key, archive=archive
+    )
+    roots = []
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        roots.append(await _keep_trial(session, job, task, tmp_path, storage))
+    await session.flush()
+    first = await _regrade(client, group_id, f"{key}-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 2
+    by_root = {}
+    for job_id in first.json()["replacement_job_ids"]:
+        job = await session.get(JobSubmission, UUID(job_id))
+        by_root[job.retry_of_trial_id] = job
+    return group_id, tasks, jobs, roots, [by_root[root.trial_id] for root in roots]
+
+
+async def test_regrade_withholds_a_cancelled_regrade_a_partial_reopen_left(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """Retry cancelled group capped at one replacement leaves the other slot's cancelled
+    regrade, which the press refuses, so the panel names it and offers none."""
+    group_id, *_, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-reopen"
+    )
+    cancelled = await client.post(
+        f"/run-groups/{group_id}/cancel", headers=as_user(USER)
+    )
+    assert cancelled.status_code == 202, cancelled.text
+    for job in regrades:  # The scheduler stops each queued regrade the cancel marked.
+        await session.refresh(job)
+        job.status, job.finished_at = RunStatus.CANCELLED, datetime.now(UTC)
+    await session.flush()
+    reopened = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={"idempotency_key": "regrade-reopen-retry", "max_replacements": 1},
+        headers=as_user(USER),
+    )
+    assert reopened.status_code == 202, reopened.text
+    assert reopened.json()["created_count"] == 1, reopened.text
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-reopen-again")
+
+    withheld = {"only an unpurged terminal failed execution can be replaced": 1}
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 0, response.text
+    assert response.json()["skipped_details"] == withheld
+    assert state["regradable_count"] == 0
+    assert state["regrade_skipped_details"] == withheld
+
+
+async def test_regrade_withholds_a_cyclic_lineage_as_the_press_refuses_it(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """Two jobs that regrade each other's trials leave a slot the press refuses as
+    cyclic, so the panel names that refusal beside the slot it offers."""
+    group_id, tasks, jobs, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-cycle"
+    )
+    for regrade in regrades:
+        _fail(regrade, stage="grader", reason="grader_transport")
+    looped = await _keep_trial(session, regrades[0], tasks[0], tmp_path, bundle_storage)
+    # The first run now regrades its own regrade's trial, as in the jobs API case.
+    jobs[0].retry_of_trial_id = looped.trial_id
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-cycle-again")
+
+    withheld = {"regrade lineage is cyclic; this trial cannot be regraded": 1}
+    assert state["regradable_count"] == 1
+    assert state["regrade_skipped_details"] == withheld
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
+    queued = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert queued.retry_of_trial_id == roots[1].trial_id
+
+
+async def test_regrade_withholds_a_trial_indexed_under_no_task(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A kept trial with no task id has no version to grade, which the press refuses
+    as `no task None`, so the panel names that refusal beside the slot it offers."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=2, key="regrade-no-task", archive=stored_bundle
+    )
+    roots = []
+    for job, task in zip(jobs, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        roots.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    roots[0].task_id = None
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-no-task-again")
+
+    withheld = {"no task None": 1}
+    assert state["regradable_count"] == 1
+    assert state["regrade_skipped_details"] == withheld
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
+    queued = await session.get(
+        JobSubmission, UUID(response.json()["replacement_job_ids"][0])
+    )
+    assert queued.retry_of_trial_id == roots[1].trial_id
+
+
+async def test_regrade_evidence_reads_more_candidates_than_asyncpg_binds(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """Each batched evidence read binds its ids as one array, so more candidates than
+    asyncpg's 32767 parameters still find the stored slot among them."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-evidence-binds", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    root = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    first = await _regrade(client, group_id, "regrade-evidence-binds-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 1
+    # The queued regrade's slot as the preview's query returns it, among unstored
+    # regrades and source-only regrades past the bind limit.
+    failed = partial(
+        _RegradeCandidate,
+        graded_in_place=False,
+        purged_at=None,
+        status=RunStatus.FAILED,
+        terminal_status=RunStatus.FAILED,
+        owner=USER,
+    )
+    stored = failed(
+        trial=root,
+        task=tasks[0],
+        root_id=root.trial_id,
+        source_id=None,
+        provenance=None,
+    )
+    many = 32_768
+    regrades = [
+        failed(
+            trial=Trial(
+                trial_id=uuid4(), job_id=uuid4(), task_id=uuid4(), harbor_payload={}
+            ),
+            task=None,
+            root_id=uuid4(),
+            source_id=None,
+            provenance=None,
+        )
+        for _ in range(many)
+    ]
+    proven = [{"outcome": "succeeded", "trial_id": str(uuid4())} for _ in range(many)]
+    source_only = [
+        failed(
+            trial=Trial(
+                trial_id=uuid4(), job_id=uuid4(), task_id=uuid4(), harbor_payload={}
+            ),
+            task=None,
+            root_id=None,
+            source_id=uuid4(),
+            provenance=provenance,
+        )
+        for provenance in proven
+    ]
+
+    evidence = await _RegradeEvidence.read(session, [stored, *regrades, *source_only])
+
+    assert set(evidence.root_trials) == {root.trial_id}
+    assert set(evidence.sources) == {jobs[0].job_id}
+    assert evidence.active == {root.trial_id}
+    # Only the stored version is one its owner can see.
+    assert len(evidence.hidden) == 2 * many
+    assert (USER, tasks[0].task_id) not in evidence.hidden
+
+
+async def test_a_lineage_walk_binds_as_many_parameters_whatever_its_size(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """Each step of a lineage walk binds its ids as one array, so a walk from more
+    trials than asyncpg's 32767 parameters binds no more than a walk from two."""
+    _, tasks, jobs = await _group(
+        client, session, count=2, key="regrade-walk-binds", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    source = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    _fail(jobs[1], stage="grader", reason="grader_transport")
+    root = await _keep_trial(session, jobs[1], tasks[1], tmp_path, bundle_storage)
+    await session.flush()
+    many = 3
+    parents = [uuid4() for _ in range(many)]
+    walked_jobs, own_jobs = (
+        [uuid4() for _ in range(many)],
+        [uuid4() for _ in range(many)],
+    )
+    walked, own = [uuid4() for _ in range(many)], [uuid4() for _ in range(many)]
+    ids = sa.ARRAY(sa.Uuid)
+
+    async def run(sql: str, **values: UUID | list[UUID]) -> None:
+        """Run *sql* with each id, or id array, bound as one typed parameter."""
+        await session.execute(
+            sa.text(sql).bindparams(
+                *(
+                    sa.bindparam(
+                        name, value, ids if isinstance(value, list) else sa.Uuid
+                    )
+                    for name, value in values.items()
+                )
+            )
+        )
+
+    # Copies of the stored run's rows: each walked trial is a regrade of its own
+    # parent's trial, and each own trial a source-only regrade that grades itself.
+    # The parents copy the second slot's trial, so the source job keeps one trial.
+    await run(
+        """
+        INSERT INTO trials SELECT (jsonb_populate_record(NULL::trials, to_jsonb(r)
+            || jsonb_build_object('trial_id', p, 'trial_name', p::text))).*
+        FROM trials r, unnest(:parents) AS p WHERE r.trial_id = :trial
+        """,
+        parents=parents,
+        trial=root.trial_id,
+    )
+    await run(
+        """
+        INSERT INTO job_submissions SELECT (jsonb_populate_record(
+            NULL::job_submissions, to_jsonb(r)
+            || jsonb_build_object('job_id', l.j, 'retry_of_trial_id', l.p))).*
+        FROM job_submissions r, unnest(:jobs, :parents) AS l(j, p)
+        WHERE r.job_id = :job
+        """,
+        jobs=walked_jobs,
+        parents=parents,
+        job=jobs[0].job_id,
+    )
+    await run(
+        """
+        INSERT INTO job_submissions SELECT (jsonb_populate_record(
+            NULL::job_submissions, to_jsonb(r)
+            || jsonb_build_object('job_id', j, 'source_agent_job_id', r.job_id))).*
+        FROM job_submissions r, unnest(:jobs) AS j WHERE r.job_id = :job
+        """,
+        jobs=own_jobs,
+        job=jobs[0].job_id,
+    )
+    await run(
+        """
+        INSERT INTO jobs SELECT (jsonb_populate_record(NULL::jobs, to_jsonb(r)
+            || jsonb_build_object('job_id', j))).*
+        FROM jobs r, unnest(:jobs) AS j WHERE r.job_id = :job
+        """,
+        jobs=walked_jobs + own_jobs,
+        job=jobs[0].job_id,
+    )
+    await run(
+        """
+        INSERT INTO trials SELECT (jsonb_populate_record(NULL::trials, to_jsonb(r)
+            || jsonb_build_object('trial_id', l.t, 'job_id', l.j,
+                                  'trial_name', l.t::text))).*
+        FROM trials r, unnest(:trials, :jobs) AS l(t, j) WHERE r.trial_id = :trial
+        """,
+        trials=walked + own,
+        jobs=walked_jobs + own_jobs,
+        trial=source.trial_id,
+    )
+    await run(
+        """
+        UPDATE job_submissions s SET retry_of_trial_id = l.t
+        FROM unnest(:trials, :jobs) AS l(t, j) WHERE s.job_id = l.j
+        """,
+        trials=own,
+        jobs=own_jobs,
+    )
+    trials = list(
+        await session.scalars(
+            sa.select(Trial).where(Trial.trial_id == sa.any_(uuid_array(walked + own)))
+        )
+    )
+
+    by_id = {trial.trial_id: trial for trial in trials}
+    connection = await session.connection()
+
+    async def walk(starts: list[Trial]) -> tuple[dict[UUID, RegradeRoot], list[int]]:
+        """Walk *starts*, with how many parameters each statement bound."""
+        bound: list[int] = []
+
+        def count(
+            _conn: object, _cursor: object, sql: str, values: tuple, *_: object
+        ) -> None:
+            """Record each read of trials or jobs; SQLAlchemy's eager relationship loads
+            bind their keys 500 at a time, so they stay under the limit at any size."""
+            if sql.lstrip().startswith(("SELECT job_submissions.", "SELECT trials.")):
+                bound.append(len(values))
+
+        sa.event.listen(connection.sync_connection, "before_cursor_execute", count)
+        try:
+            return await resolve_regrade_roots(session, starts), bound
+        finally:
+            sa.event.remove(connection.sync_connection, "before_cursor_execute", count)
+
+    _, small = await walk([by_id[walked[0]], by_id[own[0]]])
+    resolved, large = await walk(trials)
+
+    # An expanding IN binds one parameter per id, so the larger walk would bind more.
+    assert large == small
+    assert {
+        trial_id: (root.trial.trial_id, root.source_agent_job_id, root.cyclic)
+        for trial_id, root in resolved.items()
+    } == {
+        **{t: (p, None, False) for t, p in zip(walked, parents, strict=True)},
+        **{t: (t, jobs[0].job_id, False) for t in own},
+    }
+    assert all(root.source_failure is None for root in resolved.values())

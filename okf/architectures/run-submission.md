@@ -1386,12 +1386,16 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   refusal to slot count, in the press's `skipped_details` wording (issue 2436: Regrade
   vanished with no reason; a source-only regrade takes the press's own
   `_source_only_refusal`, a root whose regrade is queued or running is named as
-  `_trial_regrade_job` refuses it, and a slot whose own job was purged is named first,
-  as `_create_run_group_attempt_replacement` refuses it). A trial whose version the job's
-  owner (else the viewer) can no longer see is named `no task <id>`, as
-  `retry_grading_job` refuses it for that owner. One `visible_to` read per owner decides
-  this before any task.toml is read, so no viewer sees a hidden version's step names or
-  TOML errors. The runs table shows each reason as an `n × reason` status line in
+  `_trial_regrade_job` refuses it, and a slot whose own job was purged, or is no longer
+  failed, is named first, as `_create_run_group_attempt_replacement` refuses it, such as
+  the cancelled regrades that a Retry cancelled group capped below the group's size leaves
+  current). A trial whose version the job's owner (else the viewer) can no
+  longer see is named `no task <id>`, as `retry_grading_job` refuses it for that owner,
+  and so is a trial whose task row is gone or that has no task id (`no task None`). One
+  `visible_to` read per owner decides this before any task.toml is read, so no viewer
+  sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
+  its lineage walk included, binds its ids as one array, so the preview still loads for a
+  group with more slots than asyncpg's 32767-parameter limit. The runs table shows each reason as an `n × reason` status line in
   the warn color, also when no slot is left and the button is gone. A run that kept a trial is regraded by the
   task page's own `retry_grading_job`, under every refusal it applies (task regrade
   eligibility, task digest, missing agent result, retained evidence), so every lane that
