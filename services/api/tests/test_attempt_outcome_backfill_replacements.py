@@ -871,7 +871,11 @@ async def test_a_walk_below_a_verified_agent_keeps_its_submitters_text(
         await _batch_job(session, retry_of_trial_id=regrade.trial_id, **proven),
     )
 
-    await backfill_attempt_outcomes(session, include_stored_failures=True)
+    # Scoped to the regrade's job, so the walk starts below the agent whichever of the
+    # two random ids sorts first, and its submitter comes from the lookup under test.
+    await backfill_attempt_outcomes(
+        session, job_id=regrade.job_id, include_stored_failures=True
+    )
 
     stored = await session.get(Trial, retry.trial_id, populate_existing=True)
     assert stored is not None
