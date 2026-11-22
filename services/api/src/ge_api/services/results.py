@@ -1721,15 +1721,19 @@ async def _regrade_source_failure(
         return failure if failure is not None and failure.phase == "agent" else None
     failure = recorded_agent_failure(source_payload or {})
     if failure is None and source_payload is not None:
+        # A legacy replacement names only its retry parent: the payload's own job.
+        proof_job_id = source_agent_job_id
+        if proof_job_id is None and retry_of_trial_id is not None:
+            parent = await session.get(Trial, retry_of_trial_id)
+            proof_job_id = parent.job_id if parent is not None else None
         counts = await source_job_trial_counts(
-            session,
-            [source_agent_job_id] if source_agent_job_id is not None else [],
+            session, [proof_job_id] if proof_job_id is not None else []
         )
         if source_agent_refusal(
             source_payload,
             source_agent_requests(
                 source_payload,
-                counts.get(source_agent_job_id) if source_agent_job_id else None,
+                counts.get(proof_job_id) if proof_job_id is not None else None,
             ),
         ):
             failure = unknown_source_agent_failure()

@@ -13,7 +13,10 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     GATEWAY_USAGE_KEY,
     GRADER_EXCEPTION_TYPES,
+    USAGE_FIELDS,
     AttemptFailure,
+    _amount,
+    _recorded_costs,
     classify_agent_phase,
     exception_detail,
     recorded_agent_failure,
@@ -34,6 +37,40 @@ def source_agent_failure_refusal(failure: AttemptFailure | None) -> str | None:
     if failure.code == SOURCE_AGENT_OUTCOME_UNKNOWN:
         return SOURCE_AGENT_OUTCOME_UNAVAILABLE
     return "source agent failed; rerun the agent"
+
+
+#: Grader exceptions no agent phase raises, by Harbor's and SE's error tables: only
+#: these may be admitted as grading-only, since a shared type cannot prove its phase.
+GRADING_ONLY_TYPES = frozenset(
+    {
+        "AddTestsDirError",
+        "DownloadVerifierDirError",
+        "RewardFileEmptyError",
+        "RewardFileNotFoundError",
+        "TaskImageBuildSetupError",
+        "VerifierOutputParseError",
+        "VerifierTimeoutError",
+        "VerifierTransportError",
+    }
+)
+
+
+def _record_proves_agent(record: Mapping[str, Any]) -> bool:
+    """Whether this agent record finished and reached a model: a positive usage count
+    or a recorded cost, never an unknown one."""
+    execution = record.get("agent_execution")
+    if not isinstance(execution, Mapping) or execution.get("finished_at") is None:
+        return False
+    result = record.get("agent_result")
+    if not isinstance(result, Mapping):
+        return False
+    counts = [result.get(field) for field in USAGE_FIELDS]
+    if any(
+        isinstance(count, (int, float)) and not isinstance(count, bool) and count > 0
+        for count in counts
+    ):
+        return True
+    return any((_amount(cost) or 0) > 0 for cost in _recorded_costs(result))
 
 
 def source_gateway_requests(payload: Mapping[str, Any]) -> int | None:
@@ -108,14 +145,13 @@ def source_agent_refusal(
                 continue
             kind = info.get("exception_type") if isinstance(info, Mapping) else None
             kind = kind if isinstance(kind, str) else None
-            if kind in GRADER_EXCEPTION_TYPES:
-                step_blocks = (
-                    step_blocks
-                    or classify_agent_phase(
-                        payload, gateway_requests=proof, include_steps=True
-                    )
-                    is not None
+            if kind in GRADING_ONLY_TYPES:
+                step_blocks = step_blocks or not (
+                    proof is not None or _record_proves_agent(step)
                 )
+            elif kind in GRADER_EXCEPTION_TYPES:
+                # Shared with the agent phase, so it cannot prove the verifier's.
+                step_blocks = True
             elif not scored_agent_error(payload):
                 step_blocks = True
         if marker is not None and (
@@ -139,7 +175,7 @@ def source_agent_refusal(
             kind = kind if isinstance(kind, str) else None
             # A grader exception with the agent proven to have run is grading-only,
             # unless a step recorded its own failure.
-            if proof is not None and kind in GRADER_EXCEPTION_TYPES and not step_blocks:
+            if proof is not None and kind in GRADING_ONLY_TYPES and not step_blocks:
                 return None
             if (
                 _unclassified_exception(info)

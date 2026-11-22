@@ -613,3 +613,51 @@ def test_a_finished_multi_step_source_with_answered_calls_is_admitted() -> None:
         source_agent_refusal(payload, 0)
         == "retained source agent outcome is unavailable"
     )
+
+
+def test_an_agent_shared_quota_error_is_not_grading_only() -> None:
+    """ApiUsageLimitError can come from the agent phase, so proof that the agent ran
+    does not make it a grading-only exception."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(exception_info={"exception_type": "ApiUsageLimitError"})
+    assert (
+        source_agent_refusal(payload, 2)
+        == "retained source agent outcome is unavailable"
+    )
+
+
+def test_an_unproven_step_timeout_is_refused() -> None:
+    """A step's timeout without proof or a recorded call is not grading-only."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 0},
+                "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+                "exception_info": {"exception_type": "VerifierTimeoutError"},
+            }
+        ]
+    )
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
+
+
+def test_a_step_whose_agent_never_finished_is_refused() -> None:
+    """Recorded tokens do not prove a step whose agent execution never finished."""
+    from ge_core.harbor.regrade_policy import source_agent_refusal
+
+    payload = _one_trial_source(
+        step_results=[
+            {
+                "agent_result": {"n_input_tokens": 10},
+                "agent_execution": {},
+                "exception_info": {"exception_type": "VerifierTimeoutError"},
+            }
+        ]
+    )
+    assert (
+        source_agent_refusal(payload) == "retained source agent outcome is unavailable"
+    )
