@@ -497,6 +497,80 @@ def _attest_args(note: Path, okf: Path, *extra: str) -> list[str]:
     ]
 
 
+def test_attest_deduplicates_repeated_note_paths_and_keeps_first_order(
+    tmp_path: Path,
+) -> None:
+    """One record per canonical note is written in first-argument order."""
+    okf = _bundle(tmp_path)
+    other = okf / "architectures" / "other.md"
+    other.write_text(
+        "---\ntype: architecture\ntitle: Other\ndescription: Another note.\n"
+        "status: stable\n---\n# Other\n",
+        encoding="utf-8",
+    )
+
+    result = runner.invoke(
+        app,
+        [
+            "attest",
+            str(tmp_path / NOTE),
+            str(other),
+            str(tmp_path / NOTE),
+            "--by",
+            "codex/a",
+            "--method",
+            "Read both notes.",
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert [record.note for record in records] == [
+        NOTE,
+        "okf/architectures/other.md",
+    ]
+
+
+def test_attest_deduplicates_distinct_paths_to_same_canonical_note(
+    tmp_path: Path,
+) -> None:
+    """Distinct spellings of one note produce one canonical record."""
+    okf = _bundle(tmp_path)
+    note = tmp_path / NOTE
+    alias_dir = note.parent / "alias"
+    alias_dir.mkdir()
+    alias = alias_dir / ".." / note.name
+    assert str(alias) != str(note)
+    assert alias.resolve() == note.resolve()
+
+    result = runner.invoke(
+        app,
+        [
+            "attest",
+            str(alias),
+            str(note),
+            "--by",
+            "codex/a",
+            "--method",
+            "Read the note.",
+            "--name",
+            "a",
+            "--okf",
+            str(okf),
+        ],
+    )
+
+    assert result.exit_code == 0, result.output
+    records, problems = load_attestations(okf)
+    assert problems == []
+    assert [record.note for record in records] == [NOTE]
+
+
 @pytest.mark.parametrize("by", ["", "   "])
 def test_attest_refuses_a_blank_author(tmp_path: Path, by: str) -> None:
     """A blank --by would write a record validation then rejects."""

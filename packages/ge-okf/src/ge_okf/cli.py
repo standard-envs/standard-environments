@@ -427,6 +427,7 @@ def attest_cmd(
     }
     lines = []
     note_names = []
+    seen_note_names: set[str] = set()
     recorded_at = datetime.now(UTC) if retract_time is None else None
     for note in notes:
         if (
@@ -439,6 +440,9 @@ def attest_cmd(
             )
             raise typer.Exit(code=2)
         note_name = note.resolve().relative_to(workspace).as_posix()
+        if note_name in seen_note_names:
+            continue
+        seen_note_names.add(note_name)
         note_names.append(note_name)
         if retract_time is None:
             assert recorded_at is not None

@@ -52,9 +52,10 @@ Run `ge-okf attest <note> --by <author> --method "<reason>" --status unknown
 file; a value without a zone means UTC.
 The CLI updates the unique matching note,
 author and timestamp, preserving its method and time and appending the reason to
-`details`. One command that names multiple notes gives their records the same
-timestamp, so one retraction can target that batch. Unknown rereads remain visible
-but do not confirm the note or satisfy impact coverage. A reread `method` never starts `Dependency-only:`. A symlinked
+`details`. `ge-okf attest` writes one record per canonical note path, in
+first-argument order; repeated paths add no record. All records from one command
+share a timestamp, so one retraction can target the batch. Unknown rereads remain
+visible but do not confirm the note or satisfy impact coverage. A reread `method` never starts `Dependency-only:`. A symlinked
 attestations folder or file is reported
 (ATT-001) and not read. A `dependency-only` record is for a note the impact check names only
 because something it depends on changed: `status: unknown`, and a `method` starting
