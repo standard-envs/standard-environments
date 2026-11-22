@@ -51,14 +51,18 @@ def _ge_core_imports(source: Path) -> set[str]:
     # Review finding shown invalid: a TYPE_CHECKING-only import is copied too, which
     # costs a file and breaks nothing; a real checkout carries it anyway.
     found: set[str] = set()
+    inside = source.is_relative_to(GE_CORE_SRC)
+    package = source.relative_to(GE_CORE_SRC).parts[:-1] if inside else ()
     nodes: list[ast.AST] = [ast.parse(source.read_text())]
     while nodes:
         node = nodes.pop()
         if isinstance(node, ast.ExceptHandler):
             continue
-        if isinstance(node, ast.ImportFrom) and node.module and not node.level:
-            found.add(node.module)
-            found.update(f"{node.module}.{alias.name}" for alias in node.names)
+        if isinstance(node, ast.ImportFrom):
+            base = package[: len(package) - node.level + 1] if node.level else ()
+            module = ".".join([*base, *(node.module.split(".") if node.module else [])])
+            found.add(module)
+            found.update(f"{module}.{alias.name}" for alias in node.names)
         elif isinstance(node, ast.Import):
             found.update(alias.name for alias in node.names)
         nodes.extend(ast.iter_child_nodes(node))
@@ -111,6 +115,21 @@ def test_ge_core_imports_leave_out_except_fallbacks(tmp_path: Path) -> None:
     found = {name for name in _ge_core_imports(source) if _ge_core_file(name)}
 
     assert found == {"ge_core.process_identity"}
+
+
+def test_ge_core_imports_follow_relative_imports(tmp_path, monkeypatch) -> None:
+    """A module's relative imports of its siblings are derived as their dotted names."""
+    package = tmp_path / "ge_core"
+    package.mkdir()
+    for name in ("__init__", "b", "c"):
+        (package / f"{name}.py").write_text("")
+    source = package / "a.py"
+    source.write_text("from .b import x\nfrom . import c\n")
+    monkeypatch.setattr(sys.modules[__name__], "GE_CORE_SRC", tmp_path)
+
+    found = {name for name in _ge_core_imports(source) if _ge_core_file(name)}
+
+    assert found == {"ge_core", "ge_core.b", "ge_core.c"}
 
 
 def test_the_copied_hook_tooling_imports_on_a_bare_interpreter(tmp_path: Path) -> None:
