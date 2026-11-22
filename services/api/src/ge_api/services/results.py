@@ -2026,26 +2026,26 @@ async def ingest_trial_result(
         if grading_only and lineage is not None
         else None
     )
-    source_job_id = (
-        lineage.source_agent_job_id or lineage.source_job_id
-        if lineage is not None
-        else None
-    )
-    source_counts = (
-        await source_job_trial_counts(
-            session, [source_job_id] if source_job_id is not None else []
-        )
-        if grading_only and evidence.agent_record is not None
-        else {}
-    )
-    source_requests = (
-        source_agent_requests(
-            lineage.source_payload,
-            source_counts.get(source_job_id) if source_job_id is not None else None,
-        )
-        if lineage is not None and lineage.source_payload is not None
-        else None
-    )
+    source_requests: int | None = None
+    if grading_only and evidence.agent_record is not None and lineage is not None:
+        if lineage.source_agent_job_id is not None:
+            # A source-only replacement: the agent job's whole payload set proves it.
+            source_payloads = (
+                await source_agent_trial_payloads(
+                    session, {lineage.source_agent_job_id}
+                )
+            ).get(lineage.source_agent_job_id, [])
+            source_requests = job_gateway_requests(source_payloads)
+        elif lineage.source_payload is not None and lineage.source_job_id is not None:
+            source_counts = await source_job_trial_counts(
+                session, [lineage.source_job_id]
+            )
+            source_requests = source_agent_requests(
+                lineage.source_payload, source_counts.get(lineage.source_job_id)
+            )
+    if not source_requests:
+        # Zero answered calls prove nothing; the recorded counts decide.
+        source_requests = None
     source_no_calls = (
         classify_agent_phase(
             evidence.agent_record,
