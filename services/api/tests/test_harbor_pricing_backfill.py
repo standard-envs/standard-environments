@@ -197,7 +197,7 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     assert (again.scanned, again.updated) == (2, 0)
     # Argon is already in the bundled map (litellm 1.109.0, #2479), so its
     # absence does not show that the swap was restored. Identity misses an
-    # in-place write; the copied entries catch that write. Review 2026-11-21.
+    # in-place write; the copied entries catch that write.
     assert litellm.model_cost is bundled
     assert litellm.model_cost == bundled_entries
 
