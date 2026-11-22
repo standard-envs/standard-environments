@@ -393,9 +393,10 @@ the new pin:
 - An empty `exception_type` column.
 - `resolved_model_name` set to the requested `model_name`, and the evaluation settings
   re-derived for that trial by `backfill_evaluation_configs`.
-- Its `harbor_run` job set `succeeded` by `_promote_graded_jobs` when every trial in it now
-  counts and the job's stored errors repeat only failures of its repaired attempts (this
-  one's, and each earlier repair's from its `_ge_refusal_repair` audit), because boards
+- Its `harbor_run` job set `succeeded` by `_promote_graded_jobs` when a trial in it now
+  counts (and not every attempt failed, the rule the demotion reads) and the job's
+  stored errors repeat only failures of its repaired attempts (this one's, and each
+  earlier repair's from its `_ge_refusal_repair` audit), because boards
   count only succeeded jobs. On 2026-11-17 all five stored stops sat in one-trial jobs
   that had failed that way.
 
@@ -509,7 +510,10 @@ A verifier that never started (teardown failed after the timeout), a judge that
 printed NOT SCORED, a reward error, or a timeout with no model calls still fails;
 unknown usage does not, so a hung agent also scores 0. Harbor exits non-zero for such a job, so the worker's
 `_promote_graded_agent_errors` ends a `harbor_run` job `succeeded` once a trial carries
-`_ge_timeout_zero` and every trial has a complete grade (`completed_graded_run(every_trial=True)`).
+`_ge_timeout_zero`, the job has full inventory and a counted trial, and not every
+attempt failed (`jobs_with_every_attempt_failed`, the rule that fails a job). A mixed
+job, one timeout 0 beside a genuinely failed trial, now ends `succeeded` live, as the
+terminal pass already does for a job whose attempts did not all fail.
 `attempt-outcome-backfill --include-graded-timeouts` writes the same 0 for
 timeouts ingested before this rule and flips their jobs.
 Evidence refused for any reason other than `verifier_isolation_unproven` cannot
@@ -560,9 +564,9 @@ whose grader attested `batch_grader_incomplete`, which ingest fails as
 `verifier_not_scored`, also stays failed. A rewardless split grade always carries that
 reason, so this pass never writes a 0. It is not paged by
 `--limit`: the outcome cursor never visits failed attempts. A job flips to succeeded only
-when every trial counts and its `last_error` and `terminal_error` are empty or repeat a
-rescored attempt's own failure message; both passes lock submissions in job UUID order
-before trial rows. The timeout repair also clears a one-machine trial's stored
+when a trial counts (and not every attempt failed) and its `last_error` and
+`terminal_error` are empty or repeat a rescored attempt's own failure message; both
+passes lock submissions in job UUID order before trial rows. The timeout repair also clears a one-machine trial's stored
 `AgentSafetyRefusalError` column and leaves a stored `NonZeroAgentExitCodeError` one. Ingest deleted the criterion rows of every attempt it
 failed, so an applied run then runs the verifier-details backfill on exactly the trials
 both passes rescored (`backfill_verifier_details(trial_ids=...)`), reading the criteria back
@@ -696,14 +700,16 @@ Rules that keep it honest:
 - **A succeeded job can move to failed after a backfill.** A later failure path
   (`fail_stored_attempt`: the attempt-outcome backfill and the grader-refusal pass)
   can fail the last counted trial of a job the terminal pass already acked
-  `succeeded`. Each path then runs `job_demotion.demote_failed_jobs` for the jobs it
+  `succeeded`; every `harbor_run` job on every lane can move (the query has no lane
+  filter). Each path then runs `job_demotion.demote_failed_jobs` for the jobs it
   hit, in a fresh transaction after its own commit, and the worker runs it again in
   `finish` after the ack committed, so whichever side commits second reads the
   other's trials and no lock is taken. The command also demotes every `succeeded`
   `harbor_run` job already holding a stored failed attempt
   (`jobs_with_stored_failures`), so a backfill stopped between its trial commit and
   its demotion heals on the next run (`--job-id` limits that to the one job); a dry
-  run demotes nothing. The demotion fails a
+  run demotes nothing. The command schedules no automatic run-group retry for a job
+  it demotes; only the worker's `finish` does. The demotion fails a
   still-`succeeded` job whose trials all failed with the terminal pass's own
   classification (`attempts_failure`, else `stored_trials_failure`), and writes
   `status`, `terminal_status`, the error columns and `failure_*`, all watched by the
@@ -711,7 +717,8 @@ Rules that keep it honest:
   then rereads the trials and puts those columns back for a job a soft-refusal repair
   restored meanwhile: the write waits for a repair holding the row, so the reread sees
   its commit; a repair that starts later finds the job failed and applies its usual
-  promotion check, which still needs matching errors and a complete counted result.
+  promotion check: matching errors, full inventory, a counted trial, and not every
+  attempt failed, the same rule the demotion reads.
 - **A job whose result processing is exhausted still gets a classification**
   (ticket 445). `_finalize_terminalization_failure` runs when
   `terminalization_attempts` reaches `max_attempts`, a path that never calls
@@ -1296,7 +1303,10 @@ their rechecks, both missing needs r1 < t2 and r2 < t1, which no order allows, s
 is taken. Live ingest of a source's own failure walks no replacement, before or after
 this change, so it is not one of the two writers. A recheck that fails a replacement asks again for the walk below it, which the
 same background task runs once that commit lands, so the backfill command's drain waits
-for the whole chain before it exits. A process
+for the whole chain before it exits. Each recheck that fails a replacement also asks for
+`demote_failed_jobs` on the jobs it touched (`ask_demotion`, run after that recheck's commit
+like every other caller's demotion), so a job whose last counted attempt a recheck fails
+ends failed with no further command. A process
 that stops between a commit and its recheck, by a crash or by `stop_beside` cancelling
 it at a graceful shutdown, or a recheck that raises (logged as `replacement source
 recheck failed` with the error's class only, since a database error repeats its bound
@@ -1510,8 +1520,9 @@ count toward this inventory but are excluded from displayed grades. A counted tr
 has finished, carries eligible grade provenance, has no exception or failed
 classification, is not a no-answer without agent output tokens, and carries an explicit
 scored primary `reward` with no errored reward dimensions. The worker's timeout
-promotion and the attempt-outcome backfill repair job status, so they keep the
-stricter `every_trial=True` form: every authoritative trial counted. Filtering precedes
+promotion and the attempt-outcome backfill repair job status: a job needs full
+inventory, a counted trial and not every attempt failed. the old `every_trial=True` form (every
+authoritative trial counted) is no longer the rule for either. Filtering precedes
 pagination and composes with the existing caller visibility policy. Missing
 historical evidence is not inferred from a numeric zero or rewritten here.
 

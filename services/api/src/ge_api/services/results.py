@@ -80,7 +80,7 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
-from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+from ge_api.services.attempt_outcome_backfill import ask_demotion, fail_stored_attempt
 from ge_api.services.bundles import harbor_content_digest_from_entries
 from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
@@ -1802,11 +1802,10 @@ async def _recheck_replacement(
         if retry_of_trial_id is not None
         else None
     )
-    # Review finding shown invalid: a job's status is not this writer's, since
-    # `fail_stored_attempt` changes no job for any of its callers; demoting a job whose
-    # trials all failed is its own change to every backfill.
     if failure := await read(session, source_payload=source_payload):
-        await fail_stored_attempt(session, trial, failure)
+        jobs: set[UUID] = set()
+        await fail_stored_attempt(session, trial, failure, jobs=jobs)
+        ask_demotion(session, jobs)
 
 
 async def ingest_trial_result(

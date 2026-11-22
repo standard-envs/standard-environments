@@ -4569,6 +4569,8 @@ async def _demote_failed_jobs(
     left by an interrupted run, after its commit; a dry run writes nothing."""
     if dry_run:
         return
+    # The stranded sweep lies outside any page, so it ignores `--limit` and `--after`
+    # and only `--job-id` scopes it.
     async with session_scope() as session:
         stranded = await jobs_with_stored_failures(session, job_id)
         demoted = await demote_failed_jobs(session, {*job_ids, *stranded})

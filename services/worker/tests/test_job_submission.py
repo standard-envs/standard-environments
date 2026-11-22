@@ -9038,11 +9038,11 @@ async def test_a_harbor_failed_timeout_job_finishes_once_its_zero_is_scored(
 
 
 @pytest.mark.parametrize("case", ["mixed", "runner_reason", "cancelled"])
-async def test_a_timeout_zero_promotes_only_a_harbor_failure_with_every_trial_graded(
+async def test_a_timeout_zero_promotes_a_harbor_failure_unless_the_job_failed_otherwise(
     session, users, ingested_task, bundle_storage, tmp_path, case
 ):
-    """An ungraded sibling, a runner failure reason or a cancellation keeps the
-    outcome Harbor reported, even beside a scored timeout 0."""
+    """A runner failure reason or a cancellation keeps the outcome Harbor reported, even
+    beside a scored timeout 0; a failed sibling does not, the demotion rule's job."""
     from ge_api.services.results import _TrialEvidence, ingest_trial_result
 
     service = make_service(
@@ -9100,7 +9100,12 @@ async def test_a_timeout_zero_promotes_only_a_harbor_failure_with_every_trial_gr
         failure_reason="vm_preempted" if case == "runner_reason" else None,
     )
 
-    assert await service._promote_graded_agent_errors(session, job, handle) is handle
+    after = await service._promote_graded_agent_errors(session, job, handle)
+
+    if case == "mixed":
+        assert (after.status, after.error) == (RunStatus.SUCCEEDED, None)
+    else:
+        assert after is handle
 
 
 async def test_usage_reconciliation_reads_the_promoted_status(

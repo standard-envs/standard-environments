@@ -268,10 +268,10 @@ def leaderboard_counted_trial(trial: type[Trial] = Trial) -> sa.ColumnElement[bo
 
 
 def completed_graded_run(
-    *, status: RunStatus | None = RunStatus.SUCCEEDED, every_trial: bool = False
+    *, status: RunStatus | None = RunStatus.SUCCEEDED
 ) -> sa.ColumnElement[bool]:
-    """Jobs of the selected status and full inventory holding a counted trial, or with
-    `every_trial` whose authoritative trials all count; `None` skips the status."""
+    """Jobs of the selected status and full inventory holding a counted trial; `None`
+    skips the status."""
     complete = counted_trial(Trial)
     persisted_count = (
         sa.select(sa.func.count(Trial.trial_id))
@@ -290,12 +290,8 @@ def completed_graded_run(
     )
     retained = (Trial.job_id == JobSubmission.job_id, authoritative_trial(Trial))
     status_matches = JobSubmission.status == status if status is not None else sa.true()
-    if not every_trial:
-        counted = sa.exists().where(*retained, complete).correlate(JobSubmission)
-        return sa.and_(status_matches, full_inventory, counted)
-    has_trial = sa.exists().where(*retained).correlate(JobSubmission)
-    incomplete = sa.exists().where(*retained, ~complete).correlate(JobSubmission)
-    return sa.and_(status_matches, full_inventory, has_trial, ~incomplete)
+    counted = sa.exists().where(*retained, complete).correlate(JobSubmission)
+    return sa.and_(status_matches, full_inventory, counted)
 
 
 def _errored_reward(trial: type[Trial]) -> sa.ColumnElement[bool]:

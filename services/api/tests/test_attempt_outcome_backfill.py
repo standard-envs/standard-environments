@@ -1308,11 +1308,11 @@ async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
     assert "graded_timeout" not in out
 
 
-async def test_a_rescored_agent_exit_leaves_a_job_whose_other_trial_failed(
+async def test_a_rescored_agent_exit_promotes_a_job_whose_other_trial_failed(
     session, users
 ):
-    """The job succeeds only when every trial counts: a second attempt that made no
-    model call stays failed, and so does its job."""
+    """The job succeeds once any attempt counts, as the demotion rule says: a second
+    attempt that made no model call stays failed and the job is promoted."""
     from ge_api.db.tables import JobSubmission
     from ge_core.ports.runner import RunStatus
 
@@ -1326,10 +1326,10 @@ async def test_a_rescored_agent_exit_leaves_a_job_whose_other_trial_failed(
     )
 
     assert report.rescored_agent_exit_trial_ids == [called]
-    assert report.repaired_job_ids == []
-    submission = await session.get(JobSubmission, job_id)
-    assert submission.status == RunStatus.FAILED
-    assert submission.terminal_error == _REFUSAL_MESSAGE
+    assert report.repaired_job_ids == [job_id]
+    submission = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert submission.status == RunStatus.SUCCEEDED
+    assert submission.terminal_error is None
 
 
 async def test_a_rescored_agent_exit_keeps_a_job_error_naming_another_failure(
