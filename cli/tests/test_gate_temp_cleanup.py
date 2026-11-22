@@ -639,9 +639,9 @@ def test_a_command_the_gate_started_keeps_its_folder_until_it_ends(
     written = threading.Event()
     real_record = run_touched_tests.record_child_in_scopes
 
-    def record(pid: int, group: int | None = None) -> None:
+    def record(pid: int) -> None:
         """Record the child, then tell the test its marker is in place."""
-        real_record(pid, group)
+        real_record(pid)
         recorded.append(pid)
         written.set()
 
@@ -692,9 +692,9 @@ def test_a_command_is_recorded_in_every_open_scope(tmp_path, monkeypatch) -> Non
     recorded = threading.Event()
     real_record = run_touched_tests.record_child_in_scopes
 
-    def record(pid: int, group: int | None = None) -> None:
+    def record(pid: int) -> None:
         """Record the child, then tell the test its markers are in place."""
-        real_record(pid, group)
+        real_record(pid)
         recorded.set()
 
     def markers(folder: Path) -> list[str]:
@@ -993,51 +993,43 @@ def test_an_interrupt_kills_a_command_that_ignores_the_stop(
             os.kill(pid, 0)
 
 
-def test_a_callers_own_group_is_recorded_but_never_signalled(
-    tmp_path, monkeypatch
-) -> None:
-    """A caller's own `process_group` keeps its group, and its folder rests on the pid
-    alone: the runner never signals a group it did not create."""
+def test_the_runner_refuses_a_callers_own_group(tmp_path, monkeypatch) -> None:
+    """The runner owns the command's group: a caller asking for another group or its own
+    session is refused before anything starts."""
     from scripts import run_touched_tests
 
     root = _gate_root(tmp_path)
-    seen: list[dict] = []
+    started: list[dict] = []
     real_popen = run_touched_tests.subprocess.Popen
 
     def watched(command, **options):
-        """Note the options, then start the real command."""
-        seen.append(dict(options))
+        """Note the options of every command that starts."""
+        started.append(dict(options))
         return real_popen(command, **options)
 
-    recorded: list[tuple[int, int | None]] = []
-    real_record = run_touched_tests.record_child_in_scopes
-
-    def record(pid: int, group: int | None = None) -> None:
-        """Note a recorded child and its group, then record it as the runner does."""
-        recorded.append((pid, group))
-        real_record(pid, group)
-
     monkeypatch.setattr(run_touched_tests.subprocess, "Popen", watched)
-    monkeypatch.setattr(run_touched_tests, "record_child_in_scopes", record)
     with gate_temp_dir("ge-prepush-tree-", root=root):
-        run_touched_tests.run(
-            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=-1
-        )
+        for option in ({"process_group": -1}, {"start_new_session": True}):
+            with pytest.raises(ValueError, match="run owns the command"):
+                run_touched_tests.run(
+                    [sys.executable, "-c", "import sys; sys.exit(0)"], **option
+                )
+        # The explicit defaults ask for nothing, so the runner still names the group.
+        for accepted in (
+            {"process_group": None, "start_new_session": False},
+            {"process_group": 0},
+        ):
+            run_touched_tests.run(
+                [sys.executable, "-c", "import sys; sys.exit(0)"], **accepted
+            )
 
-        assert seen[0].get("process_group") == -1
-        assert [group for _pid, group in recorded] == [None], recorded
-
-        run_touched_tests.run(
-            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=None
-        )
-
-        assert recorded[-1][1] is None, recorded
-
-        run_touched_tests.run(
-            [sys.executable, "-c", "import sys; sys.exit(0)"], process_group=0
-        )
-
-        assert recorded[-1][1] == recorded[-1][0], recorded
+    commands = [
+        options
+        for options in started
+        if options.get("start_new_session") or "process_group" in options
+    ]
+    assert len(commands) == 2, commands
+    assert all(options["process_group"] == 0 for options in commands), commands
 
 
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:
@@ -1154,7 +1146,7 @@ def test_a_stop_reaches_a_child_group_once(tmp_path, monkeypatch) -> None:
             gate_temp_dir("ge-prepush-tree-", root=root),
             gate_temp_dir("ge-prepush-contracts-", root=root),
         ):
-            gate_temp.record_child_in_scopes(child.pid, child.pid)
+            gate_temp.record_child_in_scopes(child.pid)
             _readable(ready_r)
             assert os.read(ready_r, 1) == b"g", "the child never ignored TERM"
             real_killpg = gate_temp.os.killpg
@@ -1194,6 +1186,7 @@ def test_a_failed_handler_install_restores_the_earlier_ones(
             raise ValueError("refused")
         return real(number, handler)
 
+    sentinel = signal.getsignal(signal.SIGTERM)
     monkeypatch.setattr(gate_temp, "signal", types.SimpleNamespace(signal=flaky))
     owned = gate_temp._Owned(folder)
     with pytest.raises(ValueError):
@@ -1201,6 +1194,7 @@ def test_a_failed_handler_install_restores_the_earlier_ones(
     owned.restore()
 
     assert calls == [signal.SIGTERM, signal.SIGINT, signal.SIGTERM], calls
+    assert signal.getsignal(signal.SIGTERM) is sentinel, "the stop handler was left on"
 
 
 def test_a_failed_record_stops_the_child_before_the_held_stop(
@@ -1327,59 +1321,26 @@ def test_a_raising_handler_does_not_stop_the_other_held_stops(tmp_path) -> None:
     assert sorted(seen) == [signal.SIGHUP, signal.SIGTERM], seen
 
 
-def test_signal_children_skips_a_pid_only_record(tmp_path, monkeypatch) -> None:
-    """A folder's pid-only record protects it but owns no group: only the child the
-    runner named a group for takes the forwarded stop."""
-    root = _gate_root(tmp_path)
-    folder = root / "ge-prepush-tree-pid-only"
-    folder.mkdir()
-    (folder / OWNER_FILE).write_text("999999999\n")
-    first = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
-    )
-    second = subprocess.Popen(
-        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
-    )
-    sent: list[int] = []
-    real = gate_temp.os.killpg
-
-    def watched(pgid: int, number: int) -> None:
-        """Note each group signal, then send it."""
-        sent.append(pgid)
-        real(pgid, number)
-
-    try:
-        with gate_temp_dir("ge-prepush-tree-", root=root):
-            gate_temp.record_child(folder, first.pid)
-            gate_temp.record_child(folder, second.pid, second.pid)
-            gate_temp.os.killpg = watched
-            try:
-                gate_temp._signal_children(signal.SIGTERM)
-            finally:
-                gate_temp.os.killpg = real
-
-            assert sent == [second.pid], sent
-    finally:
-        for child in (first, second):
-            child.kill()
-            child.wait()
-
-
 def test_an_in_memory_child_with_a_stale_identity_reads_dead(tmp_path) -> None:
     """The in-memory record carries the identity the marker has: a reused pid with a
     different start identity keeps no folder."""
     root = _gate_root(tmp_path)
     folder = root / "ge-prepush-tree-in-memory"
     folder.mkdir()
-    gate_temp.record_child(folder, os.getpid())
-    (folder / gate_temp.CHILDREN_DIR / str(os.getpid())).unlink()
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
+    )
     try:
+        gate_temp.record_child(folder, child.pid)
+        (folder / gate_temp.CHILDREN_DIR / str(child.pid)).unlink()
         # No marker: only the in-memory record can answer, and it must.
         assert gate_temp._children_alive(folder)
-        gate_temp._CHILDREN[str(folder)] = {os.getpid(): "0" * 16}
+        gate_temp._CHILDREN[str(folder)] = {child.pid: "0" * 16}
         assert not gate_temp._children_alive(folder), "a reused pid kept the folder"
     finally:
-        gate_temp.forget_child(folder, os.getpid())
+        child.kill()
+        child.wait()
+        gate_temp.forget_child(folder, child.pid)
 
 
 def test_a_marker_whose_identity_probe_failed_still_reads_alive(
@@ -1670,7 +1631,9 @@ def test_a_scope_keeps_its_folder_while_a_child_it_started_runs(tmp_path) -> Non
     folder = root / "ge-prepush-contracts-child"
     folder.mkdir()
     gate_temp._write_marker(folder / OWNER_FILE, f"{os.getpid()} -")
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], process_group=0
+    )
     owned = gate_temp._Owned(folder)
     gate_temp._ACTIVE.append(owned)
     record_child(folder, child.pid)

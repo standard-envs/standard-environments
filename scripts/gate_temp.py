@@ -144,31 +144,16 @@ def _clean_all() -> None:
             owned.clean()
 
 
-def _marker_group(marker: Path) -> int | None:
-    """The group a child marker names, or None for a pid-only record the runner may not
-    signal: the caller, not the gate, owns that group."""
-    try:
-        fields = marker.read_text(encoding="utf-8").strip().split()
-    except OSError:
-        return None
-    if len(fields) < 3:
-        return None
-    try:
-        return int(fields[2])
-    except ValueError:
-        return None
-
-
 def _signal_children(number: int) -> None:
-    """Forward *number* once to each child group this process recorded and owns, so a
-    wrapper such as make passes it to the recipes that write into its folder."""
+    """Forward *number* once to each child group this process recorded, so a wrapper
+    such as make passes it to the recipes that write into its folder."""
     signalled: set[int] = set()
     for folder_text, pids in list(_CHILDREN.items()):
         for pid in list(pids):
             if pid in signalled:
                 continue
             marker = Path(folder_text) / CHILDREN_DIR / str(pid)
-            if _marker_group(marker) != pid or not _marker_alive(marker):
+            if not _marker_alive(marker):
                 continue
             signalled.add(pid)
             with contextlib.suppress(ProcessLookupError, PermissionError):
@@ -543,22 +528,19 @@ def deliver_held_stops() -> None:
         raise first
 
 
-def record_child(folder: Path, pid: int, group: int | None = None) -> None:
-    """Record child *pid*, and the group it leads, under *folder*, in memory and on
+def record_child(folder: Path, pid: int) -> None:
+    """Record child *pid*, which leads its own group, under *folder*, in memory and on
     disk, so any prune leaves the folder while it or its recipes run."""
     _CHILDREN.setdefault(str(folder), {})[pid] = _identity(pid)
-    text = _marker_text(pid)
-    if group is not None:
-        text = f"{text} {group}"
     children = folder / CHILDREN_DIR
     children.mkdir(mode=0o700, exist_ok=True)
-    _write_marker(children / str(pid), f"{text}\n")
+    _write_marker(children / str(pid), f"{_marker_text(pid)} {pid}\n")
 
 
-def record_child_in_scopes(pid: int, group: int | None = None) -> None:
-    """Record *pid* and *group* under every open scope the command may read or write."""
+def record_child_in_scopes(pid: int) -> None:
+    """Record *pid* under every open scope the command may read or write."""
     for owned in list(_ACTIVE):
-        record_child(owned.path, pid, group)
+        record_child(owned.path, pid)
 
 
 def forget_child(folder: Path, pid: int) -> None:

@@ -298,18 +298,17 @@ def web_readers(paths: list[str]) -> list[str]:
 
 def run(command: list[str], **options: Any) -> None:
     """Run *command* through `Popen` with *options*, raising on a non-zero exit; `input`
-    feeds stdin, and an open scope records it and its group until its marker exists."""
+    feeds stdin, and the runner owns the command's process group."""
     data = options.pop("input", None)
-    # A scope records every command it starts: the group for one the runner named, and
-    # only the pid for a group the caller chose, which the runner never signals.
-    passed = "process_group" in options
-    owned = not options.get("start_new_session") and (
-        not passed or options.get("process_group") == 0
-    )
-    scope = has_open_scope()
-    isolated = owned and scope
-    if owned and scope:
-        options.setdefault("process_group", 0)
+    # Inside a gate scope the runner owns the command's group: it records it and signals
+    # it, so a caller cannot keep a group the gate would then have to guess about.
+    isolated = has_open_scope()
+    if isolated:
+        if options.get("process_group") not in (None, 0) or options.get(
+            "start_new_session"
+        ):
+            raise ValueError("run owns the command's process group in a gate")
+        options["process_group"] = 0
     if data is not None:
         options.setdefault("stdin", subprocess.PIPE)
     stopped = False
@@ -320,8 +319,7 @@ def run(command: list[str], **options: Any) -> None:
             child = subprocess.Popen(command, **options)
             if isolated:
                 group = child.pid
-            if scope:
-                record_child_in_scopes(child.pid, group)
+                record_child_in_scopes(child.pid)
         if data is not None:
             child.communicate(data)
             code = child.returncode
