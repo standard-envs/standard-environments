@@ -31,6 +31,8 @@ from ge_api.services.bundles import ingest_bundle
 from ge_api.testing import SuiteSession, as_user, write_bundle
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord, TerminalFailure
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.harbor.pin import running_harbor_commit
+from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.ports.identity import Principal, Role
 
 
@@ -481,6 +483,91 @@ async def test_a_refused_batch_source_does_not_read_the_next_tree(
         )
     )
     assert current == later.job_id
+
+
+async def test_a_refused_batch_trial_leaves_its_slot_to_a_later_batch_trial(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+) -> None:
+    """After a refusal, a later Batch source that kept its trial takes the slot and an
+    unread one is skipped, from one trial read rather than a lookup per source."""
+    dataset_id, tasks = await _benchmark(session, count=3)
+    for task in tasks:
+        task.archive_digest = source_bundle
+    request = _request(dataset_id, tasks, key="budget-refused-batch-trial")
+    request["run"]["n_attempts"] = 1
+    request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", _bare_sandboxes
+    )
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    by_task = {task.task_id: task for task in tasks}
+    sources = []
+    for child in created.json()["children"]:
+        source = await session.get(JobSubmission, UUID(child["job_id"]))
+        await _retain_attested_agent_phase(
+            session,
+            source,
+            by_task[source.task_id],
+            tmp_path / str(source.job_id),
+            bundle_storage,
+        )
+        _fail(source, stage="grader", reason="capacity_unavailable")
+        sources.append(source)
+    first, unread, kept = sorted(sources, key=lambda source: source.task_id)
+    refused = await _keep_trial(
+        session, first, by_task[first.task_id], tmp_path, bundle_storage
+    )
+    refused.exception_type = "RegradeError"
+    refused.harbor_payload = {
+        HARBOR_COMMIT_KEY: running_harbor_commit(),
+        "agent_result": {"completed": True},
+        "exception_info": {
+            "exception_type": "RegradeError",
+            "exception_message": (
+                f"Task '{by_task[first.task_id].name}' cannot regrade source trial "
+                f"'{refused.trial_name}': /logs/agent/trajectory.json: collection "
+                "failed in the source trial; the record does not contain it"
+            ),
+        },
+    }
+    trial = await _keep_trial(
+        session, kept, by_task[kept.task_id], tmp_path, bundle_storage
+    )
+    await session.flush()
+    probes: list[str] = []
+
+    def capture(conn, cursor, statement, parameters, context, executemany) -> None:
+        """Record a trial-exists lookup bound to one later source's id alone."""
+        if " ".join(statement.split()).startswith(
+            "SELECT EXISTS (SELECT * FROM trials WHERE trials.job_id = $"
+        ) and any(str(source.job_id) in repr(parameters) for source in (unread, kept)):
+            probes.append(statement)
+
+    bind = session.sync_session.bind
+    sa.event.listen(bind, "before_cursor_execute", capture)
+    try:
+        response = await client.post(
+            f"/run-groups/{group_id}/retry",
+            json={
+                "idempotency_key": "budget-refused-batch-trial-1",
+                "max_replacements": 1,
+                "action": "regrade",
+            },
+            headers=as_user(USER),
+        )
+    finally:
+        sa.event.remove(bind, "before_cursor_execute", capture)
+    assert response.status_code == 202, response.text
+    body = response.json()
+    assert body["created_count"] == 1, body
+    assert body["skipped_reasons"].get("replacement_limit") == 1, body
+    replacement = await session.get(JobSubmission, UUID(body["replacement_job_ids"][0]))
+    assert replacement is not None
+    assert replacement.retry_of_trial_id == trial.trial_id
+    assert probes == []
 
 
 async def test_a_source_outside_the_read_set_does_not_become_unavailable(

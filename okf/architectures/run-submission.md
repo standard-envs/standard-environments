@@ -1149,7 +1149,9 @@ since in production they were mostly quotas that reset hours later.
   not a separate cap. A Batch source outside that read stays outside it, including
   when an earlier source is refused and spends no slot, because reading the tree
   then would hold the retry lock. A source the limit already excludes is skipped
-  before its trial lookup, so that lookup does not run under the retry lock.
+  before its trial lookup, so that lookup does not run under the retry lock. Which
+  of those Batch sources kept a trial is read in one query, when the first of them
+  still has a slot.
   A source graded from its trial follows the unspent
   slot budget, so that refusal does not block it. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.

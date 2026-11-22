@@ -3481,25 +3481,38 @@ async def _retry_run_group_failures(
         # Read under the row lock, so the reopen follows a racing cancel's stamps.
         group.reopened_at = datetime.now(UTC)
         await session.flush()
+    unbudgeted_batch = (
+        {
+            job_id
+            for job_id, source_rows in rows_by_source.items()
+            if job_id not in budgeted_source_ids
+            and job_id not in source_snapshots
+            and _batch_grader_source(source_rows[0].source)
+        }
+        if budgeted_source_ids is not None
+        else set()
+    )
+    batch_trials: set[UUID] | None = None
     for source_job_id, source_rows in rows_by_source.items():
-        source = source_rows[0].source
         if len(source_rows) > remaining:
             skipped_reasons["replacement_limit"] += len(source_rows)
             continue
+        if source_job_id in unbudgeted_batch and batch_trials is None:
+            # Which unbudgeted Batch sources kept a trial, read in one query for all.
+            batch_trials = set(
+                await session.scalars(
+                    sa.select(Trial.job_id)
+                    .where(Trial.job_id == sa.any_(uuid_array(unbudgeted_batch)))
+                    .distinct()
+                )
+            )
         # Review finding shown invalid for an unread Batch source: giving it the
         # unspent slot would read its tree under the retry lock, or refuse it as
         # unavailable. A source that does not need that read still follows the
         # unspent slot budget, including after a refusal that spends nothing.
-        unread_batch = (
-            budgeted_source_ids is not None
-            and source_job_id not in budgeted_source_ids
-            and source.job_id not in source_snapshots
-            and _batch_grader_source(source)
-            and not await session.scalar(
-                sa.select(sa.exists().where(Trial.job_id == source.job_id))
-            )
-        )
-        if unread_batch:
+        if source_job_id in unbudgeted_batch and source_job_id not in (
+            batch_trials or ()
+        ):
             skipped_reasons["replacement_limit"] += len(source_rows)
             continue
         source_replacements: list[UUID] = []

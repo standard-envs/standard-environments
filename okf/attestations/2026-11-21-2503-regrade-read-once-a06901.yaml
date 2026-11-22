@@ -103,3 +103,10 @@
   status: pass
   method: "Read the Batch-evidence paragraph against the locked regrade loop. A source the replacement limit already excludes is skipped before its trial lookup. The rest of the note was not re-read."
   details: "A spent replacement slot no longer looks up that source's trial under the retry lock."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2503-regrade-read-once"
+  at: "2026-11-22T14:06:30.097489Z"
+  kind: reread
+  status: pass
+  method: "Read the operator Regrade budget paragraph against _retry_run_group_failures' replacement loop in run_group_retries.py after replacing the per-source trial lookup with one batched read"
+  details: "The paragraph now says which unbudgeted Batch sources kept a trial is read once, as one array, when the first of them still has a slot."
