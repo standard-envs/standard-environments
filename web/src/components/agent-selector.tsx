@@ -121,7 +121,7 @@ function firstSelectableRoute(
     if (!isByokRoute(route)) continue;
     if (route.catalog.freshness === "unavailable") continue;
     const id = route.catalog.models
-      ? route.catalog.models.find((model) => model.available)?.providerModelId
+      ? route.catalog.models.find((model) => model.available)?.harborModelName
       : route.catalog.choices[0];
     if (id) return { providerModelId: id, gateway: "litellm", credentialId: route.credentialId };
   }
@@ -534,7 +534,7 @@ const PRICE_TTL_MS = 24 * 60 * 60 * 1000;
 interface ListingRecord {
   readonly listing?: CredentialModelListing;
   readonly loadedAt: number;
-  /** Page-local recovery marker, never a pending retry; a listing event clears it. */
+  /** Page-local recovery marker that asks once for the complete live list. */
   readonly rosterRecovered?: true;
   /** The API's `Retry-After` on a refused request; the window otherwise. */
   readonly retryAfterMs?: number;
@@ -734,11 +734,14 @@ export function AgentSelector({
   // Advanced by the expiry timer: the clock the published listings are read at.
   const [clock, setClock] = useState(() => Date.now());
   const inFlightRef = useRef<Map<string, AbortController>>(new Map());
+  const inFlightRosterRef = useRef<Map<string, string | undefined>>(new Map());
   useEffect(() => {
     const inFlight = inFlightRef.current;
+    const inFlightRoster = inFlightRosterRef.current;
     return () => {
       for (const controller of inFlight.values()) controller.abort();
       inFlight.clear();
+      inFlightRoster.clear();
     };
   }, []);
   // The clock marks aged listings stale; an event or newer roster read asks again.
@@ -765,6 +768,7 @@ export function AgentSelector({
       if (inFlight.has(id)) return false;
       const record = listingRecords.get(id);
       if (!record) return true;
+      if (record.rosterRecovered) return true;
       const expiresAt = listingExpiresAt(record);
       if (expiresAt === undefined) return false;
       const remaining = expiresAt - now;
@@ -788,6 +792,7 @@ export function AgentSelector({
     for (const credentialId of missing) {
       const controller = new AbortController();
       inFlight.set(credentialId, controller);
+      inFlightRosterRef.current.set(credentialId, rosterObservedAt(rows.values(), credentialId));
       credentialFetcher(credentialId, controller.signal)
         .then(
           (listing): Omit<ListingRecord, "loadedAt"> => ({ listing }),
@@ -796,6 +801,7 @@ export function AgentSelector({
         .then((result) => {
           if (inFlight.get(credentialId) !== controller) return;
           inFlight.delete(credentialId);
+          inFlightRosterRef.current.delete(credentialId);
           const loadedAt = Date.now();
           setListingRecords((current) =>
             new Map(current).set(credentialId, { ...result, loadedAt }),
@@ -805,7 +811,7 @@ export function AgentSelector({
     return () => {
       if (timer !== undefined) clearTimeout(timer);
     };
-  }, [credentialFetcher, targetCredentialIds, listingRecords, clock]);
+  }, [credentialFetcher, targetCredentialIds, listingRecords, clock, rows]);
   // A frame naming the viewer's listings (a sweep or Refresh models): held records are asked
   // again. The stream's ready replay calls this too and is no change, so it is skipped.
   useEffect(() => {
@@ -818,6 +824,7 @@ export function AgentSelector({
       handled = heard;
       for (const controller of inFlightRef.current.values()) controller.abort();
       inFlightRef.current.clear();
+      inFlightRosterRef.current.clear();
       setListingRecords(new Map());
     });
   }, [live, viewerId, targetCredentialIds]);
@@ -825,6 +832,16 @@ export function AgentSelector({
   // record is dropped and asked again, once per roster read, never on a timer.
   const askedAfterRoster = useRef(new Map<string, string>());
   useEffect(() => {
+    let cancelled = false;
+    for (const [id, controller] of inFlightRef.current) {
+      const before = inFlightRosterRef.current.get(id);
+      const seen = rosterObservedAt(rows.values(), id);
+      if (!before || !seen || Date.parse(seen) <= Date.parse(before)) continue;
+      controller.abort();
+      inFlightRef.current.delete(id);
+      inFlightRosterRef.current.delete(id);
+      cancelled = true;
+    }
     const dropped = Array.from(listingRecords).filter(([id, record]) => {
       const seen = rosterObservedAt(rows.values(), id);
       if (!seen || !record.listing || askedAfterRoster.current.get(id) === seen) return false;
@@ -832,11 +849,12 @@ export function AgentSelector({
       askedAfterRoster.current.set(id, seen);
       return true;
     });
-    if (dropped.length === 0) return;
+    if (dropped.length === 0 && !cancelled) return;
     // A read already asking again began before this roster read: it is replaced, not awaited.
     for (const [id] of dropped) {
       inFlightRef.current.get(id)?.abort();
       inFlightRef.current.delete(id);
+      inFlightRosterRef.current.delete(id);
     }
     setListingRecords((current) => {
       const next = new Map(current);
@@ -1684,7 +1702,7 @@ export function AgentSelector({
                     {byokRoutes.filter((route) => route.catalog.reason || (route.catalog.freshness && route.catalog.freshness !== "fresh")).map((route) => (
                       <span key={`unavailable:${route.credentialId}`} role="status" className="font-mono text-[10px] text-err">
                         {byokRouteLabel(route)}: {catalogUnavailableReasonLabel(route.catalog.reason, route.provider) ?? "The catalog is unavailable."}
-                        {route.catalog.reason === "provider_unavailable" ? <> <Link href="/settings?section=credentials" className="inline-block rounded border border-accent bg-accent px-2 py-1 text-accent-fg">Refresh models in Settings</Link></> : null}
+                        {route.catalog.reason === "provider_unavailable" && credentialListings.get(route.credentialId)?.liveAccountCatalog !== true ? <> <Link href="/settings?section=credentials" className="inline-block rounded border border-accent bg-accent px-2 py-1 text-accent-fg">Refresh models in Settings</Link></> : null}
                       </span>
                     ))}
                   </>

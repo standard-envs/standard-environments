@@ -431,7 +431,7 @@ function routeListsModel(
 ): boolean {
   return route.catalog.models
     ? route.catalog.models.some(
-        (model) => model.providerModelId === providerModelId && model.available,
+        (model) => (model.harborModelName === providerModelId || model.providerModelId === providerModelId) && model.available,
       )
     : route.catalog.choices.includes(providerModelId);
 }

@@ -129,6 +129,60 @@ async def test_two_versions_for_one_group_both_stay_on_the_row(session) -> None:
     assert (newest["listed_with"], newest["unusable"]) == (str(A), [])
 
 
+async def test_timeout_after_rollback_preserves_the_later_saved_list(
+    session, monkeypatch
+):
+    """A timeout at the redeployed release keeps the list saved during rollback."""
+    from ge_api.services import model_catalogs
+    from ge_core.models.model_providers import MODEL_PROVIDERS
+
+    user_id = await _user(session)
+    credential = UserCredential(
+        credential_id=A,
+        user_id=user_id,
+        provider=CredentialProvider.OPENAI,
+        kind=KEY,
+        label="first",
+        secret_ref="file:first",
+        fingerprint="first",
+        hint="sk-…",
+        is_default=False,
+        created_at=datetime.now(UTC),
+    )
+    session.add(credential)
+    await session.flush()
+    await _record(
+        session,
+        user_id=user_id,
+        kind=KEY,
+        version="2",
+        models=[],
+        reason="invalid_response",
+    )
+    await _record(session, user_id=user_id, kind=KEY, version="1")
+    await _record(
+        session,
+        user_id=user_id,
+        kind=KEY,
+        version="2",
+        models=[],
+        reason="provider_timeout",
+    )
+
+    async def current_release(*_args, **_kwargs):
+        """The redeployed CLI is on release 2."""
+        return "2"
+
+    monkeypatch.setattr(model_catalogs, "listing_key", current_release)
+    catalog = await model_catalogs.user_listed_catalog(
+        session, MODEL_PROVIDERS["codex"], credential, version=None
+    )
+    assert [model.provider_model_id for model in catalog.models] == [
+        model["id"] for model in MODELS
+    ]
+    assert catalog.reason == "provider_timeout"
+
+
 async def test_a_listing_through_another_sign_in_replaces_the_group_list(
     session,
 ) -> None:

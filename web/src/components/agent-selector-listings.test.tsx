@@ -189,12 +189,7 @@ describe("AgentSelector credential listings in flight", () => {
 
     // The roster refresh lands while the event-triggered read is still open.
     view.rerender(<Wrapper>{selector("2026-11-21T12:00:00Z")}</Wrapper>);
-    expect(load).toHaveBeenCalledTimes(2);
-    await act(async () => {
-      stale.settle(listing("stale", { observedAt: "2026-11-21T10:00:00Z" }));
-    });
-
-    // Its older answer triggers a read against the newer roster.
+    // The newer roster cancels the in-flight read and starts its replacement.
     await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
     // A newer roster snapshot cancels the older request.
     expect((load.mock.calls[1][1] as AbortSignal).aborted).toBe(true);
@@ -202,6 +197,9 @@ describe("AgentSelector credential listings in flight", () => {
       refreshed.settle(listing("refreshed", { observedAt: "2026-11-21T12:00:00Z" }));
     });
     await waitFor(() => expect(shownName(onListings)).toBe("refreshed"));
+    await act(async () => {
+      stale.settle(listing("stale", { observedAt: "2026-11-21T10:00:00Z" }));
+    });
     expect(shownName(onListings)).toBe("refreshed");
   });
 });

@@ -265,7 +265,7 @@ describe("workbench run actions", () => {
     const credentialId = base.satisfyingCredentialId!;
     const routed = { ...base, credentialProvider: undefined, satisfyingCredentialId: undefined, satisfyingCredentialSource: undefined,
       modelCatalog: { state: "gateway_proven" as const, choices: [] },
-      modelRoutes: [{ provider: "openrouter" as const, credentialId, credentialLabel: "Own key", gateway: "litellm" as const, catalog: base.modelCatalog }] };
+      modelRoutes: [{ provider: "openrouter" as const, credentialId, credentialLabel: "Own key", gateway: "litellm" as const, catalog: { ...base.modelCatalog, choices: (base.modelCatalog.models ?? []).map((model) => model.harborModelName) } }] };
     const task: Task = {
       canRun: true, id: taskId, org: "acme", name: "live-recovery", version: "1", digest: `sha256:${"a".repeat(64)}`,
       title: "Live recovery", instruction: "Complete the task.", domain: "finance", state: "accepted", harborVersion: "1.4",
@@ -279,7 +279,9 @@ describe("workbench run actions", () => {
     stubAgentRoster({ items: [routed, { ...routed, name: "goose" }] });
     vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([]);
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([{ id: credentialId, provider: "openrouter", kind: "api_key", label: "Test key", fingerprint: "test", hint: "test", credentialSource: "byo_api_key", health: "valid", usable: true, isDefault: true, createdAt: "2026-10-01T00:00:00Z" }]);
-    const listing = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({ items: [], total: 0, freshness: "unavailable", reason: "provider_unavailable", liveAccountCatalog: true });
+    const listing = vi.spyOn(api, "fetchCredentialModels")
+      .mockResolvedValueOnce({ items: [], total: 0, freshness: "unavailable", reason: "provider_unavailable", liveAccountCatalog: true })
+      .mockResolvedValue({ items: base.modelCatalog.models ?? [], total: 1, freshness: "fresh", liveAccountCatalog: true });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
     const Wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     const user = userEvent.setup();
@@ -290,7 +292,7 @@ describe("workbench run actions", () => {
     await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "goose");
     await waitFor(() => { for (const button of screen.getAllByRole("button", { name: "▸ Run" })) expect(button).toBeEnabled(); });
     expect(screen.queryAllByText(/provider is unavailable/i)).toHaveLength(0);
-    expect(listing).toHaveBeenCalledTimes(1);
+    expect(listing).toHaveBeenCalledTimes(2);
   });
 
   it.each([false, true])("respects task execution permission on both run actions: %s", async (canRun) => {

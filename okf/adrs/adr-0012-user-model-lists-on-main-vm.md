@@ -117,7 +117,7 @@ keeps no state on its host and Harbor already installs the picked release per tr
    paid admission checks separately. Page reads use the key's stored direct-provider
    list without a page-time provider call. Credential-list responses identify a
    configured live account read separately from a stored or unknown source; this
-   describes read mode, not whether a retry is queued.
+   describes read mode, not whether a retry is queued. A later successful live roster clears a held failure and asks for the full account list once; reopening run setup also retries a live list. A roster with a newer observation cancels and replaces an older in-flight credential read.
    No laptop or `mise` task installs a vendor CLI.
    An HTTP catalog response containing the credential sent to the provider is
    rejected as `invalid_response` before any of its models can be stored.

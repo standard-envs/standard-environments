@@ -2854,7 +2854,9 @@ describe("BenchmarkRunLauncher", () => {
     const route = { provider: "openrouter" as const, credentialId: CREDENTIAL_ID, credentialLabel: "Own key", gateway: "litellm" as const, catalog: base.modelCatalog };
     const routed = { ...base, credentialProvider: undefined, satisfyingCredentialId: undefined, satisfyingCredentialSource: undefined, modelCatalog: { state: "gateway_proven" as const, choices: [] }, modelRoutes: [route] };
     const roster = stubAgentRoster({ items: [routed, { ...routed, name: "goose" }] });
-    const listing = vi.spyOn(api, "fetchCredentialModels").mockResolvedValue({ items: [], total: 0, freshness: "unavailable", reason: "provider_unavailable", liveAccountCatalog: true });
+    const listing = vi.spyOn(api, "fetchCredentialModels")
+      .mockResolvedValueOnce({ items: [], total: 0, freshness: "unavailable", reason: "provider_unavailable", liveAccountCatalog: true })
+      .mockResolvedValue({ items: base.modelCatalog.models ?? [], total: 1, freshness: "fresh", liveAccountCatalog: true });
     const user = userEvent.setup();
     await renderLauncher();
     await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "aider");
@@ -2864,7 +2866,7 @@ describe("BenchmarkRunLauncher", () => {
     await waitFor(() => expect(roster.models).toHaveBeenCalledWith("goose", expect.any(AbortSignal), undefined, false, [CREDENTIAL_ID]));
     await waitFor(() => expect(screen.queryAllByText(/provider is unavailable/i)).toHaveLength(0));
     expect(screen.getByRole("combobox", { name: "aider model" })).toBeEnabled();
-    expect(listing).toHaveBeenCalledTimes(1);
+    expect(listing).toHaveBeenCalledTimes(2);
   });
 
   it("a target built before the roster named its credential takes it on the next roster refresh (488 review)", async () => {
