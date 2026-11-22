@@ -3483,9 +3483,10 @@ async def _retry_run_group_failures(
         # Read under the row lock, so the reopen follows a racing cancel's stamps.
         group.reopened_at = datetime.now(UTC)
         await session.flush()
-    # Review findings shown invalid: `GradingRegrade.storage` is never None, so these
-    # sources always need a tree read, and one that turned due after the budget read
-    # is unread too; the note below says why neither takes an unspent slot.
+    # Review findings shown invalid: `GradingRegrade.storage` is never None, so a Batch
+    # source outside the budget read has no snapshot, nor has one that turned due after
+    # it. Only one that kept a trial (`batch_trials`) takes an unspent slot with no tree
+    # read; the note below says why the others do not.
     unbudgeted_batch = (
         {
             job_id
