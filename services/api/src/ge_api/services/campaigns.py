@@ -435,12 +435,15 @@ async def _replay(
     if group_id is None:
         return None
     members = join.source.members(join.campaign_id)
+    # A task an admin removed since keeps its job but has no tile, so it still counts;
+    # with no tile left, the range resumes at this join's start.
     claimed, last = (
         await session.execute(
             sa.select(
                 sa.func.count(RunGroupJob.task_id), sa.func.max(members.c.ordinal)
             )
-            .join(members, members.c.task_id == RunGroupJob.task_id)
+            .select_from(RunGroupJob)
+            .outerjoin(members, members.c.task_id == RunGroupJob.task_id)
             .where(RunGroupJob.group_id == group_id)
         )
     ).one()
@@ -448,7 +451,7 @@ async def _replay(
         campaign_id=join.campaign_id,
         group_id=group_id,
         claimed=claimed,
-        last_ordinal=last,
+        last_ordinal=join.from_ordinal - 1 if last is None else last,
     )
 
 
@@ -1254,6 +1257,9 @@ async def adopt_scored(
     # A task fix moves open tiles under the campaign's row lock, so each campaign is
     # held before the tiles `_carry` writes are read.
     scope = await hold_campaigns(session, campaign_ids)
+    if starting is None:
+        # A start writes its setup once its launch returns; until then the sweep waits.
+        scope = sa.and_(scope, Campaign.status.in_(LIVE_STATUSES))
     open_tiles = (
         sa.select(Campaign.campaign_id, CampaignTask.task_id)
         .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)

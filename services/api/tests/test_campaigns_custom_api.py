@@ -248,6 +248,25 @@ async def _campaign(session, campaign_id) -> Campaign:
     return campaign
 
 
+async def test_a_join_replayed_after_its_tasks_left_reports_its_launch(
+    client, session, users, fake_catalogs
+) -> None:
+    """A join repeated under its key after an admin dropped every task it claimed
+    replays its group: the count it launched, and a range resuming at its start."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    url = f"/campaigns/{started['campaign_id']}/joins"
+    body = _range(await _other_run(client, session, run), 2, 3, "join")
+    joined = await client.post(url, json=body, headers=as_user(OTHER))
+    assert joined.status_code == 202, joined.text
+    await _order(client, benchmark_id, tasks[:2] + tasks[4:], tasks)
+
+    replayed = await client.post(url, json=body, headers=as_user(OTHER))
+
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json() == {**joined.json(), "claimed": 2, "last_ordinal": 1}
+
+
 async def test_an_admin_edit_reaches_the_tiles_a_join_claims(
     client, session, users, fake_catalogs
 ) -> None:
