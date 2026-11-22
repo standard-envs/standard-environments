@@ -250,8 +250,9 @@ async def backfill_attempt_outcomes(
         refusal_trial_ids=refusals,
         reclassified_trial_ids=reclassified,
         replacement_trial_ids=replaced,
-        last_trial_id=trials[-1].trial_id if trials else None,
-        page_exhausted=limit is None or len(trials) < limit,
+        # The selected page, since a rescored trial is dropped from `trials`.
+        last_trial_id=page[-1][0] if page else None,
+        page_exhausted=limit is None or len(page) < limit,
     )
 
 

@@ -1213,7 +1213,11 @@ different: ingest reads the agent trial that decision verified, or a grader tria
 linked to it in the same job (`recorded_source_failures`), and never the trial it
 retried. So the walk fails such a replacement only when the failing trial is that
 verified agent, with the agent's failure, and a failure stored on a grader trial in
-between leaves it scored. Without a decision, a retry is reached through the trial it
+between leaves it scored. When that agent holds no agent failure, ingest falls back to
+the retry chain's root (`resolve_regrade_roots`), whose source failure is read through
+its own provenance; `retry_grading_job` copies the root's `source_agent_job_id` and
+provenance to every retry, so that names the same agent and the walk needs no other
+rule. Without a decision, a retry is reached through the trial it
 retried, and the source job is read directly only for a job with no
 `retry_of_trial_id`, or for a retry that ingest wrote over the trial it retried, which
 `resolve_regrade_roots` reads as its own root. This applies on every lane (`docker`, `gke`, `gcpbatch`):

@@ -458,6 +458,29 @@ async def test_stored_failures_skip_a_trial_the_timeout_pass_rescores(
     assert {row[1] for row in await _reward_rows(session, retry.trial_id)} == {"scored"}
 
 
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_rescored_stored_failure_still_moves_the_page_cursor(
+    session, users, dry_run
+) -> None:
+    """A full page whose last row the timeout pass rescores still names that row as the
+    next cursor, so `--limit` reaches the trials after it (#2563)."""
+    job_id = uuid4()
+    await _failed_split_agent_job(session, job_id=job_id)
+    trial_id = await _failed_split_agent_trial(session, job_id=job_id)
+
+    report = await backfill_attempt_outcomes(
+        session,
+        job_id=job_id,
+        limit=1,
+        dry_run=dry_run,
+        include_graded_timeouts=True,
+        include_stored_failures=True,
+    )
+
+    assert report.rescored_agent_exit_trial_ids == [trial_id]
+    assert (report.last_trial_id, report.page_exhausted) == (trial_id, False)
+
+
 async def test_a_retry_of_a_retry_failed_on_its_grader_takes_the_root_s_failure(
     session, users
 ) -> None:
