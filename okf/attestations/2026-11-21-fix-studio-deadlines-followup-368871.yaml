@@ -1,0 +1,44 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T21:57:43Z"
+  kind: reread
+  status: pass
+  method: "Reread the load/unload refresh paragraph against endpoints.refresh_endpoint (prior_probe guard now on probed_at, set on every committed probe; _lock re-reads probed_at) and studio_control's load (probe before lock, refresh outside the deadline); stated that a newer failed refresh also supersedes an older prior probe."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T22:02:46Z"
+  kind: reread
+  status: pass
+  method: "Reread the refresh paragraph against relay_plugin.decide (NEW_PROXY now dates probed_at with last_probe_at cleared), refresh_endpoint's prior_probe guard, and the load's expected_routing check that refuses a route edit."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T22:13:00Z"
+  kind: reread
+  status: pass
+  method: "Reread the refresh paragraph against refresh_endpoint (post-probe relay re-read includes probed_at and fails a probe a reconnect overtook; probed_at never moves back), the load's EndpointRefused branch (superseded with no catalog fails the job) and unload's ProbeSuperseded catch."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T22:49:44Z"
+  kind: reread
+  status: pass
+  method: "Reread the refresh paragraph against refresh_endpoint's relay re-read (session.refresh with_for_update=True) and relay_plugin.decide (now taken after _authenticated, NEW_PROXY dating probed_at)."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude"
+  at: "2026-11-21T22:58:55Z"
+  kind: reread
+  status: pass
+  method: "Reread the refresh paragraph against relay_plugin.decide's NEW_PROXY branch (session.refresh with_for_update=True before deciding) and refresh_endpoint's locked re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-studio-deadlines-followup"
+  at: "2026-11-22T23:37:21.671509Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only after rebasing onto main, where #2595 and #2600 edited this note: searched the body for settings-credentials, self-hosted and Studio; the one hit (line 121) describes the expiry paragraph, none the Studio deadline paragraph this PR extends. Not re-read otherwise."
+  details: "settings-credentials.json's Studio deadline paragraph adds the newer-refresh load failure and the reconnect-overtaken unload."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/fix-studio-deadlines-followup"
+  at: "2026-11-22T23:46:13.455764Z"
+  kind: reread
+  status: pass
+  method: "Re-read after rebasing onto main: the Load / unload paragraph (lines 330-346) against refresh_endpoint in services/endpoints.py (ProbeSuperseded on an older prior_probe, the FOR UPDATE re-read, connector_replaced on a mid-probe reconnect, probed_at never moved back); main changed endpoints.py only by #2529 since the last stamp, and this PR's copy is unchanged since then. The rest of the note was not re-read."
+  details: "No text change; the merged code still matches the reconnect and probed_at sentences."

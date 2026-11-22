@@ -604,3 +604,145 @@ async def test_a_load_keeps_a_newer_catalog_the_owner_refreshed_meanwhile(
     await asyncio.wait_for(job.task, timeout=10)
     assert job.state == "loaded", job.error
     assert "unsloth/Qwen3.5-4B-GGUF" in await _listed(session, endpoint_id)
+
+
+async def test_a_load_does_not_reconnect_an_endpoint_a_newer_refresh_found_down(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A post-load probe older than an owner's refresh that found Studio down and
+    committed first leaves that newer failure standing instead of reconnecting."""
+    from ge_api.services import studio_control
+    from ge_core.models.self_hosted import EndpointStatus
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(_STUDIO_ROUTES)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    server = FakeServer(_loaded_routes())
+    api_app.state.endpoint_transport = server
+    real_probe_now = studio_control.probe_now
+
+    async def probe_then_owner_refresh_fails(*args, **kwargs):
+        """Probe Studio, then let a newer refresh find it down and commit first."""
+        probed = await real_probe_now(*args, **kwargs)
+        listing = server.routes[("GET", "/v1/models")]
+        server.routes[("GET", "/v1/models")] = (503, {})
+        await client.post(f"/settings/endpoints/{endpoint_id}/refresh", headers=headers)
+        server.routes[("GET", "/v1/models")] = listing
+        return probed
+
+    monkeypatch.setattr(studio_control, "probe_now", probe_then_owner_refresh_fails)
+    accepted = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert accepted.status_code == 202, accepted.text
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await asyncio.wait_for(job.task, timeout=10)
+    endpoint = await session.get(ModelEndpoint, UUID(endpoint_id))
+    await session.refresh(endpoint)
+    assert endpoint.status is EndpointStatus.DISCONNECTED
+    assert endpoint.last_probe_at is None
+    assert job.state == "failed", job.error
+
+
+async def test_a_slow_gateway_write_after_a_load_is_not_cut_by_the_lease_deadline(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The post-load deadline bounds Studio's answers, not the gateway writes after the
+    probe: past it, the refresh still commits the catalog the gateway registered."""
+    from ge_api.services import studio_control
+
+    finished: list[str] = []
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        """Answer every gateway write after a second, past the post-load deadline."""
+        await asyncio.sleep(1.0)
+        finished.append(request.url.path)
+        if request.url.path == "/key/generate":
+            return httpx.Response(200, json={"key": "sk-virtual", "token_id": "tok-1"})
+        return httpx.Response(200, json={})
+
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(_STUDIO_ROUTES)
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    endpoint = await session.get(ModelEndpoint, UUID(endpoint_id))
+    probed_before = endpoint.probed_at
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    proxy = LiteLlmProxyClient(
+        base_url="http://localhost:4000", master_key="sk-master", http=http
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, litellm_proxy=proxy
+    )
+    monkeypatch.setattr(studio_control, "_SETTINGS_LEASE_SECONDS", 0.5)
+    api_app.state.endpoint_transport = FakeServer(_loaded_routes())
+    accepted = await client.post(
+        f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load",
+        json={"context_length": 65536, "lanes": 4},
+        headers=headers,
+    )
+    assert accepted.status_code == 202, accepted.text
+    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    await asyncio.wait_for(job.task, timeout=10)
+    assert finished, "the gateway write ran to its end"
+    await session.refresh(endpoint)
+    assert endpoint.probed_at is not None and endpoint.probed_at > probed_before
+
+
+async def test_an_unload_keeps_a_catalog_a_reconnect_voided_meanwhile(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    api_app,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A relay reconnect takes no lock, so it can void the catalog mid-probe; the unload
+    still answers that Studio unloaded, and the voided date stands."""
+    from test_relay_plugin_api import _proxy_op, _registered
+
+    from ge_api.services import studio_control
+
+    headers = as_user(users["contributor"])
+    user, token, port = await _registered(client, users["contributor"])
+    plugin = "/relay/plugin/plugin-secret-studio"
+    name = f"{user}.models"
+    bind = _proxy_op(
+        "NewProxy", user, token, proxy_name=name, proxy_type="tcp", remote_port=port
+    )
+    closed = _proxy_op("CloseProxy", user, token, proxy_name=name)
+    assert (await client.post(plugin, json=bind)).json()["reject"] is False
+    api_app.state.endpoint_transport = FakeServer(_STUDIO_ROUTES)
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    (model,) = (await _refresh(client, headers, row["endpoint_id"]))["models"]
+    accepted = {"status": "unloaded", "model": "unsloth/Qwen3.8-Flash-Next-GGUF"}
+    api_app.state.endpoint_transport = FakeServer(
+        {**_STUDIO_ROUTES, ("POST", "/v1/unload"): (200, accepted)}
+    )
+    real_probe_now = studio_control.probe_now
+
+    async def probe_then_reconnect(*args, **kwargs):
+        """Probe Studio, then the connector drops and binds again through frps."""
+        probed = await real_probe_now(*args, **kwargs)
+        assert (await client.post(plugin, json=closed)).json()["reject"] is False
+        assert (await client.post(plugin, json=bind)).json()["reject"] is False
+        return probed
+
+    monkeypatch.setattr(studio_control, "probe_now", probe_then_reconnect)
+    unloaded = await client.post(
+        f"/settings/endpoints/{row['endpoint_id']}/models/"
+        f"{model['gateway_alias']}/unload",
+        headers=headers,
+    )
+    assert unloaded.status_code == 200, unloaded.text
+    assert unloaded.json()["last_probe_at"] is None
+    assert unloaded.json()["probe_reason"] is None

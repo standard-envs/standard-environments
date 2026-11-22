@@ -840,6 +840,7 @@ async def _lock(
             "public_url",
             "upstream_key_secret_ref",
             "last_probe_at",
+            "probed_at",
             "probe_reason",
         ],
     )
@@ -1168,7 +1169,7 @@ async def refresh_endpoint(
     if prior_probe is not None:
         # The catalog is dated from what the server answered, not from the merge.
         now, target, result = prior_probe
-        if endpoint.last_probe_at is not None and endpoint.last_probe_at > now:
+        if endpoint.probed_at is not None and endpoint.probed_at > now:
             raise ProbeSuperseded("a newer probe committed while this one waited")
     else:
         now = datetime.now(UTC)
@@ -1180,14 +1181,19 @@ async def refresh_endpoint(
             resolver,
             transport,
         )
-    # The relay plugin owns a relay endpoint's connection state; a transition
-    # that committed while the probe ran is newer than the probe and wins.
+    # The relay plugin owns a relay endpoint's connection state; a transition that
+    # committed while the probe ran wins, and the row lock holds later ones to commit.
     settled = False
     if endpoint.access is EndpointAccess.RELAY:
-        await session.refresh(endpoint, ["status", "last_seen_at", "relay_run_id"])
+        await session.refresh(
+            endpoint,
+            ["status", "last_seen_at", "relay_run_id", "probed_at"],
+            with_for_update=True,
+        )
         settled = endpoint.last_seen_at is not None and endpoint.last_seen_at > now
-        if endpoint.relay_run_id != run_before:
-            # Another connector took over mid-probe; what we read was its
+        reconnected = endpoint.probed_at is not None and endpoint.probed_at > now
+        if endpoint.relay_run_id != run_before or reconnected:
+            # Another connector took over or rebound mid-probe; what we read was its
             # predecessor's catalog.
             result = ProbeResult(
                 None, (), False, CatalogUnavailableReason.CONNECTOR_REPLACED
@@ -1195,6 +1201,9 @@ async def refresh_endpoint(
     # `last_probe_at` dates the catalog: a failed probe observed nothing, so
     # the previous catalog leaves the run surface until a probe succeeds.
     endpoint.last_probe_at = now if result.ok else None
+    # Never back past a reconnect that committed while this probe ran.
+    if endpoint.probed_at is None or endpoint.probed_at < now:
+        endpoint.probed_at = now
     endpoint.probe_reason = result.reason.value if result.reason else None
     if not result.ok:
         if not settled and (

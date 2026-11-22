@@ -325,8 +325,9 @@ async def _refresh_one(
                         "the served model changed; certify again"
                     )
     finally:
-        # Stamped when the check ended, cut or not, so a second pass in the same tick
-        # does not retry it; an endpoint the pass never reached keeps its older stamp.
+        # Review (retry a cut read next tick): a cut is a failed read, stamped like any
+        # failure and retried when due, and the stamp keeps a later pass in this tick
+        # off it; an endpoint the pass never reached keeps its older stamp.
         refresh_cache[endpoint.endpoint_id] = datetime.now(UTC).timestamp()
 
 
@@ -590,6 +591,7 @@ async def studio_admission_for_tick(
     resolver: Resolver | None = None,
     transport: EndpointTransport | None = None,
     refresh_cache: dict[UUID, float] | None = None,
+    # Loop time ending the live refresh, so a tick's passes share one window.
     refresh_deadline: float | None = None,
     proxy: LiteLlmProxyClient | None = None,
     sessionmaker: async_sessionmaker[AsyncSession] | None = None,
@@ -616,9 +618,6 @@ async def studio_admission_for_tick(
 
     `skip_job_ids` leaves a job out entirely, charging no lane for it, so a
     caller that blocks it for another reason frees its capacity (433).
-
-    `refresh_deadline` (loop time) ends the live refresh, so every pass in one tick
-    shares one window instead of each opening its own.
     """
     if store is not None and settings is not None:
         await _refresh_lane_facts(
