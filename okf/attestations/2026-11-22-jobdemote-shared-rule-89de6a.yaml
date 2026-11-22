@@ -1,0 +1,42 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/jobdemote-shared-rule"
+  at: "2026-11-22T07:34:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _record_terminal_failure, _demote_failed_attempts, _retry_failure_stage, stored_failure and job_demotion; the notes name the first two only where run-outcome-classification.md and run-submission.md already do. Their other sections were not read."
+  details: "Moved the harbor_run failure classification out of the worker into ge_api.services.job_demotion with no behavior change."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/jobdemote-shared-rule"
+  at: "2026-11-22T07:34:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _record_terminal_failure, _demote_failed_attempts, _retry_failure_stage, stored_failure and job_demotion; the notes name the first two only where run-outcome-classification.md and run-submission.md already do. Their other sections were not read."
+  details: "Moved the harbor_run failure classification out of the worker into ge_api.services.job_demotion with no behavior change."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/jobdemote-shared-rule"
+  at: "2026-11-22T07:34:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _record_terminal_failure, _demote_failed_attempts, _retry_failure_stage, stored_failure and job_demotion; the notes name the first two only where run-outcome-classification.md and run-submission.md already do. Their other sections were not read."
+  details: "Moved the harbor_run failure classification out of the worker into ge_api.services.job_demotion with no behavior change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/jobdemote-shared-rule"
+  at: "2026-11-22T07:34:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _record_terminal_failure, _demote_failed_attempts, _retry_failure_stage, stored_failure and job_demotion; the notes name the first two only where run-outcome-classification.md and run-submission.md already do. Their other sections were not read."
+  details: "Moved the harbor_run failure classification out of the worker into ge_api.services.job_demotion with no behavior change."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/jobdemote-shared-rule"
+  at: "2026-11-22T07:34:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _record_terminal_failure, _demote_failed_attempts, _retry_failure_stage, stored_failure and job_demotion; the notes name the first two only where run-outcome-classification.md and run-submission.md already do. Their other sections were not read."
+  details: "Moved the harbor_run failure classification out of the worker into ge_api.services.job_demotion with no behavior change."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/jobdemote-shared-rule"
+  at: "2026-11-22T07:34:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for _record_terminal_failure, _demote_failed_attempts, _retry_failure_stage, stored_failure and job_demotion; the notes name the first two only where run-outcome-classification.md and run-submission.md already do. Their other sections were not read."
+  details: "Moved the harbor_run failure classification out of the worker into ge_api.services.job_demotion with no behavior change."

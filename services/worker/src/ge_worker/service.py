@@ -77,7 +77,6 @@ from ge_api.db.tables import (
     RunnerPreparationPolicy,
     Task,
     Trial,
-    TrialReward,
     User,
     UserCredential,
     ValidityGateRun,
@@ -121,6 +120,12 @@ from ge_api.services.gateway_login_models import (
 from ge_api.services.harbor_checks import record_harbor_checks
 from ge_api.services.harness_releases import sync_harness_releases
 from ge_api.services.identity_sync import sync_identities
+from ge_api.services.job_demotion import (
+    all_attempts_failed,
+    attempts_failure,
+    retry_failure_stage,
+    stored_trials_failure,
+)
 from ge_api.services.job_log_redaction import (
     JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
@@ -232,15 +237,10 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     SOURCE_EVIDENCE_INVALID,
     TIMEOUT_ZERO_KEY,
-    classify_agent_record,
-    exception_detail,
-    grading_exception_reason,
-    recorded_agent_failure,
 )
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
 from ge_core.harbor.regrade_policy import (
-    agent_outputs_recorded,
     recorded_trial_complete,
 )
 from ge_core.harbor.task_env import required_host_vars
@@ -299,9 +299,6 @@ from ge_core.ports.runner import (
 from ge_core.ports.secrets import EnumerableSecretStore, SecretNotFound
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
-    ATTEMPT_PHASE_STAGE,
-    agent_failure_is_retryable,
-    grading_failure_is_retryable,
     retryable_per_policy,
 )
 from ge_core.run_plugins import JUDGE_ROLE
@@ -489,15 +486,6 @@ def _remove_grading_retry_wrapper(wrapper: Path) -> None:
     shutil.rmtree(wrapper)
 
 
-def _retry_failure_stage(job: JobSubmission, otherwise: str = "agent") -> str:
-    """A grading-only job ran no agent, so every failure of it is a grading one."""
-    return (
-        "grader"
-        if job.retry_of_trial_id is not None or job.source_agent_job_id is not None
-        else otherwise
-    )
-
-
 def _checkpoint_runner_classification(job: JobSubmission, current: RunHandle) -> None:
     """Persist the runner's terminal classification with the terminal checkpoint.
 
@@ -509,7 +497,7 @@ def _checkpoint_runner_classification(job: JobSubmission, current: RunHandle) ->
         job.cancel_requested_at = current.group_cancelled_at
     if current.failure_reason is None:
         return
-    if _retry_failure_stage(job) == "grader":
+    if retry_failure_stage(job) == "grader":
         job.failure_stage = "grader"
     elif current.failure_stage in ("agent", "grader"):
         job.failure_stage = current.failure_stage
@@ -529,55 +517,6 @@ def _terminal_handle_from_row(job: JobSubmission, handle: RunHandle) -> RunHandl
             "retained_output_ref": job.retained_output_ref,
         }
     )
-
-
-def _trial_agent_execution_failed(trial: Trial) -> bool:
-    """A recorded agent-phase failure, or an agent run (any step's) with no result."""
-    payload = trial.harbor_payload
-    failure = payload.get(ATTEMPT_FAILURE_KEY)
-    if isinstance(failure, dict):
-        return recorded_agent_failure(payload) is not None
-    return not agent_outputs_recorded(payload)
-
-
-async def _job_grading_failure_is_retryable(
-    session: AsyncSession, job_id: UUID, trials: Sequence[Trial]
-) -> bool:
-    reward_error = await session.scalar(
-        sa.select(TrialReward.trial_id)
-        .join(Trial, Trial.trial_id == TrialReward.trial_id)
-        .where(
-            Trial.job_id == job_id,
-            TrialReward.status == "errored",
-            TrialReward.kind.in_(("llm", "agent")),
-        )
-        .limit(1)
-    )
-    return reward_error is not None or any(
-        grading_failure_is_retryable(
-            trial.exception_type,
-            reward_error=False,
-        )
-        for trial in trials
-    )
-
-
-def _grading_failure(trials: Sequence[Trial]) -> tuple[str, str | None]:
-    """A grader failure's reason and Harbor's text, from the first trial that recorded
-    an exception; with none recorded the reason stays `grader_transport`."""
-    for trial in trials:
-        if trial.exception_type is None:
-            # Review (2026-10-27): a timeout-zero trial stores no exception_type (none
-            # in production), so it never sets last_error and the graded-timeout
-            # backfill can still flip its job.
-            continue
-        # Review (2026-10-27): this text becomes `last_error`, which `run_read` shows
-        # every viewer of a visible run; the principal ruled a public run's error is
-        # meant to be read. Trial pages still blank attempt messages for non-owners.
-        info = trial.harbor_payload.get("exception_info")
-        detail = exception_detail(trial.exception_type, info)
-        return grading_exception_reason(trial.exception_type), detail
-    return "grader_transport", None
 
 
 def _with_error(current: RunHandle, detail: str | None) -> RunHandle:
@@ -1982,7 +1921,7 @@ class JobService:
                 error=_OWNER_INACTIVE_ERROR,
                 failure_reason="owner_inactive",
                 failure_retryable=False,
-                failure_stage=_retry_failure_stage(job),
+                failure_stage=retry_failure_stage(job),
             )
             return job
 
@@ -2144,7 +2083,7 @@ class JobService:
                     error=f"credential unusable: {exc}",
                     failure_reason="credential_unusable",
                     failure_retryable=False,
-                    failure_stage=_retry_failure_stage(job),
+                    failure_stage=retry_failure_stage(job),
                 )
                 return job
             except Exception as exc:  # noqa: BLE001 -- an unreadable bundle is a nack
@@ -2236,7 +2175,7 @@ class JobService:
                 error=f"task secret missing: {exc}",
                 failure_reason="task_secret_missing",
                 failure_retryable=False,
-                failure_stage=_retry_failure_stage(job),
+                failure_stage=retry_failure_stage(job),
             )
             return job
 
@@ -2377,7 +2316,7 @@ class JobService:
                     error=_OWNER_INACTIVE_ERROR,
                     failure_reason="owner_inactive",
                     failure_retryable=False,
-                    failure_stage=_retry_failure_stage(job),
+                    failure_stage=retry_failure_stage(job),
                 )
                 await session.commit()
                 return job
@@ -2418,7 +2357,7 @@ class JobService:
                 error=str(exc),
                 failure_reason="runner_image_preparation_failed",
                 failure_retryable=False,
-                failure_stage=_retry_failure_stage(job),
+                failure_stage=retry_failure_stage(job),
             )
             return job
         except PlacementDecisionUnresolvable as exc:
@@ -2438,7 +2377,7 @@ class JobService:
                 error=str(exc),
                 failure_reason="environment_image_unavailable",
                 failure_retryable=False,
-                failure_stage=_retry_failure_stage(job),
+                failure_stage=retry_failure_stage(job),
             )
             return job
         except EvidenceCleanupIncomplete as exc:
@@ -2463,7 +2402,7 @@ class JobService:
                     session,
                     job,
                     error=cleanup_error,
-                    failure_stage=_retry_failure_stage(job),
+                    failure_stage=retry_failure_stage(job),
                 )
                 return job
             logger.warning(
@@ -3644,7 +3583,7 @@ class JobService:
                 error=error,
                 failure_reason="gateway_transport",
                 failure_retryable=True,
-                failure_stage=_retry_failure_stage(job),
+                failure_stage=retry_failure_stage(job),
             )
             return
         # Written under the claim's lease and flushed with the deferral, so
@@ -3688,7 +3627,7 @@ class JobService:
         `store.claim` already charged the current launch attempt. Cleanup owns
         only a failure whose current attempt reached the launch bound.
         """
-        failure_stage = _retry_failure_stage(job)
+        failure_stage = retry_failure_stage(job)
         if failure_stage == "grader" and failure_reason == "runner_transport":
             failure_reason = "grader_transport"
         if job.attempts < job.max_attempts:
@@ -4703,32 +4642,29 @@ class JobService:
         trial failed its attempt (166) is failed at that attempt's stage."""
         if current.status is not RunStatus.SUCCEEDED or job.kind != HARBOR_RUN_KIND:
             return current
-        outcomes = list(
-            await session.execute(
+        outcomes = [
+            (failure, exception_type)
+            for failure, exception_type in await session.execute(
                 sa.select(
                     Trial.harbor_payload[ATTEMPT_FAILURE_KEY], Trial.exception_type
                 )
                 .where(Trial.job_id == job.job_id)
                 .order_by(Trial.started_at, Trial.trial_id)
             )
-        )
-        if not outcomes or not all(
-            isinstance(failure, dict) or exception_type is not None
-            for failure, exception_type in outcomes
-        ):
+        ]
+        if not all_attempts_failed(outcomes):
             return current
-        if not all(isinstance(failure, dict) for failure, _ in outcomes):
+        failure = attempts_failure(job, outcomes)
+        if failure is None:
             # Ordinary Harbor exceptions use the existing terminal failure classifier.
             return current.model_copy(update={"status": RunStatus.FAILED})
-        first = outcomes[0][0]
-        stage = ATTEMPT_PHASE_STAGE.get(str(first.get("phase")), "agent")
         return current.model_copy(
             update={
                 "status": RunStatus.FAILED,
-                "error": first.get("message") or first.get("code"),
-                "failure_stage": _retry_failure_stage(job, stage),
-                "failure_reason": str(first.get("code") or "attempt_failed"),
-                "failure_retryable": bool(first.get("retryable", False)),
+                "error": failure.error,
+                "failure_stage": failure.stage,
+                "failure_reason": failure.reason,
+                "failure_retryable": failure.retryable,
             }
         )
 
@@ -4752,9 +4688,9 @@ class JobService:
             # the runner may only narrow it, never widen past the registry.
             job.failure_stage = (
                 current.failure_stage
-                if _retry_failure_stage(job) != "grader"
+                if retry_failure_stage(job) != "grader"
                 and current.failure_stage in ("agent", "grader")
-                else _retry_failure_stage(job)
+                else retry_failure_stage(job)
             )
             job.failure_reason = current.failure_reason
             job.failure_retryable = (
@@ -4768,67 +4704,11 @@ class JobService:
         if job.kind != HARBOR_RUN_KIND:
             job.failure_retryable = False
             return current
-        trials = list(
-            await session.scalars(
-                sa.select(Trial)
-                .where(Trial.job_id == job.job_id)
-                .order_by(Trial.started_at, Trial.trial_id)
-            )
-        )
-        if _retry_failure_stage(job) == "grader":
-            job.failure_stage = "grader"
-            job.failure_reason, detail = _grading_failure(trials)
-            job.failure_retryable = not trials or (
-                await _job_grading_failure_is_retryable(session, job.job_id, trials)
-            )
-            return _with_error(current, detail)
-        if not trials:
-            job.failure_stage = "agent"
-            job.failure_reason = "run_result_missing"
-            job.failure_retryable = False
-            return current
-        failed_agent_trials = [
-            trial for trial in trials if _trial_agent_execution_failed(trial)
-        ]
-        if failed_agent_trials:
-            job.failure_stage = "agent"
-            failures = [
-                trial.harbor_payload.get(ATTEMPT_FAILURE_KEY)
-                for trial in failed_agent_trials
-            ]
-            preagent_failures = [
-                failure
-                for trial in failed_agent_trials
-                if trial.harbor_payload.get("agent_result") is None
-                and trial.harbor_payload.get("agent_execution") is None
-                and (failure := classify_agent_record(trial.harbor_payload)) is not None
-            ]
-            primary = min(
-                preagent_failures,
-                key=lambda failure: (failure.retryable, failure.code),
-                default=None,
-            )
-            job.failure_reason = (
-                primary.code if primary is not None else "agent_execution"
-            )
-            job.failure_retryable = (
-                all(failure.retryable for failure in preagent_failures)
-                and agent_failure_is_retryable(
-                    trial.exception_type for trial in failed_agent_trials
-                )
-                and all(
-                    bool(failure.get("retryable", False))
-                    for failure in failures
-                    if isinstance(failure, dict)
-                )
-            )
-            return current
-        job.failure_stage = "grader"
-        job.failure_reason, detail = _grading_failure(trials)
-        job.failure_retryable = await _job_grading_failure_is_retryable(
-            session, job.job_id, trials
-        )
-        return _with_error(current, detail)
+        failure = await stored_trials_failure(session, job)
+        job.failure_stage = failure.stage
+        job.failure_reason = failure.reason
+        job.failure_retryable = failure.retryable
+        return _with_error(current, failure.error)
 
     async def _cleanup_and_ack_terminal(
         self,
@@ -5173,7 +5053,7 @@ class JobService:
             )
         if job.failure_reason is None:
             # 445: never automatic (no relaunch spend); the operator may rerun it.
-            job.failure_stage = _retry_failure_stage(job)
+            job.failure_stage = retry_failure_stage(job)
             job.failure_reason = "terminal_result_processing_failed"
             job.failure_retryable = False
         await self._ack_terminal(session, job, status=RunStatus.FAILED)
@@ -5279,7 +5159,7 @@ class JobService:
     ) -> None:
         """Nack a job whose task bundle could not be read, naming the read error."""
         logger.exception("failed to materialise bundle for %s", job.job_id)
-        failure_stage = _retry_failure_stage(job)
+        failure_stage = retry_failure_stage(job)
         await self._nack(
             session,
             job,
@@ -6345,7 +6225,7 @@ class JobService:
                     error=error,
                     failure_reason="runner_transport",
                     failure_retryable=True,
-                    failure_stage=_retry_failure_stage(job),
+                    failure_stage=retry_failure_stage(job),
                     cleanup=await self._discard_run_secrets(job),
                 )
             else:

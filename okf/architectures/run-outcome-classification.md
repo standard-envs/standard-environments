@@ -22,6 +22,7 @@ sources:
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/services/cli_evidence_policy.py"
   - resource: "services/api/src/ge_api/services/results.py"
+  - resource: "services/api/src/ge_api/services/job_demotion.py"
   - resource: "packages/ge-core/src/ge_core/harbor/reward_dimensions.py"
   - resource: "packages/ge-core/src/ge_core/harbor/verifier_details.py"
   - resource: "services/api/src/ge_api/services/evaluation_config.py"
@@ -443,8 +444,11 @@ row, as before. A format with no such statement (RewardKit's
 ## A grader-stage job failure names Harbor's exception
 
 When a `harbor_run` job fails at the grader stage with no runner reason, the worker's
-`_record_terminal_failure` takes its reason from the first trial, by start time, that
-recorded an exception. `grading_exception_reason` maps Harbor's `RegradeError` to
+`_record_terminal_failure` takes it from `job_demotion.stored_trials_failure`, which
+reads the first trial, by start time, that recorded an exception. The rule that fails a
+job from its stored trials lives in `ge_api.services.job_demotion`: `all_attempts_failed`
+and `attempts_failure` (the ticket 166 demotion `_demote_failed_attempts` calls) beside
+it. `grading_exception_reason` maps Harbor's `RegradeError` to
 `source_evidence_invalid` (the recorded run lacks an input the verifier declares), a
 Harbor grader-stage exception (`GRADER_EXCEPTION_TYPES`) to `verifier_not_scored`, and any
 other exception to `grader_exception`. The job is retryable when a judge's reward error
