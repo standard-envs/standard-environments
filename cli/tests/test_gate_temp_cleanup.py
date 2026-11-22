@@ -37,21 +37,44 @@ from scripts.gate_temp import (  # noqa: E402
     record_lane,
 )
 
-#: A gate that runs one sleeping command through `run()`; the command writes its pid to
-#: argv[4], so a test whose forward regresses can end that group itself.
+#: A gate that runs one command through `run()`; its recipe writes both pids, reports
+#: ready, and the command ignores TERM so only a group stop ends it.
 GATE_WITH_A_COMMAND = (
     "import os, sys\n"
     "sys.path.insert(0, os.getcwd())\n"
     "from scripts import gate_temp, run_touched_tests\n"
+    "script = sys.argv[5] + '.py'\n"
+    "open(script, 'w').write(sys.argv[6])\n"
+    "recipe = sys.argv[7] + '.py'\n"
+    "open(recipe, 'w').write(sys.argv[8])\n"
     "with gate_temp.gate_temp_dir('ge-prepush-tree-', root=sys.argv[1]):\n"
     "    run_touched_tests.run(\n"
-    "        [sys.executable, '-c',\n"
-    "         'import os, sys, time;"
-    " open(sys.argv[2], \\'w\\').write(str(os.getpid()));"
-    " os.write(int(sys.argv[1]), b\\'g\\'); time.sleep(60)',"
-    " sys.argv[2], sys.argv[4]],\n"
+    "        [sys.executable, script, sys.argv[2], sys.argv[4], sys.argv[3], recipe],\n"
     "        pass_fds=(int(sys.argv[2]), int(sys.argv[3])),\n"
     "    )\n"
+)
+
+#: The command: it ignores TERM, starts the recipe that holds the pipe, and closes its
+#: own copies so EOF follows the recipe's death alone.
+FORWARDED_COMMAND = (
+    "import os, signal, subprocess, sys, time\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+    "subprocess.Popen(\n"
+    "    [sys.executable, sys.argv[4], sys.argv[2], sys.argv[1], sys.argv[3]],\n"
+    "    pass_fds=(int(sys.argv[1]), int(sys.argv[3])),\n"
+    ")\n"
+    "os.close(int(sys.argv[1]))\n"
+    "os.close(int(sys.argv[3]))\n"
+    "time.sleep(60)\n"
+)
+
+#: The recipe: default TERM, both pids and readiness, then it holds the pipe sleeping.
+FORWARDED_RECIPE = (
+    "import os, signal, sys, time\n"
+    "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
+    "open(sys.argv[1], 'w').write(f'{os.getppid()} {os.getpid()}')\n"
+    "os.write(int(sys.argv[2]), b'g')\n"
+    "time.sleep(60)\n"
 )
 
 
@@ -801,6 +824,8 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
     ready_r, ready_w = os.pipe()
     gone_r, gone_w = os.pipe()
     pid_file = tmp_path / "command"
+    script = tmp_path / "forwarded-command"
+    recipe = tmp_path / "forwarded-recipe"
     gate = subprocess.Popen(
         [
             sys.executable,
@@ -810,6 +835,10 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
             str(ready_w),
             str(gone_w),
             str(pid_file),
+            str(script),
+            FORWARDED_COMMAND,
+            str(recipe),
+            FORWARDED_RECIPE,
         ],
         cwd=str(REPO),
         start_new_session=True,
@@ -822,7 +851,7 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
         os.close(gone_w)
         os.killpg(gate.pid, signal.SIGTERM)
 
-        assert select.select([gone_r], [], [], 10)[0], "the command outlived the gate"
+        assert select.select([gone_r], [], [], 10)[0], "the recipe outlived the gate"
         assert os.read(gone_r, 1) == b""
         assert gate.wait(10) == -signal.SIGTERM
     finally:
@@ -833,9 +862,10 @@ def test_a_stop_sent_to_the_gate_reaches_the_commands_group(tmp_path) -> None:
             gate.kill()
             gate.wait()
         if pid_file.exists():
-            # A regressed forward leaves the command in its own group: end it here.
-            with contextlib.suppress(ProcessLookupError, ValueError):
-                os.killpg(int(pid_file.read_text()), signal.SIGKILL)
+            # A regressed forward leaves the command and its recipe running: end both.
+            for text in pid_file.read_text().split():
+                with contextlib.suppress(ProcessLookupError, ValueError):
+                    os.killpg(int(text), signal.SIGKILL)
 
 
 def test_a_command_outside_a_scope_stays_in_the_gates_group(
