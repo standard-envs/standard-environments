@@ -716,6 +716,74 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("combobox", { name: "goose model" })).toBeVisible();
   });
 
+  // Review finding shown invalid: Code rule 2's docstring is for named functions; a test
+  // callback and a `waitFor` arrow are described by their title and call, as across this file.
+  it("sends a typed shape-admitted slug as prefix/slug and omits an empty one", async () => {
+    const muse: AgentRosterEntry = {
+      ...rosterEntry(),
+      name: "muse-code",
+      credentialProvider: "meta",
+      credentialKinds: ["api_key"],
+      modelCatalog: { state: "runtime_default", choices: [], prefix: "meta" },
+    };
+    stubAgentRoster({ items: [muse], total: 1, limit: 100, offset: 0 });
+    vi.mocked(api.fetchCredentials).mockResolvedValue([
+      runCredential("meta"),
+      judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
+      judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+    ]);
+    const submit = vi.spyOn(runGroupsApi, "submitRunGroup").mockResolvedValue(runGroup());
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      taskSelection: { mode: "subset", taskIds: [task(1).id] },
+      selectedTaskCount: 1,
+      totalTaskCount: 1,
+    });
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "muse-code");
+    const model = await screen.findByRole("textbox", { name: "muse-code model" });
+    expect(model.closest('[data-launch-step="model"]')).toHaveTextContent("meta/");
+    await user.type(model, "muse-3");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.models).toEqual(["meta/muse-3"]);
+
+    submit.mockClear();
+    await user.clear(model);
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run.models).toBeUndefined();
+  });
+
+  it("shows the server's refusal when a typed shape-admitted slug is rejected", async () => {
+    const muse: AgentRosterEntry = {
+      ...rosterEntry(),
+      name: "muse-code",
+      credentialProvider: "meta",
+      credentialKinds: ["api_key"],
+      modelCatalog: { state: "runtime_default", choices: [], prefix: "meta" },
+    };
+    stubAgentRoster({ items: [muse], total: 1, limit: 100, offset: 0 });
+    vi.mocked(api.fetchCredentials).mockResolvedValue([
+      runCredential("meta"),
+      judgeCredential("f170263d-a7da-4471-9eb4-97d1972ba455", "first judge"),
+      judgeCredential(JUDGE_CREDENTIAL_ID, "chosen judge"),
+    ]);
+    const detail = "models not allowed for credential: meta/Not A Slug";
+    vi.spyOn(runGroupsApi, "submitRunGroup").mockRejectedValue(
+      new api.ApiRequestError(detail, 409),
+    );
+    const user = userEvent.setup();
+    await renderLauncher(DATASET_ID, "dev-contributor", true, {
+      taskSelection: { mode: "subset", taskIds: [task(1).id] },
+      selectedTaskCount: 1,
+      totalTaskCount: 1,
+    });
+    await user.selectOptions(await screen.findByRole("combobox", { name: "Harness" }), "muse-code");
+    await user.type(await screen.findByRole("textbox", { name: "muse-code model" }), "Not A Slug");
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(detail);
+  });
+
   it("sends a controlled subset sorted, as the server canonicalizes it (Codex, PR 491 r7)", async () => {
     stubAgentRoster({
       items: [

@@ -75,7 +75,9 @@ The shared vocabulary in `ge_core.models.agent_roster` includes:
 
 - `AgentAvailability`: `available` or `unavailable`.
 - `ModelCatalogState`: `runtime_default`, `credential_derived`,
-  `gateway_proven`, or `unknown`.
+  `gateway_proven`, or `unknown`. A shape-admitted row adds `prefix`, the
+  harbor prefix for a free-text model, on the primary catalog and each matching
+  credential choice, including a `defer_models` read. Other catalogs omit it.
 - `HarnessRoutingClass`: shared, adapter, subscription, credentialless, or
   unproven routing.
 - `HarnessRoutingMechanism`: direct LiteLLM, resolved model connection, agent
