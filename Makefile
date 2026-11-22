@@ -21,14 +21,12 @@ TERRAFORM ?= MISE_TRUSTED_CONFIG_PATHS="$(CURDIR)" mise exec -- terraform
 # gate's TMPDIR can pass (#2526); each target below uses a short folder or the caller's.
 TF_SOCKETS := $(or $(PLUGIN_UNIX_SOCKET_DIR),$(HOME)/.cache/ge-gate-tmp/contracts)
 # The inline assignment outranks a PLUGIN_UNIX_SOCKET_DIR= given on the make command line.
-# The folder goes into the shell text as the `mkdir` below also does, so a path holding
-# `$`, a double quote or a backtick is not supported.
+# A path holding `$`, a double quote or a backtick is unsupported, here and in `mkdir` below.
 TF_RUN := PLUGIN_UNIX_SOCKET_DIR="$(TF_SOCKETS)" $(TERRAFORM)
 contracts-terraform tf-plan tf-apply: | tf-sockets
 
-# Terraform resolves a relative folder after -chdir, so only an absolute one is made here.
-# A relative one stays the caller's to make, as before #2593; resolving it in the Makefile
-# would change the folder the caller named.
+# Only an absolute folder is made here: Terraform resolves a relative one after -chdir, so
+# one made from the repo root would be another folder; as before #2593, the caller makes it.
 .PHONY: tf-sockets
 tf-sockets:
 	case "$(TF_SOCKETS)" in /*) mkdir -p "$(TF_SOCKETS)";; esac

@@ -145,6 +145,30 @@ def test_a_socket_folder_the_caller_names_is_kept(
     assert not (home / ".cache").exists()
 
 
+@pytest.mark.parametrize("target", TERRAFORM_TARGETS)
+def test_a_relative_socket_folder_reaches_terraform_as_given(
+    target: str, plugin: Path, long_tmpdir: Path, home: Path
+) -> None:
+    """A relative folder the caller made reaches Terraform as named."""
+    own = home / "own sockets"
+    own.mkdir()
+    named = os.path.relpath(own, ROOT)
+
+    result = subprocess.run(
+        make_command(target, plugin),
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        env=caller_env(
+            TMPDIR=str(long_tmpdir), HOME=str(home), PLUGIN_UNIX_SOCKET_DIR=named
+        ),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert set(result.stdout.splitlines()) == {named}
+    assert not (home / ".cache").exists()
+
+
 def test_a_relative_socket_folder_is_left_to_the_caller(tmp_path: Path) -> None:
     """Terraform resolves a relative folder after `-chdir`; the Makefile makes none."""
     own = tmp_path / "relative sockets"
