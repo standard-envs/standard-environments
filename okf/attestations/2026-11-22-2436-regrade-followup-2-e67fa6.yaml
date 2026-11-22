@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T17:31:25.119124Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview's task.toml sentences against _RegradeEvidence.reads_toml (candidate.graded_in_place, the slot's own job's flag, or the source job's sandbox_graded_in_place, or another version) and regrade_task_choices in regrade.py, which reads every visible version's bundle."
+  details: "The note named only the root's run as the in-place trigger; it now names the slot's own run too, and says the press reads every visible version's task.toml while the preview reads only the version the slot would grade."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T17:31:27.003088Z"
+  kind: reread
+  status: pass
+  method: "Read the drain paragraph against follow_comparisons and _comparisons_of in comparison_verdicts.py after binding both job-id lists as uuid arrays."
+  details: "Added that _comparisons_of binds the drained job ids as one array, so a drain past asyncpg's 32767-parameter limit, such as an automatic retry's replacements for one large source, still finds its comparisons."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T17:33:05.118378Z"
+  kind: reread
+  status: pass
+  method: "Read the follow_comparisons and reconcile_comparisons paragraphs against comparison_verdicts.py (savepoint per comparison, LockOrderError re-raised, _move_issue's reach(session, 'issues')), score_projection.drain's call after follow_queued_jobs, and the repoint's call in custom_benchmarks.py."
+  details: "Unchanged: binding _comparisons_of's job ids as arrays changes no ordering, lock or savepoint this note states; the bind is stated once in analyze-board.md."

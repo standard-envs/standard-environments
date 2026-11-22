@@ -159,7 +159,10 @@ the commit (see "Marks and the rebuild"). The writers:
   failure leaves the scores and marks written and the sweep repairs the tile; a job in no
   campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
   [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
-  failed one is repaired by the sweep, and a job in no comparison pays one read. Each `drain`
+  failed one is repaired by the sweep, and a job in no comparison pays one read. That read
+  (`_comparisons_of`) binds the drained job ids as one array, so a drain of more jobs than
+  asyncpg's 32767-parameter limit, such as an automatic retry's replacements for one large
+  source, still finds their comparisons. Each `drain`
   call given rows logs one `score drain` line, even when it raises and even when the
   unscored skip removes every row (then `families=0`): its families, its projected jobs, the
   statements its connection sent (including the planner and savepoint statements for the

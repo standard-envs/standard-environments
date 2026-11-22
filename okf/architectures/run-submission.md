@@ -1403,9 +1403,11 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   its root's (that newest version, or the one its own trial graded) is named `a regrade
   against another task version or lane needs lane admission` (`VERSION_NEEDS_ADMISSION`)
   when the task's own reasons pass. Those reasons, Harbor's task.toml rule and recorded
-  verdicts, are read on the lineage root's record, as the press reads them, and the
-  task.toml is read only when the root's run graded in place or the slot grades another
-  version. One
+  verdicts, are read on the lineage root's record, as the press reads them. The press
+  reads the task.toml of every version the owner can see (`regrade_task_choices`). The
+  preview reads only the version the slot would grade, and only when the slot's own run
+  or its root's run graded in place, or the slot grades another version than the root's
+  run ran. Otherwise that run ran the version's steps, so Harbor's same-steps rule passes. One
   `visible_to` read per owner decides this before any task.toml is read, so no viewer
   sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
   its lineage walk included, binds its ids as one array, so the preview still loads for a

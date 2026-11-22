@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import re
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
@@ -39,7 +38,7 @@ from ge_api.services.platform_catalogs import (
     store_platform_catalog,
 )
 from ge_api.services.run_group_retries import settled_failed_or_void_tasks
-from ge_api.testing import as_user, statement_log, worker_sessions
+from ge_api.testing import as_user, statement_binds, statement_log, worker_sessions
 from ge_core.adapters.model_catalogs import GatewayCatalogSource
 from ge_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.models.review import ReviewState
@@ -1589,33 +1588,17 @@ async def test_retry_state_and_retry_failed_bind_as_many_parameters_at_any_size(
 ) -> None:
     """Retry-state and Retry failed bind each job and slot list as one array, so a group
     of three failed slots binds no more parameters per statement than a group of one."""
-    engine = session.bind.engine.sync_engine
 
     async def binds(count: int, key: str) -> dict[str, int]:
-        """The most parameters each statement bound, its placeholders folded, while
-        retry-state and then Retry failed ran on a group of *count* failed slots."""
+        """The most parameters each statement bound while retry-state and then Retry
+        failed ran on a group of *count* failed slots."""
         benchmark_id, _ = await _custom_benchmark(session, count=count)
         group = await _launch(client, benchmark_id, {"mode": "all"}, key)
         for job_id in (await _jobs(group)).values():
             await _fail(session, job_id)
-        bound: dict[str, int] = {}
-
-        def record(_conn, _cursor, sql: str, values, context, _many) -> None:
-            """Skip inserts, which bind each new row, savepoints, and SQLAlchemy's eager
-            loads, which bind their keys 500 at a time."""
-            if (
-                sql.lstrip().startswith("INSERT")
-                or "SAVEPOINT" in sql
-                or ("primary_keys" in getattr(context.compiled, "binds", {}))
-            ):
-                return
-            folded = re.sub(r"\$\d+(::\w+)?(, \$\d+(::\w+)?)*", "$", sql)
-            bound[folded] = max(bound.get(folded, 0), len(values))
-
         # The launch runs both attempts of each task in its one job, so two slots each.
         slots = 2 * count
-        sa.event.listen(engine, "before_cursor_execute", record)
-        try:
+        with statement_binds(session) as bound:
             state = await client.get(
                 f"/run-groups/{group['group_id']}/retry-state", headers=as_user(OWNER)
             )
@@ -1624,8 +1607,6 @@ async def test_retry_state_and_retry_failed_bind_as_many_parameters_at_any_size(
                 json={"idempotency_key": f"{key}-retry", "max_replacements": slots},
                 headers=as_user(OWNER),
             )
-        finally:
-            sa.event.remove(engine, "before_cursor_execute", record)
         assert state.status_code == 200 and state.json()["retryable_count"] == slots
         assert retried.status_code == 202 and retried.json()["created_count"] == slots
         return bound

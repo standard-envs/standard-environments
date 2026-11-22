@@ -16,6 +16,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import IssueState, MeasuredVerdict
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     Analysis,
     ComparisonOrigin,
@@ -417,7 +418,8 @@ async def _comparisons_of(
     """The comparisons *job_ids* belong to, a regrade's through the run it regraded."""
     ids = list(job_ids)
     regraded = sa.select(TrialOutcome.root_agent_job_id).where(
-        TrialOutcome.job_id.in_(ids), TrialOutcome.root_agent_job_id.is_not(None)
+        TrialOutcome.job_id == sa.any_(uuid_array(ids)),
+        TrialOutcome.root_agent_job_id.is_not(None),
     )
     found = await session.scalars(
         sa.select(RunGroup.comparison_id)
@@ -428,7 +430,7 @@ async def _comparisons_of(
         .where(
             RunGroup.comparison_id.is_not(None),
             sa.or_(
-                RunGroupAttemptExecution.job_id.in_(ids),
+                RunGroupAttemptExecution.job_id == sa.any_(uuid_array(ids)),
                 RunGroupAttemptExecution.job_id.in_(regraded),
             ),
         )
