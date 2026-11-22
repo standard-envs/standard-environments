@@ -1609,6 +1609,58 @@ it("prices the retry from the retry-state and shows each refusal in its own word
   expect(JSON.parse(retryBodies[0] ?? "{}")).not.toHaveProperty("spend_ceiling_usd");
 });
 
+it.each([
+  { regradable: 0, offered: false },
+  { regradable: 1, offered: true },
+])("names each run Regrade withholds with $regradable left to regrade", /**
+ * Render a group with two runs withheld and check each status line, with and without
+ * the Regrade button.
+ */ async ({ regradable, offered }) => {
+  vi.stubGlobal(
+    "fetch",
+    /** Serve the retry state, an empty lineage and the group for every other read. */
+    vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/retry-state")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              active_count: 0,
+              pending_count: 0,
+              retryable_count: 2,
+              unavailable_count: 0,
+              recoverable_count: 0,
+              retryable_estimated_usd: "0.66",
+              regradable_count: regradable,
+              regrade_skipped_details: { "retained source agent outcome is unavailable": 2 },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      if (url.includes("/lineage?")) {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({ items: [], total: 0, limit: 50, next_cursor: null }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          ),
+        );
+      }
+      return Promise.resolve(pageResponse(groupWire()));
+    }),
+  );
+  renderTable(undefined, GROUP_ID);
+
+  const withheld = await screen.findByText("2 × retained source agent outcome is unavailable");
+  expect(withheld).toHaveAttribute("role", "status");
+  // The withheld lines show beside the button when some runs remain, and alone without.
+  if (offered) {
+    expect(screen.getByRole("button", { name: "Regrade" })).toBeInTheDocument();
+  } else {
+    expect(screen.queryByRole("button", { name: "Regrade" })).not.toBeInTheDocument();
+  }
+});
+
 it("offers Regrade beside Retry failed with its own count, request and result", async () => {
   const retryBodies: Record<string, unknown>[] = [];
   const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {

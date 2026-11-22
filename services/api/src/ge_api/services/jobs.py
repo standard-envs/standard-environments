@@ -282,6 +282,14 @@ OTHERS_RUN_OWN_VERSION = (
     "a judge added to another user's run grades its own task version on its own lane"
 )
 GRADING_OUTPUTS_UNAVAILABLE = "retained agent outputs are unavailable"
+RETAINED_AGENT_RESULT_MISSING = "retained trial has no successful agent result"
+
+
+def no_task_refusal(task_id: UUID | None) -> str:
+    """The refusal for a task version the principal cannot see, or that is gone."""
+    return f"no task {task_id}"
+
+
 GRADING_OUTPUTS_TOO_LARGE = "retained agent outputs exceed the regrade evidence bound"
 #: Most bytes a worker-local regrade will digest in the API process; matches
 #: the trial artifact snapshot default (Codex PR 397 security review).
@@ -1584,7 +1592,7 @@ async def retry_agent_job(
             )
         )
         if task is None:
-            raise JobSubmissionRefused(f"no task {source.task_id}")
+            raise JobSubmissionRefused(no_task_refusal(source.task_id))
     elif draft_run is not None:
         revision = await session.get(DraftRevision, draft_run.revision_id)
         draft = (
@@ -2067,7 +2075,7 @@ async def retry_grading_job(
         if replacement is not None and grading_replacement_is_active(replacement):
             return replacement
     if not agent_outputs_recorded(trial.harbor_payload):
-        raise JobSubmissionRefused("retained trial has no successful agent result")
+        raise JobSubmissionRefused(RETAINED_AGENT_RESULT_MISSING)
     # A CAS-only replacement's agent marker can be a legacy grader error or a genuine
     # source failure; without provenance it stays refused.
     proven = (
@@ -2092,7 +2100,7 @@ async def retry_grading_job(
         ):
             choice = None
     if choice is None:
-        raise JobSubmissionRefused(f"no task {task_id or trial.task_id}")
+        raise JobSubmissionRefused(no_task_refusal(task_id or trial.task_id))
     task = choice.task
     if trial.job_id is None:
         raise JobSubmissionRefused("retained trial has no source job")
@@ -2663,11 +2671,15 @@ async def judge_selectors_for_jobs(
     }
 
 
+#: A replacement in these statuses blocks another regrade.
+GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
+
+
 def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
     """The active replacement first; otherwise the most recently finished,
     whatever its outcome (Codex PR 394 r1: a new failure outranks an old success)."""
     priority = sa.case(
-        (JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)), 0),
+        (JobSubmission.status.in_(GRADING_REPLACEMENT_ACTIVE), 0),
         else_=1,
     )
     return (
@@ -2681,7 +2693,7 @@ def grading_replacement_order() -> tuple[sa.ColumnElement[Any], ...]:
 def grading_replacement_is_active(job: JobSubmission) -> bool:
     """Only a queued or running replacement blocks another regrade; a finished
     one, however it ended, is history (principal, 2026-09-15)."""
-    return job.status in (RunStatus.PENDING, RunStatus.RUNNING)
+    return job.status in GRADING_REPLACEMENT_ACTIVE
 
 
 def replacement_gradings(*trial_ids: UUID) -> sa.Select[tuple[JobSubmission]]:

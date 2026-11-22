@@ -179,12 +179,17 @@ async def test_regrade_refuses_a_source_whose_agent_failed(
         },
     }
     await session.flush()
-    assert (await _state(client, group_id))["regradable_count"] == 1
+    state = await _state(client, group_id)
+    assert state["regradable_count"] == 1
+    # The withheld run is named beside the offered one, as the press skips it (#2436).
+    withheld = {"source agent failed; rerun the agent": 1}
+    assert state["regrade_skipped_details"] == withheld
     response = await _regrade(
         client, group_id, f"failed-source-again-{replacement}-{code}"
     )
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
     queued = await session.get(
         JobSubmission, UUID(response.json()["replacement_job_ids"][0])
     )
@@ -259,6 +264,7 @@ async def test_regrade_is_not_offered_for_a_cancelled_group_and_leaves_it_cancel
     response = await _regrade(client, group_id, "regrade-cancelled-1")
 
     assert state["regradable_count"] == 0
+    assert state["regrade_skipped_details"] == {}
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 0
     group = await session.get(RunGroup, UUID(group_id))
@@ -407,6 +413,7 @@ async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
     jobs[0].sandbox_graded_in_place = in_place
     trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     trial.exception_type = "RegradeError"
+    missing = ", ".join(f"/logs/agent/sessions/turn-{n:02}.jsonl" for n in range(8))
     trial.harbor_payload = {
         HARBOR_COMMIT_KEY: running_harbor_commit(),
         "agent_result": {"completed": True},
@@ -414,7 +421,7 @@ async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
             "exception_type": "RegradeError",
             "exception_message": (
                 f"Task '{tasks[0].name}' cannot regrade source trial "
-                f"'{trial.trial_name}': /logs/agent/trajectory.json: collection "
+                f"'{trial.trial_name}': {missing}: collection "
                 "failed in the source trial; the record does not contain it"
             ),
         },
@@ -429,6 +436,9 @@ async def test_a_trial_harbor_already_refused_is_not_offered_regrade(
     body = response.json()
     assert (body["created_count"], body["skipped_count"]) == (0, 1), body
     assert any("Harbor already refused" in text for text in body["skipped_details"])
+    # The panel names it in the press's words, whole however long (#2436).
+    assert state["regrade_skipped_details"] == body["skipped_details"]
+    assert missing in next(iter(body["skipped_details"]))
 
 
 @pytest.mark.parametrize("recorded_by", ["d74ee938" + "0" * 32, None])
@@ -508,7 +518,13 @@ async def test_a_regrade_harbor_refused_binds_the_record_it_graded(
 
     assert again.status_code == 409, again.text
     assert "Harbor already refused" in again.text
-    assert (await _state(client, group_id))["regradable_count"] == 0
+    state = await _state(client, group_id)
+    pressed = await _regrade(client, group_id, "regrade-lineage-press")
+    assert state["regradable_count"] == 0
+    assert pressed.status_code == 202 and pressed.json()["created_count"] == 0
+    assert state["regrade_skipped_details"] == pressed.json()["skipped_details"]
+    [reason] = state["regrade_skipped_details"]
+    assert "Harbor already refused this record: " in reason
 
 
 async def test_a_legacy_in_place_shared_trial_is_offered_regrade(
@@ -1000,18 +1016,40 @@ def test_a_reruns_digest_names_no_action_so_stored_keys_still_match() -> None:
     )
 
 
+@pytest.mark.parametrize("in_place", [False, True])
 async def test_an_admins_regrade_keeps_the_owners_task_visibility(
-    client, session, users, tmp_path, stored_bundle, bundle_storage
+    client, session, users, tmp_path, stored_bundle, bundle_storage, in_place
 ) -> None:
     """The regrade is the owner's, so a task the owner can no longer see is refused
     as the task page would refuse it, even when an admin presses the button."""
     group_id, tasks, jobs = await _group(
-        client, session, count=1, key="regrade-hidden", archive=stored_bundle
+        client,
+        session,
+        count=1,
+        key=f"regrade-hidden-{in_place}",
+        archive=stored_bundle,
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
-    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    jobs[0].sandbox_graded_in_place = in_place
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    # The record names a step its task.toml lacks, so that file's refusal would show it.
+    trial.harbor_payload = {
+        "step_results": [{"step_name": "solve", "agent_result": {"completed": True}}]
+    }
     tasks[0].visibility = TaskVisibility.PRIVATE
     await session.flush()
+    hidden = {f"no task {tasks[0].task_id}": 1}
+    # Read as the owner and as an admin, the panel names no task.toml detail.
+    for viewer in (USER, "dev-admin"):
+        read = await client.get(
+            f"/run-groups/{group_id}/retry-state", headers=as_user(viewer)
+        )
+        assert read.status_code == 200, read.text
+        state = read.json()
+        assert (state["regradable_count"], state["regrade_skipped_details"]) == (
+            0,
+            hidden,
+        )
 
     response = await client.post(
         f"/run-groups/{group_id}/retry",
@@ -1025,7 +1063,7 @@ async def test_an_admins_regrade_keeps_the_owners_task_visibility(
 
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 0, response.text
-    assert response.json()["skipped_details"] == {f"no task {tasks[0].task_id}": 1}
+    assert response.json()["skipped_details"] == hidden
 
 
 async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
@@ -1043,7 +1081,21 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
         f"/trials/{trial.trial_id}/retry-grading", headers=as_user(USER)
     )
     assert standalone.status_code == 202, standalone.text
+    queued = await session.get(JobSubmission, UUID(standalone.json()["job_id"]))
+    session.expunge(queued)
+    loaded: list[UUID] = []
 
+    def record(job: JobSubmission, _context: object) -> None:
+        """Note each job the panel builds from a row."""
+        loaded.append(job.job_id)
+
+    # The panel reads only the regrade's root, never the job and its relations.
+    sa.event.listen(JobSubmission, "load", record)
+    try:
+        state = await _state(client, group_id)
+    finally:
+        sa.event.remove(JobSubmission, "load", record)
+    assert queued.job_id not in loaded
     response = await _regrade(client, group_id, "regrade-taken-1")
 
     assert response.status_code == 202, response.text
@@ -1051,6 +1103,9 @@ async def test_regrade_does_not_take_over_a_task_page_regrade_of_the_same_trial(
     assert response.json()["skipped_details"] == {
         "a regrade of this run's trial is already queued or running": 1
     }
+    # The panel offers none and names it as the press skips it (#2436).
+    assert state["regradable_count"] == 0
+    assert state["regrade_skipped_details"] == response.json()["skipped_details"]
     current = list(
         await session.scalars(sa.select(RunGroupAttemptCurrentExecution.job_id))
     )
@@ -1449,7 +1504,8 @@ async def test_regrade_retries_failed_grading_replacements_with_agent_stage(
 
 
 @pytest.mark.parametrize(
-    "unavailable", ["no-result", "purged", "no-shipped-tree", "same-pin"]
+    "unavailable",
+    ["no-result", "purged", "replacement-purged", "no-shipped-tree", "same-pin"],
 )
 async def test_regrade_counts_only_replacements_whose_root_is_retained(
     client, session, users, tmp_path, stored_bundle, bundle_storage, unavailable
@@ -1479,6 +1535,13 @@ async def test_regrade_counts_only_replacements_whose_root_is_retained(
         roots[0].harbor_payload = {}
     elif unavailable == "purged":
         jobs[0].purged_at = datetime.now(UTC)
+    elif unavailable == "replacement-purged":
+        # The failed regrade kept its own trial, which a press grades, and was purged.
+        failed = next(
+            job for job in replacements if job.retry_of_trial_id == roots[0].trial_id
+        )
+        await _keep_trial(session, failed, tasks[0], tmp_path, bundle_storage)
+        failed.purged_at = datetime.now(UTC)
     elif unavailable == "no-shipped-tree":
         for phase in await session.scalars(
             sa.select(JobProviderPhase).where(JobProviderPhase.job_id == jobs[0].job_id)
@@ -1499,10 +1562,21 @@ async def test_regrade_counts_only_replacements_whose_root_is_retained(
         }
     await session.flush()
 
-    assert (await _state(client, group_id))["regradable_count"] == 1
+    state = await _state(client, group_id)
+    assert state["regradable_count"] == 1
     response = await _regrade(client, group_id, f"regrade-root-{unavailable}-again")
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1, response.text
+    # The panel names the withheld root as the press skips it (#2436).
+    assert state["regrade_skipped_details"] == response.json()["skipped_details"]
+    if unavailable == "no-result":
+        assert state["regrade_skipped_details"] == {
+            "retained trial has no successful agent result": 1
+        }
+    if unavailable == "replacement-purged":
+        assert state["regrade_skipped_details"] == {
+            "only an unpurged terminal failed execution can be replaced": 1
+        }
     replacement = await session.get(
         JobSubmission, UUID(response.json()["replacement_job_ids"][0])
     )
@@ -1609,8 +1683,15 @@ async def test_cas_regrade_withholds_an_unverified_source_agent(
                 )
             )
     await session.flush()
+    expected = (
+        "source agent failed; rerun the agent"
+        if source_case == "failed"
+        else "retained source agent outcome is unavailable"
+    )
 
-    assert (await _state(client, group_id))["regradable_count"] == 0
+    state = await _state(client, group_id)
+    assert state["regradable_count"] == 0
+    assert state["regrade_skipped_details"] == {expected: 1}
     if replacement_trial is not None:
         detail = await client.get(
             f"/trials/{replacement_trial.trial_id}", headers=as_user(USER)
@@ -1621,11 +1702,6 @@ async def test_cas_regrade_withholds_an_unverified_source_agent(
         )
     refused = await _regrade(client, group_id, f"cas-source-{source_case}-again")
     assert refused.status_code == 202 and refused.json()["created_count"] == 0
-    expected = (
-        "source agent failed; rerun the agent"
-        if source_case == "failed"
-        else "retained source agent outcome is unavailable"
-    )
     assert refused.json()["skipped_details"] == {expected: 1}
 
 
@@ -1677,7 +1753,11 @@ async def test_verifier_failure_does_not_regrade_a_zero_call_source(
         sa.select(TrialReward).where(TrialReward.trial_id == trial.trial_id)
     )
     assert reward is not None and reward.status == "errored"
-    assert (await _state(client, group_id))["regradable_count"] == offered
+    state = await _state(client, group_id)
+    assert state["regradable_count"] == offered
+    assert state["regrade_skipped_details"] == (
+        {} if offered else {"retained source agent outcome is unavailable": 1}
+    )
     if offered:
         return
     response = await client.post(
@@ -1767,6 +1847,11 @@ async def test_retained_cas_trial_matches_group_regrade_count(
     await session.flush()
 
     state = await _state(client, group_id)
+    if source_case != "verified":
+        # A press refuses it as the panel names it, in the same words (#2436).
+        pressed = await _regrade(client, group_id, f"retained-cas-{source_case}-again")
+        assert pressed.status_code == 202 and pressed.json()["created_count"] == 0
+        assert state["regrade_skipped_details"] == pressed.json()["skipped_details"]
     detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(USER))
     assert detail.status_code == 200, detail.text
     direct = await client.post(
@@ -1774,6 +1859,7 @@ async def test_retained_cas_trial_matches_group_regrade_count(
     )
     if source_case == "verified":
         assert (state["regradable_count"], direct.status_code) == (1, 202), direct.text
+        assert state["regrade_skipped_details"] == {}
     else:
         assert (state["regradable_count"], direct.status_code) == (0, 409), direct.text
 

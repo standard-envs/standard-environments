@@ -195,6 +195,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
         recoverable_count: 2,
         retryable_estimated_usd: "4.5",
         regradable_count: 1,
+        regrade_skipped_details: { "retained source agent outcome is unavailable": 2 },
       }),
       { status: 200, headers: { "content-type": "application/json" } },
     ),
@@ -212,6 +213,7 @@ it("reads the compact server-owned retry state without walking lineage", async (
     recoverableCount: 2,
     retryableEstimatedUsd: "4.5",
     regradableCount: 1,
+    regradeSkippedDetails: { "retained source agent outcome is unavailable": 2 },
     voidRerunCount: 0,
     newerVersionTaskIds: [],
   });

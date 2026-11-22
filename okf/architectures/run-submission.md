@@ -1377,7 +1377,18 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   ref; its runs routed through a platform gateway are not offered, because a
   grading-only job cannot yet clone the route, and Retry failed still takes them).
   `retry-state` returns that count as `regradable_count`, and the runs table shows a
-  Regrade button with it beside Retry failed. A run that kept a trial is regraded by the
+  Regrade button with it beside Retry failed. A slot a press would refuse
+  (`_withheld_regrades`) leaves that count and is returned in `regrade_skipped_details`,
+  refusal to slot count, in the press's `skipped_details` wording (issue 2436: Regrade
+  vanished with no reason; a source-only regrade takes the press's own
+  `_source_only_refusal`, a root whose regrade is queued or running is named as
+  `_trial_regrade_job` refuses it, and a slot whose own job was purged is named first,
+  as `_create_run_group_attempt_replacement` refuses it). A trial whose version the job's
+  owner (else the viewer) can no longer see is named `no task <id>`, as
+  `retry_grading_job` refuses it for that owner. One `visible_to` read per owner decides
+  this before any task.toml is read, so no viewer sees a hidden version's step names or
+  TOML errors. The runs table shows each reason as an `n × reason` status line in
+  the warn color, also when no slot is left and the button is gone. A run that kept a trial is regraded by the
   task page's own `retry_grading_job`, under every refusal it applies (task regrade
   eligibility, task digest, missing agent result, retained evidence), so every lane that
   regrade serves is served here; a Batch run that kept only its output ref takes
@@ -1396,8 +1407,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   counts each skipped slot under a code in `skipped_reasons`: a `RunGroupRetryExhausted`
   by its `RetryScheduleReason` value, `replacement_limit`, `credential_unavailable`, and
   any other refusal as `refused`. Since 2026-10-07 it also returns each refusal's own
-  text with its slot count in `skipped_details`, cut to 300 characters
-  (`_refusal_text`), and logs it at warning. The text can name an image or an endpoint;
+  text with its slot count in `skipped_details`, whole (issue 2436 removed the
+  300-character cut, which had no recorded incident), and logs it at warning. The text can name an image or an endpoint;
   the route admits only the group's submitter or an admin. Neither field is stored, so
   an idempotent replay returns both empty. A retry or regrade of the same task and lane
   probes no registry in its request: a replacement with images waits on

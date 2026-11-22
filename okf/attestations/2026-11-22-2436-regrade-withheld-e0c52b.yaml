@@ -1,0 +1,100 @@
+# Stamped in UTC by `ge-okf attest`: 2026-11-22T04:16Z is 23:16 on 2026-11-21 US Eastern,
+# the session's local date, so the file date is the day of the stamp, not a later one.
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T04:16:30Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade paragraph against _operator_regrade_candidates, _withheld_regrades and _RegradeEvidence.withheld in run_group_retries.py, RunGroupOperatorRetryStateRead in schemas.py and the Regrade row in run-groups-table.tsx"
+  details: "Issue 2436: the paragraph now says slots a press would refuse leave regradable_count and come back in regrade_skipped_details, refusal to count, in the press's skipped_details wording, and the runs table shows each as an n x reason status line, also with no slot left."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T04:16:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, retry-state, regrade button, group regrade, skipped_details and _refused_regrades; it names none of the run-group retry state's Regrade fields. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade paragraph gained the regrade_skipped_details sentence; no text here describes it."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T04:16:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, retry-state, regrade button, group regrade, skipped_details and _refused_regrades; it names none of the run-group retry state's Regrade fields. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade paragraph gained the regrade_skipped_details sentence; no text here describes it."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T04:16:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, retry-state, regrade button, group regrade, skipped_details and _refused_regrades; it names none of the run-group retry state's Regrade fields. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade paragraph gained the regrade_skipped_details sentence; no text here describes it."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T04:16:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, retry-state, regrade button, group regrade, skipped_details and _refused_regrades; it names none of the run-group retry state's Regrade fields. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade paragraph gained the regrade_skipped_details sentence; no text here describes it."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T04:16:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for regradable, retry-state, regrade button, group regrade, skipped_details and _refused_regrades; it names none of the run-group retry state's Regrade fields. Did not read the rest of the note against code."
+  details: "Dependency only: run-submission.md's Regrade paragraph gained the regrade_skipped_details sentence; no text here describes it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T04:54:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Regrade paragraph after review round 1 against _source_only_refusal, _RegradeEvidence.withheld, _withheld_regrades and _refusal_text in run_group_retries.py"
+  details: "Review round 1: the paragraph now says the reasons keep the press's wording and length and that a source-only regrade takes the press's own _source_only_refusal."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T05:23:35Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for retry-and-rerun, group Regrade, regrade_skipped_details, skipped_details and withheld; none appear. Its three regrade hits (the Retry agent and trial-guide sentences) are about the trial page, not a run group's Regrade count. Did not read the rest of the note or the editor code."
+  details: "retry-and-rerun.json's group Regrade paragraph now lists the checks behind the withheld list; guide format and seeding are unchanged."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T05:26:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for _refusal_text, skipped_details, 'cut to 300' and 'refusal text'; none appear in its body (one 'refusal text' hit is an old stamp's method in the front matter). Did not read the rest of the note."
+  details: "test_run_groups_api.py lost only its test of the 300-character refusal cut, which this PR removes; nothing this note states rests on that cut."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T05:27:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for _refusal_text, skipped_details, 'cut to 300' and 'refusal text'; none appear. Did not read the rest of the note."
+  details: "test_run_groups_api.py lost only its test of the 300-character refusal cut, which this PR removes; nothing this note states rests on that cut."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T06:25:04Z"
+  kind: reread
+  status: pass
+  method: "Reread the Regrade paragraph against _RegradeEvidence.withheld and _create_run_group_attempt_replacement after the Codex review of 75c46abcb"
+  details: "The paragraph now says a slot whose own job was purged is named first with the press's 'only an unpurged terminal failed execution can be replaced'; checked against the shared _UNREPLACEABLE_EXECUTION constant and the replacement-purged test case."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T06:54:13Z"
+  kind: reread
+  status: pass
+  method: "Reread the Regrade paragraph against _withheld_regrades, _RegradeEvidence.withheld and retry_grading_job after the round-5 review"
+  details: "Rewrote the passage: the old sentence said the list does not check the owner's task access. It now says a version the job's owner (else the viewer) cannot see is named no task <id> from one visible_to read per owner before any task.toml read; checked against the code and the parametrized owner-visibility test."
+- note: "okf/architectures/live-events.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T08:34:40Z"
+  kind: reread
+  status: pass
+  method: "read-against-code"
+  details: "Re-read the run_group_retry paragraph against test_live_run_group_retry.py: RETRY_ACCESS now places job_submissions.submitted_by, the job owner whose visible_to the retry-state Regrade preview applies (run_group_retries._withheld_regrades); the access-facts sentence now names it."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T08:37:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: dependency-search"
+  details: "Named only because its source okf/architectures/live-events.md changed (the retry-state access-facts sentence now names each job's owner). Searched in-app-docs.md for retry, run_group, regrade, submitted_by and access fact: no matches. Did not re-read its docs persistence, page, image or video sections against code."

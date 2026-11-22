@@ -373,6 +373,15 @@ function GroupRow({
   );
   const retryableCount = retryState.data?.retryableCount ?? 0;
   const regradableCount = retryState.data?.regradableCount ?? 0;
+  const regradeWithheld = Object.entries(retryState.data?.regradeSkippedDetails ?? {});
+  // Review (PR 2618): a name lets it carry the doc comment Code rule 2 requires, which
+  // the inline arrow lacked (Codex review of 75c46abcb); it adds no other layer.
+  /** One status line per refusal a press would name, with the runs it covers. */
+  const withheldLine = ([reason, count]: [string, number]) => (
+    <span key={reason} role="status" className="text-warn">
+      {count} × {reason}
+    </span>
+  );
   // A rerun and a regrade both replace slots, so both refresh the same reads.
   const refreshAfterRetry = () =>
     Promise.all([
@@ -948,19 +957,26 @@ function GroupRow({
                   {retry.error.message}
                 </span>
               ) : null}
-              {regradableCount > 0 ? (
+              {/* Review (PR 2618): the principal asked for each withheld reason here (issue
+                  2436), in the press's own keys, so one line per distinct refusal stays. */}
+              {regradableCount > 0 || regradeWithheld.length > 0 ? (
                 <div className="flex flex-wrap items-end gap-2">
-                  {mayControl ? <button
-                    type="button"
-                    disabled={regrade.isPending}
-                    onClick={() => { if (mayControl) regrade.mutate(); }}
-                    className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
-                  >
-                    {regrade.isPending ? "Regrading…" : "Regrade"}
-                  </button> : null}
-                  <span className="text-muted">
-                    {regradableCount} failed at grading; grades them again without running the agent
-                  </span>
+                  {regradableCount > 0 ? (
+                    <>
+                      {mayControl ? <button
+                        type="button"
+                        disabled={regrade.isPending}
+                        onClick={() => { if (mayControl) regrade.mutate(); }}
+                        className="rounded border border-accent px-2 py-1 text-accent disabled:opacity-40"
+                      >
+                        {regrade.isPending ? "Regrading…" : "Regrade"}
+                      </button> : null}
+                      <span className="text-muted">
+                        {regradableCount} failed at grading; grades them again without running the agent
+                      </span>
+                    </>
+                  ) : null}
+                  {regradeWithheld.map(withheldLine)}
                 </div>
               ) : null}
               {regrade.data ? <OperatorRetryResult result={regrade.data} /> : null}

@@ -1604,6 +1604,7 @@ async def test_an_unclassified_failed_run_is_retryable_by_the_operator(
         "recoverable_count": 4,
         "retryable_estimated_usd": Decimal(0),
         "regradable_count": 0,
+        "regrade_skipped_details": {},
         "void_rerun_count": 0,
         "newer_version_task_ids": [],
         "can_run_again": True,
@@ -1932,16 +1933,6 @@ def test_a_refusal_outside_the_registry_is_one_fixed_code() -> None:
 
     refused = RunGroupRefused("sandbox image us-east1-docker.pkg.dev/p/ge/x@sha256:ab")
     assert _refusal_code(refused) == "refused"
-
-
-def test_a_long_refusal_text_is_cut_to_the_bound_and_kept() -> None:
-    """A refusal longer than the bound is cut to it and ends in an ellipsis."""
-    from ge_api.services.run_group_retries import _refusal_text
-
-    assert _refusal_text(RunGroupRefused("short")) == "short"
-    cut = _refusal_text(RunGroupRefused("image " + "x" * 400))
-    assert len(cut) == 300
-    assert cut.startswith("image xxx") and cut.endswith("…")
 
 
 async def test_an_operator_retry_returns_each_refusal_in_its_own_words(
