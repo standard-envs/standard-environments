@@ -82,7 +82,7 @@ tally also counts each reply's serving provider into the trial's
 `agent_result.metadata.served_by_calls` (2026-11-14, #1610; platform-gateway,
 "Serving provider"), with no per-port code. `archipelago_singleshot` streams, so it
 passes the assembled reply's provider metadata and reads the provider LiteLLM keeps on
-a stream's usage chunk (#1894, #2479).
+the stream object, taken from a usage-only chunk (#1894, #2479).
 `benchmark_agents/model.py` is a common
 source path, so that edit changed every direct port's source hash. The retained
 snapshot is rebuilt when its hashes no longer match this image
