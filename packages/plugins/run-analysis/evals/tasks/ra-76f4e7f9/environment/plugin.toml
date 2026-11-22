@@ -42,10 +42,11 @@ prepare_check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_restore.py", "--
 check = ["python3", "-E", "-s", "{skill_dir}/scripts/ra_report.py", "finish", "--out", "{out}", "--partial"]
 
 [findings]
-# The report files the app keeps as rows after filing: one attempt per csv line and the misses.
-# Another analyst declares its own.
+# The report files the app keeps as rows after filing: one attempt per csv line, the misses, and the
+# suggestions and verdicts that become issues, which 0.21.0 leaves empty. Another analyst declares its own.
 attempts = "results.csv"
 misses = "findings.json"
+suggestions = "recommendations.json"
 
 [instruction]
 # What the agent is told; {skill}, {skill_dir}, {inputs}, {out}, {model} and {target} are

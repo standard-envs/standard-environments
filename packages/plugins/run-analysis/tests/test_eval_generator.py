@@ -749,8 +749,8 @@ def test_a_trim_no_plan_can_be_laid_out_from_leaves_the_case_as_it_was(tmp_path:
 
 
 def test_a_trim_stores_the_kept_members_and_points_the_case_and_its_plan_at_them(tmp_path: Path, monkeypatch) -> None:
-    """Review (Codex CI, PR B): a trim drops the cut member's files, stores what is left as one new
-    manifest, plans from it and points the case at it, leaving the case fetched."""
+    """Review (Codex CI, PR B): a trim drops the cut member's files and stores the rest as a new manifest.
+    The plan and the case pointer both name that manifest, and the case still reads as fetched."""
     from types import SimpleNamespace
 
     from ge_core.adapters.local_storage import LocalFileStorage
