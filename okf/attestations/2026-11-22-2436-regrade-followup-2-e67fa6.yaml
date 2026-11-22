@@ -26,3 +26,47 @@
   status: pass
   method: "Read the Regrade preview's no-task sentence against _RegradeEvidence.read (one visible_to read per owner selecting runnable_to) and withheld (unrunnable for a trial version other than its root's), and retry_grading_job's runnable_to check when the wanted version is not the root's."
   details: "Added that a trial graded at another version than its root's that the owner can see but not run (a View grant) is named no task <id>, as the press refuses it; this was the case #2640 named as left out."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:15:56.303782Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview paragraph against _RegradeEvidence.withheld (the bundle check before reads_toml, and source_agent_requests fed by trial_counts from source_job_trial_counts over the root trials' and own trials' jobs), regrade.task_toml_regrade_reasons (NO_STORED_BUNDLE), regrade_task_choices, and retry_grading_job's source_job_trial_counts read in jobs.py."
+  details: "Added that a version with no stored bundle is named task cannot be regraded: task has no stored bundle with no read, as regrade_task_choices refuses it, and that a record's agent is proven by answered gateway calls only when source_job_trial_counts gives its job one admitted trial, for a lineage root's record as for a slot's own."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:28.420803Z"
+  kind: reread
+  status: pass
+  method: "Read the guide-authoring and test_docs_seed_content.py paragraphs (lines 70-95) against the Regrade paragraph edit in retry-and-rerun.json and the new test_retry_guide_states_the_taskless_regrade_fallback."
+  details: "Unchanged: the note describes how guides are seeded and which cross-guide facts the content tests hold; it states nothing about the Regrade paragraph's taskless fallback or stored-bundle refusal, which live in the guide and run-submission.md."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."

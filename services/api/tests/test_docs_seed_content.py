@@ -546,3 +546,18 @@ def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
     ]
     assert len(offers) * 2 > len(PINNED_HARNESS_PROVIDER_SUPPORT)
     assert {_option_values(option) for option in offers} == {stated}
+
+
+def test_retry_guide_states_the_taskless_regrade_fallback():
+    """The Regrade paragraph grades a taskless kept trial against its original trial's
+    newest runnable version, and names the stored-bundle refusal the preview applies."""
+    from ge_api.services.regrade import NO_STORED_BUNDLE
+
+    text = _inline(
+        _block("retry-and-rerun", "retry-and-rerun-group-regrade")["content"]
+    )
+
+    assert "never recorded on it or on the original trial" not in text
+    assert '"no task None" when neither trial has one' in text
+    assert "graded against the newest version of that task the owner may run" in text
+    assert f"task cannot be regraded: {NO_STORED_BUNDLE}" in text
