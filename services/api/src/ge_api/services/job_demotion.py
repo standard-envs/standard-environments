@@ -141,6 +141,15 @@ async def jobs_with_stored_failures(
     return list(await session.scalars(query))
 
 
+async def jobs_with_every_attempt_failed(
+    session: AsyncSession, job_ids: Sequence[UUID]
+) -> set[UUID]:
+    """The jobs among *job_ids* whose every attempt failed, by the rule that demotes
+    them; promotion reads the same answer, so the two never disagree."""
+    outcomes = await _attempt_outcomes(session, job_ids)
+    return {job_id for job_id in job_ids if all_attempts_failed(outcomes[job_id])}
+
+
 async def demote_failed_jobs(
     session: AsyncSession, job_ids: Iterable[UUID]
 ) -> list[UUID]:

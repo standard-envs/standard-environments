@@ -393,9 +393,10 @@ the new pin:
 - An empty `exception_type` column.
 - `resolved_model_name` set to the requested `model_name`, and the evaluation settings
   re-derived for that trial by `backfill_evaluation_configs`.
-- Its `harbor_run` job set `succeeded` by `_promote_graded_jobs` when every trial in it now
-  counts and the job's stored errors repeat only failures of its repaired attempts (this
-  one's, and each earlier repair's from its `_ge_refusal_repair` audit), because boards
+- Its `harbor_run` job set `succeeded` by `_promote_graded_jobs` when a trial in it now
+  counts (and not every attempt failed, the rule the demotion reads) and the job's
+  stored errors repeat only failures of its repaired attempts (this one's, and each
+  earlier repair's from its `_ge_refusal_repair` audit), because boards
   count only succeeded jobs. On 2026-11-17 all five stored stops sat in one-trial jobs
   that had failed that way.
 
@@ -560,7 +561,7 @@ whose grader attested `batch_grader_incomplete`, which ingest fails as
 `verifier_not_scored`, also stays failed. A rewardless split grade always carries that
 reason, so this pass never writes a 0. It is not paged by
 `--limit`: the outcome cursor never visits failed attempts. A job flips to succeeded only
-when every trial counts and its `last_error` and `terminal_error` are empty or repeat a
+when a trial counts (and not every attempt failed) and its `last_error` and `terminal_error` are empty or repeat a
 rescored attempt's own failure message; both passes lock submissions in job UUID order
 before trial rows. The timeout repair also clears a one-machine trial's stored
 `AgentSafetyRefusalError` column and leaves a stored `NonZeroAgentExitCodeError` one. Ingest deleted the criterion rows of every attempt it
@@ -711,7 +712,8 @@ Rules that keep it honest:
   then rereads the trials and puts those columns back for a job a soft-refusal repair
   restored meanwhile: the write waits for a repair holding the row, so the reread sees
   its commit; a repair that starts later finds the job failed and applies its usual
-  promotion check, which still needs matching errors and a complete counted result.
+  promotion check: matching errors, full inventory, a counted trial, and not every
+  attempt failed, the same rule the demotion reads.
 - **A job whose result processing is exhausted still gets a classification**
   (ticket 445). `_finalize_terminalization_failure` runs when
   `terminalization_attempts` reaches `max_attempts`, a path that never calls

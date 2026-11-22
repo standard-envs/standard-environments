@@ -3,6 +3,7 @@ would have failed it (166): one batched rule for every later failure path."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from uuid import UUID
 
 import pytest
@@ -206,11 +207,11 @@ async def test_replaying_a_stored_failure_names_its_source_job(session, users) -
     assert job_id in report.failed_job_ids
 
 
-async def test_a_repair_holding_the_job_row_makes_the_demotion_wait_and_then_yield(
+async def test_a_repair_that_commits_as_the_demotion_writes_gets_the_job_put_back(
     isolated_engine,
 ) -> None:
-    """A soft-refusal repair locks the job row and restores the trial on its own
-    connection; the demotion waits at its write, then puts the job back."""
+    """A soft-refusal repair holds the job row and restores the trial on its own
+    connection; it commits as the demotion, which read the failure, writes."""
     import asyncio
 
     from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -226,6 +227,13 @@ async def test_a_repair_holding_the_job_row_makes_the_demotion_wait_and_then_yie
         await _fail(setup, trial)
         trial_id = trial.trial_id
         await setup.commit()
+        terminal_before = (await setup.get(JobSubmission, job_id)).terminal_status
+    writing = asyncio.Event()
+
+    def on_write(conn, cursor, statement, *_rest) -> None:
+        """Signal when the demotion sends its job_submissions update."""
+        if statement.lstrip().startswith("UPDATE job_submissions"):
+            writing.set()
 
     async def demote() -> list[UUID]:
         """The demotion, on its own connection."""
@@ -234,34 +242,32 @@ async def test_a_repair_holding_the_job_row_makes_the_demotion_wait_and_then_yie
             await session.commit()
             return demoted
 
-    async with factory() as repair, factory() as probe:
-        await repair.scalar(
-            sa.select(JobSubmission.job_id)
-            .where(JobSubmission.job_id == job_id)
-            .with_for_update(key_share=True)
-        )
-        await repair.execute(
-            sa.update(Trial)
-            .where(Trial.trial_id == trial_id)
-            .values(harbor_payload={}, exception_type=None)
-        )
-        racing = asyncio.create_task(demote())
-        async with asyncio.timeout(20):
-            while not await probe.scalar(
-                sa.text(
-                    "select count(*) from pg_stat_activity "
-                    "where wait_event_type = 'Lock'"
-                )
-            ):
-                await asyncio.sleep(0.05)
-        assert not racing.done()
-        await repair.commit()
-        demoted = await racing
+    event.listen(isolated_engine.sync_engine, "before_cursor_execute", on_write)
+    try:
+        async with factory() as repair:
+            await repair.scalar(
+                sa.select(JobSubmission.job_id)
+                .where(JobSubmission.job_id == job_id)
+                .with_for_update(key_share=True)
+            )
+            await repair.execute(
+                sa.update(Trial)
+                .where(Trial.trial_id == trial_id)
+                .values(harbor_payload={}, exception_type=None)
+            )
+            racing = asyncio.create_task(demote())
+            await asyncio.wait_for(writing.wait(), timeout=20)
+            await repair.commit()
+            demoted = await racing
+    finally:
+        event.remove(isolated_engine.sync_engine, "before_cursor_execute", on_write)
 
     async with factory() as check:
         job = await check.get(JobSubmission, job_id)
         assert demoted == []
-        assert (job.status, job.failure_reason) == (RunStatus.SUCCEEDED, None)
+        assert job.status == RunStatus.SUCCEEDED
+        assert job.terminal_status == terminal_before
+        assert job.failure_reason is None
 
 
 async def _run_command(session, monkeypatch, **overrides) -> int:
@@ -325,3 +331,31 @@ async def test_a_command_scoped_to_one_job_leaves_another_jobs_stranded_failure_
 
     await _run_command(session, monkeypatch, job_id=stranded)
     assert await _status(session, stranded) == RunStatus.FAILED
+
+
+async def test_the_command_demotes_the_jobs_a_refusal_pass_failed_before_it_stops(
+    session, users, monkeypatch
+) -> None:
+    """The refusal pass stops the command on an unread candidate, so its own demotion
+    call must fail the jobs it did fail; only their ids, not a stamp, name this job."""
+    from ge_api import cli
+    from ge_api.services.verifier_details_backfill import GraderRefusalBackfillReport
+
+    job_id, (trial,) = await _job_with(session, 1)
+    trial.exception_type = "RuntimeError"
+    await session.flush()
+
+    async def refusals(*_args, **_kwargs) -> GraderRefusalBackfillReport:
+        """A pass that failed this job's trial and left one candidate unread."""
+        return GraderRefusalBackfillReport(
+            failed_trial_ids=[trial.trial_id], failed_job_ids=[job_id]
+        )
+
+    monkeypatch.setattr(cli, "backfill_grader_refusals", refusals)
+    monkeypatch.setattr(cli, "_admin_trial_resolver", lambda *_a, **_k: None)
+    monkeypatch.setattr(cli, "build_secret_store", lambda _settings: None)
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
+    monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
+
+    assert await _run_command(session, monkeypatch, include_grader_refusals=True) == 1
+    assert await _status(session, job_id) == RunStatus.FAILED

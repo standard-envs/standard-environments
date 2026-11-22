@@ -20,6 +20,7 @@ from ge_api.db.tables import (
     TrialReward,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
+from ge_api.services.job_demotion import jobs_with_every_attempt_failed
 from ge_api.services.regrade import (
     has_provenance_decision,
     proven_source_identity,
@@ -757,9 +758,10 @@ async def _promote_graded_jobs(
     submissions: dict[UUID, JobSubmission],
     failures: dict[UUID, set[str]],
 ) -> list[UUID]:
-    """Succeed each failed `harbor_run` job in *failures* whose trials all count now;
-    its error columns may only repeat a repaired attempt's own failure message."""
+    """Succeed each failed `harbor_run` job in *failures* with an attempt that counts
+    now; its error columns may only repeat a repaired attempt's own failure message."""
     promoted: list[UUID] = []
+    eligible: list[UUID] = []
     for identifier in sorted(failures):
         submission = submissions.get(identifier)
         own = failures[identifier]
@@ -773,14 +775,22 @@ async def _promote_graded_jobs(
             or (submission.terminal_error and submission.terminal_error not in own)
         ):
             continue
-        complete = await session.scalar(
+        eligible.append(identifier)
+    # Full inventory and a counted trial, and not what the demotion would fail again.
+    counted = set(
+        await session.scalars(
             sa.select(JobSubmission.job_id).where(
-                JobSubmission.job_id == identifier,
-                completed_graded_run(status=RunStatus.FAILED, every_trial=True),
+                JobSubmission.job_id
+                == sa.any_(sa.literal(eligible, sa.ARRAY(sa.Uuid))),
+                completed_graded_run(status=RunStatus.FAILED),
             )
         )
-        if complete is None:
+    )
+    failed = await jobs_with_every_attempt_failed(session, eligible)
+    for identifier in eligible:
+        if identifier not in counted or identifier in failed:
             continue
+        submission = submissions[identifier]
         # Job.n_* stays Harbor JobStats verbatim (D11), including its timeout
         # exception history. Effective grade completion comes from trials;
         # rewriting these counters would disagree with live ingest/replay.
