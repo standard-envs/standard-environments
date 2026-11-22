@@ -125,7 +125,7 @@ running (locking-wrapper stall, #2516, 2026-11-21: `ssh -G` took 0.008-0.010 s, 
 wrapper holding its lock never returned), so a program that ignores TERM cannot hold the
 push. The deadline stays armed after the leader exits, including when it exits before
 TERM, so a grandchild that still holds the probe's output is killed too. An empty group
-is not signalled, because its id can be reused. SIGINT, SIGTERM or SIGHUP to the supervisor kills that group before the supervisor exits, so cancelling the push does not leave the probe running. The deadline is a perl process; when perl is not on PATH the script says so and
+is not signalled, because its id can be reused. SIGINT, SIGTERM or SIGHUP to the supervisor kills that group before the supervisor exits, and that signal status stops the check instead of starting another probe, so cancelling the push does not leave the probe running. The deadline is a perl process; when perl is not on PATH the script says so and
 exits 2, and the hook and `make install-hooks` stop on that instead of treating it as a
 missing keepalive. A probed `ssh` keeps that answer, including an empty one when the
 deadline kills it. When the variant is not simple, an empty answer from a command whose first word is not `ssh`

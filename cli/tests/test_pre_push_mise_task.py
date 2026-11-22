@@ -1112,10 +1112,10 @@ def test_an_interrupt_kills_the_probe_the_terminal_cannot_reach(tmp_path) -> Non
         "ssh",
         "import os, time\n"
         "fd = int(os.environ['PROBE_FD'])\n"
-        "os.write(fd, f'{os.getpid()}\\n'.encode())\n"
         "if os.fork() == 0:\n"
         "    time.sleep(60)\n"
         "    os._exit(0)\n"
+        "os.write(fd, f'{os.getpid()}\\n'.encode())\n"
         "os.close(fd)\n"
         "time.sleep(60)\n",
     )

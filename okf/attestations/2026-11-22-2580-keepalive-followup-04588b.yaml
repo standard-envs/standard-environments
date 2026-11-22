@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the SSH keepalive section against scripts/ssh_keepalive.sh after the round-1 follow-up. Did not re-read the rest of the runbook."
   details: "An unset SSH command with variant simple still uses the default ssh config, so install-hooks does not replace it. A cancel still kills the probe group."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2580-keepalive-followup"
+  at: "2026-11-22T03:50:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the cancel sentences in the SSH keepalive section against scripts/ssh_keepalive.sh. Did not re-read the rest of the runbook."
+  details: "A signal exit from the probe supervisor stops the keepalive check instead of starting another probe."

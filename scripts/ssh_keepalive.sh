@@ -129,13 +129,11 @@ run_g() {
   # The probe is its own process group. TERM at the deadline, then KILL, so a
   # program that ignores TERM cannot hold the push (#2516).
   perl -MPOSIX -e '
-use POSIX qw(setpgid sigprocmask SIG_BLOCK SIG_SETMASK);
+use POSIX qw(setpgid sigprocmask SIG_BLOCK SIG_UNBLOCK);
 use Errno qw(EINTR);
 my $deadline = shift @ARGV;
 my $pid;
 # Ctrl-C signals this group, not the probe group. Kill that group before exiting.
-# Review (PR 2615), shown invalid: callers ignore this status with true.
-# Basename ssh does not take the fallback. A wrapper empty answer still does.
 my $stop = sub {
     my ($sig) = @_;
     if ($pid) {
@@ -150,22 +148,21 @@ local $SIG{INT} = $stop;
 local $SIG{TERM} = $stop;
 local $SIG{HUP} = $stop;
 my $blocked = POSIX::SigSet->new(&POSIX::SIGINT, &POSIX::SIGTERM, &POSIX::SIGHUP);
-my $saved = POSIX::SigSet->new();
-sigprocmask(SIG_BLOCK, $blocked, $saved) or die "sigprocmask: $!\n";
+sigprocmask(SIG_BLOCK, $blocked) or die "sigprocmask: $!\n";
 $pid = fork();
 die "fork: $!\n" unless defined $pid;
 if ($pid == 0) {
     $SIG{INT} = "DEFAULT";
     $SIG{TERM} = "DEFAULT";
     $SIG{HUP} = "DEFAULT";
-    sigprocmask(SIG_SETMASK, $saved) or die "sigprocmask: $!\n";
+    sigprocmask(SIG_UNBLOCK, $blocked) or die "sigprocmask: $!\n";
     setpgid(0, 0);
     open STDIN, "<", "/dev/null";
     open STDERR, ">", "/dev/null";
     exec @ARGV or die "exec: $!\n";
 }
 setpgid($pid, $pid);
-sigprocmask(SIG_SETMASK, $saved) or die "sigprocmask: $!\n";
+sigprocmask(SIG_UNBLOCK, $blocked) or die "sigprocmask: $!\n";
 my $phase = 0;
 local $SIG{ALRM} = sub {
     if ($phase == 0) {
@@ -194,10 +191,15 @@ alarm 0;
 
 # Print ServerAliveInterval from that ssh -G output. Arguments are run_g's,
 # including the optional interval and --exec for one program path.
-# Review (pre-push), shown invalid: no pipefail. An ssh that fails prints no interval,
-# which already refuses, and `sed` reads to the end, so no writer stops on SIGPIPE.
+# A cancelled supervisor exits above 128 and stops the check. Any other failure
+# prints no interval, which already refuses.
 ask() {
-  run_g "$@" | sed -n 's/^serveraliveinterval //p'
+  code=0
+  raw=$(run_g "$@") || code=$?
+  if [ "$code" -gt 128 ]; then
+    exit "$code"
+  fi
+  printf '%s\n' "$raw" | sed -n 's/^serveraliveinterval //p'
 }
 
 # Warn when ControlMaster is on and a ControlPath is set. A running master
