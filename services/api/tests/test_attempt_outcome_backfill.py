@@ -2603,6 +2603,7 @@ async def test_a_stored_sibling_failure_does_not_explain_an_unrelated_job_error(
     # Review finding shown invalid: letting any stored sibling explain the job error
     # promotes this job, so the test fails when the guard is widened that way.
     from ge_api.db.tables import JobSubmission
+    from ge_core.harbor.attempt_outcome import TIMEOUT_ZERO_KEY
     from ge_core.ports.runner import RunStatus
 
     job_id = uuid4()
@@ -2644,6 +2645,9 @@ async def test_a_stored_sibling_failure_does_not_explain_an_unrelated_job_error(
     )
 
     assert report.graded_agent_error_trial_ids == [timeout.trial_id]
+    assert (await session.get(Trial, timeout.trial_id)).harbor_payload[
+        TIMEOUT_ZERO_KEY
+    ] is True
     assert report.repaired_job_ids == []
     submission = await session.get(JobSubmission, job_id, populate_existing=True)
     assert submission.status == RunStatus.FAILED
