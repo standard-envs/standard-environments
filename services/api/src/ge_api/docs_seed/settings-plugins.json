@@ -485,7 +485,7 @@
       "content": [
         {
           "type": "text",
-          "text": "Alert triage follows the Error Reporting group named by a Cloud Run error mail: it reads the group's status, counts and recent events, masks credentials and signed URLs, and keeps the result in the run's evidence. It reads only the group the mail links and never changes it. After a fix merges, the deploy resolves that group's status.",
+          "text": "Alert triage follows the Error Reporting group named by a Cloud Run error mail: it reads the group's status, counts and recent events, masks credentials, signed URLs and email/IP identifiers, and keeps the result in the run's evidence. It reads only the group the mail links and never changes it.",
           "styles": {}
         }
       ],

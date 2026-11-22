@@ -98,9 +98,13 @@ SIGNED_URL = re.compile(
 )
 
 
+EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+IP = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b|\b[0-9a-f]{0,4}(?::[0-9a-f]{0,4}){2,7}\b", re.I)
+
+
 def _safe_text(text: str) -> str:
-    """A string with any signed URL removed before the agent or evidence sees it."""
-    return SIGNED_URL.sub("[redacted:signed-url]", text)
+    """A string without signed URLs, emails or IP addresses before the agent or evidence sees it."""
+    return IP.sub("[redacted:ip]", EMAIL.sub("[redacted:email]", SIGNED_URL.sub("[redacted:signed-url]", text)))
 
 
 def _safe_context(value: Any) -> Any:

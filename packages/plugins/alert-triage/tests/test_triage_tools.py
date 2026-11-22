@@ -183,7 +183,7 @@ def test_error_group_drops_a_request_url_that_could_be_a_signed_url(tmp_path):
     """An event's request URL can carry a signed-URL credential; it never reaches the agent."""
     secret = "https://storage.test/object?X-Goog-Signature=abcdef"
     events = json.loads((PROBES / "errorreporting/events.json").read_text())
-    events["errorEvents"][1]["message"] += f" from {secret}"
+    events["errorEvents"][1]["message"] += f" from {secret} for someone@example.test at 203.0.113.9"
     events["errorEvents"][1]["context"] = {
         "user": "someone@example.test",
         "httpRequest": {"method": "GET", "url": secret, "remoteIp": "203.0.113.9", "referrer": secret},
@@ -203,6 +203,7 @@ def test_error_group_drops_a_request_url_that_could_be_a_signed_url(tmp_path):
     assert secret not in result and secret not in evidence
     assert "X-Goog-Signature" not in result and "X-Goog-Signature" not in evidence
     assert "someone@example.test" not in result and "203.0.113.9" not in result
+    assert "[redacted:email]" in result and "[redacted:ip]" in result
 
 
 def test_error_group_masks_a_credential_before_the_agent_or_evidence_sees_it(tmp_path):
