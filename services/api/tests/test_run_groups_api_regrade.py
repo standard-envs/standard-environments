@@ -1482,7 +1482,8 @@ async def test_regrade_retries_failed_grading_replacements_with_agent_stage(
 
 
 @pytest.mark.parametrize(
-    "unavailable", ["no-result", "purged", "no-shipped-tree", "same-pin"]
+    "unavailable",
+    ["no-result", "purged", "replacement-purged", "no-shipped-tree", "same-pin"],
 )
 async def test_regrade_counts_only_replacements_whose_root_is_retained(
     client, session, users, tmp_path, stored_bundle, bundle_storage, unavailable
@@ -1512,6 +1513,13 @@ async def test_regrade_counts_only_replacements_whose_root_is_retained(
         roots[0].harbor_payload = {}
     elif unavailable == "purged":
         jobs[0].purged_at = datetime.now(UTC)
+    elif unavailable == "replacement-purged":
+        # The failed regrade kept its own trial, which a press grades, and was purged.
+        failed = next(
+            job for job in replacements if job.retry_of_trial_id == roots[0].trial_id
+        )
+        await _keep_trial(session, failed, tasks[0], tmp_path, bundle_storage)
+        failed.purged_at = datetime.now(UTC)
     elif unavailable == "no-shipped-tree":
         for phase in await session.scalars(
             sa.select(JobProviderPhase).where(JobProviderPhase.job_id == jobs[0].job_id)
@@ -1542,6 +1550,10 @@ async def test_regrade_counts_only_replacements_whose_root_is_retained(
     if unavailable == "no-result":
         assert state["regrade_skipped_details"] == {
             "retained trial has no successful agent result": 1
+        }
+    if unavailable == "replacement-purged":
+        assert state["regrade_skipped_details"] == {
+            "only an unpurged terminal failed execution can be replaced": 1
         }
     replacement = await session.get(
         JobSubmission, UUID(response.json()["replacement_job_ids"][0])

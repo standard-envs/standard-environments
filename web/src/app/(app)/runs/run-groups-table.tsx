@@ -374,6 +374,12 @@ function GroupRow({
   const retryableCount = retryState.data?.retryableCount ?? 0;
   const regradableCount = retryState.data?.regradableCount ?? 0;
   const regradeWithheld = Object.entries(retryState.data?.regradeSkippedDetails ?? {});
+  /** One status line per refusal a press would name, with the runs it covers. */
+  const withheldLine = ([reason, count]: [string, number]) => (
+    <span key={reason} role="status" className="text-warn">
+      {count} × {reason}
+    </span>
+  );
   // A rerun and a regrade both replace slots, so both refresh the same reads.
   const refreshAfterRetry = () =>
     Promise.all([
@@ -966,11 +972,7 @@ function GroupRow({
                       </span>
                     </>
                   ) : null}
-                  {regradeWithheld.map(([reason, count]) => (
-                    <span key={reason} role="status" className="text-warn">
-                      {count} × {reason}
-                    </span>
-                  ))}
+                  {regradeWithheld.map(withheldLine)}
                 </div>
               ) : null}
               {regrade.data ? <OperatorRetryResult result={regrade.data} /> : null}

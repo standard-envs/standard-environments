@@ -163,6 +163,7 @@ _RETRY_MAX_DELAY = timedelta(minutes=5)
 _REPLACEMENT_REFUSED = "replacement_refused"
 _CREDENTIAL_REFUSAL_PREFIX = "credential_unavailable: "
 _REGRADE_ALREADY_ACTIVE = "a regrade of this run's trial is already queued or running"
+_UNREPLACEABLE_EXECUTION = "only an unpurged terminal failed execution can be replaced"
 #: A named decision waits this long per lock, then fails for its caller to retry
 #: (2026-10-27, main-vm.md "Lock pile-ups": timed-out `job_finish` attempts piled up).
 _DECISION_LOCK_TIMEOUT_SECONDS = 2
@@ -606,6 +607,7 @@ class _RegradeCandidate:
     root_id: UUID | None
     source_id: UUID | None
     provenance: dict[str, Any] | None
+    purged_at: datetime | None  # the current job's own
 
 
 @dataclass(frozen=True, slots=True)
@@ -635,6 +637,10 @@ class _RegradeEvidence:
         or None when a press would grade it."""
         trial, root, source_id = candidate.trial, candidate.root_id, candidate.source_id
         provenance = candidate.provenance
+        if candidate.purged_at is not None:
+            return (
+                _UNREPLACEABLE_EXECUTION  # the press refuses the slot before regrading
+            )
         if root is None and source_id is not None:
             # The press checks a source-only regrade's trials before its record.
             identity = proven_source_identity(source_id, provenance)
@@ -706,6 +712,7 @@ async def _withheld_regrades(
             JobSubmission.retry_of_trial_id,
             JobSubmission.source_agent_job_id,
             JobSubmission.source_agent_provenance,
+            JobSubmission.purged_at,
         )
         .distinct(JobSubmission.job_id)
         .select_from(RunGroupAttemptCurrentExecution)
@@ -2488,9 +2495,7 @@ async def _create_run_group_attempt_replacement(
             or cancelled_rerun
         )
     ):
-        raise RunGroupRefused(
-            "only an unpurged terminal failed execution can be replaced"
-        )
+        raise RunGroupRefused(_UNREPLACEABLE_EXECUTION)
     # A replacement copies its source's lane; one on a lane that left never starts.
     if retired := retired_lane_refusal(source.environment):
         raise RunGroupRefused(retired)

@@ -70,3 +70,10 @@
   status: unknown
   method: "Dependency-only: Searched this note for _refusal_text, skipped_details, 'cut to 300' and 'refusal text'; none appear. Did not read the rest of the note."
   details: "test_run_groups_api.py lost only its test of the 300-character refusal cut, which this PR removes; nothing this note states rests on that cut."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-withheld"
+  at: "2026-11-22T06:25:04Z"
+  kind: reread
+  status: pass
+  method: "Reread the Regrade paragraph against _RegradeEvidence.withheld and _create_run_group_attempt_replacement after the Codex review of 75c46abcb"
+  details: "The paragraph now says a slot whose own job was purged is named first with the press's 'only an unpurged terminal failed execution can be replaced'; checked against the shared _UNREPLACEABLE_EXECUTION constant and the replacement-purged test case."

@@ -1369,8 +1369,9 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   (`_withheld_regrades`) leaves that count and is returned in `regrade_skipped_details`,
   refusal to slot count, in the press's `skipped_details` wording (issue 2436: Regrade
   vanished with no reason; a source-only regrade takes the press's own
-  `_source_only_refusal`, and a root whose regrade is queued or running is named as
-  `_trial_regrade_job` refuses it). It does not check the owner's task access, which the
+  `_source_only_refusal`, a root whose regrade is queued or running is named as
+  `_trial_regrade_job` refuses it, and a slot whose own job was purged is named first,
+  as `_create_run_group_attempt_replacement` refuses it). It does not check the owner's task access, which the
   press checks for the owner in `regrade_task_choices`, so an admin's count can hold a
   run the press skips as `no task <id>`; the runs table shows each as an `n × reason` status line in
   the warn color, also when no slot is left and the button is gone. A run that kept a trial is regraded by the
