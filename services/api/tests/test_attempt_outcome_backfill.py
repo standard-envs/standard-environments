@@ -62,6 +62,18 @@ async def _reward_rows(session, trial_id):
     return [tuple(r) for r in rows]
 
 
+def _no_demotions(monkeypatch) -> None:
+    """Stub the CLI's job demotion, which needs a database the stubbed session lacks."""
+    from ge_api import cli
+
+    async def none(*_args, **_kwargs):
+        """No job to find and none to demote."""
+        return []
+
+    monkeypatch.setattr(cli, "jobs_with_stored_failures", none)
+    monkeypatch.setattr(cli, "demote_failed_jobs", none)
+
+
 async def test_legacy_zero_usage_trials_are_reclassified_and_their_scores_errored(
     session, users
 ) -> None:
@@ -324,6 +336,7 @@ async def test_the_outcome_backfill_command_names_every_trial(
         """Every rescored trial's criteria fail to restore."""
         return SimpleNamespace(backfilled_trial_ids=[], failed_trial_ids=list(ids))
 
+    _no_demotions(monkeypatch)
     monkeypatch.setattr(cli, "session_scope", session_scope)
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: "storage")
@@ -600,6 +613,7 @@ async def test_a_refusal_left_unread_stops_before_the_other_passes(
         """One candidate whose retained tree could not be read."""
         return GraderRefusalBackfillReport(failed_trial_ids=[unread])
 
+    _no_demotions(monkeypatch)
     monkeypatch.setattr(cli, "session_scope", session_scope)
     monkeypatch.setattr(cli, "_admin_trial_resolver", lambda _user, **_kw: "resolver")
     monkeypatch.setattr(cli, "build_secret_store", lambda _settings: "store")
@@ -1264,6 +1278,7 @@ async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
             considered=2, backfilled_trial_ids=[rescored]
         )
 
+    _no_demotions(monkeypatch)
     monkeypatch.setattr(cli, "session_scope", session_scope)
     monkeypatch.setattr(cli, "backfill_attempt_outcomes", backfill)
     monkeypatch.setattr(cli, "backfill_verifier_details", details)
@@ -2425,6 +2440,7 @@ async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
         seen["criteria"] = resolve
         return VerifierDetailsBackfillReport()
 
+    _no_demotions(monkeypatch)
     monkeypatch.setattr(cli, "session_scope", session_scope)
     monkeypatch.setattr(cli, "get_settings", lambda: SimpleNamespace(bundle_root=None))
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: None)
