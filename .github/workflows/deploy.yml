@@ -17,7 +17,7 @@ on:
         required: true
 
 permissions:
-  actions: write
+  actions: read
   contents: read
   deployments: write
   id-token: write
@@ -352,16 +352,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          project="$(gcloud config get-value project 2>/dev/null | tail -1)"
-          resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
-          if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
-            echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver"
-            exit 0
-          fi
           if [ "${PREVIOUS_RELEASE_LOOKUP:-}" = "failed" ]; then
-            exit 0
-          fi
-          if [ -n "${PREVIOUS_RELEASE_SHA:-}" ] && [ "$PREVIOUS_RELEASE_SHA" != "$COMMIT" ]; then
+            echo "::warning title=Error group not resolved::the previous release cannot be read; scanning this commit only"
+            commits="$COMMIT"
+          elif [ -n "${PREVIOUS_RELEASE_SHA:-}" ] && [ "$PREVIOUS_RELEASE_SHA" != "$COMMIT" ]; then
             if ! commits="$(uv run python scripts/resolve_error_groups.py --commits "$PREVIOUS_RELEASE_SHA" "$COMMIT")"; then
               echo "::warning title=Error group not resolved::the release range cannot be read"
               exit 0
@@ -406,13 +400,22 @@ jobs:
             echo "::warning title=Error group not resolved::the marker lookup failed"
             exit 0
           fi
-          previous="$(gh variable get ALERT_TRIAGE_UNRESOLVED_GROUPS --json value -q .value 2>/dev/null || true)"
+          state_uri="gs://${MAIN_VM_RELEASE_BUCKET}/alert-triage-unresolved.txt"
+          previous="$(gcloud storage cat "$state_uri" 2>/dev/null || true)"
           groups=()
           while IFS= read -r group; do
             [ -n "$group" ] && groups+=("$group")
           done <<< "${markers}${markers:+$'\n'}${previous}"
           if [ "${#groups[@]}" -eq 0 ]; then
             echo "no Error-Group marker in the merged pull requests"
+            exit 0
+          fi
+          printf '%s\n' "${groups[@]}" | sort -u > "${PWD}/.ge-error-group-pending"
+          project="$(gcloud config get-value project 2>/dev/null | tail -1)"
+          resolver="alert-triage-resolver@${project}.iam.gserviceaccount.com"
+          if ! token="$(gcloud auth print-access-token --impersonate-service-account="$resolver" 2>/dev/null)"; then
+            gcloud storage cp "${PWD}/.ge-error-group-pending" "$state_uri" 2>/dev/null || true
+            echo "::warning title=Error group not resolved::the deployer cannot impersonate $resolver; groups saved for the next deploy"
             exit 0
           fi
           args=()
@@ -422,11 +425,10 @@ jobs:
           GE_ERROR_REPORTING_TOKEN="$token" uv run python scripts/resolve_error_groups.py "${args[@]}" --failed-file "$failed_file" \
             || echo "::warning title=Error group not resolved::a group update was refused"
           if [ -s "$failed_file" ]; then
-            if ! gh variable set ALERT_TRIAGE_UNRESOLVED_GROUPS --body "$(sort -u "$failed_file")"; then
-              echo "::warning title=Error group not resolved::the failed groups cannot be saved for the next deploy"
-            fi
+            sort -u "$failed_file" | gcloud storage cp - "$state_uri" 2>/dev/null \
+              || echo "::warning title=Error group not resolved::the failed groups cannot be saved for the next deploy"
           else
-            gh variable delete ALERT_TRIAGE_UNRESOLVED_GROUPS 2>/dev/null || true
+            gcloud storage rm "$state_uri" 2>/dev/null || true
           fi
 
       - name: Record the outcome
