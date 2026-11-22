@@ -12,3 +12,10 @@
   status: pass
   method: "Re-read the covers list and the Initial guides section (guide authoring, bound headings, test_docs_seed_content.py checks) against the edited read-a-trial paragraph; the edit changes no bound heading, table row or checked word, and the content and seed tests passed. Not read: the editor, discussion and feedback sections."
   details: "Added one sentence to the read-a-trial guide's Why a run failed paragraph: a succeeded run turns failed after an admin backfill fails its last counted attempt."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/jobdemote-callers"
+  at: "2026-11-22T12:28:30.029915Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for promot, demot, job_demotion, attempt_failure, 'every attempt' and 'succeeded job' and found no match; it is a reward-scoring survey, not about job status rules. The rest of the note was not read."
+  details: "run-outcome-classification.md gained the succeeded-to-failed demotion bullet and its helper names."
