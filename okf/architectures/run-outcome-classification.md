@@ -1379,6 +1379,14 @@ failed keeps the text it stored. Migration `5d2c8e1a7b94` cuts the message from 
 grading-only agent failures whose submitter did not submit the agent run to that type
 name when it is a counted one, else removes it, except the `source_agent_outcome_unknown`
 code, one UPDATE per key-ordered batch; a test runs the repair over a migrated row.
+A retry's own ingest below another user's replacement reads the failure from its retry
+root when the parent's stored copy is that failure as another user's replacement cut it
+(`_regrade_source_failure`), so the submitter of the agent run keeps the text on a nested
+retry. Migration `9e4b7a1c3d62` gives that text back to the retries stored cut before
+that read: each retry of the root agent run whose submitter also submitted it, with the
+same failure code and a message absent or reduced to the counted type name, one UPDATE
+per key-ordered batch. A retry whose root is a source job's trial is not restored: no
+chain names that job's agent trial.
 
 `--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
 no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,
