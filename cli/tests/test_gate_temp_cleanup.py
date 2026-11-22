@@ -999,12 +999,12 @@ def test_the_runner_refuses_a_callers_own_group(tmp_path, monkeypatch) -> None:
     from scripts import run_touched_tests
 
     root = _gate_root(tmp_path)
-    started: list[int] = []
+    started: list[dict] = []
     real_popen = run_touched_tests.subprocess.Popen
 
     def watched(command, **options):
-        """Note any started command; none should get here."""
-        started.append(1)
+        """Note the options of every command that starts."""
+        started.append(dict(options))
         return real_popen(command, **options)
 
     monkeypatch.setattr(run_touched_tests.subprocess, "Popen", watched)
@@ -1014,8 +1014,15 @@ def test_the_runner_refuses_a_callers_own_group(tmp_path, monkeypatch) -> None:
                 run_touched_tests.run(
                     [sys.executable, "-c", "import sys; sys.exit(0)"], **option
                 )
+        # The explicit defaults ask for nothing, so the runner still names the group.
+        run_touched_tests.run(
+            [sys.executable, "-c", "import sys; sys.exit(0)"],
+            process_group=None,
+            start_new_session=False,
+        )
 
-    assert started == [], started
+    commands = [options for options in started if "process_group" in options]
+    assert len(commands) == 1 and commands[0]["process_group"] == 0, commands
 
 
 def test_a_command_that_cannot_start_keeps_its_error(tmp_path) -> None:

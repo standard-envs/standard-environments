@@ -5,3 +5,10 @@
   status: pass
   method: "Read the merge-check temp paragraph after naming the refusal and its two options against run_touched_tests.run; the rest of the note was not re-read."
   details: "Attested: inside a gate the runner owns the command's group and refuses a call passing process_group or start_new_session; a stop reaches each group the runner created once, after the child's marker exists."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/2629-followup"
+  at: "2026-11-22T13:54:02.046587Z"
+  kind: reread
+  status: pass
+  method: "Read the merge-check temp paragraph after narrowing the refusal to a non-default option against run_touched_tests.run; the rest of the note was not re-read."
+  details: "Attested: inside a gate a call passing a non-default process_group or start_new_session is refused; an explicit default is accepted and the runner names the group."
