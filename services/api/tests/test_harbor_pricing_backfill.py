@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import sys
@@ -140,8 +141,9 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
     session, users
 ) -> None:
     """Argon prices from its prefixed listing; other rows stay untouched.
-    The bundled LiteLLM map is the same object afterwards."""
+    The bundled LiteLLM map is the same object, with the same entries, afterwards."""
     bundled = litellm.model_cost
+    bundled_entries = copy.deepcopy(bundled)
     session.add_all(
         [
             _trial(ARGON_ID, "gemini-4-argon"),
@@ -193,7 +195,11 @@ async def test_prefixed_only_model_is_priced_and_labelled_harbor_context(
         session, agent_name="antigravity-cli", price_map=PUBLISHED_MAP
     )
     assert (again.scanned, again.updated) == (2, 0)
+    # Argon is already in the bundled map (litellm 1.109.0, #2479), so its
+    # absence does not show that the swap was restored. Identity misses an
+    # in-place write; the copied entries catch that write. Review 2026-11-21.
     assert litellm.model_cost is bundled
+    assert litellm.model_cost == bundled_entries
 
 
 async def test_a_trial_priced_before_its_summary_was_kept_in_step_is_repaired(
