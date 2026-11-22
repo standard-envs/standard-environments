@@ -47,3 +47,45 @@
   status: pass
   method: "Re-read the Returning a fork's runs section against fork_run_returns.return_removed_forks after its new catch-all branch; the rest of the note was not re-read."
   details: "A dropped fork whose return raises any error now keeps its runs, is logged, and the forks after it are still returned; the edit still saves."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T00:05:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed, where only the PUT /custom-benchmarks/{id}/tasks description changed. Searched each note for orderBenchmarkTasks, the PUT members route, member order, dropping omitted and return runs: only the GET members list and the append route appear, neither changed. The notes were not read in full."
+  details: "The order route's description now says an admin's dropped unedited forks return their runs to their Library tasks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T00:05:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed, where only the PUT /custom-benchmarks/{id}/tasks description changed. Searched each note for orderBenchmarkTasks, the PUT members route, member order, dropping omitted and return runs: only the GET members list and the append route appear, neither changed. The notes were not read in full."
+  details: "The order route's description now says an admin's dropped unedited forks return their runs to their Library tasks."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T00:05:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed, where only the PUT /custom-benchmarks/{id}/tasks description changed. Searched each note for orderBenchmarkTasks, the PUT members route, member order, dropping omitted and return runs: only the GET members list and the append route appear, neither changed. The notes were not read in full."
+  details: "The order route's description now says an admin's dropped unedited forks return their runs to their Library tasks."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T00:05:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed, where only the PUT /custom-benchmarks/{id}/tasks description changed. Searched each note for orderBenchmarkTasks, the PUT members route, member order, dropping omitted and return runs: only the GET members list and the append route appear, neither changed. The notes were not read in full."
+  details: "The order route's description now says an admin's dropped unedited forks return their runs to their Library tasks."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T00:05:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed, where only the PUT /custom-benchmarks/{id}/tasks description changed. Searched each note for orderBenchmarkTasks, the PUT members route, member order, dropping omitted and return runs: only the GET members list and the append route appear, neither changed. The notes were not read in full."
+  details: "The order route's description now says an admin's dropped unedited forks return their runs to their Library tasks."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/campaigns-follow-members"
+  at: "2026-11-22T00:05:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed, where only the PUT /custom-benchmarks/{id}/tasks description changed. Searched each note for orderBenchmarkTasks, the PUT members route, member order, dropping omitted and return runs: only the GET members list and the append route appear, neither changed. The notes were not read in full."
+  details: "The order route's description now says an admin's dropped unedited forks return their runs to their Library tasks."
