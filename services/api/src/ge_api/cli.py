@@ -4562,14 +4562,15 @@ async def _run_content_store_sweep(args: argparse.Namespace) -> int:
     return 0
 
 
-async def _demote_failed_jobs(job_ids: list[UUID], *, dry_run: bool) -> None:
-    """Fail the succeeded jobs a backfill left with no counted attempt, in a fresh
-    transaction after the commit that failed their trials, and those an earlier
-    interrupted run left; a dry run writes nothing."""
+async def _demote_failed_jobs(
+    job_ids: list[UUID], *, dry_run: bool, job_id: UUID | None = None
+) -> None:
+    """Fail the jobs a backfill left with no counted attempt, plus *job_id*'s (or all)
+    left by an interrupted run, after its commit; a dry run writes nothing."""
     if dry_run:
         return
     async with session_scope() as session:
-        stranded = await jobs_with_stored_failures(session)
+        stranded = await jobs_with_stored_failures(session, job_id)
         demoted = await demote_failed_jobs(session, {*job_ids, *stranded})
     if demoted:
         print(f"jobs failed with their attempts: {len(demoted)}")
@@ -4657,7 +4658,9 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
                 dry_run=args.dry_run,
                 task_storage=build_object_storage(get_settings()),
             )
-        await _demote_failed_jobs(refusals.failed_job_ids, dry_run=args.dry_run)
+        await _demote_failed_jobs(
+            refusals.failed_job_ids, dry_run=args.dry_run, job_id=args.job_id
+        )
         print(
             f"grader refusals: {verb}={len(refusals.refused)} "
             f"failed={len(refusals.failed_trial_ids)}"
@@ -4685,7 +4688,9 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
             include_graded_timeouts=args.include_graded_timeouts,
             include_stored_failures=args.include_stored_failures,
         )
-    await _demote_failed_jobs(report.failed_job_ids, dry_run=args.dry_run)
+    await _demote_failed_jobs(
+        report.failed_job_ids, dry_run=args.dry_run, job_id=args.job_id
+    )
     print(
         f"attempt outcomes: considered={report.considered} {verb}="
         f"{report.reclassified} rewards_errored={report.rewards_errored} "

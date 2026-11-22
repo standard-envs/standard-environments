@@ -239,3 +239,66 @@ async def test_a_repair_committed_before_the_status_write_lands_keeps_the_job_su
     assert job.status == RunStatus.SUCCEEDED
     assert job.terminal_status == terminal_before
     assert job.failure_reason is None
+
+
+async def _run_command(session, monkeypatch, **overrides) -> int:
+    """Run the real `attempt-outcome-backfill` command on the test's own session."""
+    import contextlib
+    from argparse import Namespace
+
+    from ge_api import cli
+
+    @contextlib.asynccontextmanager
+    async def session_scope():
+        """The test's own session."""
+        yield session
+
+    monkeypatch.setattr(cli, "session_scope", session_scope)
+    args = Namespace(
+        limit=None,
+        job_id=None,
+        dry_run=False,
+        after=None,
+        include_score_reasons=False,
+        include_graded_timeouts=False,
+        include_grader_refusals=False,
+        include_soft_refusals=False,
+        include_stored_failures=False,
+    )
+    for name, value in overrides.items():
+        setattr(args, name, value)
+    return await cli._run_attempt_outcome_backfill(args)
+
+
+async def _status(session, job_id: UUID) -> RunStatus:
+    """A job's status as the database holds it now."""
+    return (await session.get(JobSubmission, job_id, populate_existing=True)).status
+
+
+async def test_the_command_heals_interrupted_demotions_only_when_it_applies(
+    session, users, monkeypatch
+) -> None:
+    """A dry run leaves a stranded job succeeded; an apply run fails it."""
+    job_id, (trial,) = await _job_with(session, 1)
+    await _fail(session, trial)
+
+    await _run_command(session, monkeypatch, dry_run=True)
+    assert await _status(session, job_id) == RunStatus.SUCCEEDED
+
+    await _run_command(session, monkeypatch)
+    assert await _status(session, job_id) == RunStatus.FAILED
+
+
+async def test_a_command_scoped_to_one_job_leaves_another_jobs_stranded_failure_alone(
+    session, users, monkeypatch
+) -> None:
+    """`--job-id A` repairs A alone; B waits for an unscoped run."""
+    clean, _ = await _job_with(session, 1)
+    stranded, (trial,) = await _job_with(session, 1)
+    await _fail(session, trial)
+
+    await _run_command(session, monkeypatch, job_id=clean)
+    assert await _status(session, stranded) == RunStatus.SUCCEEDED
+
+    await _run_command(session, monkeypatch, job_id=stranded)
+    assert await _status(session, stranded) == RunStatus.FAILED

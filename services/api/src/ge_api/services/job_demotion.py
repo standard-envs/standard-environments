@@ -121,22 +121,24 @@ async def stored_trials_failures(
     }
 
 
-async def jobs_with_stored_failures(session: AsyncSession) -> list[UUID]:
-    """Succeeded `harbor_run` jobs holding a stored failed attempt: what a backfill that
-    stopped before its demotion left, since a rerun skips trials it already failed."""
-    return list(
-        await session.scalars(
-            sa.select(Trial.job_id)
-            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-            .where(
-                JobSubmission.kind == HARBOR_RUN_KIND,
-                JobSubmission.status == RunStatus.SUCCEEDED,
-                sa.func.jsonb_typeof(Trial.harbor_payload[ATTEMPT_FAILURE_KEY])
-                == "object",
-            )
-            .distinct()
+async def jobs_with_stored_failures(
+    session: AsyncSession, job_id: UUID | None = None
+) -> list[UUID]:
+    """Succeeded `harbor_run` jobs holding a stored failed attempt (what a backfill
+    stopped before its demotion left), only *job_id* when one is given."""
+    query = (
+        sa.select(Trial.job_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            JobSubmission.status == RunStatus.SUCCEEDED,
+            sa.func.jsonb_typeof(Trial.harbor_payload[ATTEMPT_FAILURE_KEY]) == "object",
         )
+        .distinct()
     )
+    if job_id is not None:
+        query = query.where(Trial.job_id == job_id)
+    return list(await session.scalars(query))
 
 
 async def demote_failed_jobs(
@@ -180,8 +182,8 @@ async def demote_failed_jobs(
         job.failure_reason = failure.reason
         job.failure_retryable = failure.retryable
     await session.flush()
-    # The write waits for a repair holding the row, so a repair that committed
-    # first shows in this read; one that runs after sees the job failed and promotes.
+    # The write waits for a repair holding the row, so one that committed first shows
+    # here; one that runs later sees the job failed and promotes it.
     again = await _attempt_outcomes(session, [job.job_id for job in failed])
     for job in failed:
         if not all_attempts_failed(again[job.job_id]):

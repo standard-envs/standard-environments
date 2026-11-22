@@ -702,7 +702,8 @@ Rules that keep it honest:
   other's trials and no lock is taken. The command also demotes every `succeeded`
   `harbor_run` job already holding a stored failed attempt
   (`jobs_with_stored_failures`), so a backfill stopped between its trial commit and
-  its demotion heals on the next run; a dry run demotes nothing. The demotion fails a
+  its demotion heals on the next run (`--job-id` limits that to the one job); a dry
+  run demotes nothing. The demotion fails a
   still-`succeeded` job whose trials all failed with the terminal pass's own
   classification (`attempts_failure`, else `stored_trials_failure`), and writes
   `status`, `terminal_status`, the error columns and `failure_*`, all watched by the
