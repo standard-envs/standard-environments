@@ -572,8 +572,7 @@ runs less often than its period says.
 `reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
 also wakes rows whose Batch job changed with no event received, logging `batch event missed`
 for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
-a stack reading that subscription, and running creation-runner rows such as skill2env), the batch
-status sweep
+a stack reading that subscription), the batch status sweep
 (`batch-status-sweep`, every `poll_interval_seconds`, below), the held runner-image retry (`held-preparation-retry`, every
 30 s: `retry_held_preparation`), image-build progress recovery, campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
@@ -764,10 +763,9 @@ See [run submission](run-submission.md) (its "Where run files live" section maps
 bucket holds a job's trees, wheels and `jobs/` state), [outcomes](run-outcome-classification.md),
 and the [worker runbook](../runbooks/worker-loop.md).
 
-Experimental Skill2Env conversions retain phase objects outside the Harbor run
-purge. Their controls stay under the plugin prefix; their runner wheels use the
-shared CAS. The storage map documents this distinction; no conversion purge or
-hosted admission is introduced by the phase adapter.
+Historical Skill2Env conversions retained phase objects outside the Harbor run
+purge. Existing artifacts remain under the plugin prefix and their runner wheels
+in shared CAS; the retired path launches no new conversion phases.
 
 ## Signed runner publications (2026-10-01)
 
@@ -839,23 +837,15 @@ regrade sources, recoverable group results and public canonical scores are
 ineligible; imported snapshot tombstones block reads before storage access. See
 [owner deletion and CAS cleanup](run-submission.md).
 
-## Skill2Env durable conversions
+## Skill2Env conversion retirement
 
-Skill2Env jobs use the existing JobWorkflow prepare/admit/launch/poll/terminalize phases rather than a browser-bound subprocess. The worker prepares the frozen source request, uses the configured plugin runner, reconciles native auth rotation, and imports trusted validated candidates at terminalization. Page navigation leaves work running; cancellation shuts down the active phase. Shared phase admission and image preparation are integrated; hosted conversion still needs a live acceptance run. See [Skill2Env lifecycle](skill2env-authoring.md).
-
-Invalid native login rotation preserves saved auth and releases the channel so
-terminal status and cancellation can proceed; transient vault failures remain
-retryable. Pending native-auth jobs refresh their sign-in at launch; active jobs use
-runner rotation. Idle sign-ins have no refresh sweep. Channel release retries independently after
-publication, and workflow ownership fences plugin progress and credential writes.
-Creation import retries retain completed runner results without another paid
-launch. Kind-specific readiness is checked before claims, and each resource
-reconciler uses the environment declared by its plugin while preserving known
-jobs across deployments. Shared phase admission is integrated; hosted Skill2Env acceptance remains
-pending a real conversion through the app.
-
-The unused Skill2Env creation-phase plugin dispatch was removed; ordinary lane runner
-registration, admission, reconciliation and image preparation remain on the shared path.
+The worker no longer launches or reconciles Skill2Env conversion jobs, performs
+phase-specific authentication rotation, or imports generated results. Migration
+`0fe4b2a49b67` fails pending and running `skill2env_generate` rows and blocks new
+ones. The retained Skill2Env tables, privacy triggers and receipt guards protect
+existing generated tasks until the later table drop; see the [lifecycle note](skill2env-authoring.md).
+Ordinary lane registration, admission, reconciliation and image preparation
+remain on the shared path.
 
 ## Studio settings reservation (2026-10-07)
 
@@ -864,8 +854,6 @@ The worker admission pass holds new jobs on that endpoint until the reservation
 clears or expires. The shared admission transaction lock serializes reservation
 creation with count-and-claim. Endpoint lock acquisition is nonblocking under this
 lock; DNS, secret lookup and model loading run in the background task.
-
-Supplied Skill2Env projects add no workflow or queue. The frozen generation request carries the public repository, target and optional comparison commit, and assignment. The existing phase engine acquires the checkout and retains its original tree in shared CAS; Temporal still carries job identities rather than repository contents.
 
 ## Inline submission controls
 
