@@ -33,7 +33,6 @@ from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 from typing import IO
 
-import generate
 import sqlalchemy as sa
 
 from ge_api.analysis_targets import AnalysisTarget
@@ -46,9 +45,12 @@ from ge_core.adapters.factory import build_services
 from ge_core.bundle import skill_reference_parts
 from ge_core.layer_manifest import LayerEntry, decode_layer_manifest, encode_layer_manifest, read_layer_manifest
 from ge_core.plugin_exec import stage_run_files, staged_input_digest
+from ge_core.plugin_script import load
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import RUN_FILES_LIST, Plugin, copy_skill, plugin, plugins_root
+
+generate = load(Path(__file__).resolve().parent / "generate.py")
 
 #: Every archive member gets this time and mode, so a snapshot is byte-stable.
 FIXED_MTIME = 946684800

@@ -22,16 +22,13 @@ import pytest
 from rewardkit.models import JudgeTomlConfig
 
 from ge_api.services.authoring_criteria import _validate_reward_toml
+from ge_core import plugin_exec
+from ge_core.plugin_script import load
 
 GENERATOR = Path(__file__).resolve().parents[1] / "evals" / "generator"
-sys.path.insert(0, str(GENERATOR))
-sys.path.insert(0, str(GENERATOR / "rubric"))
-
-import collect_report  # noqa: E402
-import finish  # noqa: E402
-import generate  # noqa: E402
-
-from ge_core import plugin_exec  # noqa: E402
+collect_report = load(GENERATOR / "collect_report.py")
+finish = load(GENERATOR / "rubric" / "finish.py")
+generate = load(GENERATOR / "generate.py")
 
 TRIAL = "1b5d4bba-7e19-410a-a27a-0c5cf7526634"
 EXECUTION = "452c3fbe-120a-493b-8673-c74975977510"
@@ -745,21 +742,20 @@ def test_refused_notes_leave_the_cases_rows_as_they_were(tmp_path: Path, bad: st
 
 def _score_module():
     """This eval's score.py, loaded by path like snapshot.py."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("ra_score", GENERATOR / "score.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load(GENERATOR / "score.py")
 
 
-def test_the_grader_files_build_after_this_evals_snapshot_is_imported(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_grader_files_build_after_this_evals_snapshot_is_imported() -> None:
     """score.py imports this eval's snapshot.py as `snapshot`; the code-review generator the
     grader files borrow from imports its own module of that name, and must get its own."""
-    monkeypatch.setitem(sys.modules, "snapshot", _snapshot_module())
+    ours = _snapshot_module()
+    review = load(GENERATOR.parents[2] / "code-review/generator/generate.py")
+    review_path = GENERATOR.parents[2] / "code-review/generator/snapshot.py"
     assert "CODEX_AUTH_JSON" in generate.test_sh(BUNDLE)
-    assert sys.modules["snapshot"].__file__ == str(GENERATOR / "snapshot.py")
+    assert ours.__file__ == str(GENERATOR / "snapshot.py")
+    assert hasattr(ours, "fetch_inputs")
+    assert Path(review.snapshot.__file__).resolve() == review_path.resolve()
+    assert ours is not review.snapshot
 
 
 def test_scoring_a_committed_case_only_fetches_its_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -979,13 +975,7 @@ def _plugin_toml(path: Path, prepare: str, check: str) -> Path:
 
 def _snapshot_module():
     """This eval's snapshot.py, loaded by path: code-review's generator has one by that name."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("ra_snapshot", GENERATOR / "snapshot.py")
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return load(GENERATOR / "snapshot.py")
 
 
 def _order(tmp_path: Path, **extra) -> Path:
@@ -1117,12 +1107,7 @@ def test_snapshot_records_the_digest_the_app_takes_and_only_for_its_target(tmp_p
 def test_local_scoring_hands_the_collect_hook_the_same_order_as_a_task(tmp_path: Path) -> None:
     """Review (PR 950): score.py writes the order a generated task carries, report caps
     included, so its collect step checks the report instead of failing on a missing key."""
-    import importlib.util
-
-    spec = importlib.util.spec_from_file_location("ra_score", GENERATOR / "score.py")
-    assert spec is not None and spec.loader is not None
-    score = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(score)
+    score = load(GENERATOR / "score.py")
     case = _case(tmp_path / "cases")
     (case / generate.LOCAL_INPUTS).mkdir()
     artifacts = score.collect(case, tmp_path / "run")

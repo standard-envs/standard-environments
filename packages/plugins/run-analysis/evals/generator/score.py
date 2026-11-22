@@ -30,13 +30,13 @@ import tarfile
 import tomllib
 from pathlib import Path
 
+from ge_core.plugin_script import load
+from ge_core.run_plugins import Plugin, copy_skill, plugin
+
 HERE = Path(__file__).resolve().parent
-
-import collect_report  # noqa: E402
-import generate  # noqa: E402
-import snapshot  # noqa: E402
-
-from ge_core.run_plugins import Plugin, copy_skill, plugin  # noqa: E402
+collect_report = load(HERE / "collect_report.py")
+generate = load(HERE / "generate.py")
+snapshot = load(HERE / "snapshot.py")
 
 #: The local grader image; Docker's layer cache keeps a rebuild to the rubric's own COPY.
 IMAGE = "run-analysis-grader:local"

@@ -29,12 +29,15 @@ HERE = Path(__file__).resolve().parent
 PACKAGE = HERE.parent
 REPO_ROOT = PACKAGE.parents[2]
 SRC = PACKAGE / "src"
-for _path in (str(SRC), str(HERE)):
-    if _path not in sys.path:
-        sys.path.insert(0, _path)
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 from ge_core.pinned_clis import UPDATE_OFF, USER_AGENT, PinnedCli, pinned_cli  # noqa: E402
-from snapshot import build_case_repo, git_env  # noqa: E402
+from ge_core.plugin_script import load  # noqa: E402
+
+snapshot = load(HERE / "snapshot.py")
+build_case_repo = snapshot.build_case_repo
+git_env = snapshot.git_env
 
 from review_core.contracts.models import REVIEWERS, SEVERITIES  # noqa: E402
 
