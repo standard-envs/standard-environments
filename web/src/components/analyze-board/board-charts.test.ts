@@ -336,6 +336,13 @@ it("draws an empty state, not a blank heatmap, for a group with no graded trials
   expect(JSON.stringify(built.opt.graphic ?? null)).toContain("No graded trials");
 });
 
+it("counts a scored refusal as its own outcome segment", () => {
+  const [first] = stored.configurations;
+  const v = patched({ outcomes: [...stored.outcomes, { config: first.key, outcome_class: "scored", fclass: "", no_answer: false, refusal: true, trials: 2, tasks: 1 }] });
+  const series = outcomes(v, "all").opt.series as { name: string; data: (number | null | { value: number | null })[] }[];
+  expect(series.find((s) => s.name === "Scored, refusal")).toBeDefined();
+});
+
 it("counts an unscored attempt in the outcome stack as its own segment", () => {
   const [first] = stored.configurations;
   const v = patched({ outcomes: [...stored.outcomes, { config: first.key, outcome_class: "unscored", fclass: "", no_answer: false, trials: 2, tasks: 1 }] });

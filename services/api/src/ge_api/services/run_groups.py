@@ -96,6 +96,7 @@ from ge_api.services.evaluation_config import reasoning_effort_kwarg
 from ge_api.services.group_trial_outcomes import (
     net_of_reruns,
     regraded_no_answers,
+    regraded_refusals,
     regraded_unrecorded,
     void_trials_by_job,
 )
@@ -146,6 +147,7 @@ from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS, UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
+    REFUSAL,
     SCORE_REASON_KEY,
 )
 from ge_core.harbor.continuation import split_continuation_kwargs
@@ -353,6 +355,8 @@ class AttemptOutcomeCounts:
     failed: int = 0
     #: Scored attempts the verifier never judged: no agent output (166).
     no_answer: int = 0
+    #: Scored attempts whose model refused the task (199).
+    refusal: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -2342,6 +2346,7 @@ async def _run_group_reads(
             (Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER).label(
                 "no_answer"
             ),
+            (Trial.harbor_payload[SCORE_REASON_KEY].astext == REFUSAL).label("refusal"),
             Trial.trial_id,
             Trial.evaluation_config_digest.is_(None).label("unrecorded"),
             Trial.evaluation_config_unrecorded.label("unrecorded_reason"),
@@ -2389,6 +2394,12 @@ async def _run_group_reads(
                 sa.and_(
                     trial_outcomes.c.outcome == "scored",
                     trial_outcomes.c.no_answer.is_(True),
+                )
+            ),
+            sa.func.count().filter(
+                sa.and_(
+                    trial_outcomes.c.outcome == "scored",
+                    trial_outcomes.c.refusal.is_(True),
                 )
             ),
         )
@@ -2564,10 +2575,11 @@ async def _run_group_reads(
             metric_jobs_by_group[row.group_id].append(retained)
     outcome_rows = retained_outcomes.all()
     listed = await void_trials_by_job(session, [row[2] for row in outcome_rows])
-    regraded_no_answer = await regraded_no_answers(
-        session,
-        [t.trial_id for trials in listed.values() for t in trials if t.regraded],
-    )
+    regraded_ids = [
+        t.trial_id for trials in listed.values() for t in trials if t.regraded
+    ]
+    regraded_no_answer = await regraded_no_answers(session, regraded_ids)
+    regraded_refusal = await regraded_refusals(session, regraded_ids)
     task_voids: dict[tuple[UUID, UUID], list[VoidTrialRead]] = {}
     for (
         group_id,
@@ -2578,6 +2590,7 @@ async def _run_group_reads(
         unscored,
         failed,
         no_answer,
+        refusal,
     ) in outcome_rows:
         trials = listed.get(job_id, [])
         net = net_of_reruns(
@@ -2588,8 +2601,9 @@ async def _run_group_reads(
         )
         # A regraded trial's new grade lives in a job outside `metric_jobs`.
         no_answer += sum(t.trial_id in regraded_no_answer for t in trials if t.regraded)
+        refusal += sum(t.trial_id in regraded_refusal for t in trials if t.regraded)
         counts = AttemptOutcomeCounts(
-            net.scored, net.void, net.unscored, net.failed, no_answer
+            net.scored, net.void, net.unscored, net.failed, no_answer, refusal
         )
         attempts_by_group[group_id] = _add_outcomes(attempts_by_group[group_id], counts)
         task_outcomes[(group_id, task_id)] = _add_outcomes(
@@ -2757,6 +2771,7 @@ def _add_outcomes(
         left.unscored + right.unscored,
         left.failed + right.failed,
         left.no_answer + right.no_answer,
+        left.refusal + right.refusal,
     )
 
 
@@ -2770,6 +2785,7 @@ def _attempts(group: RunGroup, outcomes: AttemptOutcomeCounts) -> RunGroupAttemp
         unscored_count=outcomes.unscored,
         failed_count=outcomes.failed,
         no_answer_count=outcomes.no_answer,
+        refusal_count=outcomes.refusal,
         total_count=group.planned_trial_count,
     )
 

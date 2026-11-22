@@ -45,7 +45,7 @@ from ge_api.services.score_projection import (
     projection_differences,
 )
 from ge_api.testing import plan_modes_seen
-from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.identity import Role
@@ -309,6 +309,14 @@ async def test_errored_grade_is_void_and_no_answer_is_flagged(session, users):
     no_answer = await _outcome(session, blank)
     assert no_answer.no_answer and not no_answer.eligible
     assert no_answer.outcome_class == "scored"
+
+    _refused_job, refused = await _trial(session, group, task, reward=0.0)
+    refused.harbor_payload = {**refused.harbor_payload, SCORE_REASON_KEY: REFUSAL}
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    refusal = await _outcome(session, refused)
+    assert refusal.refusal and not refusal.no_answer
+    assert refusal.outcome_class == "scored"
 
 
 async def test_failed_regrade_is_stored_and_the_earlier_grade_still_counts(

@@ -577,6 +577,7 @@ _GROUP_ROWS: dict[str, Callable[[dict[str, Any]], Any]] = {
         r["outcome_class"],
         r["fclass"],
         str(r["no_answer"]),
+        str(r["refusal"]),
     ),
 }
 

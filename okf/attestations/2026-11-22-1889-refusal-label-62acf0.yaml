@@ -1,0 +1,52 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-22T15:33:02.006422Z"
+  kind: reread
+  status: pass
+  method: "Read the scored-refusal row against score_projection, run_groups, analyze_queries/analyze_stats and the new run-group/Analyze tests; the rest was not re-read."
+  details: "T55 #1889: refusal_count and the Analyze refusal segment use the existing score_reason fact."
+- note: "okf/architectures/analyze-board.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-22T15:34:13.792582Z"
+  kind: reread
+  status: pass
+  method: "Read the outcome/counts paragraphs against analyze_queries.analyze_stats, score_projection, run_groups and run-groups-client; the rest was not re-read."
+  details: "T55 #1889: scored refusals count separately in run groups and the Analyze outcomes."
+- note: "okf/architectures/run-submission.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-22T15:34:13.792582Z"
+  kind: reread
+  status: pass
+  method: "Read the outcome/counts paragraphs against analyze_queries.analyze_stats, score_projection, run_groups and run-groups-client; the rest was not re-read."
+  details: "T55 #1889: scored refusals count separately in run groups and the Analyze outcomes."
+- note: "okf/architectures/task-qa.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-22T15:34:15.565998Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the changed run-group client adds a refusal count; these notes do not describe that count or the Analyze outcome segments."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-22T15:34:15.565998Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the changed run-group client adds a refusal count; these notes do not describe that count or the Analyze outcome segments."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-22T15:35:29.176083Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the changed test adds expected refusal_count fields; this ADR describes credential retry, not run-group counts."
+- note: "okf/architectures/docs-authoring.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-22T15:36:46.877854Z"
+  kind: reread
+  status: pass
+  method: "Read the in-app guide rule and the changed runs/analyze/read-a-trial paragraphs against the seed JSON; the rest was not re-read."
+  details: "T55 #1889: run-group refusal counts and Analyze refusal segment are documented."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-22T15:38:21.911614Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: the changed outcome note adds refusal counts; this survey does not describe those counts."

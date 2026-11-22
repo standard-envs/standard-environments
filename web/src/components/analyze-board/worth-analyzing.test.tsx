@@ -88,7 +88,7 @@ it("counts each run group's failed trials by who failed", () => {
   const id = m.ids[0];
   /** One stored outcome row of this run group. */
   const outcome = (fclass: string | null, trials: number, outcome_class = "failed") =>
-    ({ config: id, outcome_class, fclass, no_answer: false, trials, tasks: 1 });
+    ({ config: id, outcome_class, fclass, no_answer: false, refusal: false, trials, tasks: 1 });
   const shaped = model({ outcomes: [outcome("agent", 2), outcome(null, 1), outcome("system", 4), outcome(null, 9, "scored")] });
   const [row] = worthRows(shaped, new Set(["trial-0a"]), []);
   expect([row.agent, row.system]).toEqual([3, 4]);

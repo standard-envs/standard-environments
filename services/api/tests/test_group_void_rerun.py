@@ -45,6 +45,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     JUDGE_CREDENTIAL_UNUSABLE,
     NO_ANSWER,
+    REFUSAL,
     SCORE_REASON_KEY,
     VERIFIER_NOT_SCORED,
 )
@@ -534,6 +535,7 @@ async def test_group_attempt_counts_net_of_reruns(client, session, users) -> Non
         "unscored_count": 0,
         "failed_count": 0,
         "no_answer_count": 0,
+        "refusal_count": 0,
         "total_count": 4,
     }
 
@@ -984,6 +986,21 @@ def test_downgrade_rewrites_void_trial_wherever_the_enum_is_stored(
             engine.dispose()
 
     assert stored == "platform_failure"
+
+
+async def test_a_scored_refusal_counts_and_is_named(client, session, users) -> None:
+    """A scored refusal is its own run-group attempt count, not a no-answer."""
+    group_id, _, _, trials = await _group_with_voids(
+        client, session, key="refusal-scored"
+    )
+    scored = next(t for t in trials if t.exception_type is None)
+    scored.harbor_payload = {**scored.harbor_payload, SCORE_REASON_KEY: REFUSAL}
+    await session.commit()
+
+    detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert detail["attempts"]["refusal_count"] == 1
+    assert detail["attempts"]["no_answer_count"] == 0
 
 
 @pytest.mark.parametrize(

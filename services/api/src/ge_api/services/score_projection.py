@@ -77,7 +77,7 @@ from ge_api.services.trial_policy import (
     counted_trial,
     outcome_class,
 )
-from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
 from ge_core.process_logging import info_line
 from ge_core.reward_map import project_reward, sentinel_scores
@@ -452,6 +452,7 @@ async def compute_family(
             ),
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)
             == NO_ANSWER,
+            "refusal": (trial.harbor_payload or {}).get(SCORE_REASON_KEY) == REFUSAL,
             "score_reward": score,
             "solved": projected.solved,
             "display_reward": display_reward(

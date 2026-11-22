@@ -75,6 +75,16 @@ it("says an expanded replica row's jobs are loading, then names a failed detail 
   expect(screen.queryByText("Loading the group's jobs…")).toBeNull();
 });
 
+it("counts scored refusals beside no answers", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(pageOf([groupWire({
+    attempts: { complete_count: 4, scored_count: 2, void_count: 1, unscored_count: 1, no_answer_count: 1, refusal_count: 2, total_count: 24 },
+  })])));
+  renderTable();
+  fireEvent.click(await screen.findByText("63e9790c"));
+  expect(screen.getByText("1 no answer")).toBeInTheDocument();
+  expect(screen.getByText("2 refusal")).toBeInTheDocument();
+});
+
 it("names the owner with a role label and never prints the account id", async () => {
   namesAre({ "dev-admin": { name: "Ada Lovelace", role: "admin" } });
   vi.stubGlobal(
