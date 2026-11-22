@@ -29,6 +29,7 @@ class FakeGh:
         self.calls: list[tuple[tuple[str, ...], str | None]] = []
         self.signed_in = True
         self.open_url = ""
+        self.open_body = ""
 
     def __call__(self, repo, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         """Record the call and answer it the way `gh` prints."""
@@ -36,6 +37,8 @@ class FakeGh:
         if args[:2] == ("auth", "status"):
             return subprocess.CompletedProcess(args, 0 if self.signed_in else 1, "", "")
         if args[:2] == ("pr", "view"):
+            if "--json" in args and "body" in args:
+                return subprocess.CompletedProcess(args, 0, self.open_body + "\n", "")
             return subprocess.CompletedProcess(args, 0 if self.open_url else 1, self.open_url + "\n", "")
         return subprocess.CompletedProcess(args, 0, f"Creating pull request\n{URL}\n", "")
 
@@ -197,9 +200,11 @@ def test_publish_puts_the_marker_on_an_already_open_pull_request(repo, run_dir, 
     (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
     (repo / "a.txt").write_text("fixed\n")
     gh.open_url = URL
+    gh.open_body = "## Existing\n\nkeep this text\n"
     publish_in(repo, run_dir, target)
     edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
     assert edited and "Error-Group: projects/p/groups/abc123" in edited[-1]
+    assert "keep this text" in edited[-1]
 
 
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):
