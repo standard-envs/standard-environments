@@ -506,6 +506,19 @@ async def _use_latest(client, group_id: str, key: str):
     )
 
 
+async def _use_latest_task(client, group_id: str, key: str, task_id):
+    """POST Use latest version for one moved task of the starter's group."""
+    return await client.post(
+        f"/run-groups/{group_id}/rerun",
+        json={
+            "idempotency_key": key,
+            "scope": "newer_versions",
+            "newer_task_id": str(task_id),
+        },
+        headers=as_user(USER),
+    )
+
+
 async def _seed_committed(seed) -> None:
     """The starter and admin rows, and the published image the pushed fix's bundle
     names, which the shared session's fixtures write for the other tests."""
@@ -548,7 +561,7 @@ async def _committed_campaign(
         await _fail_and_return(seed, UUID(started["group_id"]))
         pushed = await _push_fix(client, seed, tmp_path, tasks[0])
         await seed.commit()
-    return factory, started, pushed
+    return factory, started, pushed, tasks
 
 
 def _hold_launches(monkeypatch) -> tuple[asyncio.Queue[None], asyncio.Event]:
@@ -597,7 +610,7 @@ async def test_two_use_latest_presses_in_a_campaign_launch_one_rerun(
 ) -> None:
     """The first press commits its tile claim before its launch, ending the source's
     lock; a second press then finds the tile claimed and is refused, then and later."""
-    factory, started, pushed = await _committed_campaign(
+    factory, started, pushed, tasks = await _committed_campaign(
         client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
     )
     arrived, release = _hold_launches(monkeypatch)
@@ -632,7 +645,7 @@ async def test_a_repeat_of_a_launching_campaign_press_answers_its_run(
 ) -> None:
     """A press claimed its tile and is still launching when its request is repeated
     under the same key; the repeat goes on to the join, which answers the same run."""
-    factory, started, pushed = await _committed_campaign(
+    factory, started, pushed, tasks = await _committed_campaign(
         client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
     )
     arrived, release = _hold_launches(monkeypatch)
@@ -656,6 +669,48 @@ async def test_a_repeat_of_a_launching_campaign_press_answers_its_run(
         pushed,
         landed.json()["group_id"],
     )
+
+
+async def test_a_repeat_of_a_launching_one_task_press_answers_its_run(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
+) -> None:
+    """A one-task press claims its tile, another task stays open, and its repeat under
+    the same key must answer that run rather than refuse the claimed task."""
+    factory, started, pushed, tasks = await _committed_campaign(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs, tmp_path
+    )
+    async with factory() as seed:
+        await _push_fix(client, seed, tmp_path, tasks[1])
+        await seed.commit()
+    arrived, release = _hold_launches(monkeypatch)
+
+    first = asyncio.create_task(
+        _use_latest_task(client, started["group_id"], "tab-1", pushed)
+    )
+    await asyncio.wait_for(arrived.get(), 30)
+    repeat = asyncio.create_task(
+        _use_latest_task(client, started["group_id"], "tab-1", pushed)
+    )
+    # The repeat must reach the held launch: a replay of the finished run would
+    # pass the equality below without ever testing the in-flight window.
+    reached = asyncio.create_task(arrived.get())
+    try:
+        done, _ = await asyncio.wait(
+            {repeat, reached}, timeout=30, return_when="FIRST_COMPLETED"
+        )
+    finally:
+        release.set()
+    reached.cancel()
+    landed, again = await asyncio.wait_for(asyncio.gather(first, repeat), 60)
+    assert reached in done, "the repeat did not reach the held launch"
+
+    assert landed.status_code == 202, landed.text
+    assert again.status_code == 202, again.text
+    assert again.json()["group_id"] == landed.json()["group_id"]
+    assert [child["task_id"] for child in landed.json()["children"]] == [str(pushed)]
+    async with factory() as check:
+        cells = {c.ordinal: c for c in await _cells(check, started["campaign_id"])}
+    assert cells[1].state == "open"
 
 
 async def test_a_pinned_task_an_admin_removed_still_retries_in_its_campaign(

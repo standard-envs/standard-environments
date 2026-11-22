@@ -8,7 +8,7 @@ import { TrialGradingRetryControl } from "./trial-grading-retry-control";
 const TRIAL = "36af7554-ad7d-4141-b9bb-d31b12933aa0";
 const TRIAL_DETAIL = {
   trial_id: TRIAL,
-  task_id: null,
+  task_id: "c61c94ce-d236-4d78-a6a0-5c9d6ecb474c",
   agent_name: "codex",
   model_name: "gpt-5.4",
   exception_type: null,
@@ -238,4 +238,557 @@ it("grades on the chosen lane", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Retry grading" }));
 
   await vi.waitFor(() => expect(posts).toEqual([{ environment: "gcpbatch" }]));
+});
+
+const RERUN_GROUP = "63e9790c-66c5-489b-90de-09fe18ed07fa";
+const NEWER_TASK = "ffe034ed-b1d7-4cd4-a7bf-f974df7e4be5";
+
+/** Wire shape of the RunGroupRead a rerun answers with. */
+function rerunGroupWire(groupId = RERUN_GROUP) {
+  return {
+    group_id: groupId,
+    dataset_id: null,
+    custom_benchmark_id: "3ca16ac3-0000-4000-8000-000000000001",
+    dataset_manifest_digest: `sha256:${"a".repeat(64)}`,
+    task_set_digest: `sha256:${"b".repeat(64)}`,
+    comparison_fingerprint: null,
+    selected_task_count: 1,
+    total_task_count: 1,
+    target_count: 1,
+    n_attempts: 1,
+    planned_trial_count: 1,
+    submitted_by: "dev-contributor",
+    created_at: "2026-09-23T12:00:00Z",
+    environment: "docker",
+    targets: [
+      { harness: "codex", model_name: "openai/gpt-6", harness_version: "0.155.0" },
+    ],
+    children: [],
+    progress: {
+      queued_count: 1,
+      running_count: 0,
+      terminal_count: 0,
+      succeeded_count: 0,
+      failed_count: 0,
+      cancelled_count: 0,
+    },
+    attempts: {
+      complete_count: 0,
+      scored_count: 0,
+      void_count: 0,
+      unscored_count: 0,
+      total_count: 1,
+    },
+    elapsed_seconds: null,
+    cost_usd: null,
+    harbor_aggregates: [],
+  };
+}
+
+it("shows a refused one-task rerun", async () => {
+  /** A first press that fails must explain itself, not just re-enable the button. */
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST")
+        return Response.json({ detail: "Local Docker is unavailable" }, { status: 409 });
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: {
+          group_id: RERUN_GROUP,
+          task_id: NEWER_TASK,
+          version: 5,
+        },
+      });
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Local Docker is unavailable",
+  );
+  // A refused launch leaves the version unclaimed, so the offer and its button stay.
+  expect(screen.getByRole("button", { name: "Use latest version" })).toBeEnabled();
+});
+
+it("drops a stale offer after its refusal", async () => {
+  /** Another tab may hold the version; the refreshed detail no longer offers it. */
+  let taken = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        taken = true;
+        return Response.json(
+          { detail: "that task's newer version is not offered by this run" },
+          { status: 409 },
+        );
+      }
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: taken
+          ? null
+          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
+      });
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "that task's newer version is not offered by this run",
+  );
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Use latest version" }),
+    ).toBeNull(),
+  );
+});
+
+it("replays the same key when a rerun response is lost", async () => {
+  /** A network failure may leave the run created; the kept key must be resendable. */
+  const posts: Record<string, unknown>[] = [];
+  let attempt = 0;
+  let launched = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        attempt += 1;
+        posts.push(JSON.parse(String(init.body)));
+        if (attempt === 1) {
+          // The run was created; only the response was lost, so a refresh of the
+          // detail would no longer offer the version.
+          launched = true;
+          throw new TypeError("Failed to fetch");
+        }
+        return Response.json(rerunGroupWire(), { status: 202 });
+      }
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: launched
+          ? null
+          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
+      });
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("Failed to fetch");
+  await userEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  await vi.waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[0].idempotency_key).toEqual(expect.any(String));
+  expect(posts[0].idempotency_key).toBe(posts[1].idempotency_key);
+  expect(posts[0].newer_task_id).toBe(NEWER_TASK);
+  expect(
+    await screen.findByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
+});
+
+it("keeps another trial's offer usable while a press is pending", async () => {
+  /** The mutation observer is shared; only the trial that started it is pending. */
+  const OTHER = "36af7554-ad7d-4141-b9bb-d31b12933aa1";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return new Promise<Response>(() => {});
+      const other = String(url).includes(OTHER);
+      return Response.json({
+        ...TRIAL_DETAIL,
+        trial_id: other ? OTHER : TRIAL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: {
+          group_id: RERUN_GROUP,
+          task_id: NEWER_TASK,
+          version: 5,
+        },
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("button", { name: "Starting…" })).toBeDisabled();
+
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  ).toBeEnabled();
+});
+
+it("keeps each trial's finished rerun when another is pressed", async () => {
+  /** Two started reruns keep their own run; returning to the first shows its link. */
+  const OTHER = "36af7554-ad7d-4141-b9bb-d31b12933aa2";
+  const OTHER_TASK = "0e9d1c2b-3a4f-4b5c-8d6e-7f8091a2b3c5";
+  const OTHER_GROUP = "73e9790c-66c5-489b-90de-09fe18ed07fa";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        return Response.json(
+          rerunGroupWire(
+            body.newer_task_id === NEWER_TASK ? RERUN_GROUP : OTHER_GROUP,
+          ),
+          { status: 202 },
+        );
+      }
+      const other = String(url).includes(OTHER);
+      return Response.json({
+        ...TRIAL_DETAIL,
+        trial_id: other ? OTHER : TRIAL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: {
+          group_id: other ? OTHER_GROUP : RERUN_GROUP,
+          task_id: other ? OTHER_TASK : NEWER_TASK,
+          version: 5,
+        },
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await screen.findByRole("status", { name: "Use latest version result" });
+
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await screen.findByRole("status", { name: "Use latest version result" });
+
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("link", { name: "Open the new run" })).toHaveAttribute(
+    "href",
+    expect.stringContaining(`group=${RERUN_GROUP}`),
+  );
+});
+
+it("keeps the button pending until a launched offer is refreshed", async () => {
+  /** The button must not re-enable before the refresh drops the now-held offer. */
+  let release: ((response: Response) => void) | undefined;
+  let launched = false;
+  const detail = {
+    ...TRIAL_DETAIL,
+    grading_retryable: false,
+    grading_retry_reason: "agent execution did not complete",
+    latest_version_rerun: {
+      group_id: RERUN_GROUP,
+      task_id: NEWER_TASK,
+      version: 5,
+    },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        launched = true;
+        return Response.json(rerunGroupWire(), { status: 202 });
+      }
+      if (launched) {
+        return new Promise<Response>((resolve) => {
+          release = resolve;
+        });
+      }
+      return Response.json(detail);
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await vi.waitFor(() => expect(release).toBeDefined());
+  expect(
+    screen.getByRole("button", { name: "Starting…" }),
+  ).toBeDisabled();
+  release?.(Response.json({ ...detail, latest_version_rerun: null }));
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Starting…" }),
+    ).toBeNull(),
+  );
+});
+
+it("keeps a second trial pending when the first finishes", async () => {
+  /** Pending is per trial: A's success must not enable B's still-running press. */
+  const OTHER = "36af7554-ad7d-4141-b9bb-d31b12933aa3";
+  const OTHER_TASK = "0e9d1c2b-3a4f-4b5c-8d6e-7f8091a2b3c6";
+  let releaseA: ((response: Response) => void) | undefined;
+  let releaseB: ((response: Response) => void) | undefined;
+  let aDone = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        const body = JSON.parse(String(init.body));
+        if (body.newer_task_id === NEWER_TASK) {
+          return new Promise<Response>((resolve) => {
+            releaseA = resolve;
+          });
+        }
+        return new Promise<Response>((resolve) => {
+          releaseB = resolve;
+        });
+      }
+      const other = String(url).includes(OTHER);
+      if (!other && aDone) {
+        return Response.json({
+          ...TRIAL_DETAIL,
+          grading_retryable: false,
+          grading_retry_reason: "agent execution did not complete",
+          latest_version_rerun: null,
+        });
+      }
+      return Response.json({
+        ...TRIAL_DETAIL,
+        trial_id: other ? OTHER : TRIAL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: {
+          group_id: other ? "73e9790c-66c5-489b-90de-09fe18ed07fa" : RERUN_GROUP,
+          task_id: other ? OTHER_TASK : NEWER_TASK,
+          version: 5,
+        },
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await vi.waitFor(() => expect(releaseA).toBeDefined());
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await vi.waitFor(() => expect(releaseB).toBeDefined());
+
+  aDone = true;
+  releaseA?.(Response.json(rerunGroupWire(), { status: 202 }));
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
+  // A's refreshed detail drops the offer only after its pending cleanup has run.
+  await vi.waitFor(() =>
+    expect(
+      screen.queryByRole("button", { name: "Use latest version" }),
+    ).toBeNull(),
+  );
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  expect(screen.getByRole("button", { name: "Starting…" })).toBeDisabled();
+  releaseB?.(Response.json(rerunGroupWire("73e9790c-66c5-489b-90de-09fe18ed07fa"), { status: 202 }));
+});
+
+it("replays the same key after a 5xx rerun response", async () => {
+  /** A 5xx may follow a committed rerun; keep the offer and key for a replay. */
+  const posts: Record<string, unknown>[] = [];
+  let attempt = 0;
+  let launched = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        attempt += 1;
+        posts.push(JSON.parse(String(init.body)));
+        if (attempt === 1) {
+          launched = true;
+          return Response.json({ detail: "upstream failed" }, { status: 500 });
+        }
+        return Response.json(rerunGroupWire(), { status: 202 });
+      }
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: launched
+          ? null
+          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
+      });
+    }),
+  );
+  mount();
+
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("upstream failed");
+  await userEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  await vi.waitFor(() => expect(posts).toHaveLength(2));
+  expect(posts[0].idempotency_key).toEqual(expect.any(String));
+  expect(posts[0].idempotency_key).toBe(posts[1].idempotency_key);
+  expect(
+    await screen.findByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
+});
+
+it("does not carry a finished rerun to another trial", async () => {
+  /** A cached control reused for trial B must not claim A's new run. */
+  const OTHER = "26af7554-ad7d-4141-b9bb-d31b12933aa0";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") return Response.json(rerunGroupWire(), { status: 202 });
+      const other = String(url).includes(OTHER);
+      return Response.json({
+        ...TRIAL_DETAIL,
+        trial_id: other ? OTHER : TRIAL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: other
+          ? null
+          : { group_id: RERUN_GROUP, task_id: NEWER_TASK, version: 5 },
+      });
+    }),
+  );
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={TRIAL} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await userEvent.click(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  );
+  await screen.findByRole("status", { name: "Use latest version result" });
+
+  view.rerender(
+    <QueryClientProvider client={queryClient}>
+      <TrialGradingRetryControl trialId={OTHER} devUserId="dev-contributor" />
+    </QueryClientProvider>,
+  );
+  await screen.findByText("grading retry unavailable");
+  expect(
+    screen.queryByRole("status", { name: "Use latest version result" }),
+  ).toBeNull();
+  expect(screen.queryByRole("link", { name: "Open the new run" })).toBeNull();
+});
+
+it("offers a one-task rerun when the agent left no output", async () => {
+  /** The trial page replaces the unavailable Retry grading with Use latest
+   *  version for this trial's own task, never the whole group. */
+  const posts: { url: string; body: Record<string, unknown> }[] = [];
+  let started = false;
+  let detailReads = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") {
+        posts.push({ url: String(url), body: JSON.parse(String(init.body)) });
+        started = true;
+        return Response.json(rerunGroupWire(), { status: 202 });
+      }
+      detailReads += 1;
+      return Response.json({
+        ...TRIAL_DETAIL,
+        grading_retryable: false,
+        grading_retry_reason: "agent execution did not complete",
+        latest_version_rerun: started
+          ? null
+          : {
+              group_id: RERUN_GROUP,
+              task_id: NEWER_TASK,
+              version: 5,
+            },
+      });
+    }),
+  );
+  mount();
+
+  expect(
+    await screen.findByRole("button", { name: "Use latest version" }),
+  ).toBeEnabled();
+  expect(screen.getByText(/newer version \(v5\)/)).toBeVisible();
+  expect(screen.queryByText("grading retry unavailable")).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Use latest version" }));
+
+  await vi.waitFor(() => expect(posts).toHaveLength(1));
+  expect(posts[0].url).toContain(`/run-groups/${RERUN_GROUP}/rerun`);
+  expect(posts[0].body).toMatchObject({
+    scope: "newer_versions",
+    newer_task_id: NEWER_TASK,
+  });
+  expect(
+    await screen.findByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
+  await vi.waitFor(() => expect(detailReads).toBeGreaterThan(1));
+  expect(
+    screen.getByRole("status", { name: "Use latest version result" }),
+  ).toBeVisible();
+  expect(screen.getByRole("link", { name: "Open the new run" })).toHaveAttribute(
+    "href",
+    "/benchmarks/custom/3ca16ac3-0000-4000-8000-000000000001?view=runs&group=" +
+      RERUN_GROUP,
+  );
+  expect(
+    screen.queryByRole("button", { name: "Use latest version" }),
+  ).toBeNull();
 });

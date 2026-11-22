@@ -293,6 +293,7 @@ class QaTools:
                 self.reads.services,
                 trial_id,
                 preferences=preferences,
+                rerun_offer=False,
             )
             for trial_id, _ in page
         ]

@@ -428,6 +428,13 @@ export function sourceKey(source: BenchmarkSource): string {
   return source.kind === "dataset" ? source.id : `custom:${source.id}`;
 }
 
+/** The source a stored run group ran over. */
+export function runGroupSource(group: RunGroup): BenchmarkSource {
+  return group.customBenchmarkId
+    ? customBenchmarkSource(group.customBenchmarkId)
+    : datasetSource(group.datasetId ?? "");
+}
+
 /** Whether a run group ran over this source. */
 export function groupBelongsTo(group: RunGroup, source: BenchmarkSource): boolean {
   return source.kind === "dataset"
@@ -1241,25 +1248,38 @@ export async function resumeRunGroup(groupId: string): Promise<RunGroup> {
   return controlRunGroup(groupId, "resume");
 }
 
-/** A new group from this group's stored launch over its source's current tasks, or over
- * only the failed ones with a newer version; the same key replays the same rerun. */
+/** A rerun HTTP error with its status, so a caller can tell a refusal from a lost response. */
+export class RerunHttpError extends Error {
+  /** A refusal's message and HTTP status. */
+  constructor(message: string, readonly status: number) {
+    super(message);
+    this.name = "RerunHttpError";
+  }
+}
+
+/** A new group from this group's stored launch over its current tasks, the failed ones
+ * with a newer version, or one named newer task; the same key replays the same rerun. */
 export async function rerunRunGroup(
   groupId: string,
   idempotencyKey: string,
   scope?: RunGroupRerunScope,
+  newerTaskId?: string,
 ): Promise<RunGroup> {
   const response = await fetch(`${API_BASE_URL}/run-groups/${groupId}/rerun`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(
-      scope === undefined
-        ? { idempotency_key: idempotencyKey }
-        : { idempotency_key: idempotencyKey, scope },
-    ),
+    body: JSON.stringify({
+      idempotency_key: idempotencyKey,
+      ...(scope === undefined ? {} : { scope }),
+      ...(newerTaskId === undefined ? {} : { newer_task_id: newerTaskId }),
+    }),
   });
   const payload: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    throw new Error(requestErrorDetail(payload, response.status, "Run group"));
+    throw new RerunHttpError(
+      requestErrorDetail(payload, response.status, "Run group"),
+      response.status,
+    );
   }
   return fromWire(groupWireSchema.parse(payload));
 }

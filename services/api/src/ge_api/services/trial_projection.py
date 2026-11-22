@@ -37,6 +37,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     REPLACE_GRADING,
     JobSubmission,
+    RunGroup,
+    RunGroupAttemptExecution,
+    Task,
     Trial,
     TrialCriterionResult,
     TrialMetricProjection,
@@ -49,6 +52,7 @@ from ge_api.schemas import (
     HumanPreferenceRead,
     TrialCriterionResultRead,
     TrialDetail,
+    TrialLatestVersionRerunRead,
     TrialRead,
     TrialRewardRead,
     UnrecordedReasonRead,
@@ -78,6 +82,8 @@ from ge_api.services.regrade import (
     regrade_task_choices,
 )
 from ge_api.services.reward_rules import display_reward, reward_rows, row_of
+from ge_api.services.run_group_retries import newer_version_task_ids
+from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trace_metrics import EXTRACTOR_VERSION, mapping, source_revision
 from ge_api.services.trial_artifacts import agent_phase_source
@@ -230,6 +236,45 @@ async def _current_reasoning_tokens(
     return int(value) if value is not None else None
 
 
+async def _latest_version_rerun(
+    session: AsyncSession, principal: Principal, root: Trial
+) -> TrialLatestVersionRerunRead | None:
+    """The run group and newer task this no-output trial's own family may rerun alone,
+    when the viewer may start it."""
+    # Only a no-output trial pays for this; a zero-call result is recorded output, so
+    # it keeps the retry path. The offer names the task family, as the Runs list does.
+    if root.job_id is None or root.task_id is None:
+        return None
+    group_id = await session.scalar(
+        sa.select(RunGroupAttemptExecution.group_id)
+        .where(RunGroupAttemptExecution.job_id == root.job_id)
+        .order_by(RunGroupAttemptExecution.attempt_number)
+        .limit(1)
+    )
+    if group_id is None:
+        return None
+    group = await session.get(RunGroup, group_id)
+    task = await session.get(Task, root.task_id)
+    if group is None or task is None or not can_read_run_group(group, principal):
+        return None
+    eligible = await newer_version_task_ids(session, group, principal)
+    if not eligible:
+        return None
+    newer = await session.scalar(
+        sa.select(Task).where(
+            Task.task_id.in_(eligible),
+            Task.org == task.org,
+            Task.name == task.name,
+            Task.version > task.version,
+        )
+    )
+    if newer is None:
+        return None
+    return TrialLatestVersionRerunRead(
+        group_id=group.group_id, task_id=newer.task_id, version=newer.version
+    )
+
+
 async def load_trial_detail(
     session: AsyncSession,
     principal: Principal,
@@ -239,9 +284,12 @@ async def load_trial_detail(
     grading_actions: bool = True,
     preferences: dict[UUID, HumanPreferenceRead] | None = None,
     before_io: Callable[[], Awaitable[None]] | None = None,
+    rerun_offer: bool = True,
 ) -> TrialDetail:
     """Authorized scores, criteria, retry eligibility and metadata; *grading_actions*
-    skips eligibility, *before_io* runs before its bundle reads, *preferences* batch."""
+    and *rerun_offer* skip those; *before_io* runs before reads, *preferences* batch."""
+    # Only a grading_actions read (the trial page) computes the offer below; plugin
+    # and QA capture pass grading_actions=False, so they never run its scans.
     trial = await visible_trial(session, principal, trial_id)
     rewards = await session.scalars(
         sa.select(TrialReward)
@@ -403,6 +451,12 @@ async def load_trial_detail(
                     else:
                         detail.grading_retry_reason = chosen.refusal
                         detail.grading_retryable = chosen.refusal is None
+        # The rerun does not depend on regrading: a recorded agent failure that
+        # refuses a regrade still leaves this trial's task runnable at its fix.
+        if rerun_offer and not agent_outputs_recorded(root.harbor_payload):
+            detail.latest_version_rerun = await _latest_version_rerun(
+                session, principal, root
+            )
     if not detail.redacted and (source_job is None or source_job.purged_at is None):
         detail.harbor_payload = trial.harbor_payload
     return detail

@@ -766,6 +766,159 @@ async def test_use_latest_version_reruns_only_failed_tasks_the_benchmark_moved(
     assert after == []
 
 
+async def test_a_trial_gets_no_offer_when_only_another_family_moved(
+    client, session, users
+) -> None:
+    """Another failed family's newer version is not this trial's action."""
+    benchmark_id, forks = await _custom_benchmark(session, count=2)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "trial-other-moved")
+    await _finish(session, first)
+    jobs = await _jobs(first)
+    await _fail(session, jobs[forks[0].task_id])
+    await _fail(session, jobs[forks[1].task_id])  # the other family is eligible
+    session.add(Job(job_id=jobs[forks[0].task_id], harbor_payload={}, n_total_trials=1))
+    trial = _api_trial(jobs[forks[0].task_id], forks[0], 0, void=False)
+    session.add(trial)
+    await session.commit()
+    await _repoint(session, forks[1])  # only the other family moved
+
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["latest_version_rerun"] is None
+
+
+async def test_a_shared_reader_gets_no_trial_rerun_offer(
+    client, session, users
+) -> None:
+    """The benchmark owner may read a lab-run trial but cannot rerun the lab's group,
+    so the detail carries no group or newer task id to act on."""
+    first, forks = await _lab_run(client, session, count=1)
+    job_id = (await _jobs(first))[forks[0].task_id]
+    session.add(Job(job_id=job_id, harbor_payload={}, n_total_trials=1))
+    trial = _api_trial(job_id, forks[0], 0, void=False)
+    trial.submitted_by = LAB
+    session.add(trial)
+    await session.commit()
+    fixed = await _repoint(session, forks[0])
+    _share_with_lab(session, fixed)
+    await session.commit()
+
+    lab_detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(LAB))
+    assert lab_detail.status_code == 200, lab_detail.text
+    assert lab_detail.json()["latest_version_rerun"] is not None
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["latest_version_rerun"] is None
+
+
+async def test_no_agent_output_trial_offers_its_groups_newer_runnable_versions(
+    client, session, users
+) -> None:
+    """The trial page offers the one newer task its own failed family has; the POST
+    runs exactly that task, and a stale or unrelated id is refused."""
+    benchmark_id, forks = await _custom_benchmark(session, count=3)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "trial-latest")
+    await _finish(session, first)
+    jobs = await _jobs(first)
+    await _fail(session, jobs[forks[0].task_id])
+    await _fail(session, jobs[forks[1].task_id])
+    session.add(Job(job_id=jobs[forks[0].task_id], harbor_payload={}, n_total_trials=1))
+    trial = _api_trial(jobs[forks[0].task_id], forks[0], 0, void=False)
+    # The build failure leaves a recorded agent failure, which refuses a regrade
+    # on its own; the rerun offer must not depend on that refusal.
+    trial.harbor_payload = {
+        "_ge_evidence_authority": "batch_attested",
+        "_ge_attempt_outcome": "failed",
+        "_ge_attempt_failure": {
+            "phase": "agent",
+            "code": "task_image_build_failed",
+            "message": "docker buildx failed",
+            "retryable": False,
+        },
+    }
+    session.add(trial)
+    # The paired case: a recorded agent result in the same eligible group keeps
+    # no rerun offer, so removing the no-output gate would fail this assertion.
+    session.add(Job(job_id=jobs[forks[1].task_id], harbor_payload={}, n_total_trials=1))
+    recorded = _api_trial(jobs[forks[1].task_id], forks[1], 1, void=False)
+    recorded.harbor_payload = {
+        "agent_result": {"completed": True},
+        "_ge_evidence_authority": "batch_attested",
+    }
+    session.add(recorded)
+    await session.commit()
+    fixed = await _repoint(session, forks[0])
+    await _repoint(session, forks[1])  # another family moved, which this page omits
+
+    detail = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+    assert detail.status_code == 200, detail.text
+    assert detail.json()["grading_retry_reason"] == (
+        "source agent failed; rerun the agent"
+    )
+    recorded_detail = await client.get(
+        f"/trials/{recorded.trial_id}", headers=as_user(OWNER)
+    )
+    assert recorded_detail.status_code == 200, recorded_detail.text
+    assert recorded_detail.json()["latest_version_rerun"] is None
+    offer = detail.json()["latest_version_rerun"]
+    assert offer == {
+        "group_id": first["group_id"],
+        "task_id": str(fixed.task_id),
+        "version": 2,
+    }
+
+    for target in (str(forks[0].task_id), str(uuid4())):
+        refused = await client.post(
+            f"/run-groups/{first['group_id']}/rerun",
+            json={
+                "idempotency_key": f"trial-latest-refused-{target}",
+                "scope": "newer_versions",
+                "newer_task_id": target,
+            },
+            headers=as_user(OWNER),
+        )
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["detail"] == (
+            "that task's newer version is not offered by this run"
+        )
+    wrong_scope = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={"idempotency_key": "trial-latest-all", "newer_task_id": offer["task_id"]},
+        headers=as_user(OWNER),
+    )
+    assert wrong_scope.status_code == 409, wrong_scope.text
+    assert "filters Use latest version" in wrong_scope.json()["detail"]
+
+    latest = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={
+            "idempotency_key": "trial-latest-one",
+            "scope": "newer_versions",
+            "newer_task_id": offer["task_id"],
+        },
+        headers=as_user(OWNER),
+    )
+
+    assert latest.status_code == 202, latest.text
+    assert [child["task_id"] for child in latest.json()["children"]] == [
+        offer["task_id"]
+    ]
+    assert latest.json()["group_id"] != first["group_id"]
+    held = await client.post(
+        f"/run-groups/{first['group_id']}/rerun",
+        json={
+            "idempotency_key": "trial-latest-held",
+            "scope": "newer_versions",
+            "newer_task_id": offer["task_id"],
+        },
+        headers=as_user(OWNER),
+    )
+    assert held.status_code == 409, held.text
+    after = await client.get(f"/trials/{trial.trial_id}", headers=as_user(OWNER))
+    assert after.json()["latest_version_rerun"] is None
+
+
 async def test_use_latest_version_replays_its_key_apart_from_run_again(
     client, session, users
 ) -> None:
@@ -921,6 +1074,12 @@ def test_a_run_again_key_is_stored_as_before_and_use_latest_apart() -> None:
     )
     assert _rerun_key(source, "pinned-key", "newer_versions") != _rerun_key(
         source, "pinned-key"
+    )
+    assert _rerun_key(source, "pinned-key", "newer_versions", UUID(int=2)) != (
+        _rerun_key(source, "pinned-key", "newer_versions")
+    )
+    assert _rerun_key(source, "pinned-key", "newer_versions", UUID(int=2)) != (
+        _rerun_key(source, "pinned-key", "newer_versions", UUID(int=3))
     )
 
 

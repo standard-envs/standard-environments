@@ -10,7 +10,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import {
@@ -18,6 +18,15 @@ import {
   isActiveStatus,
 } from "@/data/client";
 import { queryKeys } from "@/data/hooks";
+import {
+  latestVersionKey,
+  RerunHttpError,
+  rerunRunGroup,
+  runGroupSource,
+  sourceHref,
+  type LatestVersionKey,
+  type RunGroup,
+} from "@/data/run-groups-client";
 import { useExecutionLanes } from "@/data/run-groups-hooks";
 import { invalidateTrialDetail, trialDetailQuery } from "@/data/trial-detail-query";
 import {
@@ -28,6 +37,7 @@ import {
   fetchTrialRetryState,
   type GradingRetryRequest,
   JUDGE_FAILURE_CODES,
+  type LatestVersionRerun,
   retryTrialGrading,
   type TrialAttemptFailure,
 } from "@/data/trial-stream";
@@ -125,6 +135,67 @@ export function TrialGradingRetryControl({
       await invalidateTrialDetail(queryClient, trialId, devUserId, "retry");
     },
   });
+  // A no-output trial's one-task rerun; the kept key replays a lost response.
+  const latestIntents = useRef<Record<string, LatestVersionKey>>({});
+  const [latestPendingTrials, setLatestPendingTrials] = useState<
+    Record<string, boolean>
+  >({});
+  const [latestOutcomes, setLatestOutcomes] = useState<
+    Record<string, { done?: RunGroup; error?: Error }>
+  >({});
+  const latestVersion = useMutation({
+    /** Record the target before the request so a failure stays on its trial. */
+    mutationFn: ({
+      offer,
+      trialId: target,
+    }: {
+      offer: LatestVersionRerun;
+      trialId: string;
+    }) => {
+      setLatestPendingTrials((pending) => ({ ...pending, [target]: true }));
+      const key = latestVersionKey(latestIntents.current[target], [offer.taskId]);
+      latestIntents.current[target] = key;
+      return rerunRunGroup(offer.groupId, key.key, "newer_versions", offer.taskId);
+    },
+    /** Show the run and hold the button until the refresh drops its offer. */
+    onSuccess: async (group, { trialId: target }) => {
+      setLatestOutcomes((outcomes) => ({
+        ...outcomes,
+        [target]: { done: group },
+      }));
+      // Keep the button disabled until the refresh removes the now-held offer.
+      await Promise.all([
+        invalidateTrialDetail(queryClient, target, devUserId),
+        queryClient.invalidateQueries({ queryKey: ["runs"] }),
+      ]);
+      delete latestIntents.current[target];
+      setLatestPendingTrials((pending) => {
+        const next = { ...pending };
+        delete next[target];
+        return next;
+      });
+    },
+    /** Refresh a definite refusal; an ambiguous failure keeps its replay key. */
+    onError: async (error, { trialId: target }) => {
+      setLatestOutcomes((outcomes) => ({
+        ...outcomes,
+        [target]: { error },
+      }));
+      // A refused launch leaves the version open; an ambiguous failure may have
+      // started it, so keep the same-key button for a replay.
+      if (error instanceof RerunHttpError && error.status < 500) {
+        await invalidateTrialDetail(queryClient, target, devUserId);
+      }
+      setLatestPendingTrials((pending) => {
+        const next = { ...pending };
+        delete next[target];
+        return next;
+      });
+    },
+  });
+  const latestDone = latestOutcomes[trialId]?.done ?? null;
+  const latestError = latestOutcomes[trialId]?.error ?? null;
+  const latestPending = latestPendingTrials[trialId] === true;
   useEffect(() => {
     if (replacementJobId === null) return;
     if (active) {
@@ -164,6 +235,50 @@ export function TrialGradingRetryControl({
     </Link>
   ) : null;
   if (!state.data.retryable) {
+    const offer = state.data.latestVersionRerun;
+    // No agent output: the offer runs this trial's task alone, and a finished press
+    // keeps its notice; a stale offer is refused by the API rather than launching.
+    if (offer || latestDone || latestError) {
+      return (
+        <>
+          {replacement}
+          {offer ? (
+            <>
+              <Button
+                disabled={latestPending}
+                onClick={() => latestVersion.mutate({ offer, trialId })}
+              >
+                {latestPending ? "Starting…" : "Use latest version"}
+              </Button>
+              <HeaderNote
+                tone="faint"
+                text={`this trial's task has a newer version (v${offer.version}); runs it as a new run on that version`}
+              />
+            </>
+          ) : null}
+          {latestDone ? (
+            <span
+              role="status"
+              aria-label="Use latest version result"
+              className="flex flex-wrap items-center gap-2 text-ok"
+            >
+              Started a new run on this trial&apos;s newer version.
+              <Link
+                href={`${sourceHref(runGroupSource(latestDone))}?view=runs&group=${latestDone.groupId}`}
+                className={buttonVariants({ size: "sm" })}
+              >
+                Open the new run
+              </Link>
+            </span>
+          ) : null}
+          {latestError ? (
+            <span role="alert" className="text-err">
+              {latestError.message}
+            </span>
+          ) : null}
+        </>
+      );
+    }
     // Any retained trial is regradable (2026-09-15); a reason here is a real
     // gap (no evidence, task changed, replacement active), so show it.
     return (

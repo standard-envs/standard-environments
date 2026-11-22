@@ -248,6 +248,16 @@ grading-retry control sits in the run toolbar beside the agent and model
 chips, offering "Retry grading" when the server marks the trial's grading
 failure retryable and naming why not otherwise.
 
+A trial whose agent phase left no output shows, in place of that reason,
+**Use latest version** for that trial's task alone when `GET /trials/{id}`
+returns `latest_version_rerun`. The offer uses the same group eligibility and
+newer-version selection as the Runs list's button (`newer_version_task_ids`),
+matched to the trial's task family, and the press sends `scope:
+"newer_versions"` with that one newer task id, so it starts one task, never the
+group. When no offer applies (no group, a Library or compared run, an
+ineligible or already-held version, or a viewer who cannot rerun), the control
+keeps the reason text, "grading retry unavailable", with the server's wording.
+
 The published task file preview is catalog inspection only. Reading a bundle
 file creates no execution, trial evidence, grading event, or outcome projection.
 
