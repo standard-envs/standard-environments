@@ -2389,19 +2389,11 @@ async def test_regrade_withholds_a_version_with_no_stored_bundle_as_the_press_do
     assert response.json()["skipped_details"] == withheld
 
 
-async def test_regrade_reads_a_roots_answered_calls_as_the_press_does(
-    client, session, users, tmp_path, stored_bundle, bundle_storage
-) -> None:
-    """A root whose one-trial job's gateway answered calls proves its agent ran, as the
-    press reads it from the job's trial count, so the panel offers both slots."""
-    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
-        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-calls"
-    )
-    for job, task in zip(regrades, tasks, strict=True):
-        _fail(job, stage="grader", reason="grader_transport")
-        await _keep_trial(session, job, task, tmp_path, bundle_storage)
-    roots[0].harbor_payload = {
-        **roots[0].harbor_payload,
+def _answered_zero_counter(payload: dict) -> dict:
+    """*payload* as a zero-counter agent whose job's gateway answered two calls, left
+    unscored by a grader timeout."""
+    return {
+        **payload,
         "agent_result": {
             "n_input_tokens": 0,
             "n_cache_tokens": 0,
@@ -2417,6 +2409,20 @@ async def test_regrade_reads_a_roots_answered_calls_as_the_press_does(
             "retryable": False,
         },
     }
+
+
+async def test_regrade_reads_a_roots_answered_calls_as_the_press_does(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A root whose one-trial job's gateway answered calls proves its agent ran, as the
+    press reads it from the job's trial count, so the panel offers both slots."""
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-calls"
+    )
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        await _keep_trial(session, job, task, tmp_path, bundle_storage)
+    roots[0].harbor_payload = _answered_zero_counter(roots[0].harbor_payload)
     await session.flush()
 
     state = await _state(client, group_id)
@@ -2427,3 +2433,38 @@ async def test_regrade_reads_a_roots_answered_calls_as_the_press_does(
     assert response.json()["created_count"] == 2, response.text
     assert state["regrade_skipped_details"] == {}
     assert state["regradable_count"] == 2
+
+
+async def test_regrade_withholds_a_root_whose_judge_shares_its_gateway_as_pressed(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A root's answered calls prove nothing when its judge uses the agent's gateway
+    route, so the panel withholds that slot for the reason the press skips it."""
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-judge"
+    )
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        await _keep_trial(session, job, task, tmp_path, bundle_storage)
+    roots[0].harbor_payload = _answered_zero_counter(roots[0].harbor_payload)
+    session.add(
+        JobGatewayRoute(
+            job_id=roots[0].job_id,
+            gateway_id="https://gateway.example",
+            key_alias=f"ge-job-{roots[0].job_id}",
+            model="openai/gpt-5",
+            secret_ref=f"secret://gateway/{roots[0].job_id}",
+            judge_model="openai/sh-0a1b2c3d-ownjudge",
+        )
+    )
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-root-judge-again")
+
+    assert response.status_code == 202, response.text
+    skipped = response.json()["skipped_details"]
+    assert response.json()["created_count"] == 1, response.text
+    assert sum(skipped.values()) == 1, response.text
+    assert state["regrade_skipped_details"] == skipped
+    assert state["regradable_count"] == 1
