@@ -311,7 +311,7 @@ async def source_job_trial_counts(
         return {}
     rows = await session.execute(
         sa.select(Trial.job_id, sa.func.count())
-        .where(Trial.job_id.in_(list(job_ids)))
+        .where(Trial.job_id == sa.any_(uuid_array(job_ids)))
         .group_by(Trial.job_id)
     )
     counts = {job_id: int(count) for job_id, count in rows if job_id is not None}
@@ -319,14 +319,14 @@ async def source_job_trial_counts(
         job_id: int(total)
         for job_id, total in await session.execute(
             sa.select(Job.job_id, Job.n_total_trials).where(
-                Job.job_id.in_(list(job_ids))
+                Job.job_id == sa.any_(uuid_array(job_ids))
             )
         )
         if job_id is not None
     }
     routes = await session.execute(
         sa.select(JobGatewayRoute.job_id, JobGatewayRoute.judge_model).where(
-            JobGatewayRoute.job_id.in_(list(job_ids))
+            JobGatewayRoute.job_id == sa.any_(uuid_array(job_ids))
         )
     )
     shared = {
