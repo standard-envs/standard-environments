@@ -1,0 +1,14 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "agent6"
+  at: "2026-11-22T09:51:47.825669Z"
+  kind: reread
+  status: pass
+  method: "Read the Attestation files passage against cli.py attest_cmd canonical path handling and shared timestamp, plus test_attest_deduplicates_repeated_note_paths_and_keeps_first_order; did not re-read other knowledge-integrity sections."
+  details: "Repeated canonical note paths now produce one record in first-argument order; the red-first test fails before and passes after the fix."
+- note: "okf/schemas/graphify-knowledge-graph.md"
+  by: "agent6"
+  at: "2026-11-22T09:51:53.309775Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched cli.py attest_cmd path resolution and canonical note-name deduplication, plus this note's cli.py source mapping; did not read graph extraction or export behavior."
+  details: "The attest CLI now emits one record per canonical note path, preserving first-argument order; test_attest_deduplicates_repeated_note_paths_and_keeps_first_order fails before and passes after."
