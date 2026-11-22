@@ -3386,7 +3386,8 @@ comparison's runnable selection, before the credential-scoped lookup. Group
 and comparison preparation still checks idempotency and selection under its
 existing locks. All child jobs share the request's snapshot. A rerun reads
 its stored sibling launches before taking the advisory lock. An own-key lookup
-checks Run again's settlement or Use latest version's task eligibility first.
+checks Run again's settlement and current task access or Use latest version's
+task eligibility first.
 The advisory lock protects the replay check and final task selection. An
 existing own-key rerun replays its frozen group and quote. See
 [platform gateway](platform-gateway.md) for price freshness and refresh rules.

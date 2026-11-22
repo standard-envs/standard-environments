@@ -44,6 +44,7 @@ from ge_api.services.run_groups import (
     RunGroupNotFound,
     RunGroupRefused,
     can_read_run_group,
+    select_tasks,
 )
 from ge_core.ports.identity import Principal
 
@@ -170,11 +171,27 @@ async def rerun_request(
             )
         return await _rerun_selection(session, group, principal)
 
+    def group_request(
+        selection: RunGroupAllSelection | RunGroupSubsetSelection,
+    ) -> RunGroupSubmitRequest:
+        """Build a launch for the selection shared by all of the rerun's arms."""
+        return RunGroupSubmitRequest(
+            dataset_id=group.dataset_id,
+            custom_benchmark_id=group.custom_benchmark_id,
+            selection=selection,
+            idempotency_key=key,
+            run=runs[0],
+        )
+
     async def can_price() -> bool:
         """Check eligibility before I/O and leave a concurrent replay to the lock."""
         try:
-            await checked_selection()
-        except RunGroupRefused:
+            selection = await checked_selection()
+            if isinstance(selection, (RunGroupAllSelection, RunGroupSubsetSelection)):
+                await select_tasks(
+                    session, principal, group_request(selection), for_share=False
+                )
+        except (RunGroupNotFound, RunGroupRefused):
             if await session.scalar(replay_query) is not None:
                 return False
             raise
@@ -198,13 +215,7 @@ async def rerun_request(
     if isinstance(selection, (RunGroupSubmitRequest, CampaignRejoin)):
         return selection
     if group.comparison_id is None:
-        return RunGroupSubmitRequest(
-            dataset_id=group.dataset_id,
-            custom_benchmark_id=group.custom_benchmark_id,
-            selection=selection,
-            idempotency_key=key,
-            run=runs[0],
-        )
+        return group_request(selection)
     from ge_api.db.tables.task_qa import TaskQaProposal
 
     proposal_id = (group.launch_request or {}).get("qa_proposal_id")

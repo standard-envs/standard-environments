@@ -383,7 +383,9 @@ async def test_a_retried_rerun_replays_before_members_are_read(
     assert retried.json()["group_id"] == again.json()["group_id"]
 
 
-async def _own_key_rerun_source(client, api_app, session, tmp_path) -> tuple:
+async def _own_key_rerun_source(
+    client, api_app, session, tmp_path, *, shared_task: bool = False
+) -> tuple:
     """Start a one-task benchmark run whose key borrows a stored public quote."""
     account_requests = []
     credential = await _with_anthropic_byok(
@@ -399,6 +401,15 @@ async def _own_key_rerun_source(client, api_app, session, tmp_path) -> tuple:
         stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
     )
     benchmark_id, [task] = await _custom_benchmark(session, count=1)
+    if shared_task:
+        task.contributor_id = STRANGER
+        task.visibility = TaskVisibility.SHARED
+        session.add(
+            TaskShare(
+                task_id=task.task_id, user_id=OWNER, granted_by=STRANGER, can_edit=False
+            )
+        )
+        await session.commit()
     body = _request(benchmark_id, {"mode": "all"}, "own-key-rerun-source")
     body["run"] = {
         "targets": [
@@ -414,21 +425,28 @@ async def _own_key_rerun_source(client, api_app, session, tmp_path) -> tuple:
     return launched.json(), task, credential, gateway, account_requests
 
 
-@pytest.mark.parametrize("scope", ["all", "newer_versions"])
+@pytest.mark.parametrize("refusal", ["unsettled", "wrong_version", "revoked_share"])
 async def test_a_refused_own_key_rerun_does_not_prepare_pricing(
-    client, api_app, session, users, tmp_path, scope: str
+    client, api_app, session, users, tmp_path, refusal: str
 ) -> None:
-    """An unsettled group or wrong newer task is refused without provider I/O."""
+    """A rerun keeps its eligibility refusal without provider I/O."""
     source, task, _, gateway, account_requests = await _own_key_rerun_source(
-        client, api_app, session, tmp_path
+        client, api_app, session, tmp_path, shared_task=refusal == "revoked_share"
     )
-    body = {"idempotency_key": "refused-own-key-rerun", "scope": scope}
+    body = {"idempotency_key": "refused-own-key-rerun", "scope": "all"}
     reason = "this run is still going"
-    if scope == "newer_versions":
+    if refusal == "wrong_version":
         await _fail(session, (await _jobs(source))[task.task_id])
         await _repoint(session, task)
+        body["scope"] = "newer_versions"
         body["newer_task_id"] = str(task.task_id)
         reason = "that task's newer version is not offered by this run"
+    if refusal == "revoked_share":
+        await _finish(session, source)
+        await session.execute(
+            sa.delete(TaskShare).where(TaskShare.task_id == task.task_id)
+        )
+        reason = "the exact task selection is not runnable"
     await store_platform_catalog(
         session, "openrouter", _catalog(await database_now(session), "acme/alpha")
     )
@@ -1689,9 +1707,8 @@ async def test_use_latest_version_reruns_a_void_trial_whose_task_moved(
     ]
 
 
-async def _committed_source(client, api_app, isolated_engine, monkeypatch, key: str):
-    """A run on committed sessions whose one failed task moved, so two requests run in
-    two transactions; the session factory, the run and the newer task."""
+async def _committed_api(api_app, isolated_engine, monkeypatch):
+    """Give overlapping requests separate committed sessions with seeded identities."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
@@ -1704,7 +1721,14 @@ async def _committed_source(client, api_app, isolated_engine, monkeypatch, key: 
                 User(user_id=ADMIN, role=Role.ADMIN, display_name="Admin"),
             ]
         )
-        await seed.flush()
+        await seed.commit()
+    return factory
+
+
+async def _committed_source(client, api_app, isolated_engine, monkeypatch, key: str):
+    """A run on separate sessions whose one failed task moved, and its newer task."""
+    factory = await _committed_api(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
         benchmark_id, forks = await _custom_benchmark(seed, count=1)
         await seed.commit()
         first = await _launch(client, benchmark_id, {"mode": "all"}, key)
@@ -1712,6 +1736,51 @@ async def _committed_source(client, api_app, isolated_engine, monkeypatch, key: 
         await _fail(seed, (await _jobs(first))[forks[0].task_id])
         fixed = await _repoint(seed, forks[0])
     return factory, first, fixed
+
+
+async def test_an_own_key_latest_rerun_replays_a_group_created_during_preflight(
+    client, api_app, isolated_engine, monkeypatch, tmp_path
+) -> None:
+    """A same-key replay sees the winner during preflight and skips provider I/O."""
+    from ge_api.services import run_group_reruns
+
+    factory = await _committed_api(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
+        source, task, _, gateway, account_requests = await _own_key_rerun_source(
+            client, api_app, seed, tmp_path
+        )
+        await _fail(seed, (await _jobs(source))[task.task_id])
+        fixed = await _repoint(seed, task)
+        await store_platform_catalog(
+            seed, "openrouter", _catalog(await database_now(seed), "acme/alpha")
+        )
+        await seed.commit()
+    at_preview, winner_finished = asyncio.Event(), asyncio.Event()
+    select_newer = run_group_reruns._newer_versions_request
+
+    async def pause_first_preview(*args, **kwargs):
+        """Let the second request commit after the first misses its replay lookup."""
+        if not at_preview.is_set():
+            at_preview.set()
+            await winner_finished.wait()
+        return await select_newer(*args, **kwargs)
+
+    monkeypatch.setattr(
+        run_group_reruns, "_newer_versions_request", pause_first_preview
+    )
+    async with asyncio.timeout(60):
+        async with asyncio.TaskGroup() as requests:
+            waiting = requests.create_task(_use_latest(client, source, "shared-key"))
+            await at_preview.wait()
+            winner = await _use_latest(client, source, "shared-key")
+            after_winner = len(account_requests), len(gateway.asked)
+            winner_finished.set()
+    replay = waiting.result()
+
+    assert winner.status_code == replay.status_code == 202, (winner.text, replay.text)
+    assert winner.json()["group_id"] == replay.json()["group_id"]
+    assert (len(account_requests), len(gateway.asked)) == after_winner
+    assert await _reruns_holding(factory, source, fixed) == 1
 
 
 async def _overlapping(isolated_engine, monkeypatch, held: str, first, second):

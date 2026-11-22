@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: Searched dependent notes for rerun eligibility, pricing, held campaigns and worker activation. Checked the matched campaign quote paragraph and the rerun API diff; did not reread the full dependent notes."
   details: "The change moves API eligibility ahead of an own-key lookup. The campaign quote, runner admission, Temporal workflows and artifact rules in these notes apply as written."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey-rerun-admission"
+  at: "2026-11-22T08:39:30Z"
+  kind: reread
+  status: pass
+  method: "Read the borrowed-price paragraph against the rerun request and the shared task selector with the benchmark lock disabled during preview."
+  details: "Run again checks current task access before own-key pricing, and authoritative selection still runs under its existing locks."
