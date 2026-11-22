@@ -100,6 +100,8 @@ describe("AgentSelector credential listings in flight", () => {
       emitChange(["listings:dev-contributor"]);
     });
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    // The listing event cancels the older request.
+    expect((load.mock.calls[0][1] as AbortSignal).aborted).toBe(true);
     await waitFor(() => expect(shownName(onListings)).toBe("newer"));
 
     // The replaced read answers last, with the list it began from.
@@ -150,6 +152,8 @@ describe("AgentSelector credential listings in flight", () => {
     // A refresh reaches the roster: the open read began before it, so a new read replaces it.
     view.rerender(selector("2026-11-21T12:00:00Z"));
     await waitFor(() => expect(load).toHaveBeenCalledTimes(3));
+    // A newer roster snapshot cancels the older request.
+    expect((load.mock.calls[1][1] as AbortSignal).aborted).toBe(true);
     await act(async () => {
       refreshed.settle(listing("refreshed", { observedAt: "2026-11-21T12:00:00Z" }));
     });
