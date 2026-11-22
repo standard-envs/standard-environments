@@ -144,6 +144,7 @@ export function TrialGradingRetryControl({
     Record<string, { done?: RunGroup; error?: Error }>
   >({});
   const latestVersion = useMutation({
+    /** Record the target before the request so a failure stays on its trial. */
     mutationFn: ({
       offer,
       trialId: target,
@@ -156,6 +157,7 @@ export function TrialGradingRetryControl({
       latestIntents.current[target] = key;
       return rerunRunGroup(offer.groupId, key.key, "newer_versions", offer.taskId);
     },
+    /** Show the run and hold the button until the refresh drops its offer. */
     onSuccess: async (group, { trialId: target }) => {
       setLatestOutcomes((outcomes) => ({
         ...outcomes,
@@ -173,6 +175,7 @@ export function TrialGradingRetryControl({
         return next;
       });
     },
+    /** Refresh a definite refusal; an ambiguous failure keeps its replay key. */
     onError: async (error, { trialId: target }) => {
       setLatestOutcomes((outcomes) => ({
         ...outcomes,

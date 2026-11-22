@@ -1078,6 +1078,9 @@ def test_a_run_again_key_is_stored_as_before_and_use_latest_apart() -> None:
     assert _rerun_key(source, "pinned-key", "newer_versions", UUID(int=2)) != (
         _rerun_key(source, "pinned-key", "newer_versions")
     )
+    assert _rerun_key(source, "pinned-key", "newer_versions", UUID(int=2)) != (
+        _rerun_key(source, "pinned-key", "newer_versions", UUID(int=3))
+    )
 
 
 async def test_use_latest_version_refuses_a_run_with_nothing_to_move(
