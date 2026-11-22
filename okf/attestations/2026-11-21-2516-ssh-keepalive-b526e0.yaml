@@ -1,0 +1,56 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T19:50:45Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh, .githooks/pre-push and the Makefile install-hooks target; the rest of the runbook was not read"
+  details: "The paragraph now covers percent-decoded URL hosts, the 5s locking-wrapper deadline (#2516, 2026-11-21), ssh.variant and GIT_SSH_VARIANT, GIT_SSH judged as OpenSSH or asked for -G, and the ControlMaster warning from install-hooks."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T20:10:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh, .githooks/pre-push and the Makefile install-hooks target after the review fixes; the rest of the runbook was not read"
+  details: "The paragraph now says the probe gets TERM at 5s and KILL one second later, a missing perl exits 2 instead of a missing-keepalive result, and the ControlMaster warning asks only when the probe would run."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T20:29:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the percent-decode sentence against scripts/ssh_keepalive.sh and a git ls-remote probe of %00 and %0a; the rest of the runbook was not re-read"
+  details: "The sentence now says %00 stays because git leaves it, and a decoded newline is kept, which is the host ssh -G is asked about."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T20:46:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deadline sentences against scripts/ssh_keepalive.sh; the rest of the runbook was not re-read"
+  details: "The grace KILL stays armed after the probe leader exits, so a grandchild that ignored TERM and still holds the probe output is killed too."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T23:23:49Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SSH keepalive paragraph against scripts/ssh_keepalive.sh and the Makefile install-hooks target after the review fixes; the rest of the runbook was not re-read"
+  details: "An encoded slash ends the host before the port split. The deadline stays armed when the probe leader exits before TERM. install-hooks writes the GIT_SSH path it measured. A simple ssh is not judged by a default ssh -G."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T23:23:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the empty-answer sentences against scripts/ssh_keepalive.sh after the simple-ssh wording; the rest of the runbook was not re-read"
+  details: "An empty answer is handed to default ssh -G only when the command's first word is not ssh. A simple ssh is not."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-21T23:47:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the core.sshCommand sentence against the Makefile install-hooks target; the rest of the runbook was not re-read"
+  details: "When GIT_SSH is the OpenSSH that was measured, its path is shell-quoted in core.sshCommand when the path would split, because git reads that value as a shell command."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/2516-ssh-keepalive"
+  at: "2026-11-22T01:38:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the percent-decode sentence against scripts/ssh_keepalive.sh and a git ls-remote of a host ending in %0a; the rest of the runbook was not re-read"
+  details: "A decoded newline at the end of the host is kept. git ls-remote passed that host with the newline, and both command substitutions now keep it."

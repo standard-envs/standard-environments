@@ -87,21 +87,52 @@ install-hooks:
 # Review (#2506), shown invalid: 60 s is a keepalive period, not a cap on size, count,
 # length or rate; it only has to sit under GitHub's 361 s idle cutoff, which carries its
 # measured date in scripts/ssh_keepalive.sh.
-# With no ssh command of the clone's own, each whole push URL is asked about without this
-# shell's GIT_SSH_COMMAND, which the next shell may lack; then with it, as it outranks ours.
+# Without a clone command, ask each push URL twice: without GIT_SSH_COMMAND, then with
+# it. A missing perl fails the target; a ControlMaster with a ControlPath warns.
+# Review (pre-push), shown invalid: the basename test is copied on purpose.
+# The script decides whether to probe, the hook which refusal to print, and this
+# target whether core.sshCommand would outrank GIT_SSH. Variant does not change
+# that last decision, so one shared exit code would mix the three.
+# `check` exits the target when perl is missing and returns every other status.
+# A GIT_SSH path is shell-quoted: core.sshCommand is read by the shell.
 	@keepalive="$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/ssh_keepalive.sh"; \
-		own=$$(git config --get core.sshCommand)$${GIT_SSH-}; \
+		configured=$$(git config --get core.sshCommand || true); \
+		custom=; \
+		case $${GIT_SSH-} in \
+			"") ;; \
+			*) case $$(basename "$$GIT_SSH") in ssh) ;; *) custom=1 ;; esac ;; \
+		esac; \
 		missing=; \
 		refused=; \
+		check() { \
+			sh "$$keepalive" "$$@"; status=$$?; \
+			[ "$$status" -ne 2 ] || exit 2; \
+			return $$status; \
+		}; \
 		nl=$$(printf '\n_'); IFS=$${nl%_}; set -f; \
 		for remote in $$(git remote); do \
 			for url in $$(git remote get-url --push --all "$$remote" 2>/dev/null); do \
-				[ -n "$$own" ] || (unset GIT_SSH_COMMAND; sh "$$keepalive" "$$url") || missing=$$url; \
-				[ -z "$${GIT_SSH_COMMAND+set}" ] || sh "$$keepalive" "$$url" || refused=$$url; \
+				if [ -z "$$configured" ] && [ -z "$$custom" ]; then \
+					status=0; \
+					(unset GIT_SSH_COMMAND; sh "$$keepalive" "$$url") || status=$$?; \
+					[ "$$status" -ne 2 ] || exit 2; \
+					[ "$$status" -eq 0 ] || missing=$$url; \
+				fi; \
+				[ -z "$${GIT_SSH_COMMAND+set}" ] || check "$$url" || refused=$$url; \
+				check --control "$$url"; \
 			done; \
 		done; \
 		if [ -n "$$missing" ]; then \
-			git config core.sshCommand "ssh -o ServerAliveInterval=60" && \
+			program=ssh; \
+			if [ -n "$${GIT_SSH-}" ]; then \
+				case $$GIT_SSH in \
+					*[!A-Za-z0-9_@%+=:,./-]*) \
+						q=$$(printf '%s' "$$GIT_SSH" | sed "s/'/'\\\\''/g"); \
+						program="'$$q'" ;; \
+					*) program=$$GIT_SSH ;; \
+				esac; \
+			fi; \
+			git config core.sshCommand "$$program -o ServerAliveInterval=60" && \
 			echo "set core.sshCommand so GitHub keeps an SSH push connected through the gate"; \
 		fi && \
 		if [ -n "$$refused" ]; then \
