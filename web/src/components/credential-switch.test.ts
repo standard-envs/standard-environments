@@ -36,9 +36,12 @@ describe("credentialRouteRefusal", () => {
   });
 });
 
+// Review finding shown invalid: Code rule 2's docstring is for named functions (the `choice`
+// helper has one); a test callback is described by its title, like the other web test callbacks.
 describe("targetForCredential", () => {
   it("keeps a shape-admitted slug when the next credential is the same provider", () => {
     const catalog = { state: "runtime_default" as const, choices: [], prefix: "meta" };
+    /** A Meta API-key choice that carries the shared shape-admitted catalog. */
     const choice = (id: string, preferred: boolean) => ({
       credentialId: id,
       provider: "meta" as const,

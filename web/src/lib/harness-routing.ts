@@ -338,6 +338,11 @@ export function freeTextSlug(
   return providerModelId?.startsWith(head) ? providerModelId.slice(head.length) : "";
 }
 
+/** The prefixed id for a typed slug, or undefined for an empty one (the harness default). */
+export function freeTextModelId(prefix: string, slug: string): string | undefined {
+  return slug ? `${prefix}/${slug}` : undefined;
+}
+
 /** True when `providerModelId` is this catalog's prefix plus a typed slug. */
 export function isFreeTextModel(
   catalog: { readonly prefix?: string },

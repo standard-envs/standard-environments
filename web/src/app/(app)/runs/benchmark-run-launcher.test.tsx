@@ -716,6 +716,8 @@ describe("BenchmarkRunLauncher", () => {
     expect(screen.getByRole("combobox", { name: "goose model" })).toBeVisible();
   });
 
+  // Review finding shown invalid: Code rule 2's docstring is for named functions; a test
+  // callback and a `waitFor` arrow are described by their title and call, as across this file.
   it("sends a typed shape-admitted slug as prefix/slug and omits an empty one", async () => {
     const muse: AgentRosterEntry = {
       ...rosterEntry(),

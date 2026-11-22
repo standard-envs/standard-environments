@@ -1113,6 +1113,26 @@ describe("fetchAgentModels", () => {
     );
   });
 
+  it("maps the catalog prefix the server attaches to a shape-admitted harness's own credential", async () => {
+    const row = {
+      ...agentRosterWire("muse-code"),
+      credential_provider: "meta",
+      credential_kinds: ["api_key"],
+      model_catalog: { state: "runtime_default", choices: [], prefix: "meta" },
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({ items: [row], total: 1, limit: 50, offset: 0 }),
+      ),
+    );
+
+    const muse = await client.fetchAgentModels("muse-code");
+
+    expect(muse.credentialProvider).toBe("meta");
+    expect(muse.modelCatalog).toEqual({ state: "runtime_default", choices: [], prefix: "meta" });
+  });
+
   it("loads and maps the caller-specific server roster", async () => {
     const fetch = servePerAgent({
           items: [
@@ -1138,7 +1158,7 @@ describe("fetchAgentModels", () => {
                 evidence_freshness: "fresh",
                 evidence_error: null,
               },
-              model_catalog: { state: "runtime_default", choices: [], prefix: "meta" },
+              model_catalog: { state: "runtime_default", choices: [] },
             },
             {
               name: "kimi-code",
@@ -1224,7 +1244,7 @@ describe("fetchAgentModels", () => {
           selfHostedSmokeProven: false,
           evidenceFreshness: "fresh",
         },
-        modelCatalog: { state: "runtime_default", choices: [], prefix: "meta" },
+        modelCatalog: { state: "runtime_default", choices: [] },
       },
       {
         name: "kimi-code",

@@ -41,7 +41,6 @@ import {
 import { providerLabel } from "@/lib/credential-catalog";
 import {
   byokModelProvider,
-  isFreeTextModel,
   nativeCatalogOffers,
   agentOffersGatewayModel,
   agentOffersByokModel,
@@ -199,7 +198,7 @@ function targetIsCurrent(
     );
   }
   return target.providerModelId
-    ? agent.modelCatalog.choices.includes(target.providerModelId)
+    ? nativeCatalogOffers(agent, target.providerModelId)
     : agent.modelCatalog.choices.length === 0;
 }
 
@@ -494,10 +493,7 @@ export function runTargetRefusal(
       if (agent.modelCatalog.choices.length > 0) {
         return "Pick a model to start the run.";
       }
-    } else if (
-      !agent.modelCatalog.choices.includes(target.providerModelId) &&
-      !isFreeTextModel(agent.modelCatalog, target.providerModelId)
-    ) {
+    } else if (!nativeCatalogOffers(agent, target.providerModelId)) {
       return "The selected model is no longer in the server roster.";
     }
   }

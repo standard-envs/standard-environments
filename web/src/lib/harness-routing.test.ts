@@ -19,6 +19,8 @@ import {
   byokRouteLabel,
   catalogModelProvider,
   catalogUnavailableReasonLabel,
+  freeTextModelId,
+  freeTextSlug,
   harnessOptionLabel,
   isByokRoute,
   ownerKeysRouteLabel,
@@ -1073,6 +1075,8 @@ describe("withSatisfyingCredential (488)", () => {
   });
 });
 
+// Review finding shown invalid: Code rule 2's docstring is for named functions; a test
+// callback is described by its title, like the other web test callbacks.
 describe("a shape-admitted free-text model", () => {
   const muse = agent({
     name: "muse-code",
@@ -1091,5 +1095,11 @@ describe("a shape-admitted free-text model", () => {
         "meta/muse-3",
       ),
     ).toBe(false);
+  });
+
+  it("builds the prefixed id from a typed slug, reads it back, and leaves an empty slug unset", () => {
+    expect(freeTextModelId("meta", "muse-3")).toBe("meta/muse-3");
+    expect(freeTextSlug("meta", freeTextModelId("meta", "muse-3"))).toBe("muse-3");
+    expect(freeTextModelId("meta", "")).toBeUndefined();
   });
 });

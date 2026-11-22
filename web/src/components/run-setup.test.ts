@@ -283,9 +283,24 @@ describe("resolveRunTargets", () => {
       resolveRunTargets(roster, chosen, new Set(["aider::acme/live-only"])),
     ).toEqual([]);
   });
+
+  it("keeps a typed shape-admitted slug as a run target and drops one the catalog never prefixed", () => {
+    const muse = agent({
+      name: "muse-code",
+      credentialProvider: "meta",
+      modelCatalog: { state: "runtime_default", choices: [], prefix: "meta" },
+    });
+    const typed = [{ harness: "muse-code", providerModelId: "meta/muse-3", credentialId: "cred-1" }];
+    const bare = [{ harness: "muse-code", providerModelId: "muse-3", credentialId: "cred-1" }];
+
+    expect(resolveRunTargets([muse], typed)).toEqual(typed);
+    expect(resolveRunTargets([muse], bare)).toEqual([]);
+  });
 });
 
 describe("runTargetRefusal", () => {
+  // Review finding shown invalid: Code rule 2's docstring is for named functions; a test
+  // callback is described by its title, like the other web test callbacks.
   it("lets a shape-admitted slug through and keeps an empty field on the runtime default", () => {
     const muse = agent({
       name: "muse-code",

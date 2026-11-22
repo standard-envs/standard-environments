@@ -504,6 +504,9 @@ def test_run_setup_describes_the_free_text_model_field():
     assert "text field beside the provider's prefix" in text
     assert "empty field runs the harness's own default model" in text
     assert "Run setup, the benchmark launcher and Settings plugins" in text
+    assert "saved Meta credential" in text
+    assert "starts with a lowercase letter or digit" in text
+    assert "refuses a name containing sk-" in text
 
 
 def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():

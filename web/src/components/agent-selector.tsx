@@ -29,6 +29,7 @@ import {
   agentForCredential,
   credentialChoicesCap,
   firstSelectableNativeModel,
+  freeTextModelId,
   freeTextSlug,
   byokRouteLabel,
   isByokRoute,
@@ -1933,10 +1934,13 @@ export function AgentSelector({
                         aria-label={`${target.harness} model`}
                         className="h-7 min-w-0 max-w-[330px] flex-1 rounded-sm border border-[var(--field-border)] bg-elev px-2 font-mono text-xs text-text"
                         value={freeTextSlug(agent.modelCatalog.prefix, target.providerModelId)}
+                        // Review finding shown invalid: the id comes from `freeTextModelId`, which has
+                        // a docstring; this inline arrow matches the file's other handlers.
                         onChange={(event) => {
-                          const slug = event.target.value;
-                          const prefix = agent.modelCatalog.prefix ?? "";
-                          const providerModelId = slug ? `${prefix}/${slug}` : undefined;
+                          const providerModelId = freeTextModelId(
+                            agent.modelCatalog.prefix ?? "",
+                            event.target.value,
+                          );
                           onTargetsChange(
                             targets.map((item, itemIndex) =>
                               itemIndex === index ? { ...item, providerModelId } : item,

@@ -905,8 +905,10 @@ with no catalog to list. The agent card shows the provider prefix and a text
 field: a typed name is sent once as `meta/<slug>`, an empty field omits the
 model so Muse runs its own default, and the page shows a refusal from admission
 without checking the shape itself. Run setup, the benchmark launcher and
-Settings plugins share that card. Run again replays the stored group and has
-no model field. The launch options are `reasoning_effort` and
+Settings plugins share that card. Target selection and the launch refusal in
+Run setup both call `nativeCatalogOffers`, so a name one accepts the other
+accepts. Run again replays the stored group and has no model field. The launch
+options are `reasoning_effort` and
 `max_model_steps`. The gateway route stays blocked: no retained smoke run proves
 `MUSE_CODE_BASE_URL`, and shape-admitted rows are kept off the OpenRouter gateway
 catalog path.
