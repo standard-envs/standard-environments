@@ -162,12 +162,12 @@ def _scored(group_ids: Sequence[UUID], *columns: Any) -> sa.Select[Any]:
     trial never counts, and a regrade counts through the run it regraded."""
     jobs = (
         sa.select(RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.job_id)
-        .where(RunGroupAttemptExecution.group_id.in_(group_ids))
+        .where(RunGroupAttemptExecution.group_id == sa.any_(uuid_array(group_ids)))
         .distinct()
         .subquery()
     )
     replaced = sa.select(RunGroupAttemptExecution.replaces_trial_id).where(
-        RunGroupAttemptExecution.group_id.in_(group_ids),
+        RunGroupAttemptExecution.group_id == sa.any_(uuid_array(group_ids)),
         RunGroupAttemptExecution.replaces_trial_id.is_not(None),
     )
     return (

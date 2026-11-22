@@ -1394,7 +1394,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   the cancelled regrades that a Retry cancelled group capped below the group's size leaves
   current). A trial whose version the job's owner (else the viewer) can no
   longer see is named `no task <id>`, as `retry_grading_job` refuses it for that owner,
-  and so is a trial whose task row is gone, or that has no task id when the trial it
+  and so is a trial graded at another version than its root's that the owner can see
+  but not run (a View grant, which `runnable_to` refuses), a trial whose task row is gone, or that has no task id when the trial it
   regrades has none either (`no task None`). A failed regrade whose own trial has no task
   id takes the newest version of its lineage root's task that the owner may run
   (`latest_regrade_choice`), and with none it is named `no task <root's task id>`; one

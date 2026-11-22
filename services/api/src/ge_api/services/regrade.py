@@ -800,6 +800,9 @@ async def latest_task_versions(
     session: AsyncSession, tasks: Iterable[Task], principal: Principal
 ) -> dict[tuple[str, str], int]:
     """The newest version of each task the principal may run, by org and name."""
+    # Review finding shown invalid: every caller passes stored rows (round completion
+    # reads its tasks by joining `Trial.task_id`), and the View-grant rule is stated
+    # once, on `latest_runnable_versions`.
     newest = await latest_runnable_versions(
         session, {task.task_id for task in tasks}, principal
     )

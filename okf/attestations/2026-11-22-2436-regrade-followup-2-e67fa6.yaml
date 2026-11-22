@@ -19,3 +19,10 @@
   status: pass
   method: "Read the follow_comparisons and reconcile_comparisons paragraphs against comparison_verdicts.py (savepoint per comparison, LockOrderError re-raised, _move_issue's reach(session, 'issues')), score_projection.drain's call after follow_queued_jobs, and the repoint's call in custom_benchmarks.py."
   details: "Unchanged: binding _comparisons_of's job ids as arrays changes no ordering, lock or savepoint this note states; the bind is stated once in analyze-board.md."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T17:51:12.426336Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview's no-task sentence against _RegradeEvidence.read (one visible_to read per owner selecting runnable_to) and withheld (unrunnable for a trial version other than its root's), and retry_grading_job's runnable_to check when the wanted version is not the root's."
+  details: "Added that a trial graded at another version than its root's that the owner can see but not run (a View grant) is named no task <id>, as the press refuses it; this was the case #2640 named as left out."

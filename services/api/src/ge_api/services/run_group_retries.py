@@ -656,6 +656,7 @@ class _RegradeEvidence:
     refusals: Mapping[UUID, list[Trial]]
     active: frozenset[UUID]  # lineage roots with a regrade queued or running
     hidden: frozenset[tuple[str, UUID]]  # (owner, task version) the owner cannot see
+    unrunnable: frozenset[tuple[str, UUID]]  # (owner, version) it sees but cannot run
     chosen: Mapping[tuple[str, UUID], Task]  # (owner, root's task): version it may run
 
     @classmethod
@@ -664,7 +665,8 @@ class _RegradeEvidence:
     ) -> _RegradeEvidence:
         """Read the evidence of every candidate in *found* in batched reads, before
         any task.toml."""
-        # Which trial versions each owner can no longer see, read before any task.toml.
+        # Which trial versions each owner cannot see, or sees but cannot run, read
+        # before any task.toml.
         versions: defaultdict[str, set[UUID]] = defaultdict(set)
         for candidate in found:
             if candidate.trial is not None and candidate.trial.task_id is not None:
@@ -676,14 +678,24 @@ class _RegradeEvidence:
             for user_id in {candidate.owner for candidate in found}
         }
         hidden: set[tuple[str, UUID]] = set()
+        unrunnable: set[tuple[str, UUID]] = set()
         for user_id, task_ids in versions.items():
-            seen = await session.scalars(
-                sa.select(Task.task_id).where(
-                    Task.task_id == sa.any_(uuid_array(list(task_ids))),
-                    visible_to(principals[user_id]),
+            seen = dict(
+                (
+                    await session.execute(
+                        sa.select(Task.task_id, runnable_to(principals[user_id])).where(
+                            Task.task_id == sa.any_(uuid_array(list(task_ids))),
+                            visible_to(principals[user_id]),
+                        )
+                    )
                 )
+                .tuples()
+                .all()
             )
             hidden.update((user_id, task_id) for task_id in task_ids - set(seen))
+            unrunnable.update(
+                (user_id, task_id) for task_id, run in seen.items() if not run
+            )
         # A source-only regrade's own trials and its source agent's, as the press reads.
         payload_job_ids: set[UUID] = set()
         for candidate in found:
@@ -806,6 +818,7 @@ class _RegradeEvidence:
             refusals=await regrade_refusals(session, roots),
             active=active,
             hidden=frozenset(hidden),
+            unrunnable=frozenset(unrunnable),
             chosen=chosen,
         )
 
@@ -916,10 +929,16 @@ class _RegradeEvidence:
                 )
                 if refusal:
                     return refusal
-            # `retry_grading_job` finds no version the owner can see and run, or none.
+            # `retry_grading_job` finds no version the owner can see and run, or none;
+            # a version other than the root's must also be runnable to the owner.
             if trial is not None and (
                 (candidate.owner, trial.task_id) in self.hidden
                 or self.version(candidate) is None
+                or (
+                    graded is not None
+                    and trial.task_id != graded.task_id
+                    and (candidate.owner, trial.task_id) in self.unrunnable
+                )
             ):
                 # Review: `no task None` is the press's `no_task_refusal` text (#2436).
                 return no_task_refusal(trial.task_id or (graded or trial).task_id)

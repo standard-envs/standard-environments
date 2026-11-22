@@ -22,6 +22,8 @@ from run_groups_api_support import (
 )
 
 from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
     Job,
     JobGatewayRoute,
     JobProviderPhase,
@@ -32,6 +34,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_group_retries import (
     _operator_retry_request_digest,
@@ -2242,12 +2245,12 @@ async def test_regrade_reads_an_in_place_root_record_against_its_chosen_version(
     assert state["regrade_skipped_details"] == response.json()["skipped_details"] != {}
 
 
-@pytest.mark.parametrize("own", ["taskless", "newer", "taskless root"])
+@pytest.mark.parametrize("own", ["taskless", "newer", "taskless root", "view only"])
 async def test_regrade_withholds_another_version_than_its_root_as_the_press_does(
     client, session, users, tmp_path, stored_bundle, bundle_storage, own
 ) -> None:
-    """The group press admits no other version than its root's and finds none for a
-    taskless root, so a regrade the newer version would grade is withheld in both."""
+    """The group press admits no other version than its root's, finds none for a
+    taskless root, and needs another version to be one the owner may run."""
     key = f"regrade-other-{own.replace(' ', '-')}"
     group_id, tasks, _, roots, regrades = await _two_regraded_slots(
         client, session, tmp_path, stored_bundle, bundle_storage, key
@@ -2279,6 +2282,37 @@ async def test_regrade_withholds_another_version_than_its_root_as_the_press_does
         kept[0].task_id = None
     elif own == "newer":
         kept[0].task_id = newer.task_id
+    elif own == "view only":
+        # Another contributor's private version, shared with the owner without Edit.
+        newer.contributor_id = "dev-reviewer"
+        newer.visibility = TaskVisibility.PRIVATE
+        benchmark = CustomBenchmark(
+            owner_id="dev-reviewer",
+            name="View only",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        session.add(benchmark)
+        await session.flush()
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=0,
+                task_id=newer.task_id,
+                task_digest=newer.digest,
+            )
+        )
+        session.add(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=USER,
+                granted_by="dev-reviewer",
+                can_edit=False,
+            )
+        )
+        kept[0].task_id = newer.task_id
+        withheld = {f"no task {newer.task_id}": 1}
     else:
         roots[0].task_id = None
         withheld = {f"no task {first.task_id}": 1}

@@ -975,6 +975,9 @@ def statement_binds(session: AsyncSession) -> Iterator[dict[str, int]]:
     def record(_conn, _cursor, sql: str, values, context, _many) -> None:
         """Skip savepoints, inserts (they bind each new row) and SQLAlchemy's eager
         loads (they bind their keys 500 at a time)."""
+        # Review finding shown invalid: only the mssql dialect sends a statement with no
+        # context (`Connection._cursor_execute`), and only SQLAlchemy's selectin loader
+        # names a bind `primary_keys`; no application query here does.
         if (
             sql.lstrip().startswith("INSERT")
             or "SAVEPOINT" in sql
