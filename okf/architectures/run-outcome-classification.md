@@ -1361,7 +1361,9 @@ owner no longer reads on their own trial what a read of the source hides from th
 source's failure, the backfills and `recheck_replacements`) compares each replacement's
 submitter with the submitter of the agent run its failure came from, down the chain. It
 carries the whole failure and cuts only the copy each replacement stores, so a replacement
-of the submitter's own below another user's still shows the text. A
+of the submitter's own below another user's still shows the text. A rewalk scoped below a
+verified agent reads that submitter from the agent's job, since a Batch grader trial that
+only links the agent's id has no trial row under it. A
 replacement's own ingest and its own recheck (`_recheck_replacement`) call
 `inherited_from_source`, which compares its submitter with the one who submitted the
 agent run it grades: its retry chain's root, else its source job's. The rule leaves the

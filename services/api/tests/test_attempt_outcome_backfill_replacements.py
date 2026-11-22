@@ -834,6 +834,50 @@ async def test_a_preview_reads_a_rescored_agent_as_apply_leaves_it(
     assert {row[1] for row in await _reward_rows(session, retry.trial_id)} == {"scored"}
 
 
+@pytest.mark.parametrize("linked", [False, True], ids=["agent", "linked-grader"])
+async def test_a_walk_below_a_verified_agent_keeps_its_submitters_text(
+    session, users, linked
+) -> None:
+    """A retry its agent's own submitter owns keeps the failure text, whether the
+    verified id is the agent's trial or only the link its Batch grader trial carries."""
+    agent_job, source = uuid4(), uuid4()
+    await _failed_split_agent_job(session, job_id=agent_job)
+    text = "RuntimeError: refused by 10.0.0.5"
+    agent_id = await _failed_split_agent_trial(
+        session,
+        job_id=agent_job,
+        message=text,
+        stored={"config": {"source_trial": {"trial_id": str(source)}}}
+        if linked
+        else None,
+    )
+    agent = await session.get(Trial, agent_id)
+    assert agent is not None
+    proven = _proven(agent)
+    if linked:
+        proven["source_agent_provenance"] = {
+            "outcome": "succeeded",
+            "trial_id": str(source),
+        }
+    legacy = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "judge unavailable", True)
+    regrade = await _grader_errored_in(
+        session,
+        _trial(412, payload_extra=_stored(legacy)),
+        await _batch_job(session, **proven),
+    )
+    retry = await _scored_in(
+        session,
+        _trial(412),
+        await _batch_job(session, retry_of_trial_id=regrade.trial_id, **proven),
+    )
+
+    await backfill_attempt_outcomes(session, include_stored_failures=True)
+
+    stored = await session.get(Trial, retry.trial_id, populate_existing=True)
+    assert stored is not None
+    assert stored.harbor_payload[ATTEMPT_FAILURE_KEY]["message"] == text
+
+
 async def test_the_source_lookup_skips_any_number_of_rescored_trials(
     session, users
 ) -> None:

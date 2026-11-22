@@ -131,3 +131,10 @@
   status: pass
   method: "Read the owner-rule, walk and migration paragraphs again after round 7, against inherited_by and the walk's pending/yield lines in replacement_failure.py, GRADED in migration 5d2c8e1a7b94, and _repeats_failure and _rescore_failed_graded_agent_errors in attempt_outcome_backfill.py; the read path (trial_read, _attempt_failure) was not re-read, only its existing blanking of non-owners' messages restated."
   details: "Another user's replacement keeps a counted exception's type name alone; the walk carries the whole failure and cuts only each stored copy; the migration cuts to that type name for those rows; job promotion accepts an error opening with it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T21:42:18.708868Z"
+  kind: reread
+  status: pass
+  method: "Reread the owner-rule paragraph against replacement_failure.py (_walk_replacements agent lookup via JobSubmission.submitted_by, inherited_by, inherited_from_source), the migration and attempt_outcome_backfill._repeats_failure at round 8."
+  details: "Round 8: a rewalk below a verified Batch agent reads the agent's submitter from its job, the same fact _agent_submitter reads for a source job; the paragraph says so."

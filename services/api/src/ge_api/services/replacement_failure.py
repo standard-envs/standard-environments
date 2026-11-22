@@ -268,9 +268,11 @@ async def _walk_replacements(
                     )
                     passed = recorded.get(agent)
                     if passed is not None:
+                        # The agent's job names its submitter, which a Batch grader
+                        # trial that only links the agent's id cannot.
                         whose = await session.scalar(
-                            sa.select(Trial.submitted_by).where(
-                                Trial.trial_id == agent[1]
+                            sa.select(JobSubmission.submitted_by).where(
+                                JobSubmission.job_id == agent[0]
                             )
                         )
             if passed is not None and rewritable:

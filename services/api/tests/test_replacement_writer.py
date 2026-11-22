@@ -46,7 +46,7 @@ from ge_core.ports.runner import RunStatus
 
 SOURCE_FAILURE = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "failed", False)
 OWN_FAILURE = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no calls", False)
-SHAPES = ("retry", "verified", "source-job")
+SHAPES = ("retry", "verified", "source-job", "retry-verified")
 OTHER = "dev-b"
 PRIVATE = "RuntimeError: refused by 10.0.0.5"
 
@@ -74,6 +74,8 @@ def _link(shape: str, source_job: UUID, source_id: UUID) -> dict[str, Any]:
         },
         "source-job": {"source_agent_job_id": source_job},
     }
+    # `retry_grading_job` writes the retry link and the verified provenance together.
+    links["retry-verified"] = {**links["retry"], **links["verified"]}
     return links[shape]
 
 
