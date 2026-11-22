@@ -1207,14 +1207,25 @@ replacement with no score, and stores the source's failure on each one not yet f
 since ingest of a retry reads that failure up the whole chain (#2563); one already
 failed with no score keeps its own failure, and its replacements take that failure when
 it is an agent failure, as ingest of a retry reads its own source's stored agent failure
-before the root's. Only an agent failure is passed on, so the
+before the root's. A retry is reached only through the trial it retried, though its job
+also names the root agent job, since ingest reads `source_agent_job_id` only for a job
+with no `retry_of_trial_id`. This applies on every lane (`docker`, `gke`, `gcpbatch`):
+neither the page query nor the replacement query reads the lane. Only an agent failure is passed on, so the
 grader-refusal backfill's verifier failure leaves replacements scored. A replacement whose
 provenance names no trial is rewritten only when its source job ran one trial, the case
 ingest reads, and a trial rewritten this way is not classified again later in the same
 page. A trial stored with no job is no job's source, so only its own retries are
 rewritten. The report lists the replacements (`replacement: <id>`), and `--dry-run`
 lists the same ones, read without writing, so a pass scoped by `--job-id` still names
-the trials it would rewrite in other jobs. A replacement whose ingest
+the trials it would rewrite in other jobs. A dry run treats each trial it has already
+listed in the run as apply leaves it: failed, with no score. Its walk passes through
+such a trial as apply's does, so a retry whose id sorts before its source's and that
+fails on its own grader still leads to its scored retries. `--include-stored-failures` also selects, in the same pages, each trial an
+earlier pass already failed on the agent, and fails only the replacements its walk
+yields, so a rerun is idempotent. It reaches replacements an earlier pass left scored:
+passes before #2539 failed no replacement, and #2539's walk stopped at a replacement
+with no score. Those trials are not classified again and never reach the graded-timeout
+pass. A replacement whose ingest
 read its source before that write committed, and stored its score after, stays scored;
 a recheck after ingest's write, with no lock, is #2534. Pages are keyed on `trial_id`: a bounded run
 prints the `--after` cursor for the next page, because scored trials never

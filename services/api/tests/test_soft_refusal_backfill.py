@@ -266,6 +266,7 @@ async def test_the_soft_refusal_pass_refuses_any_other_pass_flag(monkeypatch) ->
     monkeypatch.setattr(cli, "backfill_soft_refusals", backfill)
     args = Namespace(
         include_soft_refusals=True,
+        include_stored_failures=False,
         include_score_reasons=False,
         include_graded_timeouts=False,
         include_grader_refusals=False,

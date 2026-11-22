@@ -61,3 +61,17 @@
   status: pass
   method: "Re-read each note's attempt-outcome backfill passage (run-outcome-classification.md 1203-1214, run-submission.md 1093-1102) against _walk_replacements in attempt_outcome_backfill.py and _regrade_source_failure in results.py, which reads the direct source's recorded_agent_failure before the root's; the rest of each note was not re-read."
   details: "A replacement the walk leaves failed passes its own stored agent failure to its replacements, not the root's (review finding on aed445eed, #2563)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-22T00:16:16Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 on PR 2601: re-read each note's attempt-outcome backfill passage (the retry-reach sentence, the lanes sentence, the dry-run walk and --include-stored-failures) against _graded_replacements (the retry_of_trial_id IS NULL clause), _walk_replacements and _replacements_failed_with (the stamped map), _fail_replacements, backfill_attempt_outcomes's page query and rewalked split, and the CLI flag; neither query reads the lane. The rest of each note was not re-read."
+  details: "test_attempt_outcome_backfill_replacements.py: the production-shape nested retry, the dry-run walk through a retry failed earlier in the run, and the stored-failure rewalk fail on e011f8ddd's source and pass after; the five touched test files pass (247)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2563-backfill-followups"
+  at: "2026-11-22T00:16:16Z"
+  kind: reread
+  status: pass
+  method: "Review round 1 on PR 2601: re-read each note's attempt-outcome backfill passage (the retry-reach sentence, the lanes sentence, the dry-run walk and --include-stored-failures) against _graded_replacements (the retry_of_trial_id IS NULL clause), _walk_replacements and _replacements_failed_with (the stamped map), _fail_replacements, backfill_attempt_outcomes's page query and rewalked split, and the CLI flag; neither query reads the lane. The rest of each note was not re-read."
+  details: "test_attempt_outcome_backfill_replacements.py: the production-shape nested retry, the dry-run walk through a retry failed earlier in the run, and the stored-failure rewalk fail on e011f8ddd's source and pass after; the five touched test files pass (247)."

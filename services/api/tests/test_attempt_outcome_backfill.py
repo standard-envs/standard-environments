@@ -346,6 +346,7 @@ async def test_the_outcome_backfill_command_names_every_trial(
         include_graded_timeouts=False,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 1
@@ -422,6 +423,7 @@ async def test_the_outcome_backfill_command_opens_stored_trees(monkeypatch) -> N
         include_graded_timeouts=False,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -477,6 +479,7 @@ async def test_the_outcome_backfill_builds_no_stores_without_score_reasons(
         include_graded_timeouts=False,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -551,6 +554,7 @@ async def test_the_outcome_backfill_hands_grader_refusals_the_store_resolver(
         include_graded_timeouts=False,
         include_grader_refusals=True,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -612,6 +616,7 @@ async def test_a_refusal_left_unread_stops_before_the_other_passes(
         include_graded_timeouts=True,
         include_grader_refusals=True,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 1
@@ -661,6 +666,7 @@ async def test_grader_refusals_refuse_a_page_they_would_ignore(
         include_graded_timeouts=False,
         include_grader_refusals=True,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 2
@@ -1171,6 +1177,7 @@ async def test_the_outcome_backfill_command_names_rescored_trials(
         include_graded_timeouts=True,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0
@@ -1235,6 +1242,7 @@ async def test_the_outcome_backfill_command_restores_rescored_trials_criteria(
             include_graded_timeouts=True,
             include_grader_refusals=False,
             include_soft_refusals=False,
+            include_stored_failures=False,
         )
         assert await cli._run_attempt_outcome_backfill(args) == 0
 
@@ -2394,6 +2402,7 @@ async def test_the_criteria_pass_never_reuses_the_score_reason_resolver(
         include_graded_timeouts=False,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0

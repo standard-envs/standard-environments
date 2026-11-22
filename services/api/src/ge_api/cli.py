@@ -812,6 +812,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     outcome_backfill.add_argument(
+        "--include-stored-failures",
+        action="store_true",
+        help=(
+            "Also walk the replacements of trials an earlier pass already failed on "
+            "the agent, failing each scored one as ingest would."
+        ),
+    )
+    outcome_backfill.add_argument(
         "--include-grader-refusals",
         action="store_true",
         help=(
@@ -4658,6 +4666,7 @@ async def _run_attempt_outcome_backfill(args: argparse.Namespace) -> int:
             after=args.after,
             include_score_reasons=args.include_score_reasons,
             include_graded_timeouts=args.include_graded_timeouts,
+            include_stored_failures=args.include_stored_failures,
         )
     print(
         f"attempt outcomes: considered={report.considered} {verb}="

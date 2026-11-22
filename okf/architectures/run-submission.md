@@ -1101,10 +1101,14 @@ since in production they were mostly quotas that reset hours later.
   replacement whatever its rewards and stores the source's failure on one not yet
   failed, as its ingest would, so a scored retry of an all-errored retry is errored too;
   one already failed with no score keeps its own failure, which its replacements take
-  when it is an agent failure, as their ingest reads it first (#2563). A trial stored with no
+  when it is an agent failure, as their ingest reads it first (#2563). A retry is
+  reached only through the trial it retried, as ingest reads `source_agent_job_id` only
+  for a job with no `retry_of_trial_id`. A trial stored with no
   job is no job's source, so only its own retries are included. The backfill report
   and CLI list these replacement trials (`replacement: <id>`), and a `--dry-run` lists
-  the same ones without writing.
+  the same ones without writing, walking through each trial it would fail earlier in
+  the run as apply does. `--include-stored-failures` also walks from trials an earlier
+  pass already failed on the agent and fails only what that walk yields.
   This also applies to a source-only CAS replacement when its verified source trial
   or a stored grader trial linked to it has an agent failure; an absent trial alone
   does not undo the verified outcome.

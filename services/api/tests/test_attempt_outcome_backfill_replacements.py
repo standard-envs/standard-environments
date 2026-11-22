@@ -194,21 +194,21 @@ async def test_a_verifier_failure_leaves_its_agents_replacements_scored(
 async def test_a_dry_run_adds_each_replacement_it_finds_to_the_shared_set(
     session, users
 ) -> None:
-    """A dry run keeps one set of the trials it would fail and adds each replacement it
-    finds to that set, so no failure copies it."""
+    """A dry run keeps one record of the trials it would fail, with the failure each
+    would store, and adds the source and each replacement it finds to it."""
     source = await _batch_job(session)
     trial = await _scored_in(session, _trial(0), source)
     replacement = await _batch_job(
         session, source_agent_job_id=source, source_agent_provenance=UNNAMED
     )
     graded = await _scored_in(session, _trial(412), replacement)
-    done: set[UUID] = set()
+    stamped: dict[UUID, AttemptFailure] = {}
     failure = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, None, False)
 
-    found = await _replacements_failed_with(session, trial, failure, done=done)
+    found = await _replacements_failed_with(session, trial, failure, stamped=stamped)
 
     assert found == [graded.trial_id]
-    assert done == {trial.trial_id, graded.trial_id}
+    assert stamped == {trial.trial_id: failure, graded.trial_id: failure}
 
 
 async def test_a_failed_trial_with_no_job_leaves_other_jobs_scores(
@@ -322,19 +322,27 @@ async def test_a_retry_of_a_retry_failed_on_its_own_takes_that_retry_s_failure(
     session, users
 ) -> None:
     """Ingest of a retry reads its own source's stored agent failure before the root's,
-    so the walk passes on the failure of a retry it leaves failed, not the root's."""
+    so the walk passes on the failure of a retry it leaves failed, not the root's,
+    though each retry also names the root agent job, as `retry_grading_job` stores."""
     failed = await _scored_in(session, _trial(412), await _batch_job(session))
     own = AttemptFailure("agent", AGENT_ENVIRONMENT_ERROR, "sandbox lost", True)
     stamped = {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: own.projection()}
+    root_links = {
+        "source_agent_job_id": failed.job_id,
+        "source_agent_provenance": {
+            "outcome": "succeeded",
+            "trial_id": str(failed.trial_id),
+        },
+    }
     earlier = await _grader_errored_in(
         session,
         _trial(412, payload_extra=stamped),
-        await _batch_job(session, retry_of_trial_id=failed.trial_id),
+        await _batch_job(session, retry_of_trial_id=failed.trial_id, **root_links),
     )
     nested = await _scored_in(
         session,
         _trial(412),
-        await _batch_job(session, retry_of_trial_id=earlier.trial_id),
+        await _batch_job(session, retry_of_trial_id=earlier.trial_id, **root_links),
     )
     replaced: list[UUID] = []
     root = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
@@ -349,6 +357,105 @@ async def test_a_retry_of_a_retry_failed_on_its_own_takes_that_retry_s_failure(
         await session.refresh(trial)
         codes.append(trial.harbor_payload.get(ATTEMPT_FAILURE_KEY, {}).get("code"))
     assert codes == [AGENT_ENVIRONMENT_ERROR, AGENT_ENVIRONMENT_ERROR]
+
+
+async def test_a_retry_of_a_retry_failed_on_its_grader_takes_the_root_s_failure(
+    session, users
+) -> None:
+    """A retry left failed on its grader keeps that failure, and its scored retry takes
+    the root's agent failure, as ingest falls back to the root for a non-agent one."""
+    failed = await _scored_in(session, _trial(412), await _batch_job(session))
+    grader = AttemptFailure("verifier", VERIFIER_NOT_SCORED, "judge refused", True)
+    stamped = {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: grader.projection()}
+    earlier = await _grader_errored_in(
+        session,
+        _trial(412, payload_extra=stamped),
+        await _batch_job(session, retry_of_trial_id=failed.trial_id),
+    )
+    nested = await _scored_in(
+        session,
+        _trial(412),
+        await _batch_job(session, retry_of_trial_id=earlier.trial_id),
+    )
+    replaced: list[UUID] = []
+    root = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
+
+    await fail_stored_attempt(session, failed, root, replaced=replaced)
+    await session.flush()
+
+    assert replaced == [nested.trial_id]
+    codes = []
+    for trial in (earlier, nested):
+        await session.refresh(trial)
+        codes.append(trial.harbor_payload[ATTEMPT_FAILURE_KEY]["code"])
+    assert codes == [VERIFIER_NOT_SCORED, AGENT_NO_MODEL_CALLS]
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+async def test_a_dry_run_walks_through_a_retry_failed_earlier_in_the_run(
+    session, users, dry_run
+) -> None:
+    """A retry whose id sorts before its source's fails on its own grader first; apply
+    walks through it to its scored retry, so a dry run lists that retry too (#2563)."""
+    failed = await _scored_in(
+        session, _trial(0, trial_id=UUID(int=2)), await _batch_job(session)
+    )
+    step = {
+        "agent_execution": FINISHED,
+        "step_name": "tests",
+        "exception_info": {
+            "exception_type": "VerifierTimeoutError",
+            "exception_message": "verifier timed out",
+        },
+    }
+    errored = await _grader_errored_in(
+        session,
+        _trial(412, trial_id=UUID(int=1), payload_extra={"step_results": [step]}),
+        await _batch_job(session, retry_of_trial_id=failed.trial_id),
+    )
+    nested = await _scored_in(
+        session,
+        _trial(412, trial_id=UUID(int=3)),
+        await _batch_job(session, retry_of_trial_id=errored.trial_id),
+    )
+
+    report = await backfill_attempt_outcomes(session, dry_run=dry_run)
+
+    assert report.reclassified_trial_ids == [errored.trial_id, failed.trial_id]
+    assert report.replacement_trial_ids == [nested.trial_id]
+
+
+@pytest.mark.parametrize("dry_run", [True, False], ids=["dry-run", "apply"])
+@pytest.mark.parametrize("include", [True, False], ids=["included", "default"])
+async def test_stored_failures_walk_replacements_an_earlier_pass_left_scored(
+    session, users, dry_run, include
+) -> None:
+    """A trial an earlier pass failed is skipped by default; with stored failures
+    included its walk fails the scored retry that pass left (#2563)."""
+    root = AttemptFailure("agent", AGENT_NO_MODEL_CALLS, "no model calls", False)
+    stamped = {ATTEMPT_OUTCOME_KEY: "failed", ATTEMPT_FAILURE_KEY: root.projection()}
+    failed = await _grader_errored_in(
+        session, _trial(0, payload_extra=stamped), await _batch_job(session)
+    )
+    retry = await _scored_in(
+        session,
+        _trial(412),
+        await _batch_job(session, retry_of_trial_id=failed.trial_id),
+    )
+
+    report = await backfill_attempt_outcomes(
+        session, dry_run=dry_run, include_stored_failures=include
+    )
+
+    assert report.reclassified_trial_ids == []
+    assert report.replacement_trial_ids == ([retry.trial_id] if include else [])
+    errored = include and not dry_run
+    assert {row[1] for row in await _reward_rows(session, retry.trial_id)} == {
+        "errored" if errored else "scored"
+    }
+    if errored:
+        await session.refresh(retry)
+        assert retry.harbor_payload[ATTEMPT_FAILURE_KEY]["code"] == AGENT_NO_MODEL_CALLS
 
 
 async def test_failing_a_trial_errors_a_retry_chain_longer_than_the_recursion_limit(
@@ -422,6 +529,7 @@ async def test_the_backfill_command_names_each_replacement_it_would_fail(
         include_graded_timeouts=False,
         include_grader_refusals=False,
         include_soft_refusals=False,
+        include_stored_failures=False,
     )
 
     assert await cli._run_attempt_outcome_backfill(args) == 0

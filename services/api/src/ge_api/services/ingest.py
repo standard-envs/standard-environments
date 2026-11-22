@@ -1525,7 +1525,7 @@ async def ingest_job(
         return report
 
     submission, created = await _ensure_submission(
-        session, principal, job_dir, job_payload, existing
+        session, principal, job_dir, job_payload
     )
     report.job_id = submission.job_id
     report.job_created = created
@@ -1664,7 +1664,6 @@ async def _ensure_submission(
     principal: Principal,
     job_dir: Path,
     payload: dict[str, Any],
-    existing: JobSubmission | None,
 ) -> tuple[JobSubmission, bool]:
     """Reconstruct the `job_submissions` row a corpus job never had.
 
@@ -1674,9 +1673,14 @@ async def _ensure_submission(
     so the submission is rebuilt from the output directory -- and it must be,
     because `jobs.job_id` is a foreign key to it.
 
-    Idempotent through Harbor's id: *existing* is the caller's `_imported_submission`
-    row for a re-imported directory, reused here so one job's trials stay on one record.
+    Idempotent through Harbor's id: re-importing the same directory finds the
+    job row we already wrote and reuses its `job_id` rather than creating a
+    second submission that would split one job's trials across two records.
     """
+    # Review (#2539 asked for one lookup): read again here, because the caller's read
+    # precedes classifying every trial, and an import of the same directory running
+    # alongside may have written the row since; this read narrows that window (#2601).
+    existing = await _imported_submission(session, payload)
     if existing is not None:
         return existing, False
 
