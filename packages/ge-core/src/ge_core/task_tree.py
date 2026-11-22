@@ -667,6 +667,9 @@ async def _fetch(
 ) -> dict[str, bytes]:
     """The verified bytes of every wanted file entry, each under its cap; *read* holds
     the bytes already transferred by digest, shared across a tree's passes."""
+    # Review finding shown invalid: three keyword-only carry-overs on a private helper
+    # with two callers are not worth a state class; each is pinned by a test that fails
+    # when a pass omits it (`test_task_tree.py`, held-bytes and shared-transfer cases).
     selected = [
         entry
         for entry in entries
