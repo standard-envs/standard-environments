@@ -736,13 +736,13 @@ class _RegradeEvidence:
             else {}
         )
         candidates = dict(root_trials)
+        # A slot with no lineage is walked too, as the press walks every trial, so each
+        # record's root carries its job's trial count (`RegradeRoot.trial_count`).
         candidates.update(
             {
                 candidate.trial.trial_id: candidate.trial
                 for candidate in found
-                if candidate.root_id is None
-                and candidate.source_id is not None
-                and candidate.trial is not None
+                if candidate.root_id is None and candidate.trial is not None
             }
         )
         resolved_roots = await resolve_regrade_roots(session, list(candidates.values()))
@@ -807,25 +807,23 @@ class _RegradeEvidence:
         active = frozenset(
             root for root in (await session.scalars(in_flight) if roots else ()) if root
         )
-        record_jobs = {
-            trial.job_id for trial in root_trials.values() if trial.job_id is not None
-        } | {
-            candidate.trial.job_id
-            for candidate in found
-            if candidate.root_id is None
-            and candidate.trial is not None
-            and candidate.trial.job_id is not None
-        }
+        # Source-only checks count their jobs here; each root carries its own count.
+        trial_counts = dict(
+            await source_job_trial_counts(
+                session, {job_id for job_id in payload_job_ids | source_ids if job_id}
+            )
+        )
+        trial_counts.update(
+            (root.trial.job_id, root.trial_count)
+            for root in resolved_roots.values()
+            if root.trial.job_id is not None and root.trial_count is not None
+        )
         return cls(
             resolved=resolved_roots,
             root_trials=root_trials,
             sources=sources,
             trial_payloads=trial_payloads,
-            trial_counts=await source_job_trial_counts(
-                session,
-                {job_id for job_id in payload_job_ids | source_ids if job_id}
-                | record_jobs,
-            ),
+            trial_counts=trial_counts,
             proven_failures=proven_source_failures,
             refusals=await regrade_refusals(session, roots),
             active=active,

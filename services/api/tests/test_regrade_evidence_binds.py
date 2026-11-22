@@ -102,8 +102,8 @@ async def test_a_lineage_walk_binds_as_many_parameters_whatever_its_size(
     stored_bundle,  # noqa: F811
     bundle_storage,
 ) -> None:
-    """Each step of a lineage walk binds its ids as one array, so a walk from more
-    trials than asyncpg's 32767 parameters binds no more than a walk from two."""
+    """Each step of a lineage walk binds its ids as one array, so a walk from six
+    trials binds no more parameters than a walk from two."""
     _, tasks, jobs = await _group(
         client, session, count=2, key="regrade-walk-binds", archive=stored_bundle
     )
@@ -239,3 +239,51 @@ async def test_a_lineage_walk_binds_as_many_parameters_whatever_its_size(
         **{t: (t, jobs[0].job_id, False) for t in own},
     }
     assert all(root.source_failure is None for root in resolved.values())
+
+
+async def test_regrade_evidence_counts_each_records_job_once(
+    client,
+    session,
+    users,
+    tmp_path,
+    stored_bundle,  # noqa: F811
+    bundle_storage,
+) -> None:
+    """The lineage walk counts a slot root's job and a plain run's own job, and the
+    evidence takes both counts from it instead of reading them again."""
+    _, tasks, jobs = await _group(
+        client, session, count=2, key="regrade-count-once", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    root = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    _fail(jobs[1], stage="grader", reason="grader_transport")
+    own = await _keep_trial(session, jobs[1], tasks[1], tmp_path, bundle_storage)
+    await session.flush()
+    failed = partial(
+        _RegradeCandidate,
+        graded_in_place=False,
+        purged_at=None,
+        status=RunStatus.FAILED,
+        terminal_status=RunStatus.FAILED,
+        owner=USER,
+        source_id=None,
+        provenance=None,
+    )
+    slot = failed(trial=root, task=tasks[0], root_id=root.trial_id)
+    plain = failed(trial=own, task=tasks[1], root_id=None)
+    statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture(_conn, _cursor, statement, _params, _context, _many) -> None:
+        """Keep each statement the evidence read sends."""
+        statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture)
+    try:
+        evidence = await _RegradeEvidence.read(session, [slot, plain])
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture)
+
+    assert evidence.trial_counts == {root.job_id: 1, own.job_id: 1}
+    # `source_job_trial_counts` counts each job's trials grouped by job.
+    assert sum("GROUP BY trials.job_id" in statement for statement in statements) == 1

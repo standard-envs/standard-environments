@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -412,6 +412,7 @@ class RegradeRoot:
     source_agent_job_id: UUID | None
     source_failure: AttemptFailure | None = None
     cyclic: bool = False
+    trial_count: int | None = None  # its job's `source_job_trial_counts`, when checked
 
 
 async def resolve_regrade_roots(
@@ -586,6 +587,13 @@ async def resolve_regrade_roots(
                 resolved[start_id] = RegradeRoot(
                     root.trial, root.source_agent_job_id, failure
                 )
+        # Each root keeps the count read above, so a caller reads no count of its own.
+        resolved = {
+            start_id: replace(root, trial_count=root_counts.get(root.trial.job_id))
+            if root.trial.job_id is not None
+            else root
+            for start_id, root in resolved.items()
+        }
     return resolved
 
 
