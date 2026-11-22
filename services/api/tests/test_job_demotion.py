@@ -206,39 +206,62 @@ async def test_replaying_a_stored_failure_names_its_source_job(session, users) -
     assert job_id in report.failed_job_ids
 
 
-async def test_a_repair_committed_before_the_status_write_lands_keeps_the_job_succeeded(
-    session, users, monkeypatch
+async def test_a_repair_holding_the_job_row_makes_the_demotion_wait_and_then_yield(
+    isolated_engine,
 ) -> None:
-    """A soft-refusal repair clears the stamped failure after the demotion read it; the
-    read after the write sees that, so the job goes back as it was, unlocked."""
-    from ge_api.services import job_demotion
+    """A soft-refusal repair locks the job row and restores the trial on its own
+    connection; the demotion waits at its write, then puts the job back."""
+    import asyncio
 
-    job_id, (trial,) = await _job_with(session, 1)
-    jobs = await _fail(session, trial)
-    terminal_before = (await session.get(JobSubmission, job_id)).terminal_status
-    real = job_demotion._attempt_outcomes
-    reads: list[int] = []
+    from sqlalchemy.ext.asyncio import async_sessionmaker
 
-    async def repaired_between(session, job_ids):
-        """The second read follows a repair that restored the trial's score."""
-        reads.append(1)
-        if len(reads) == 2:
-            await session.execute(
-                sa.update(Trial)
-                .where(Trial.trial_id == trial.trial_id)
-                .values(harbor_payload={}, exception_type=None)
-            )
-        return await real(session, job_ids)
+    from ge_api.db.tables import User
+    from ge_core.models.user import Role
 
-    monkeypatch.setattr(job_demotion, "_attempt_outcomes", repaired_between)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as setup:
+        setup.add(User(user_id="dev-admin", role=Role.ADMIN))
+        await setup.flush()
+        job_id, (trial,) = await _job_with(setup, 1)
+        await _fail(setup, trial)
+        trial_id = trial.trial_id
+        await setup.commit()
 
-    demoted = await demote_failed_jobs(session, jobs)
+    async def demote() -> list[UUID]:
+        """The demotion, on its own connection."""
+        async with factory() as session:
+            demoted = await demote_failed_jobs(session, [job_id])
+            await session.commit()
+            return demoted
 
-    job = await session.get(JobSubmission, job_id, populate_existing=True)
-    assert demoted == []
-    assert job.status == RunStatus.SUCCEEDED
-    assert job.terminal_status == terminal_before
-    assert job.failure_reason is None
+    async with factory() as repair, factory() as probe:
+        await repair.scalar(
+            sa.select(JobSubmission.job_id)
+            .where(JobSubmission.job_id == job_id)
+            .with_for_update(key_share=True)
+        )
+        await repair.execute(
+            sa.update(Trial)
+            .where(Trial.trial_id == trial_id)
+            .values(harbor_payload={}, exception_type=None)
+        )
+        racing = asyncio.create_task(demote())
+        async with asyncio.timeout(20):
+            while not await probe.scalar(
+                sa.text(
+                    "select count(*) from pg_stat_activity "
+                    "where wait_event_type = 'Lock'"
+                )
+            ):
+                await asyncio.sleep(0.05)
+        assert not racing.done()
+        await repair.commit()
+        demoted = await racing
+
+    async with factory() as check:
+        job = await check.get(JobSubmission, job_id)
+        assert demoted == []
+        assert (job.status, job.failure_reason) == (RunStatus.SUCCEEDED, None)
 
 
 async def _run_command(session, monkeypatch, **overrides) -> int:

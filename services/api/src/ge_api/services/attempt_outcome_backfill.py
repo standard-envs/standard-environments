@@ -322,9 +322,8 @@ async def _fail_replacements(
     replaced: list[UUID] | None = None,
     jobs: set[UUID] | None = None,
 ) -> int:
-    """Fail each replacement that *trial*'s agent *failure* passes to, add it to
-    *replaced*, *trial*'s job and theirs to *jobs*, and return how many rewards were
-    errored."""
+    """Fail each replacement *failure* passes to; list it in *replaced*, its job and
+    *trial*'s in *jobs*; return the rewards errored."""
     if jobs is not None and trial.job_id is not None:
         jobs.add(trial.job_id)
     rewritten = 0

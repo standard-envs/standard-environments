@@ -10023,6 +10023,24 @@ async def test_finish_fails_a_job_whose_every_attempt_failed_after_it_succeeded(
     )
 
 
+async def test_finish_leaves_a_succeeded_job_with_no_trials_succeeded(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """No trials is no failed attempts: the late demotion does not fail the job."""
+    service = make_service(
+        session, FakeRunner(), data_dir=tmp_path / "no-trials", storage=bundle_storage
+    )
+    job = await _harbor_job_with_trials(session, ingested_task, service, [])
+    job.status = RunStatus.SUCCEEDED
+    job.workflow_run_id = "test-run-fixture"
+    await session.commit()
+
+    await service.finish(job.job_id, "test-run-fixture")
+
+    await session.refresh(job)
+    assert job.status == RunStatus.SUCCEEDED
+
+
 async def test_a_backfill_commit_between_the_workers_read_and_its_ack_is_not_lost(
     isolated_engine, bundle_storage, tmp_path
 ) -> None:

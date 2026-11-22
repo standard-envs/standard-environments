@@ -710,7 +710,8 @@ Rules that keep it honest:
   `job_submissions` live-change trigger (live-events.md), so open pages update. It
   then rereads the trials and puts those columns back for a job a soft-refusal repair
   restored meanwhile: the write waits for a repair holding the row, so the reread sees
-  its commit, and a repair that starts later sees the job failed and promotes it.
+  its commit; a repair that starts later finds the job failed and applies its usual
+  promotion check, which still needs matching errors and a complete counted result.
 - **A job whose result processing is exhausted still gets a classification**
   (ticket 445). `_finalize_terminalization_failure` runs when
   `terminalization_attempts` reaches `max_attempts`, a path that never calls
