@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from harbor_fixtures import job_result, rung_trial
 from test_job_submission import (
     CONTRIBUTOR,
@@ -485,7 +487,12 @@ async def test_a_tasks_rubric_view_is_freed_before_its_script_read_starts(
         refs.append(weakref.ref(result))
         return result
 
+    async def inline(function, *args):
+        """Run the scan on the loop, so no worker thread still holds the files."""
+        return function(*args)
+
     monkeypatch.setattr(judge_inspection, "_read", spy)
+    monkeypatch.setattr(judge_inspection, "asyncio", SimpleNamespace(to_thread=inline))
     await _launch_task_default_judge(
         session,
         bundle_storage,
