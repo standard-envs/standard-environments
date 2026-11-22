@@ -62,7 +62,7 @@ from ge_api.services.platform_catalogs import (
     stored_gateway_models,
     stored_platform_catalogs,
 )
-from ge_api.testing import as_user, worker_sessions
+from ge_api.testing import as_user, statement_log, worker_sessions
 from ge_core.adapters.cheaperinference_catalog import PRICE_MAX_AGE
 from ge_core.adapters.model_catalogs import (
     GatewayCatalogSource,
@@ -750,24 +750,55 @@ async def test_a_gateway_harbor_check_admits_its_option_from_a_fresh_row(
     assert gateway.asked == []
 
 
-async def test_a_four_task_own_key_group_borrows_the_stored_original_price(
-    client, api_app, session, users, tmp_path
+class _AccountListingRequests(list):
+    """Requests from `_with_anthropic_byok`, with their submit-session state."""
+
+    def __init__(self, session) -> None:
+        """Track the submit session whenever the real account transport is called."""
+        super().__init__()
+        self.session = session
+        self.open_transactions: list[bool] = []
+
+    def append(self, request) -> None:
+        """Record whether account listing started inside a request transaction."""
+        self.open_transactions.append(self.session.in_transaction())
+        super().append(request)
+
+
+@pytest.mark.parametrize(
+    "refresh", [False, True], ids=["stored-price", "missing-price"]
+)
+async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
+    client, api_app, session, users, tmp_path, refresh: bool
 ) -> None:
-    """Four Anthropic jobs keep the stored price's observation time and rates while
-    OpenRouter is down, without making a public request."""
-    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
-    observed_at = await database_now(session) - timedelta(hours=1)
-    await store_platform_catalog(
-        session, "openrouter", _catalog(observed_at, "anthropic/claude-haiku-5.5")
+    """Four children keep a stored price or share one public refresh on a miss."""
+    account_requests = _AccountListingRequests(session)
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
     )
-    gateway = _Gateway(_DOWN)
+    now = await database_now(session)
+    observed_at = now if refresh else now - timedelta(hours=1)
+    stored_model = "acme/alpha" if refresh else "anthropic/claude-haiku-5.5"
+    await store_platform_catalog(
+        session, "openrouter", _catalog(observed_at, stored_model)
+    )
+    await session.commit()
+    gateway = _Gateway(
+        _catalog(
+            await database_now(session),
+            "anthropic/claude-haiku-5.5",
+            price="0.000007",
+        )
+        if refresh
+        else _DOWN
+    )
     api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
         MODEL_PROVIDERS["openrouter"],
         gateway,
         stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
     )
     dataset_id, tasks = await _benchmark(session, count=4)
-    body = _request(dataset_id, tasks, key="eq-37-own-key-four")
+    body = _request(dataset_id, tasks, key=f"eq-37-own-key-four-{refresh}")
     body["run"] = {
         "targets": [
             {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
@@ -776,12 +807,34 @@ async def test_a_four_task_own_key_group_borrows_the_stored_original_price(
         "gateway": "litellm",
         "sandbox": {"provider": "docker"},
     }
-
-    response = await client.post(
-        "/run-groups", json=body, headers=as_user("dev-contributor")
-    )
+    with statement_log(session) as statements:
+        response = await client.post(
+            "/run-groups", json=body, headers=as_user("dev-contributor")
+        )
 
     assert response.status_code == 202, response.text
+    assert len(gateway.asked) == int(refresh)
+    stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert stored is not None
+    rate = 0.000007 if refresh else 0.000002
+    if refresh:
+        assert stored.observed_at > now
+        assert account_requests and account_requests.open_transactions[0] is False
+        writes = [
+            match[1]
+            for statement in statements
+            if (
+                match := re.match(
+                    r"\s*(?:insert into|update) "
+                    r"(platform_catalogs|run_groups|job_submissions)\b",
+                    statement.lower(),
+                )
+            )
+        ]
+        assert writes and writes[0] == "platform_catalogs", writes
+        assert {"run_groups", "job_submissions"} <= set(writes)
+    else:
+        assert stored.observed_at == observed_at
     routes = list(await session.scalars(sa.select(JobGatewayRoute)))
     assert len(routes) == 4
     assert {
@@ -793,11 +846,12 @@ async def test_a_four_task_own_key_group_borrows_the_stored_original_price(
             route.cache_read_input_token_cost,
         )
         for route in routes
-    } == {("anthropic/claude-haiku-5-5", observed_at, 0.000002, 0.000002, 0.0000002)}
-    assert gateway.asked == []
+    } == {("anthropic/claude-haiku-5-5", stored.observed_at, rate, rate, 0.0000002)}
 
 
-@pytest.mark.parametrize("row", ["missing_model", "old_price", "still_absent"])
+@pytest.mark.parametrize(
+    "row", ["missing_model", "old_price", "still_absent", "public_down"]
+)
 async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
     client,
     api_app,
@@ -806,9 +860,11 @@ async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
     tmp_path,
     row,
 ) -> None:
-    """A fresh row missing a usable own-key price refreshes before submit writes;
-    the refreshed model admits, and a still-absent model keeps its refusal."""
-    credential = await _with_anthropic_byok(api_app, session, tmp_path, seen=[])
+    """Price misses refresh before submit writes; down or unpriced rows refuse."""
+    account_requests = _AccountListingRequests(session)
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
     now = await database_now(session)
     snapshot = _catalog(
         now,
@@ -828,6 +884,11 @@ async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
         )
     await store_platform_catalog(session, "openrouter", snapshot)
     await session.commit()
+    models_before = await session.scalar(
+        sa.select(PlatformCatalog.models).where(
+            PlatformCatalog.provider_id == "openrouter"
+        )
+    )
     held: list[bool] = []
 
     class _Watching(_Gateway):
@@ -839,7 +900,9 @@ async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
             return await super().list_models(credential, freshness)
 
     gateway = _Watching(
-        _catalog(
+        _DOWN
+        if row == "public_down"
+        else _catalog(
             now,
             "acme/alpha" if row == "still_absent" else "anthropic/claude-haiku-5.5",
             price="0.000007",
@@ -860,24 +923,40 @@ async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
         "gateway": "litellm",
     }
     headers = as_user("dev-contributor")
-    response = await client.post("/jobs", json=body, headers=headers)
-    assert response.status_code == (409 if row == "still_absent" else 202), (
-        response.text
+    jobs_before = await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))
+    routes_before = await session.scalar(
+        sa.select(sa.func.count(JobGatewayRoute.job_id))
     )
+    response = await client.post("/jobs", json=body, headers=headers)
+    assert response.status_code == (
+        409 if row in {"still_absent", "public_down"} else 202
+    ), response.text
     assert len(gateway.asked) == 1
     assert held == [False]
+    if row == "public_down":
+        assert account_requests and account_requests.open_transactions == [False]
     stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
-    assert stored is not None and stored.observed_at > now
-    if row == "still_absent":
+    assert stored is not None
+    if row == "public_down":
+        assert (stored.observed_at, stored.models) == (now, models_before)
+    else:
+        assert stored.observed_at > now
+    if row in {"still_absent", "public_down"}:
         detail = "Anthropic model requires a fresh credential-scoped price"
         assert response.json()["detail"] == detail
-        again = await client.post("/jobs", json=body, headers=headers)
-        assert again.status_code == 409, again.text
-        assert again.json()["detail"] == detail
-        assert len(gateway.asked) == 2
-        assert held == [False, False]
+        if row == "still_absent":
+            again = await client.post("/jobs", json=body, headers=headers)
+            assert again.status_code == 409, again.text
+            assert again.json()["detail"] == detail
+            assert len(gateway.asked) == 2
+            assert held == [False, False]
         assert (
-            await session.scalar(sa.select(sa.func.count(JobGatewayRoute.job_id))) == 0
+            await session.scalar(sa.select(sa.func.count(JobSubmission.job_id)))
+            == jobs_before
+        )
+        assert (
+            await session.scalar(sa.select(sa.func.count(JobGatewayRoute.job_id)))
+            == routes_before
         )
     else:
         route = await session.get(JobGatewayRoute, response.json()["job_id"])

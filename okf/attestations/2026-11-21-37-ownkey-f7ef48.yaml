@@ -68,3 +68,31 @@
   status: pass
   method: "Read the new held-pledge and committed-replay rules against the shared price primer, campaign join, rerun entry point and Run setup guide."
   details: "A reservable pledge borrows a current pre-write quote through the shared refresh. A known rerun replay keeps its frozen quote."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T04:59:34Z"
+  kind: reread
+  status: pass
+  method: "Read the admission and pledge passages against the job, group, campaign and rerun entry points, the read-only account preflight, the public refresh and the Run Setup guide."
+  details: "The price-miss preflight ends its request transaction before the credential listing. Clarify pricing for the pledge that fills a campaign."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T04:59:34Z"
+  kind: reread
+  status: pass
+  method: "Read the admission and pledge passages against the job, group, campaign and rerun entry points, the read-only account preflight, the public refresh and the Run Setup guide."
+  details: "The price-miss preflight ends its request transaction before the credential listing. Clarify pricing for the pledge that fills a campaign."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T04:59:34Z"
+  kind: reread
+  status: pass
+  method: "Read the admission and pledge passages against the job, group, campaign and rerun entry points, the read-only account preflight, the public refresh and the Run Setup guide."
+  details: "The price-miss preflight ends its request transaction before the credential listing. Clarify pricing for the pledge that fills a campaign."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey"
+  at: "2026-11-22T04:59:34Z"
+  kind: reread
+  status: pass
+  method: "Read the admission and pledge passages against the job, group, campaign and rerun entry points, the read-only account preflight, the public refresh and the Run Setup guide."
+  details: "The price-miss preflight ends its request transaction before the credential listing. Clarify pricing for the pledge that fills a campaign."

@@ -483,8 +483,10 @@ opened, as it did before ticket 37. Own-key task and run-group
 pricing borrows from the same stored snapshot when the credential's listing has no
 launch-fresh price for the exact model. A price keeps its own observation time and
 must be under 24 hours old both at admission and at launch. If the row is fresh and
-missing that price, one lookup runs before the submit writes any job, group or
-campaign. An unsuccessful lookup leaves the current row and the launch refuses
+missing that price, admission closes its read transaction before asking the
+credential's provider for its list. If the credential needs a borrowed price,
+admission fetches the public list once before writing any job, group or campaign.
+An unsuccessful public fetch keeps the current row and the launch refuses
 when the selected key still has no fresh price. A new pledge that can wait in a
 filling campaign uses that same lookup even with a valid stored price, so its
 borrowed quote starts at pledge time. An immediate campaign launch can borrow

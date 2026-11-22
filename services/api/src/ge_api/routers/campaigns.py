@@ -141,6 +141,7 @@ async def start_campaign_route(
         services=services,
         user_id=principal.user_id,
         runs=[body.run],
+        # Pricing happens before the claims that can fire a filling campaign.
         can_be_held=not body.run_immediately,
     )
     converting: RoundGap | None = None

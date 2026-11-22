@@ -3094,6 +3094,8 @@ class ModelAdmission:
 
         if catalogs is None:
             return self
+        # Pass services, user_id and runs together for launch pricing. Public-only
+        # priming takes just the session and catalog service.
         # Review (pre-push, 0297b35e67): priming every stored list, whatever the launch
         # uses, stands. Its fetch must come before the first write. An outage costs each
         # submit one fetch within the gateway's 5 s deadline; a backoff would need a
@@ -3114,6 +3116,8 @@ class ModelAdmission:
                     session, catalogs, snapshot, user_id, runs, can_be_held=can_be_held
                 )
             ):
+                # An own-key price miss preserves the request's public eligibility
+                # and options snapshot, even when the refreshed list adds a model.
                 self._own_key_public, _ = await refresh_stored_catalog(
                     session, catalogs, provider_id
                 )
@@ -3167,6 +3171,8 @@ class ModelAdmission:
             ref = credential_ref(credential)
             key = (row.id, ref)
             if key not in self._own_key_listings:
+                # Preflight has only read rows. Release the connection before I/O.
+                await session.commit()
                 self._own_key_listings[key] = await catalogs.own_key_listing(
                     row.id,
                     credential=ref,
