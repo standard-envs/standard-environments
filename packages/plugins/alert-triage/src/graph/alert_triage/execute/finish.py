@@ -101,7 +101,7 @@ def publish(
     open its pull request. Every later push in the review rounds runs the same hook."""
     # The body quotes the alert email, so both are masked as every outcome text is.
     title, body = redact(title), redact(body)
-    body = re.sub(r"(?m)^\s*Error-Group:.*(?:\n|$)", "", body)
+    body = re.sub(r"(?m)^[ \t]*Error-Group:[^\n]*(?:\n|$)", "", body)
     if marker := error_group_marker(out):
         body = f"{body.rstrip()}\n\n{marker}\n"
     git(repo, "checkout", "-q", "-B", branch)
