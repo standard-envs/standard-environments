@@ -372,9 +372,9 @@ async def _agent_submitter(
         source = await session.get(Trial, retry_of_trial_id)
         if source is None:
             return None
-        # Review finding shown invalid: this second read runs only for a source-only
-        # root, once per retry's ingest; sharing the first root would pass state between
-        # two functions to save a few reads, and no measured cost asks for it.
+        # Review finding shown invalid: this second read runs once per retry's ingest,
+        # for any root; sharing the first root would pass state between two functions
+        # to save a few reads, and no measured cost asks for it.
         root = (await resolve_regrade_roots(session, [source]))[source.trial_id]
         if root.cyclic:
             return None
