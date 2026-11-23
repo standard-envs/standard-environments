@@ -1393,7 +1393,8 @@ that trial's cut failure, and neither path reads the root's text. A retry whose 
 carries a provenance decision reads no stored copy: `_regrade_source_failure` takes the
 failure from the decision (`provenance_failure`) or from the proven source trial's own
 record (`recorded_source_failures`), else the lineage root's own source failure
-(`root.source_failure`), and looks at no trial between. The test is equality
+(`root.source_failure`), and compares no failure between them (`resolve_regrade_roots`
+still reads those trials on the way to the root). The test is equality
 with the cut form, so an independent failure with the same fields and no text of its own
 reads the same; it has no text to lose, and the owner reads the text of the run it
 submitted. Migration `9e4b7a1c3d62` gives that text back to the retries stored cut before

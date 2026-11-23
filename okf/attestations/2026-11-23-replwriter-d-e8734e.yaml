@@ -19,3 +19,10 @@
   status: pass
   method: "Read the lineage-root paragraph (the _walk_origin, uncut, RegradeRoot.between and migration sentences) against RegradeRoot.whole and whole_is_own in regrade.py, _walk_origin and _agent_submitter in replacement_failure.py, and the two new tests in test_replacement_writer.py, both red before the change. The rest of the note was not re-read."
   details: "The lineage paragraph says a source-only root whose source passed holds its own failure text, which the walk and ingest give to the root's submitter."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-d"
+  at: "2026-11-23T03:14:15.719276Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against _regrade_source_failure (results.py) and resolve_regrade_roots (regrade.py): the decision branch falls back to resolve_regrade_roots, which walks the intermediate trials. The rest of the note was not re-read."
+  details: "The provenance-decision sentence says the fallback compares no failure between trials but still reads them to find the root."
