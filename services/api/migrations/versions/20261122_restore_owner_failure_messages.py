@@ -1,5 +1,5 @@
 """Restore the failure text a retry of its owner's failed run lost below another user's.
-Revision ID: 9e4b7a1c3d62. Revises: c54b2a7e190f."""
+Revision ID: 9e4b7a1c3d62. Revises: 7c2d4e8a1b6f."""
 
 from __future__ import annotations
 
