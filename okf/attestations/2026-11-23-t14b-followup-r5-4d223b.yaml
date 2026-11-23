@@ -67,3 +67,10 @@
   status: pass
   method: "Reread the gateway-marked pick paragraph against runTargetRefusal after PR 2700 r2: the removed-key check now runs after the one-credential check and before the ordered-route check."
   details: "Adds that a removed key is named before an ordered multi-harness run is told it needs live server models."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:46:29.214513Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the refusal-order paragraph against runTargetRefusal after the r3 available-harness condition."

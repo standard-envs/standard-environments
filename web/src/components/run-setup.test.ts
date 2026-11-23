@@ -1136,6 +1136,11 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
     );
   });
 
+  it("gives an unavailable harness's reason, not a removed key, when its roster lists no key routes (PR 2700 r3)", () => {
+    const down = { ...goose, state: "unavailable" as const, reason: "The platform gateway is not configured.", modelRoutes: [] };
+    expect(runTargetRefusal([down], [pick("cred-first")])).toBe("The platform gateway is not configured.");
+  });
+
   it("says the key is gone, not the platform, when a removed key's model is on no route (PR 2688 r5)", () => {
     expect(runTargetRefusal([goose], [{ ...pick("cred-removed"), providerModelId: "vendor/c" }])).toBe(
       "The selected credential is no longer available.",

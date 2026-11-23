@@ -606,7 +606,8 @@ Two refusals are checked before that one. A key the roster no longer carries (no
 route, native sign-in or satisfying credential has its id) is refused as "The selected
 credential is no longer available." whether or not another key or the gateway lists the
 model, and before an ordered run of several harnesses is told it needs live server models
-(PR 2700 r2). An own key whose model list could not be read is refused with that reason after its
+(PR 2700 r2). That check reads only an available harness, since an unavailable one lists no
+key routes; its own reason is shown instead (PR 2700 r3). An own key whose model list could not be read is refused with that reason after its
 label (`catalogUnavailableText`, PR 2688 r3 and r5, PR 2700).
 `useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
 native pick gets (the route's retained smoke model excepted), and one the lookup finds
