@@ -22,7 +22,7 @@ from test_replacement_failure_messages_migration import (
 
 from ge_api.db.tables import Trial, User
 from ge_api.testing import temporary_migrated_database
-from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, VERIFIER_NOT_SCORED
 from ge_core.ports.identity import Role
 
 BEFORE = "c54b2a7e190f"
@@ -112,6 +112,7 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
             _job(session, "b", retry_of_trial_id=ids["source"]),
             "b",
             phase="verifier",
+            code=VERIFIER_NOT_SCORED,
             text="grader crashed",
         )
         ids["verifier_cut"] = _stored(
