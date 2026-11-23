@@ -281,7 +281,8 @@ async def read_display(
             }
         scrub_row = row or root
         stale_scrub = scrub_row is not None and (
-            scrub_row.scrub_generation != epoch
+            scrub_row.projector_version != PROJECTOR_VERSION
+            or scrub_row.scrub_generation != epoch
             or scrub_row.scrub_owner_id != loaded[1].submitted_by
         )
         await enqueue_display(session, trial_id=trial_id, retry_failed=stale_scrub)
