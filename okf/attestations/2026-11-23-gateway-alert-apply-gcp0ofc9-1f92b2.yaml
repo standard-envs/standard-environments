@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:34:53.242657Z"
+  kind: reread
+  status: pass
+  method: "Read the new GE Cloud Run error log line paragraph in the Alerts section against infra/litellm/gcp/main.tf (cpu_idle = false), the gateway runbook's sections 1 and 5, and .github/workflows (only ci.yml mentions infra/litellm/gcp, running terraform test with -backend=false). The 2026-11-23 firing details come from the triage log search and were not re-read; whether the apply has run was not checked. The rest of the runbook was not re-read."
+  details: "Alerts section says the gateway ConnectTimeout firing matches the throttled-CPU failure #1892 targets, that its setting needs the manual apply, and how to check whether it ran."
