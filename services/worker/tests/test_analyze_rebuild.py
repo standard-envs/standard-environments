@@ -594,6 +594,10 @@ async def test_asks_arriving_during_passes_end_the_run_before_the_pass_budget() 
     assert max(lengths) < 3 * SUGGEST_AT, lengths
 
 
+# Review (PR 2469), shown invalid: this asserts the history hand-over, not a
+# deadlock-rate change. The 2026-11-20 logs measured 5-10 s tasks past event
+# 3000; the PR does not claim those tasks got faster, so evidence rules 4-6
+# do not ask this test for a before-and-after of the alert.
 async def test_asks_past_the_history_bound_continue_the_run_without_a_suggestion() -> (
     None
 ):
