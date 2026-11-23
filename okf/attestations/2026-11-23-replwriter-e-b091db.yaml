@@ -17,7 +17,7 @@
   at: "2026-11-23T04:40:01.209004Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named only because docs_seed/read-a-trial.json and retry-and-rerun.json changed. Searched the note for read-a-trial, retry-and-rerun and regrade: the only hit is its regrade sentence (lines 83-85, Retry agent never shows on a regrade, the trial guide offers Regrade), which says nothing about what fails a retry's run. The rest of the note, including the web editor and discussion sections, was not read against code."
+  method: "Dependency-only: #2650 (merged as 097287875) named it because docs_seed/read-a-trial.json and retry-and-rerun.json changed there, not in this PR's diff; this record replaces that PR's retracted reread. Searched the note for read-a-trial, retry-and-rerun and regrade: the only hit is its regrade sentence (lines 83-85, Retry agent never shows on a regrade, the trial guide offers Regrade), which says nothing about what fails a retry's run. The rest of the note, including the web editor and discussion sections, was not read against code."
   details: "Named through its dependent; nothing it states changed."
 - note: "okf/research/reward-scoring-survey-2026-11-11.md"
   by: "claude/replwriter-e"
