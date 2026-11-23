@@ -30,6 +30,7 @@ from ge_api.services.endpoints import (
     EndpointRefused,
     ProbeSuperseded,
     Resolver,
+    _invalidate_studio_lane_facts,
     _lock,
     _probe_target,
     base_url_for,
@@ -398,7 +399,7 @@ async def _clear_loaded_flags(
                 .returning(EndpointModel.model_id)
             )
             if changed.first() is not None:
-                endpoint.studio_lane_refreshed_at = None
+                await _invalidate_studio_lane_facts(session, endpoint_id)
             await session.commit()
     except Exception:  # noqa: BLE001 -- best effort; the probe still corrects it
         logger.exception("could not clear loaded flags for endpoint %s", endpoint_id)

@@ -93,6 +93,10 @@ class ModelEndpoint(Base):
     probe_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: When the worker last attempted this Studio lane's live status read.
     studio_lane_refreshed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: API changes to loaded facts invalidate a worker's earlier Studio observation.
+    studio_loaded_facts_version: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, default=0, server_default=sa.text("0")
+    )
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     slot: Mapped[RelaySlot | None] = relationship(

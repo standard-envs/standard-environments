@@ -1137,6 +1137,21 @@ async def probe_now(
     return (probed_at, *found)
 
 
+async def _invalidate_studio_lane_facts(
+    session: AsyncSession, endpoint_id: UUID
+) -> None:
+    """Clear the lane check and advance its fact fence, even when already unchecked."""
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == endpoint_id)
+        .values(
+            studio_lane_refreshed_at=None,
+            studio_loaded_facts_version=ModelEndpoint.studio_loaded_facts_version + 1,
+        )
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def refresh_endpoint(
     session: AsyncSession,
     store: SecretStore,
@@ -1236,6 +1251,7 @@ async def refresh_endpoint(
     # Rows whose served facts or gateway state changed; the rest are already
     # registered and an on-read probe leaves the gateway alone (Codex, PR 419).
     changed_rows: list[EndpointModel] = []
+    loaded_facts_changed = False
     for probed in result.models:
         seen.add(probed.model_id)
         row = existing.get(probed.model_id)
@@ -1383,7 +1399,7 @@ async def refresh_endpoint(
         row.default_reasoning_effort = default_effort
         row.context_length = context_length
         if row.loaded != loaded:
-            endpoint.studio_lane_refreshed_at = None
+            loaded_facts_changed = True
         row.loaded = loaded
         row.model_format = model_format
         row.quantization = quantization
@@ -1468,6 +1484,8 @@ async def refresh_endpoint(
             logger.warning(
                 "gateway kept %s after it disappeared: %s", row.gateway_alias, exc
             )
+    if loaded_facts_changed:
+        await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
     await session.flush()
     if refused or unconfirmed:
         names = ", ".join(sorted(row.display_name for row in refused + unconfirmed))

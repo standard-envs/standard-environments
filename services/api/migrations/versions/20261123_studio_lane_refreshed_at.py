@@ -10,7 +10,7 @@ depends_on = None
 
 
 def upgrade() -> None:
-    """Add the nullable timestamp without changing endpoint live notifications."""
+    """Add the check time and fact fence without changing live notifications."""
     op.add_column(
         "model_endpoints",
         sa.Column(
@@ -18,7 +18,18 @@ def upgrade() -> None:
         ),
     )
 
+    op.add_column(
+        "model_endpoints",
+        sa.Column(
+            "studio_loaded_facts_version",
+            sa.BigInteger(),
+            nullable=False,
+            server_default=sa.text("0"),
+        ),
+    )
+
 
 def downgrade() -> None:
-    """Remove the timestamp when returning to process-local tracking."""
+    """Remove the fact fence and timestamp when returning to local tracking."""
+    op.drop_column("model_endpoints", "studio_loaded_facts_version")
     op.drop_column("model_endpoints", "studio_lane_refreshed_at")

@@ -1035,3 +1035,109 @@ async def test_every_pass_in_a_tick_shares_one_refresh_window(
         )
 
     assert transport.calls == 1
+
+
+@pytest.mark.parametrize("changed_facts", [False, True], ids=["unchanged", "changed"])
+@pytest.mark.parametrize(
+    "lock_models", [False, True], ids=["endpoint-only", "api-both-rows"]
+)
+async def test_a_busy_endpoint_row_does_not_stall_an_unrelated_job_claim(
+    lane_refresh_sessions,
+    changed_facts,
+    lock_models,
+) -> None:
+    """A lane refresh skips an API-held row before writing facts or its timestamp."""
+    from ge_worker import store
+    from ge_worker.studio_admission import _refresh_lane_facts
+
+    factory = lane_refresh_sessions
+    async with factory() as seed:
+        endpoint, model = await _endpoint(
+            seed,
+            {"contributor": "dev-contributor"},
+            label="studio-busy",
+            alias="sh-00000480-busy",
+            parallel_slots=2,
+        )
+        await _endpoint(
+            seed,
+            {"contributor": "dev-contributor"},
+            label="studio-unrelated",
+            alias="sh-00000481-unrelated",
+            parallel_slots=1,
+        )
+        unrelated = _job(status=RunStatus.PENDING, alias="sh-00000481-unrelated")
+        seed.add(unrelated)
+        await seed.commit()
+        endpoint_id, model_id = endpoint.endpoint_id, model.model_id
+        unrelated_id = unrelated.job_id
+    slots = 3 if changed_facts else 2
+    transport = _FakeStudioTransport(active_model=model_id, parallel_slots=slots)
+    worker_pid = asyncio.get_running_loop().create_future()
+
+    async def refresh_and_claim():
+        """Keep the production admission lock until the unrelated claim commits."""
+        async with factory() as worker:
+            worker_pid.set_result(
+                await worker.scalar(sa.text("SELECT pg_backend_pid()"))
+            )
+            await worker.execute(
+                sa.text(
+                    "SELECT pg_advisory_xact_lock(hashtext(current_database()), :key)"
+                ),
+                {"key": 0x474521},
+            )
+            await _refresh_lane_facts(
+                worker,
+                {endpoint_id},
+                store=_UnusedStore(),
+                settings=Settings(),
+                resolver=_FakeResolver(),
+                transport=transport,
+                refresh_deadline=asyncio.get_running_loop().time() + 0.05,
+            )
+            claimed = await store.claim(worker, job_ids=[unrelated_id])
+            assert claimed is not None
+            await worker.commit()
+            return claimed.job_id
+
+    async with factory() as api_refresh:
+        holder_pid = await api_refresh.scalar(sa.text("SELECT pg_backend_pid()"))
+        # Refresh Models flushes probed_at before awaiting serial gateway registration.
+        await api_refresh.execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == endpoint_id)
+            .values(probed_at=datetime.now(UTC))
+        )
+        if lock_models:
+            await api_refresh.execute(
+                sa.update(EndpointModel)
+                .where(EndpointModel.endpoint_id == endpoint_id)
+                .values(seen_at=datetime.now(UTC))
+            )
+        task = asyncio.create_task(refresh_and_claim())
+        try:
+            try:
+                claimed_id = await asyncio.wait_for(asyncio.shield(task), timeout=0.5)
+            except TimeoutError:
+                blocked_by_refresh = await api_refresh.scalar(
+                    sa.text("SELECT :holder = ANY(pg_blocking_pids(:worker))"),
+                    {"holder": holder_pid, "worker": await worker_pid},
+                )
+                assert blocked_by_refresh is True
+                pytest.fail(
+                    "lane refresh waited for the API-held endpoint row beyond its "
+                    "deadline while retaining the shared admission lock"
+                )
+            assert claimed_id == unrelated_id
+            assert transport.calls == 1
+        finally:
+            await api_refresh.rollback()
+            await asyncio.wait_for(task, timeout=5)
+    async with factory() as reader:
+        endpoint = await reader.get(ModelEndpoint, endpoint_id)
+        model = await reader.get(EndpointModel, (endpoint_id, model_id))
+        unrelated = await reader.get(JobSubmission, unrelated_id)
+        assert endpoint is not None and endpoint.studio_lane_refreshed_at is None
+        assert model is not None and model.loaded is True and model.parallel_slots == 2
+        assert unrelated is not None and unrelated.status is RunStatus.RUNNING

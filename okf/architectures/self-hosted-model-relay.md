@@ -418,7 +418,10 @@ rows are never rewritten.
    worker last reached a check, including a failed or cut check, so a restart keeps the
    same window; a timestamp-only write sends no page change notice. A load or refresh
    that changes a stored `loaded` flag clears that timestamp in the same transaction,
-   so the next admission checks Studio again. Every pass in one admission tick, the
+   and advances `studio_loaded_facts_version`. After Studio I/O, the worker applies
+   facts and stamp only if the version is unchanged and the endpoint row is not locked;
+   a skipped endpoint remains due. Neither housekeeping field wakes endpoint pages.
+   Every pass in one admission tick, the
    settling passes and the pass that may start loads, shares one 30 s window for every due
    endpoint's DNS lookup, key read and `/v1/status`, and a pass that starts after it ends refreshes nothing
    (2026-11-21, PR 2499 parity: the refresh runs under the admission lock, and a

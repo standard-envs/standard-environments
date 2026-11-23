@@ -5944,6 +5944,7 @@ class JobService:
         skipped: set[UUID],
         *,
         loads: bool,
+        refresh: bool = True,
         candidate_job_ids: set[UUID] | None = None,
         refresh_deadline: float | None = None,
     ) -> StudioTickAdmission:
@@ -5954,6 +5955,7 @@ class JobService:
             store=self._services.secrets,
             settings=self._services.settings,
             refresh_deadline=refresh_deadline,
+            refresh_lane_facts=refresh,
             proxy=self._services.litellm_proxy,
             sessionmaker=self._sessionmaker if loads else None,
             load_jobs=self._studio_load_jobs,
@@ -5979,7 +5981,8 @@ class JobService:
         # A cap RUNNING trials already fill blocks a job whatever else happens,
         # so skip those up front instead of one per pass (433 Codex P1).
         skipped: set[UUID] = set(cap_alone.cap_full_job_ids)
-        # Every pass below shares one live-refresh window, however many it takes.
+        # The first pass reads every pending endpoint before publication takes locks.
+        # An endpoint whose throttle expires mid-tick is read on the next tick.
         refresh_deadline = (
             asyncio.get_running_loop().time() + STUDIO_LANE_REFRESH_SECONDS
         )
@@ -5990,6 +5993,7 @@ class JobService:
                 session,
                 skipped,
                 loads=False,
+                refresh=_passes == 0,
                 candidate_job_ids=candidate_job_ids,
                 refresh_deadline=refresh_deadline,
             )
@@ -6015,6 +6019,7 @@ class JobService:
             session,
             skipped | withheld,
             loads=True,
+            refresh=False,
             candidate_job_ids=candidate_job_ids,
             refresh_deadline=refresh_deadline,
         )

@@ -4,3 +4,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched model_endpoints, endpoint_models and endpoints subjects after adding a notification-silence test; did not re-read the remainder of the note."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T03:28:37.736726Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane refresh and reservation passages against the worker fence, API invalidations and two-session tests; the rest of each note was not reread."
+  details: "Loaded-fact version fences delayed probes and busy endpoint rows are skipped."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T03:28:37.736726Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane refresh and reservation passages against the worker fence, API invalidations and two-session tests; the rest of each note was not reread."
+  details: "Loaded-fact version fences delayed probes and busy endpoint rows are skipped."
