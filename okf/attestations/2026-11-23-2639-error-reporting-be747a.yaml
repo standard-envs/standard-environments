@@ -40,3 +40,9 @@
   kind: reread
   status: pass
   method: "Re-read the publish section for the ready refusal after a marker failure."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T15:10:56.525191Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the trailing blank-line case of the group trailer."
