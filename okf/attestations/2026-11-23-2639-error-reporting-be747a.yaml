@@ -46,3 +46,9 @@
   kind: reread
   status: pass
   method: "Re-read the publish section for the trailing blank-line case of the group trailer."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "lane8/2639"
+  at: "2026-11-23T15:14:24.112766Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for notes the alert-triage guide requires; did not re-read cloud-sql-database-cutover (dependency-only)."
