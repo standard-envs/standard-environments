@@ -452,5 +452,6 @@ def test_safe_text_keeps_times_and_masks_real_ipv6():
     assert _safe_text("10.20.30.40-example.com") == "10.20.30.40-example.com"
     assert _safe_text("ip=10.0.0.5-agent") == "ip=[redacted:ip]-agent"
     assert _safe_text("10.0.0.5-10.0.0.6") == "[redacted:ip]-[redacted:ip]"
+    assert _safe_text("10.20.30.40-1.example.com") == "10.20.30.40-1.example.com"
     assert _safe_text("10.0.0.5->10.0.0.6") == "[redacted:ip]->[redacted:ip]"
     assert _safe_text("a" * 100_000) == "a" * 100_000

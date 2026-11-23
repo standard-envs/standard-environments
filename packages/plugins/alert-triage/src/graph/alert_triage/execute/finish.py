@@ -97,20 +97,18 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
     )
     if found.returncode == 0 and found.stdout.strip():
         marker = re.search(r"(?m)^Error-Group:.*$", body)
-        if marker is None:
-            # A run that names no group leaves the open PR's body as it stands.
-            return found.stdout.strip()
         current = _gh(repo, "pr", "view", branch, "--repo", target.repo, "--json", "body", "-q", ".body")
         if current.returncode != 0:
             raise OpenPullRequestRefused(f"gh pr view body failed: {current.stderr.strip()}", found.stdout.strip())
         existing = current.stdout
-        # Only a code-owned group marker is ours; a body may quote `Error-Group:` in prose.
-        cleaned = re.sub(
-            r"(?m)^[ \t]*Error-Group:[ \t]*projects/[^\n]*?/groups/[^\n]*[ \t]*\n?",
-            "",
-            existing,
-        ).rstrip()
-        wanted = f"{cleaned}\n\n{marker.group(0)}\n"
+        # Only the trailing marker is the deploy's; a body may quote one in prose.
+        lines = existing.rstrip("\n").split("\n")
+        if lines and re.fullmatch(r"[ \t]*Error-Group:.*", lines[-1]):
+            lines.pop()
+            while lines and not lines[-1].strip():
+                lines.pop()
+        cleaned = "\n".join(lines).rstrip()
+        wanted = f"{cleaned}\n\n{marker.group(0)}\n" if marker else f"{cleaned}\n"
         if wanted.rstrip("\n") != existing.rstrip("\n"):
             edited = _gh(
                 repo, "pr", "edit", branch, "--repo", target.repo, "--body-file", "-",

@@ -233,14 +233,19 @@ def test_an_open_pr_keeps_a_marker_like_line_in_prose(repo, run_dir, target, sig
     assert edited[-1].rstrip().endswith("Error-Group: projects/p/groups/abc123")
 
 
-def test_an_open_pr_with_no_new_marker_leaves_its_body_alone(repo, run_dir, target, signed_in, gh):
-    """A run that names no group edits nothing; an old trailer is not silently stripped."""
+def test_an_open_pr_with_no_new_marker_drops_only_the_trailing_trailer(repo, run_dir, target, signed_in, gh):
+    """A run that names no group clears the old trailer, so deploy resolves nothing stale."""
     (repo / "a.txt").write_text("fixed\n")
     gh.open_url = URL
-    gh.open_body = "## Existing\n\nError-Group: projects/p/groups/old\n"
+    gh.open_body = (
+        "## Existing\n\n```\nError-Group: projects/p/groups/quoted\n```\n\nError-Group: projects/p/groups/old\n"
+    )
     outcome = publish_in(repo, run_dir, target)
     assert outcome.state == "opened" and outcome.pr_url == URL
-    assert not [args for args, _ in gh.calls if args[:2] == ("pr", "edit")]
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert edited
+    assert "projects/p/groups/quoted" in edited[-1]
+    assert "projects/p/groups/old" not in edited[-1]
 
 
 def test_an_open_pr_read_failure_keeps_the_url(repo, run_dir, target, signed_in, gh):
