@@ -113,9 +113,8 @@ class ReconcileInput:
     #: 2026-11-20: a reconcile run deadlocked at event 1577, so one run is 40
     #: ticks. A running loop adopts a lower count on its next tick.
     #: Ticks one run loops before it continues as new, which bounds its history.
-    # Review finding shown invalid: the date stays beside this cap. The rule that
-    # a limit names its incident wants this 2026-11-20 TMPRL1101 history and the
-    # 2026-11-23 cut from 180. The architecture note keeps the 560-event tradeoff.
+    # Review finding shown invalid: this line is the incident record the cap rule
+    # requires, and the architecture note already keeps the event tradeoff.
     #: Lowered from 180 on 2026-11-23, after the 2026-11-20 TMPRL1101 history incident.
     iterations_per_run: int = 40
     #: When the last tick ran; carried over a continue-as-new so no period is skipped.
