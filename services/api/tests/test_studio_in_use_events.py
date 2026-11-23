@@ -143,8 +143,9 @@ async def _sent(session, heard):
     return set(await _sent_messages(session, heard))
 
 
-async def test_stage_and_studio_notifications_remain_distinct(engine):
+async def test_stage_and_studio_notifications_remain_distinct(isolated_engine):
     """Status wakes Studio; stage-field changes retain their own job notice."""
+    engine = isolated_engine
     factory = async_sessionmaker(engine, expire_on_commit=False)
     user, job_id = f"studio-stage-{uuid4()}", uuid4()
     async with factory.begin() as session:
@@ -189,8 +190,9 @@ async def test_stage_and_studio_notifications_remain_distinct(engine):
         assert "studio-in-use:jobs" not in messages
 
 
-async def test_job_and_route_writes_wake_the_shared_subject(engine):
+async def test_job_and_route_writes_wake_the_shared_subject(isolated_engine):
     """Job and route commits wake all waiters; model writes name endpoints."""
+    engine = isolated_engine
     factory = async_sessionmaker(engine, expire_on_commit=False)
     user = f"studio-events-{uuid4()}"
     first, other, job_id = uuid4(), uuid4(), uuid4()
@@ -537,12 +539,15 @@ async def test_deadline_rechecks_release_before_delayed_notification(monkeypatch
         await asyncio.gather(task, return_exceptions=True)
 
 
-async def test_real_committed_release_wakes_only_the_affected_wait(engine, monkeypatch):
+async def test_real_committed_release_wakes_only_the_affected_wait(
+    isolated_engine, monkeypatch
+):
     """An unrelated commit does not reread; the real release wakes the SQL wait."""
     from ge_api.services import studio_control as control
     from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
     from ge_api.services.worker_wakes import WorkerWakes
 
+    engine = isolated_engine
     factory = async_sessionmaker(engine, expire_on_commit=False)
     user = f"studio-wait-{uuid4()}"
     endpoint, other, job_id = uuid4(), uuid4(), uuid4()
