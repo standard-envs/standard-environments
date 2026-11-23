@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:33:37.350153Z"
+  kind: reread
+  status: pass
+  method: "Read the new GE Cloud Run error log line paragraph in the Alerts section against infra/litellm/gcp/main.tf (cpu_idle = false), the gateway runbook's section 1 and 5, and .github/workflows (only ci.yml mentions infra/litellm/gcp, running terraform test with -backend=false). The 2026-11-23 firing details come from the triage log search and were not re-read. The rest of the runbook was not re-read."
+  details: "Alerts section notes that the gateway ConnectTimeout firings continue until the manual terraform apply of #1892's cpu_idle = false and how to check it."
