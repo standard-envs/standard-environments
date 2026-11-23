@@ -1,10 +1,10 @@
 - note: "okf/architectures/campaigns.md"
   by: "sonnet/eq-c4-publish-once"
-  at: "2026-11-23T19:56:00.000000Z"
+  at: "2026-11-23T20:19:11.000000Z"
   kind: reread
   status: pass
-  method: "Reread the publishing paragraph (line 127) after its rewrite and again after review round 1 against _classify, _read, _record, _publish and publish_campaign in campaign_reconcile.py and lock_campaigns in lock_order.py; searched the note for publish_error, published_at, publish_campaign, _classify and reconcile_campaigns, and line 65 stays true. Did not reread the UI, join or claim sections."
-  details: "Sweep sorts due campaigns with two batched reads; only ready ones take locks, one commit each; blocked and split take no lock_campaigns lock and are written only when their error text changes, that write holding the row until its commit."
+  method: "Reread the publishing paragraph (line 127) after its rewrite and again after review rounds 1 and 2 against _classify, _read, _record, _publish and publish_campaign in campaign_reconcile.py and lock_campaigns in lock_order.py; searched the note for publish_error, published_at, publish_campaign, _classify and reconcile_campaigns, and line 65 stays true. Did not reread the UI, join or claim sections."
+  details: "Sweep sorts due campaigns with two batched reads; only ready ones take locks, one commit each; blocked and split take no lock_campaigns lock and are written only when their error text changes, that write holding the row until its commit and skipped for a campaign published since the sort."
 - note: "okf/architectures/analyze-board.md"
   by: "sonnet/eq-c4-publish-once"
   at: "2026-11-23T19:14:19.232211Z"

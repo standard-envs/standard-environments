@@ -304,16 +304,22 @@ async def _read(
     return campaign, state, setup
 
 
+def _next_error(state: _State, *, failed: bool, current: str | None) -> str | None:
+    """The publish error the board shows next for a campaign not stamped: set, cleared
+    or, for an ineligible one or a ready one that did not fail, left as *current*."""
+    if state == "blocked":
+        return None
+    if state == "split":
+        return _NOT_PUBLISHED
+    return _PUBLISH_FAILED if failed and state == "ready" else current
+
+
 def _record(campaign: Campaign | None, state: _State, *, failed: bool) -> None:
     """Store, or clear, the publish error the board shows for a campaign not stamped."""
-    if campaign is None or state == "ineligible":
-        return
-    if state == "blocked":
-        campaign.publish_error = None
-    elif state == "split":
-        campaign.publish_error = _NOT_PUBLISHED
-    elif failed:
-        campaign.publish_error = _PUBLISH_FAILED
+    if campaign is not None:
+        campaign.publish_error = _next_error(
+            state, failed=failed, current=campaign.publish_error
+        )
 
 
 async def _stage_group(
@@ -350,11 +356,11 @@ async def publish_campaign(
                 await savepoint.rollback()
                 savepoint, failed = None, True
     # FOR NO KEY UPDATE, not the key share `hold_campaigns` takes: a second publisher
-    # waits here and rereads `published_at` set, so it stamps nothing (review finding).
+    # waits here and rereads `published_at` set, so it stamps nothing.
     await lock_campaigns(session, [campaign_id])
     campaign, state, setup = await _read(session, campaign_id)
     # Ready only under the lock stages no group, and marks cannot be taken after the
-    # campaign lock (`lock_order`), so it waits one pass, as its test says.
+    # campaign lock (`lock_order`), so it waits one pass.
     ready = state == "ready" and not failed and (dataset_id is None or setup == staged)
     if campaign is not None and ready:
         if savepoint is not None:
@@ -363,9 +369,8 @@ async def publish_campaign(
         campaign.publish_error = None
         await session.commit()
         return True
-    # The rollback frees the row lock taken in the savepoint, but the group lock taken
-    # before it holds to this commit and `published_at` is written only above, so no
-    # other publisher stamps this campaign before `_record` commits.
+    # The rollback frees the row lock, but the group lock holds to this commit and only
+    # the stamp above writes `published_at`, so no one stamps before `_record` commits.
     if savepoint is not None:
         await savepoint.rollback()
     _record(campaign, state, failed=failed)
@@ -392,9 +397,18 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         if state == "ready":
             ready.append(campaign.campaign_id)
             continue
-        before = campaign.publish_error
-        _record(campaign, state, failed=False)
-        if campaign.publish_error != before:
+        error = _next_error(state, failed=False, current=campaign.publish_error)
+        if error != campaign.publish_error:
+            # No row lock: the `published_at IS NULL` guard skips a campaign another
+            # sweep stamped since the sort, so no published campaign keeps this error.
+            await session.execute(
+                sa.update(Campaign)
+                .where(
+                    Campaign.campaign_id == campaign.campaign_id,
+                    Campaign.published_at.is_(None),
+                )
+                .values(publish_error=error)
+            )
             await session.commit()
     published = 0
     # A ready campaign publishes once and leaves `due`; `publish_campaign` rereads it
