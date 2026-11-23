@@ -3567,8 +3567,9 @@ id with an OpenRouter key and no gateway stays on the direct OpenRouter route. T
 receives `gateway_lifecycle` from the routers (the jobs router, and run groups per child)
 when the VM can dial the gateway, and an order of exact targets that are all of those CLIs
 on the submitter's own OpenRouter key, one model, one registry plan, no `model_effort` and
-only launch options the gateway catalog lists for the model, takes the own-key route with
-no `gateway` field. Anything else, every refusal included, stays on the direct route. On a gateway
+only launch options every CLI carries and the gateway catalog lists for the model, takes the
+own-key route with no `gateway` field. Anything else stays on the direct route, and so does
+an order `_litellm_byok_intent` refuses: the redirect never adds a refusal. On a gateway
 pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
 (`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
 it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider

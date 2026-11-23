@@ -43,9 +43,10 @@ MODEL = "openai/gpt-4.1"
 class _KeyScopedGateway:
     """OpenRouter's catalog as the key's own listing, which prices the own-key route."""
 
-    def __init__(self, efforts: tuple[str, ...]) -> None:
-        """Name the levels the listed model offers."""
+    def __init__(self, efforts: tuple[str, ...], priced: bool = True) -> None:
+        """Name the levels the listed model offers and whether it carries a price."""
         self.efforts = efforts
+        self.priced = priced
 
     async def list_models(self, selected, freshness) -> ModelCatalog:
         """One priced model, carrying the key it was listed with."""
@@ -61,7 +62,9 @@ class _KeyScopedGateway:
                     harbor_model_name=f"openrouter/{MODEL}",
                     display_name="OpenAI: GPT-4.1",
                     efforts=self.efforts,
-                    price=ModelPrice(
+                    price=None
+                    if not self.priced
+                    else ModelPrice(
                         input_usd_per_token=Decimal("0.000001"),
                         output_usd_per_token=Decimal("0.000002"),
                         input_cache_read_usd_per_token=None,
@@ -78,7 +81,13 @@ class _KeyScopedGateway:
 
 
 async def _own_key(
-    api_app, session, tmp_path, *, switch: bool = True, efforts=("low", "high")
+    api_app,
+    session,
+    tmp_path,
+    *,
+    switch: bool = True,
+    efforts=("low", "high"),
+    priced=True,
 ):
     """An OpenRouter key, the own-key gateway wired (goose carries the smoke proof),
     and the direct route's double beside it, so either route can answer a launch."""
@@ -95,7 +104,7 @@ async def _own_key(
     await _store_openrouter_list(session)
     row = MODEL_PROVIDERS["openrouter"]
     api_app.state.model_catalogs = ModelCatalogService(
-        {"openrouter": GatewayCatalogSource(row, _KeyScopedGateway(efforts))},
+        {"openrouter": GatewayCatalogSource(row, _KeyScopedGateway(efforts, priced))},
         {"openrouter": row},
     )
     return await register_credential(
@@ -278,3 +287,52 @@ def test_a_gateway_a_vm_cannot_dial_is_not_taken_unasked() -> None:
 
     assert gateway_when_reachable(lifecycle, loopback, "gcpbatch") is None
     assert gateway_when_reachable(lifecycle, public, "gcpbatch") is lifecycle
+
+
+async def test_a_price_the_own_key_route_lacks_runs_direct_as_before(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The own-key route refuses a model with no price; direct never needed one."""
+    credential = await _own_key(api_app, session, tmp_path, priced=False)
+
+    response = await _submit(
+        client,
+        task,
+        credential,
+        [("goose", MODEL)],
+        agent_options={"reasoning_effort": "high"},
+    )
+
+    assert response.status_code == 202, response.text
+    gateway, direct = await _routes(session, response)
+    assert gateway is None
+    assert direct is not None
+
+
+class _AnyPlan:
+    """A registry whose every plan exists, so only the option rule is under test."""
+
+    def platform_litellm_plan(self, harnesses, model):
+        """Accept any harnesses and model."""
+        return object()
+
+
+def test_every_harness_of_the_order_must_carry_the_named_option() -> None:
+    """goose carries reasoning_effort on OpenRouter and cline-cli does not."""
+    credential = UserCredential(
+        user_id="dev-contributor", provider=CredentialProvider.OPENROUTER
+    )
+
+    def model_for(*harnesses: str, options=None):
+        return _own_key_gateway_model(
+            [ModelTarget(harness, MODEL) for harness in harnesses],
+            credential,
+            _AnyPlan(),
+            submitted_by="dev-contributor",
+            agent_options=options,
+        )
+
+    effort = {"reasoning_effort": "high"}
+    assert model_for("goose", options=effort) is not None
+    assert model_for("goose", "cline-cli", options=effort) is None
+    assert model_for("goose", "cline-cli") is not None

@@ -1308,20 +1308,24 @@ def _own_key_gateway_model(
     if model_effort is not None:
         return None
     try:
-        carried = {
-            option.name
-            for option in user_facing_launch_options(targets[0].harness)
-            if CredentialProvider.OPENROUTER.value in option.gateway_providers
-        }
+        carried = [
+            {
+                option.name
+                for option in user_facing_launch_options(harness)
+                if CredentialProvider.OPENROUTER.value in option.gateway_providers
+            }
+            for harness in {target.harness for target in targets}
+        ]
     except (LaunchOptionRefused, ImportError, ValueError):
         return None
-    return model if set(agent_options or ()) <= carried else None
+    named = set(agent_options or ())
+    return model if all(named <= names for names in carried) else None
 
 
 async def _gateway_lists_the_options(
     session: AsyncSession,
     catalogs: ModelCatalogService,
-    harness: str,
+    harnesses: Collection[str],
     gateway_model: str,
     agent_options: Mapping[str, Any] | None,
     admission: ModelAdmission | None,
@@ -1330,14 +1334,17 @@ async def _gateway_lists_the_options(
     value, which direct never checked; a miss leaves the order on the direct route."""
     if not agent_options:
         return True
-    try:
-        served = await gateway_option_models(
-            catalogs, harness, gateway_model, session=session, admission=admission
-        )
-    except JobSubmissionRefused:
-        return False
-    efforts = catalog_choices_for(served)[CATALOG_EFFORTS]
-    return all(spelled_scalar(value) in efforts for value in agent_options.values())
+    for harness in harnesses:
+        try:
+            served = await gateway_option_models(
+                catalogs, harness, gateway_model, session=session, admission=admission
+            )
+        except JobSubmissionRefused:
+            return False
+        efforts = catalog_choices_for(served)[CATALOG_EFFORTS]
+        if any(spelled_scalar(v) not in efforts for v in agent_options.values()):
+            return False
+    return True
 
 
 @dataclass(frozen=True, slots=True)
@@ -4441,6 +4448,7 @@ async def submit_task_job(
         else None
     )
     key_provider = selected_key.provider if selected_key is not None else None
+    redirected = False
     if (
         platform_gateway is None
         and gateway_lifecycle is not None
@@ -4461,7 +4469,7 @@ async def submit_task_job(
         and await _gateway_lists_the_options(
             session,
             catalogs,
-            normalized_targets[0].harness,
+            {target.harness for target in normalized_targets},
             redirect_model,
             agent_options,
             model_admission,
@@ -4469,6 +4477,7 @@ async def submit_task_job(
     ):
         # 1610: only the gateway records which provider served a CLI's calls.
         platform_gateway = gateway_lifecycle
+        redirected = True
     byok_row = _byok_launch_row(
         normalized_targets, key_provider, via_gateway=platform_gateway is not None
     )
@@ -4502,25 +4511,34 @@ async def submit_task_job(
         and submitted_by is not None
         and credential_id is not None
     ):
-        gateway_intent = await _litellm_byok_intent(
-            session,
-            platform_gateway,
-            harness_registry,
-            catalogs,
-            job_id=job_id,
-            submitted_by=submitted_by,
-            credential_id=credential_id,
-            targets=normalized_targets,
-            agents=agents,
-            models=models,
-            self_hosted=self_hosted_facts,
-            judge_selector=judge_selector,
-            judge_credential_id=judge_credential_id,
-            admission=model_admission,
-            replay_route=(
-                replay_active.gateway_route if replay_active is not None else None
-            ),
-        )
+        try:
+            gateway_intent = await _litellm_byok_intent(
+                session,
+                platform_gateway,
+                harness_registry,
+                catalogs,
+                job_id=job_id,
+                submitted_by=submitted_by,
+                credential_id=credential_id,
+                targets=normalized_targets,
+                agents=agents,
+                models=models,
+                self_hosted=self_hosted_facts,
+                judge_selector=judge_selector,
+                judge_credential_id=judge_credential_id,
+                admission=model_admission,
+                replay_route=(
+                    replay_active.gateway_route if replay_active is not None else None
+                ),
+            )
+        except JobSubmissionRefused:
+            if not redirected:
+                raise
+    if redirected and gateway_intent is None:
+        # The redirect adds no refusal: what the own-key route would refuse runs direct.
+        platform_gateway = None
+        byok_row = _byok_launch_row(normalized_targets, key_provider, via_gateway=False)
+        byok_selected = credential_id is not None and byok_row is not None
     if gateway_intent is None:
         gateway_intent = _platform_gateway_intent(
             platform_gateway,

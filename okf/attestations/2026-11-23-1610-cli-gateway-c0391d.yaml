@@ -67,3 +67,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched these notes for direct OpenRouter, submit_task_job, gateway_lifecycle, platform_gateway, own-key route, nine CLI, harness_accepts_provider, direct_route and served_by. The only hits are the unrelated attestation text in temporal-orchestration.md and worker-loop.md and the provider_support source line in the two research notes. Did not read the notes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:39:52.793575Z"
+  kind: reread
+  status: pass
+  method: "Re-read the redirect sentences added to platform-gateway.md (Serving provider) and run-submission.md (own-key intent) against submit_task_job after the review fix: the fallback to direct when _litellm_byok_intent refuses, per-harness launch options, and the no-credential_id case. Did not re-read the rest of either note."
+  details: "Redirect never adds a refusal; unnamed credential and ge-ingest stay direct."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:39:52.793575Z"
+  kind: reread
+  status: pass
+  method: "Re-read the redirect sentences added to platform-gateway.md (Serving provider) and run-submission.md (own-key intent) against submit_task_job after the review fix: the fallback to direct when _litellm_byok_intent refuses, per-harness launch options, and the no-credential_id case. Did not re-read the rest of either note."
+  details: "Redirect never adds a refusal; unnamed credential and ge-ingest stay direct."

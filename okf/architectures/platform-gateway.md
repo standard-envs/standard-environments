@@ -1359,8 +1359,11 @@ the submitter's OpenRouter key that names no gateway takes the own-key gateway r
 (`_own_key_gateway_model` in `submit_task_job`), so its calls log a provider. It stays direct,
 as before and with no new refusal, when own-key routing is off, the order names several
 models or the CLIs' registry plans differ, no smoke-proven registry plan fits, a named
-launch option is not listed for the model in the gateway catalog, the key is not the
-submitter's OpenRouter key, or the VM cannot dial the gateway (`gateway_when_reachable`).
+launch option is not carried by every CLI of the order or not listed for the model in the
+gateway catalog, the key is not the submitter's OpenRouter key, the launch names no
+`credential_id`, the VM cannot dial the gateway (`gateway_when_reachable`), or
+`_litellm_byok_intent` refuses it (no fresh price, a platform-billed judge, an unrunnable
+key): `submit_task_job` then drops the redirect and runs the order direct.
 junie has no base-URL seam, so it has no plan and stays direct; the `ge-ingest` job-submit
 command has no gateway lifecycle and stays direct. A multi-model web order is one job, so it
 stays direct too.
