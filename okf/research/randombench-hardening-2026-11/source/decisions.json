@@ -74,5 +74,9 @@
  [
   "2026-11-23",
   "An easy task (every one of 10 or more scored models got 1.0) is replaced when a new pick shares its domain, one for one, and stays when none does (Dave). 7 were replaced at 14:52 UTC, their runs returned first, leaving RandomBench at 362; 37 easy tasks stay. No software task qualified."
+ ],
+ [
+  "2026-11-23",
+  "For benchmark additions, the hardest task is the one with the lowest mean of the benchmark's published per-task score across models, which is pass@1 where the benchmark publishes it (Dave); picks ranked by another published score, such as MLR-Bench's judge score, keep it. BigOBench's pick became space-653-653-39 (mean 0.4 of 100 over 12 models), since our copy holds prediction tasks only, and RandomBench went to 363."
  ]
 ]

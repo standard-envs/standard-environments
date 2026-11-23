@@ -24,14 +24,14 @@ generated:
 
 # RandomBench hardening (November 2026)
 
-RandomBench is the public custom benchmark `5253b9ff-890b-4784-934c-c3a4437184ce`, with 362 tasks since 2026-11-23 (330 when this work began). This folder keeps the working page for making it harder, saved as it was published on 2026-11-21, and the source files below, which are updated as the work goes on.
+RandomBench is the public custom benchmark `5253b9ff-890b-4784-934c-c3a4437184ce`, with 363 tasks since 2026-11-23 (330 when this work began). This folder keeps the working page for making it harder, saved as it was published on 2026-11-21, and the source files below, which are updated as the work goes on.
 
 ## What is here
 
 - [randombench-hardening.html](randombench-hardening.html) is the page itself, self-contained. Open it from disk in any browser.
 - [source/scores.json](source/scores.json) holds one entry per November benchmark: the hardest task by score, the score, who it covers and the links that show it.
 - [source/decisions.json](source/decisions.json) is the decision log, one dated line per decision. The saved page shows only the 2026-11-21 entries; later ones are in this file alone.
-- [source/picks.json](source/picks.json) holds the hardest-task picks from public sources for the benchmarks RandomBench lacked, and the random picks for those with no public per-task score. 20 were added on 2026-11-23; the file names the two that were not and why.
+- [source/picks.json](source/picks.json) holds the hardest-task picks from public sources for the benchmarks RandomBench lacked, and the random picks for those with no public per-task score. 21 were added on 2026-11-23; the file names the one that was not and why.
 - [source/excluded.json](source/excluded.json) lists what is kept out of RandomBench and why: the 12 too-easy tasks removed on 2026-11-21, the 6 aider tasks and 7 easy tasks replaced by same-domain picks on 2026-11-23, plus aider polyglot and CyberGym. Every removed fork's runs went back to its original benchmark.
 
 <!-- Review note (PR 2588): this folder holds docs and research data with no code, so Git rule 10 skips the pre-push review.
