@@ -1563,3 +1563,22 @@ async def test_a_legacy_job_opens_its_trees_only_in_the_cas(
     assert storage._bucket is buckets["project-cas"]  # noqa: SLF001
     assert "project-batch" not in buckets
     await storage.close()
+
+
+@pytest.mark.parametrize("key", ["access_token", "token"])
+def test_the_api_scrubber_masks_a_shapeless_token_printed_bare_from_a_sign_in_file(
+    key: str,
+) -> None:
+    """The API masks a sign-in file's own token in a served log or file, as the worker's
+    scrubbers do, though it has no known prefix or JWT shape."""
+    import json
+
+    from ge_api.services.job_logs import scrubber_for_materials
+
+    token = "opaque-meta-token-0123456789abcdefghijklmnop"
+    blob = json.dumps({"providers": {"meta": {"mechanism": "oauth", key: token}}})
+
+    run, _ = scrubber_for_materials([blob])
+
+    assert token not in run(f"printed: {token}")
+    assert blob not in run(f"printed: {blob}")

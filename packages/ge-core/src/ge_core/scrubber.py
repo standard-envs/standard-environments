@@ -668,9 +668,39 @@ def _mask_json_text(text: str, secret: str, marker: str) -> str:
     return "".join((*parts, text[end:]))
 
 
+# Measured 2026-11-23 on 256 KiB: reading one position's gram costs as much as 600
+# characters of `str.replace`, and keying one form as much as 1,350.
+_GRAM_TEXT_CHARS, _GRAM_FORM_CHARS = 600, 1_350
+# A form is keyed by this many of its leading characters.
+_GRAM_CHARS = 16
+
+
+def _forms_in(text: str, forms: list[str]) -> set[str]:
+    """The *forms* whose first `_GRAM_CHARS` characters, or all of a shorter form, occur
+    in *text*, found in one pass; every form *text* holds is among them."""
+    keyed: dict[int, dict[str, list[str]]] = {}
+    for form in set(forms):
+        size = min(len(form), _GRAM_CHARS)
+        keyed.setdefault(size, {}).setdefault(form[:size], []).append(form)
+    held: set[str] = set()
+    for size, by_key in keyed.items():
+        grams = map(
+            text.__getitem__,
+            map(slice, range(len(text) - size + 1), range(size, len(text) + 1)),
+        )
+        for gram in filter(by_key.__contains__, grams):
+            held.update(by_key[gram])
+    return held
+
+
 def _mask_exact_forms(text: str, forms: list[tuple[str, str, bool]]) -> str:
-    """*text* with each (form, marker, is JSON text) masked, longest form first, for
-    the one-shot `scrub` and a `Scrubber` alike."""
+    """*text* with each (form, marker, is JSON text) masked, longest form first; with
+    many forms, only the forms whose first characters occur in it are tried."""
+    if len(forms) * len(text) > (
+        _GRAM_FORM_CHARS * len(forms) + _GRAM_TEXT_CHARS * len(text)
+    ):
+        held = _forms_in(text, [form for form, _, _ in forms])
+        forms = [item for item in forms if item[0] in held]
     for form, marker, json_text in sorted(
         forms, key=lambda item: len(item[0]), reverse=True
     ):

@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/lane2-2453-scrub"
+  at: "2026-11-23T18:04:47.574465Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new Scrubber mechanics sentence against _forms_in and _mask_exact_forms in ge_core/scrubber.py: the 16-character key (_GRAM_CHARS), one pass over the window, the 600-text and 1,350-form gate (about 600 forms on a 256 KiB window), unchanged longest-first masking of the forms the text holds, and the one gap (a form found only in text an earlier mask wrote). Did not re-read the rest of the note."
+  details: "The note says a window under many forms is read once for the first 16 characters of each form and only forms whose first characters it holds are masked, and names the one case no longer tried."

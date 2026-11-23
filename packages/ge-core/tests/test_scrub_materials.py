@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
+from collections.abc import Callable
+from types import FrameType
 
 import pytest
 
@@ -10,7 +13,38 @@ from ge_core.gcp_batch.manifest import SecretPayload
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
-from ge_core.scrubber import Scrubber, nested_secrets, scrub_materials
+from ge_core.scrubber import Scrubber, nested_secrets, scrub_materials, shape_label
+
+_PADDING = ("log line without a secret in it " * 9_000)[: 256 * 1024]
+
+
+def _opaque(count: int) -> list[str]:
+    """*count* distinct secrets that share a long prefix, as a tokens array may."""
+    return [f"opaque-{i:06d}-0123456789abcdefghij" for i in range(count)]
+
+
+def _mark(secret: str) -> str:
+    """The marker a scrubber leaves where it masks *secret*."""
+    return f"[redacted:{shape_label(secret)}]"
+
+
+def _replace_calls(run: Callable[[], object]) -> int:
+    """How many `str.replace` calls *run* makes, counted by a profile hook."""
+    calls = 0
+
+    def watch(frame: FrameType, event: str, arg: object) -> None:
+        """Count one `replace` call."""
+        nonlocal calls
+        if event == "c_call" and getattr(arg, "__name__", "") == "replace":
+            calls += 1
+
+    previous = sys.getprofile()
+    sys.setprofile(watch)
+    try:
+        run()
+    finally:
+        sys.setprofile(previous)
+    return calls
 
 
 class _CountedSecret(str):
@@ -38,6 +72,60 @@ def test_building_a_scrubber_does_not_compare_each_secret_with_every_other() -> 
 
     assert len(scrubber) == len(secrets)
     assert _CountedSecret.compared < len(secrets)
+
+
+def test_scrubbing_makes_one_pass_over_the_text_however_many_secrets_are_held() -> None:
+    """A tokens array of thousands of values took one replace pass over the text each,
+    so one artifact cost a second; the pass count must not grow with the secrets."""
+    few, many = Scrubber(_opaque(3_000)), Scrubber(_opaque(6_000))
+
+    passes = _replace_calls(lambda: many(_PADDING))
+
+    assert passes == _replace_calls(lambda: few(_PADDING))
+    assert passes < 100
+
+
+def test_a_secret_the_text_holds_is_masked_among_thousands_the_text_lacks() -> None:
+    """Masking matches a scrubber holding only the secrets the text contains."""
+    secrets = _opaque(3_000)
+    held, inside = secrets[7], secrets[2_999]
+    text = f"{_PADDING[:500]}printed {held} and x{inside}y {_PADDING[500:]}"
+
+    masked = Scrubber(secrets)(text)
+
+    assert held not in masked
+    assert inside not in masked
+    assert masked == Scrubber([held, inside])(text)
+
+
+_TIE = ("qwerty123456ZXCV", "123456ZXCVbnmASD")
+_LONG_LATER = ("abcdefgh12", "efgh12ijklmnopqr")
+_PREFIX = ("token-abc123", "token-abc123XYZ789")
+_OVERLAP_CASES = [
+    # Equal-length secrets that overlap: the one registered first masks.
+    (_TIE, "qwerty123456ZXCVbnmASD", f"{_mark(_TIE[0])}bnmASD"),
+    ((_TIE[1], _TIE[0]), "qwerty123456ZXCVbnmASD", f"qwerty{_mark(_TIE[1])}"),
+    # The longer secret starts later: it masks first, leaving the shorter one's start.
+    (_LONG_LATER, "abcdefgh12ijklmnopqr", f"abcd{_mark(_LONG_LATER[1])}"),
+    # One secret is the start of another: each copy takes its own whole marker.
+    (
+        _PREFIX,
+        "token-abc123XYZ789 and token-abc123",
+        f"{_mark(_PREFIX[1])} and {_mark(_PREFIX[0])}",
+    ),
+]
+
+
+@pytest.mark.parametrize("extra", [0, 3_000])
+@pytest.mark.parametrize(("secrets", "text", "expected"), _OVERLAP_CASES)
+def test_overlapping_and_prefix_secrets_mask_the_same_whatever_their_number(
+    secrets: tuple[str, ...], text: str, expected: str, extra: int
+) -> None:
+    """Secrets mask longest first, then in registration order, whether a handful are
+    held or thousands, where the text is read in one pass."""
+    scrubber = Scrubber([*secrets, *_opaque(extra)])
+
+    assert scrubber(f"{_PADDING}{text}") == f"{_PADDING}{expected}"
 
 
 @pytest.mark.parametrize(
