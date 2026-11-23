@@ -26,3 +26,10 @@
   status: pass
   method: "reread"
   details: "Reread the Claude receipt paragraph against _findings_array and _report after PR 2712 r4: any decodable [ marks its span read, and a whole {} message is the session's report."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-prose"
+  at: "2026-11-23T22:27:48.830996Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "PR 2712 r5 finding (round 4 push): reread the receipt-parsing paragraph against _findings_array and _span_end in scripts/review_receipt.py; an array inside a balanced span that is not JSON is part of that span."

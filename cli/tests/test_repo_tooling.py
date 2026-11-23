@@ -2648,12 +2648,14 @@ def test_review_receipt_reads_past_a_stray_object(
     [
         f"The parser returned:\n\n{json.dumps([[]], indent=2)}\n\nas expected.",
         "The parser returned [\n  []\n]\nas expected.",
+        'The draft was:\n[\nnot json\n[{"file": "a.py", "line": 3, "summary": "x"}]\n]'
+        "\nas noted.",
     ],
-    ids=["outer-on-its-own-line", "outer-mid-sentence"],
+    ids=["outer-on-its-own-line", "outer-mid-sentence", "outer-not-json"],
 )
 def test_review_receipt_reads_no_array_nested_in_another(text: str) -> None:
-    """A `[]` on its own line inside a quoted `[[]]`, even one opened mid-sentence,
-    belongs to that array, which holds no findings (PR 2712 r2, r4)."""
+    """An array on its own line inside another, even one opened mid-sentence or one that
+    is not JSON, belongs to that one and is no report (PR 2712 r2, r4, r5)."""
     assert _load_review_receipt()._findings_array(text) is None
 
 

@@ -293,6 +293,25 @@ def _completed(report: dict) -> bool:
     return status == "complete" or (status == "ok" and report.get("findings") == [])
 
 
+def _span_end(text: str, start: int) -> int | None:
+    """Where the `[` at *start* closes, skipping double-quoted strings; None when the
+    text never closes it, so an unclosed `[` in prose hides nothing after it."""
+    depth, quoted, index = 0, False, start
+    while index < len(text):
+        char = text[index]
+        if quoted:
+            index += char == "\\"  # an escaped character never closes the string
+            quoted = char != '"'
+        elif char == '"':
+            quoted = True
+        elif char in "[]":
+            depth += 1 if char == "[" else -1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return None
+
+
 def _findings_array(text: str) -> list | None:
     """The built-in `/review` findings array in text, maybe empty: all of it, else the
     newest fence or line-bounded array holding one. The receipt's name binds it."""
@@ -306,6 +325,9 @@ def _findings_array(text: str) -> list | None:
             spans.append((fence.end(), json.loads(fence[1])))
         except ValueError:
             continue
+    # Review finding shown invalid (PR 2712 r5): an example array in prose reads as
+    # a report, since Git rule 6 allows prose around one and text cannot tell the two
+    # apart; the newest array wins, so a real report after an example is the one read.
     starts = {start.end() - 1: start[1] for start in _ARRAY_START.finditer(text)}
     read_to = 0
     for bracket in re.finditer(r"\[", text):  # each that decodes marks its span read
@@ -313,7 +335,10 @@ def _findings_array(text: str) -> list | None:
             continue
         try:
             value, end = _DECODER.raw_decode(text, bracket.start())
-        except ValueError:
+        except (
+            ValueError
+        ):  # a bracketed span that is not JSON still holds what it holds
+            read_to = _span_end(text, bracket.start()) or read_to
             continue
         read_to = end
         tick = starts.get(bracket.start())
