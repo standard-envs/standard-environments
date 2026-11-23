@@ -194,13 +194,14 @@ async def _drain_automatic_retries(
     service: JobService,
     sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
 ) -> None:
-    """Drain stranded decisions past locked sources, then wait in Postgres for those
-    sources' locks; only a failed batch waits on a timer."""
+    """Drain stranded decisions past held or unavailable sources; wait for locks
+    in Postgres and use a timer only for failures."""
     assert STEP_RETRY.maximum_interval is not None
     alert_after = STEP_RETRY.maximum_interval.total_seconds()
     started = time.monotonic()
     failed_attempt = batches = decided = held_retried = failed_wait = 0
     held_sources: set[UUID] = set()
+    deferred_sources: set[UUID] = set()
     waiting = False
     while True:
         try:
@@ -213,7 +214,7 @@ async def _drain_automatic_retries(
                 )
             else:
                 result = await service.automatic_retry_batch(
-                    exclude_source_job_ids=tuple(held_sources)
+                    exclude_source_job_ids=tuple(held_sources | deferred_sources)
                 )
         except Exception as exc:  # noqa: BLE001 -- retry failed batches
             delay = _backoff_delay(failed_attempt)
@@ -229,15 +230,19 @@ async def _drain_automatic_retries(
             failed_wait += delay
             failed_attempt += 1
             if waiting:
-                # After a failed waiting call a batch decides the sources whose locks
-                # freed, so one stuck lock does not hold back the rest.
+                # After a failed waiting call the next batch decides sources whose
+                # locks freed, and deferred sources return with them.
                 held_sources.clear()
+                deferred_sources.clear()
                 waiting = False
             continue
         batches += 1
         decided += len(result.sources)
+        new_deferred = set(result.deferred) - deferred_sources
+        deferred_sources.update(result.deferred)
         if waiting:
-            failed_wait = failed_attempt = 0
+            if not deferred_sources:
+                failed_wait = failed_attempt = 0
             # Review: no hot loop. That call ran once its sources' locks were free.
             # A batch holds back a due source only for a lock it skipped, and the next
             # waiting call queues on that lock. A source decided elsewhere is no longer
@@ -247,8 +252,8 @@ async def _drain_automatic_retries(
             waiting = False
             continue
         held_sources.update(result.held)
-        if not held_sources:
-            # Reset only once nothing is held, so a lock that stays stuck reaches ERROR.
+        if not held_sources and not deferred_sources:
+            # Persistent held or deferred sources keep the backoff escalating.
             failed_wait = failed_attempt = 0
         if result.sources and held_sources:
             logger.info(
@@ -261,10 +266,25 @@ async def _drain_automatic_retries(
             or result.sources
             or result.held
             or result.decided_elsewhere
+            or new_deferred
         ):
             continue
         if held_sources:
             waiting = True
+            continue
+        if deferred_sources:
+            delay = _backoff_delay(failed_attempt)
+            level = logging.ERROR if failed_wait >= alert_after else logging.WARNING
+            logger.log(
+                level,
+                "automatic retry storage unavailable sources=%d; retrying in %ss",
+                len(deferred_sources),
+                delay,
+            )
+            await sleep(delay)
+            failed_wait += delay
+            failed_attempt += 1
+            deferred_sources.clear()
             continue
         logger.info(
             "automatic retry startup drain complete decided=%s held_retried=%s "

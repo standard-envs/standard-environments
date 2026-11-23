@@ -1145,6 +1145,11 @@ since in production they were mostly quotas that reset hours later.
   `source_jobs` path is the checked reference, and the Batch launch reads that path
   (`_foreign_regrade_reference`), never the source's handle. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
+  If a GCP Batch source's retained evidence is temporarily unreachable, the automatic
+  scheduler leaves that source undecided while committing healthy sources from any lane.
+  The startup drain skips the unavailable source until other due work is drained, then
+  retries it with failure backoff; a named finish fails retryably so Temporal retries it.
+  An operator Regrade still fails the request with 503 without a partial replacement.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
   Since 2026-10-28 that holds only while the Harbor that recorded the refusal is the one

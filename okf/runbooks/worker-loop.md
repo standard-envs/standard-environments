@@ -1872,12 +1872,16 @@ waits are cancelled; a worker durability test covers a wait parked on a live job
 `orphan reconcile complete` reports each deployment's total released and terminal retry
 candidates seen and released. Since ticket 2272-polling-findings (2026-11-19), held sources
 wait in Postgres and log nothing while they wait. Each waiting call names up to a batch's
-source limit of them. A lock wait past its 2 s `lock_timeout` is a batch failure, after
-which a skip-locked batch decides the sources whose locks freed and holds the rest. Batch
+source limit of them. A lock wait past its 2 s `lock_timeout` is a batch failure. That backoff also
+returns deferred sources to the next batch, then a skip-locked batch decides the
+sources whose locks freed and holds the rest. Batch
 failures wait on the existing worker backoff, and once those waits reach the job step's
-maximum retry interval the next failure logs ERROR. The backoff resets only after a call
-that leaves no source held, so the drain reaches that ERROR when one lock stays stuck through
-every waiting call;
+maximum retry interval the next failure logs ERROR. A GCP Batch source whose retained
+evidence is temporarily unreachable remains undecided while healthy sources from any lane
+are drained; `automatic retry storage unavailable` reports the deferred count and retry delay.
+The drain then retries the deferred sources on the same failure backoff. The backoff resets
+only after a call that leaves no source held or deferred, so the drain reaches ERROR when one
+lock or evidence outage persists;
 repeated unexpected drain-task deaths
 escalate likewise. Those logs require a failure to recur; a task stuck inside an operation
 produces no new log until that operation returns. ERROR log severity is visible in Cloud Logging.

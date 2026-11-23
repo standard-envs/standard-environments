@@ -25,6 +25,71 @@ async def test_a_failed_drain_is_restarted_after_a_failure_wait(monkeypatch) -> 
     sleep.assert_awaited_once_with(5)
 
 
+async def test_a_deferred_source_waits_after_healthy_work_then_recovers() -> None:
+    """A storage outage skips the source, backs off, then retries it once."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    bad, healthy = uuid4(), uuid4()
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    batch = AsyncMock(
+        side_effect=[
+            AutomaticRetryBatchResult(1, 1, 0, 0, sources=(healthy,), deferred=(bad,)),
+            empty,
+            AutomaticRetryBatchResult(1, 1, 0, 0, sources=(bad,)),
+            empty,
+        ]
+    )
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+
+    await main._drain_automatic_retries(service, sleep=sleep)
+
+    sleep.assert_awaited_once_with(5)
+    assert [call.kwargs for call in batch.await_args_list] == [
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": (bad,)},
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": ()},
+    ]
+
+
+async def test_a_persistent_source_outage_backs_off_without_starving_other_work() -> (
+    None
+):
+    """A repeated source failure backs off while later healthy work still commits."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    bad, healthy = uuid4(), uuid4()
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    deferred = AutomaticRetryBatchResult(0, 0, 0, 0, deferred=(bad,))
+    decided = AutomaticRetryBatchResult(1, 1, 0, 0, sources=(healthy,))
+    recovered = AutomaticRetryBatchResult(1, 1, 0, 0, sources=(bad,))
+    batch = AsyncMock(
+        side_effect=[deferred, decided, empty, deferred, empty, recovered, empty]
+    )
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+
+    await main._drain_automatic_retries(service, sleep=sleep)
+
+    assert [call.args for call in sleep.await_args_list] == [(5,), (10,)]
+    assert [call.kwargs for call in batch.await_args_list] == [
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": (bad,)},
+        {"exclude_source_job_ids": (bad,)},
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": (bad,)},
+        {"exclude_source_job_ids": ()},
+        {"exclude_source_job_ids": ()},
+    ]
+
+
 async def test_a_held_source_is_decided_by_one_waiting_call_and_never_a_sleep(
     caplog,
 ) -> None:
@@ -137,6 +202,53 @@ async def test_a_timed_out_waiting_call_backs_off_then_a_batch_decides_a_freed_s
     )
 
 
+async def test_a_lock_timeout_returns_a_deferred_source_on_the_same_backoff() -> None:
+    """A stuck lock's timeout backs off, then the deferred source is eligible again.
+    One stuck lock does not keep a recovered source out of the next batch."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    deferred, stuck = uuid4(), uuid4()
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    calls: list[dict[str, set]] = []
+
+    async def batch(**kwargs: object) -> AutomaticRetryBatchResult:
+        """Record each batch and finish on both the old and the fixed call order."""
+        calls.append({key: set(ids) for key, ids in kwargs.items()})
+        step = len(calls)
+        if step == 1:
+            return AutomaticRetryBatchResult(
+                0, 0, 0, 0, held=(stuck,), deferred=(deferred,)
+            )
+        if step == 3:
+            raise lock_timeout()
+        if step == 4:
+            return AutomaticRetryBatchResult(
+                1, 1, 0, 0, sources=(deferred,), held=(stuck,)
+            )
+        if step == 6:
+            return AutomaticRetryBatchResult(1, 0, 1, 0, sources=(stuck,))
+        return empty
+
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+
+    await main._drain_automatic_retries(service, sleep=sleep)
+
+    sleep.assert_awaited_once_with(5)
+    assert calls == [
+        {"exclude_source_job_ids": set()},
+        {"exclude_source_job_ids": {deferred, stuck}},
+        {"source_job_ids": {stuck}},
+        {"exclude_source_job_ids": set()},
+        {"exclude_source_job_ids": {stuck}},
+        {"source_job_ids": {stuck}},
+        {"exclude_source_job_ids": set()},
+    ]
+
+
 async def test_a_lock_stuck_through_every_waiting_call_backs_off_further_and_escalates(
     caplog,
 ) -> None:
@@ -167,6 +279,35 @@ async def test_a_lock_stuck_through_every_waiting_call_backs_off_further_and_esc
         for record in caplog.records
         if "batch failed" in record.getMessage()
     ] == ["WARNING"] * 4 + ["ERROR"]
+
+
+async def test_a_storage_outage_through_the_retry_window_escalates(caplog) -> None:
+    """A source deferred on every pass keeps the backoff growing, so the drain logs
+    ERROR past the step's maximum retry interval, then decides it once storage is up."""
+    import logging
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    bad = uuid4()
+    deferred = AutomaticRetryBatchResult(0, 0, 0, 0, deferred=(bad,))
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    recovered = AutomaticRetryBatchResult(1, 1, 0, 0, sources=(bad,))
+    outage = [step for _ in range(5) for step in (deferred, empty)]
+    batch = AsyncMock(side_effect=[*outage, recovered, empty])
+    service: Any = SimpleNamespace(automatic_retry_batch=batch)
+    sleep = AsyncMock()
+    with caplog.at_level(logging.INFO, logger="ge_worker"):
+        await main._drain_automatic_retries(service, sleep=sleep)
+
+    assert [call.args[0] for call in sleep.await_args_list] == [5, 10, 20, 30, 30]
+    assert [
+        record.levelname
+        for record in caplog.records
+        if "storage unavailable" in record.getMessage()
+    ] == ["WARNING"] * 4 + ["ERROR"]
+    assert batch.await_count == 12
 
 
 async def test_repeated_drain_crashes_escalate_after_backoff(

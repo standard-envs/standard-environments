@@ -196,6 +196,7 @@ from ge_api.services.skill_refinement import (
     uncollected_refinements,
 )
 from ge_api.services.studio_control import StudioLoadJob
+from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
     configure_runner_publications,
@@ -6863,7 +6864,11 @@ class JobService:
             if row.status is RunStatus.FAILED:
                 # A lock wait past its timeout fails the step after the commit above,
                 # so the activity's retry repeats only the decision.
-                await self._schedule_automatic_retries(session, source_job_ids=[job_id])
+                result = await self._schedule_automatic_retries(
+                    session, source_job_ids=[job_id]
+                )
+                if result.deferred:
+                    raise TaskStorageUnreachable()
             await session.commit()
         # Last, so no step before the workflow's end waits on trace extraction.
         await self._save_trial_copies(job_id)

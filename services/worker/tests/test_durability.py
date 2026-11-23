@@ -3737,9 +3737,9 @@ async def _failed_and_owned(session, service: JobService) -> tuple[JobSubmission
     return failed, owners[failed.job_id]
 
 
-def _answers(monkeypatch, *results) -> None:
+def _answers(monkeypatch, *results) -> list:
     """Make each call of the batch retry decision return, or raise, the next of
-    *results*."""
+    *results*; the returned list holds the answers not yet asked for."""
     queue = list(results)
 
     async def schedule(*_, **__):
@@ -3751,6 +3751,7 @@ def _answers(monkeypatch, *results) -> None:
     monkeypatch.setattr(
         "ge_worker.service.schedule_automatic_run_group_retries", schedule
     )
+    return queue
 
 
 async def test_a_timed_out_retry_decision_fails_the_finish_and_its_retry_repeats_it(
@@ -3798,6 +3799,51 @@ async def test_a_timed_out_retry_decision_fails_the_finish_and_its_retry_repeats
 
     await session.refresh(failed)
     assert {c.key: getattr(failed, c.key) for c in columns} == before
+    copies.assert_awaited_once_with(failed.job_id)
+    reviews.assert_awaited_once_with(job_id=failed.job_id)
+
+
+async def test_a_deferred_retry_fails_finish_until_the_source_store_recovers(
+    session, users, runner, worker_settings, monkeypatch
+) -> None:
+    """A deferred named decision retries the finish before copies or reviews."""
+    from unittest.mock import AsyncMock
+
+    from temporalio.exceptions import ApplicationError
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities
+    from ge_worker.workflows.payloads import JobStep
+
+    service = make_service(session, runner, worker_settings)
+    failed, run_id = await _failed_and_owned(session, service)
+    unasked = _answers(
+        monkeypatch,
+        AutomaticRetryBatchResult(0, 0, 0, 0, deferred=(failed.job_id,)),
+        AutomaticRetryBatchResult(1, 1, 0, 0, sources=(failed.job_id,)),
+    )
+    copies, reviews = AsyncMock(), AsyncMock()
+    monkeypatch.setattr(service, "_save_trial_copies", copies)
+    monkeypatch.setattr(service, "prepare_human_reviews", reviews)
+    activities = JobActivities(
+        service,
+        object(),
+        TemporalSettings(),
+        host_queue=None,
+    )
+    step = JobStep(job_id=str(failed.job_id), run_id=run_id)
+
+    with pytest.raises(ApplicationError) as raised:
+        await activities.finish(step)
+    assert raised.value.non_retryable is False
+    copies.assert_not_awaited()
+    reviews.assert_not_awaited()
+    assert len(unasked) == 1
+
+    await activities.finish(step)
+
+    assert unasked == []
     copies.assert_awaited_once_with(failed.job_id)
     reviews.assert_awaited_once_with(job_id=failed.job_id)
 
