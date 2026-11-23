@@ -26,3 +26,10 @@
   status: pass
   method: "Re-read the revision-check sentence after review: a missing cpu-throttling annotation is treated like true, and traffic is re-read after the apply. Against Cloud Run's documented default as quoted in the review, not run live."
   details: "A missing annotation counts as needing the apply; traffic is checked again after it."
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:59:42.918419Z"
+  kind: reread
+  status: pass
+  method: "Re-read the post-apply traffic sentence after review: it now names the update-traffic --to-latest command for the gateway service. The command was not run."
+  details: "The note says how to move pinned traffic to the newest revision."
