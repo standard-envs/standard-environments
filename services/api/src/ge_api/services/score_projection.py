@@ -1576,8 +1576,7 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     )
     from ge_api.services.leaderboard_model_refresh import backfill_model_setups
 
-    headers = await backfill_dataset_headers(sessions)
-    logger.info("created dataset rounds headers headers=%d", headers)
+    await backfill_dataset_headers(sessions)
     backfilled = await backfill_stored_pages(sessions)
     untimed = await mark_untimed_pages(sessions)
     roundless = await mark_roundless_pages(sessions)

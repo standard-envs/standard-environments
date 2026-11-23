@@ -1814,10 +1814,12 @@ async def backfill_dataset_headers(sessions: async_sessionmaker[AsyncSession]) -
     in one statement, asking no build; a failure is logged as an error and returns 0."""
     try:
         async with sessions() as session, session.begin():
-            return await create_dataset_headers(session)
+            created = await create_dataset_headers(session)
     except Exception:
         logger.exception("dataset header backfill failed")
         return 0
+    logger.info("created dataset rounds headers headers=%d", created)
+    return created
 
 
 def _untimed(table: str, key: str, page: str) -> str:

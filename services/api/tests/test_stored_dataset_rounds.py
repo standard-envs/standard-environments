@@ -654,7 +654,8 @@ async def test_a_second_build_scores_after_the_first_commits(
                 config_version="4.0.0",
                 finished_at=STARTED + timedelta(hours=2),
             )
-            await drain_score_queue(writer)
+            # The drain's own rebuild would queue behind the paused build's header lock.
+            await drain_score_queue(writer, rebuild=False)
             await writer.commit()
             # The database's one-shot deadline proves the wait: a build that needs the
             # header while the first holds it is refused (55P03), none that skips it.
@@ -771,3 +772,30 @@ async def test_a_listed_gap_is_where_a_visitor_differs(session, users) -> None:
     assert visitor_stored.incomplete_round_total == 1
     assert visitor_stored.nearest_incomplete_round is not None
     assert visitor_stored.nearest_incomplete_round.missing_tasks == []
+
+
+async def test_names_are_not_read_when_no_share_has_a_user(session) -> None:
+    """A page whose shares name no user issues no statement and still carries a null
+    display name on each share."""
+    rounds: list[dict[str, Any]] = [
+        {"contributors": [{"user_id": None, "attributed": 1.0}]},
+        {"contributors": []},
+    ]
+    connection = (await session.connection()).sync_connection
+    seen: list[str] = []
+
+    def count(conn, cursor, statement, *args) -> None:  # noqa: ANN001
+        """Record each statement the call issues."""
+        seen.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", count)
+    try:
+        named = await with_names(session, rounds)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", count)
+
+    assert seen == []
+    assert named[0]["contributors"] == [
+        {"user_id": None, "attributed": 1.0, "display_name": None}
+    ]
+    assert named[1]["contributors"] == []

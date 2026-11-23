@@ -307,10 +307,12 @@ async def with_names(
         for share in round_["contributors"]
         if share["user_id"] is not None
     }
-    named = await session.execute(
-        sa.select(User.user_id, User.display_name).where(User.user_id.in_(users))
-    )
-    names = dict(named.tuples().all())
+    names: dict[Any, str | None] = {}
+    if users:
+        named = await session.execute(
+            sa.select(User.user_id, User.display_name).where(User.user_id.in_(users))
+        )
+        names = dict(named.tuples().all())
     return [
         {
             **round_,

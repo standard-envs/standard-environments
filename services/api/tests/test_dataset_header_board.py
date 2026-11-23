@@ -296,9 +296,8 @@ async def test_a_failed_header_build_keeps_the_rows_and_the_mark(
 async def test_a_mark_made_while_the_rows_build_waits_for_nobody_and_survives(
     isolated_engine, monkeypatch, seeded: bool
 ) -> None:
-    """A run end marks the header while another process holds it to rebuild: the marker
-    is not refused (55P03 would show a wait), and its newer mark outlives the pass, so
-    one more pass writes the rows that include its trial."""
+    """A run end marks the header while another process holds it to rebuild: it is not
+    refused, and its newer mark outlives the pass and drives one more."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
     )
@@ -371,9 +370,8 @@ async def test_a_mark_made_while_the_rows_build_waits_for_nobody_and_survives(
 async def test_a_trial_with_a_nan_cost_stops_at_the_projection_for_every_board(
     session, users, caplog
 ):
-    """A NaN cost fails the family's projection before any board is marked, so the
-    header and a group's board keep their rows unmarked and the queue row stays; the
-    drain after the value is fixed marks and builds both."""
+    """A NaN cost fails the family's projection before any board is marked, and the
+    queue row stays; the drain after the value is fixed marks and builds the boards."""
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members)
     (first, _), _ = await _round(session, members)
@@ -478,6 +476,31 @@ async def test_a_failed_backfill_logs_an_error_with_its_exception(
     (record,) = [r for r in caplog.records if "backfill failed" in r.getMessage()]
     assert record.levelno == logging.ERROR
     assert record.exc_info and "header insert failed" in str(record.exc_info[1])
+
+
+async def test_the_start_pass_logs_no_created_count_when_the_backfill_failed(
+    session, users, monkeypatch, caplog
+):
+    """A failed backfill leaves no `created ... headers=0` line, which would read as a
+    pass that found nothing to make; a working one logs its count."""
+    await _publication(session, name="count-a", seed="a", task_count=1)
+
+    async def broken(*args, **kwargs):
+        """Fail as a database error would."""
+        raise RuntimeError("header insert failed")
+
+    real = analyze_stats.create_dataset_headers
+    monkeypatch.setattr(analyze_stats, "create_dataset_headers", broken)
+    with caplog.at_level(logging.INFO):
+        await project_queued(_sessions(session))
+    assert not [r for r in caplog.records if "created dataset rounds" in r.getMessage()]
+
+    monkeypatch.setattr(analyze_stats, "create_dataset_headers", real)
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        await project_queued(_sessions(session))
+    (line,) = [r for r in caplog.records if "created dataset rounds" in r.getMessage()]
+    assert line.getMessage().endswith("headers=1")
 
 
 async def test_the_start_pass_starts_an_owner_whose_only_mark_is_the_header(

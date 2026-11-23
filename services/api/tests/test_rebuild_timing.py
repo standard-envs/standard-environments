@@ -361,9 +361,11 @@ async def test_a_dataset_pass_logs_the_same_line_with_its_own_locks_and_reads(
         str(dataset),
         1,
     )
-    # One lock in the group's step and one in the judge's: only the first is lock time.
-    assert len(locks) == 2
-    assert (fields["lock_ms"], fields["leaderboard_ms"]) == (1000, 2000 * len(reads))
+    # A lock in each of the header's, group's and judge's steps: only the group's is
+    # lock time, and the header's is rounds time.
+    assert len(locks) == 3
+    assert (fields["lock_ms"], fields["rounds_ms"]) == (1000, 1000)
+    assert fields["leaderboard_ms"] == 2000 * len(reads)
 
 
 async def test_a_dirty_dataset_setup_is_counted_too(
