@@ -2613,15 +2613,48 @@ def test_review_receipt_finds_the_array_a_later_line_or_fence_follows(
     assert _load_review_receipt()._findings_array(text) == [_FINDING]
 
 
-def test_review_receipt_reads_past_a_stray_object_in_the_newest_message() -> None:
-    """A `{}` in the newest message's prose is no report; an older array counts."""
-    events = _session_receipt(
-        [(None, "`[]`\n\nClean."), (None, "Returned `{}` for the cache.")], "Done."
-    )
+def test_review_receipt_reads_a_bare_array_over_several_lines() -> None:
+    """A pretty-printed array between prose, which Git rule 6 allows bare (PR 2712)."""
+    text = f"Found one:\n\n{json.dumps([_FINDING], indent=2)}\n\nThat is all."
+
+    assert _load_review_receipt()._findings_array(text) == [_FINDING]
+
+
+@pytest.mark.parametrize(
+    "messages, result",
+    [
+        ([(None, "`[]`\n\nClean."), (None, "Returned `{}` for the cache.")], "Done."),
+        ([(None, "`[]`\n\nClean.")], "Returned `{}` for the cache."),
+    ],
+    ids=["newest-message", "final-recap"],
+)
+def test_review_receipt_reads_past_a_stray_object(
+    messages: list[tuple[str | None, str]], result: str
+) -> None:
+    """A `{}` in prose, the newest message's or the recap's, is no report; an older
+    array counts (PR 2712)."""
+    events = _session_receipt(messages, result)
 
     report = _load_review_receipt()._report(events[-1], events, HEAD[:9])
 
     assert report == {"status": "complete", "findings": []}
+
+
+def test_review_receipt_takes_the_array_from_pr_2711_messages_under_a_prose_recap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 2711's prose receipt with only its opening line as the recap: the array is
+    then in the session's own message alone (PR 2712)."""
+    fixture = Path(__file__).parent / "data" / "review_receipt_d3a6629536_prose.json"
+    events = json.loads(fixture.read_text(encoding="utf-8"))
+    events[-1]["result"] = "I found no bugs in this change."
+    main, reviewed = _two_commit_repo(tmp_path)
+    (tmp_path / ".review").mkdir()
+    receipt = tmp_path / ".review" / f"{reviewed[:9]}.json"
+    receipt.write_text(json.dumps(events), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert _load_review_receipt().reviewed_head(receipt, main) == (reviewed, "")
 
 
 @pytest.mark.parametrize(

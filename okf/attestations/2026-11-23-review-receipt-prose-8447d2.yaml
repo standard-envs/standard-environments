@@ -5,3 +5,10 @@
   status: pass
   method: "reread"
   details: "Reread the Claude receipt paragraph against review_receipt.py _findings_array and _report after accepting an array on a line of its own and the newest own-message array."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-prose"
+  at: "2026-11-23T19:35:22.641826Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Claude receipt paragraph against _findings_array and _report after PR 2712 round 1: line-bounded arrays over several lines, and a {} in prose no longer counts as a report."

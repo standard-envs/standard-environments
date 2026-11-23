@@ -28,8 +28,10 @@ _PATH = re.compile(r"/[\w.@/-]+")
 _FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
 # The built-in review's array may follow a fence in any language; only it reads these.
 _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
-# Or it is a line of its own, maybe in inline code; an array mid-sentence is prose.
-_ARRAY_LINE = re.compile(r"^[ \t]*(`?)(\[.*\])\1[ \t\r]*$", re.M)
+# Or it opens a line and ends one, maybe over several, maybe in inline code; an
+# array mid-sentence is prose.
+_ARRAY_START = re.compile(r"^[ \t]*(`?)\[", re.M)
+_DECODER = json.JSONDecoder()
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -293,19 +295,26 @@ def _completed(report: dict) -> bool:
 
 def _findings_array(text: str) -> list | None:
     """The built-in `/review` findings array in text, maybe empty: all of it, else the
-    newest fence or array-only line holding one. The receipt's name binds it."""
+    newest fence or line-bounded array holding one. The receipt's name binds it."""
     try:
         return _as_findings(json.loads(text))
     except ValueError:
         pass
-    spans = [(m.end(), m[1]) for m in _ANY_FENCE.finditer(text)]
-    spans += [(m.end(), m[2]) for m in _ARRAY_LINE.finditer(text)]
-    for _, span in sorted(spans, reverse=True):  # a later `[see above]` hides nothing
+    spans: list[tuple[int, object]] = []
+    for fence in _ANY_FENCE.finditer(text):
         try:
-            findings = _as_findings(json.loads(span))
+            spans.append((fence.end(), json.loads(fence[1])))
         except ValueError:
             continue
-        if findings is not None:
+    for start in _ARRAY_START.finditer(text):
+        try:
+            value, end = _DECODER.raw_decode(text, start.end() - 1)
+        except ValueError:
+            continue
+        if text[end:].split("\n", 1)[0].strip(" \t\r") == start[1]:
+            spans.append((end, value))
+    for _, value in sorted(spans, key=lambda span: span[0], reverse=True):
+        if (findings := _as_findings(value)) is not None:  # a later `[1]` hides nothing
             return findings
     return None
 
@@ -374,7 +383,7 @@ def _report(final: dict, events: list, name: str) -> dict | None:
         return stated
     if (findings := _findings_array(result)) is not None:
         return {"status": "complete", "findings": findings}
-    if stated is not _NOT_JSON:  # else a prose summary: read the session's own messages
+    if stated is not _NOT_JSON and stated != {}:  # else prose: read the session's own
         return stated if isinstance(stated, dict) else None
     texts = [
         str(block.get("text") or "")
