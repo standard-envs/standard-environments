@@ -1,0 +1,67 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:23.419094Z"
+  kind: reread
+  status: pass
+  method: "Re-read the row-lock rule under 'Stored score projection' (lines 1600-1612) against ge_worker/service.py JobService._fail_studio_load_losses (now with_for_update={\"key_share\": True}), services/api/tests/test_row_lock_strength.py (red on main at that site, green after) and its empty KEEPS_FOR_UPDATE; the rest of the note was not re-read."
+  details: "No text change: the rule already says a job row lock is FOR NO KEY UPDATE; the one worker site that had been FOR UPDATE since #2663 now follows it."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/row-lock"
+  at: "2026-11-23T12:04:25.138112Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because service.py changed one job row lock's strength (FOR UPDATE to FOR NO KEY UPDATE in _fail_studio_load_losses). Searched each note for FOR UPDATE, NO KEY UPDATE, KEY SHARE, key_share and _fail_studio_load_losses; the hits that exist concern other locks (credential rotation, run groups, campaigns, purge, licence refresh, deadline sessions, cache price rows), none the Studio load failure path. The notes were not otherwise read."
