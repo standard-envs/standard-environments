@@ -171,8 +171,20 @@ the commit (see "Marks and the rebuild"). The writers:
   unscored skip, the projection, the run-end reads
   (`run_lock_ms`, every `runs_ended` call with its lock wait), the rest of the family loop
   (`marks_ms`), `follow_queued_jobs` (`campaign_ms`), the comparisons and the whole drain. A
-  failed or retried attempt counts in its step, so the steps sum to `total_ms` to within
-  rounding and the microseconds of the listener's setup. The line's logger is opened at INFO
+  failed or retried attempt counts in its step. `family_lock_ms` measures initial
+  acquisition of the score-family locks before the marks loop begins.
+
+  The marks sub-laps show the initial turn lock, owner locks, holdings reads and rereads,
+  per-owner mark selection, and mark writes. They break down `marks_ms`. `owners` counts
+  distinct holding owners the mark loop examined, and `setup_rows` counts rows it examined
+  for model-group marks. `db_ms` measures elapsed time within the driver's cursor calls
+  during the drain, including lock wait, network time and client scheduling around the
+  call. The difference from `total_ms` is elapsed time outside cursor calls.
+
+  `projection_to_commit_ms` runs from the earliest successful projection in the drain to
+  its outer transaction's commit. It is zero if the drain did not project or its transaction
+  did not commit. The original `total_ms` still ends when the drain exits.
+  The line's logger is opened at INFO
   by `ge_core.process_logging.info_line`, as the `process_cpu` line is, so it reaches the log
   in the API, whose root level is WARNING, as well as in the worker. A board reads
   only trials, so a queue row marks when it is family-wide (a task row inserted, changed or

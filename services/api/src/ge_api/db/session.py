@@ -206,6 +206,22 @@ def _ask_listings(session: Session) -> None:
 
 
 @event.listens_for(Session, "after_commit")
+def _log_score_drain_timings(session: Session) -> None:
+    """Release savepoint measurements, logging drain commit windows on root commit."""
+    from ge_api.services.score_projection import commit_drain_timings
+
+    commit_drain_timings(session)
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _end_score_drain_timings(session: Session, transaction: SessionTransaction) -> None:
+    """Discard uncommitted drain measurements when their transaction ends."""
+    from ge_api.services.score_projection import discard_drain_timings
+
+    discard_drain_timings(session, transaction)
+
+
+@event.listens_for(Session, "after_commit")
 def _log_job_failures(session: Session) -> None:
     """The production job-failure alert counts these lines (infra/control-plane/dev)."""
     pending = session.info.get(_FAILED_KEY)

@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_session, async_sessionmaker
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, SessionTransaction
 from sqlalchemy.util import await_only
 
 from ge_api.db.background import retry_beside
@@ -57,7 +57,12 @@ from ge_api.services.metric_registry import (
     TrialMetricInput,
     extract_metrics,
 )
-from ge_api.services.pass_timing import lap
+from ge_api.services.pass_timing import (
+    DRAIN_BOARD_STEPS,
+    DRAIN_BOARD_TIMING,
+    DrainBoardTiming,
+    lap,
+)
 from ge_api.services.retained_metrics import (
     RETAINED_METRIC_FIELDS,
     RETAINED_METRIC_LABELS,
@@ -100,6 +105,79 @@ DEFER_KEY = "score_deferred"
 LOCK_FAILED_KEY = "score_lock_failed"
 #: SQLSTATEs worth an immediate retry: serialization, deadlock, lock not available.
 TRANSIENT_STATES = frozenset({"40001", "40P01", "55P03"})
+_DRAIN_TIMING_KEY = "score_drain_timings"
+
+
+@dataclass(eq=False)
+class _DrainLine:
+    """A drain's exit measurements, held until its successful projection commits."""
+
+    clock: Callable[[], float]
+    values: tuple[int, ...] | None = None
+
+    def log(self, projected_at: float | None = None) -> None:
+        """Emit completed measurements, with zero hold time when nothing committed."""
+        if self.values is None:
+            return
+        held = 0.0 if projected_at is None else self.clock() - projected_at
+        _drain_line.info(
+            "score drain families=%d jobs=%d statements=%d skip_ms=%d "
+            "projection_ms=%d run_lock_ms=%d marks_ms=%d campaign_ms=%d "
+            "comparisons_ms=%d total_ms=%d family_lock_ms=%d turn_lock_ms=%d "
+            "owner_lock_ms=%d holdings_ms=%d mark_select_ms=%d mark_write_ms=%d "
+            "owners=%d setup_rows=%d db_ms=%d projection_to_commit_ms=%d",
+            *self.values,
+            round(held * 1000),
+        )
+
+
+def _note_projection(session: Session, line: _DrainLine) -> None:
+    """Keep the earliest projection end that survives this transaction's savepoints."""
+    owner = session.get_nested_transaction() or session.get_transaction()
+    frames = session.info.setdefault(_DRAIN_TIMING_KEY, {})
+    frame = frames.setdefault(owner, {})
+    frame.setdefault(line, line.clock())
+
+
+def commit_drain_timings(session: Session) -> None:
+    """Merge released savepoints' measurements, or log them after root commit."""
+    frames = session.info.get(_DRAIN_TIMING_KEY)
+    if not frames:
+        return
+    nested = session.get_nested_transaction()
+    if nested is not None:
+        parent = frames.setdefault(nested.parent, {})
+        for line, ended in frames.pop(nested, {}).items():
+            parent[line] = min(parent.get(line, ended), ended)
+        return
+    for frame in session.info.pop(_DRAIN_TIMING_KEY).values():
+        for line, ended in frame.items():
+            line.log(ended)
+
+
+def discard_drain_timings(session: Session, transaction: SessionTransaction) -> None:
+    """Drop an ended frame; uncommitted completed drains log a zero commit window."""
+    frames = session.info.get(_DRAIN_TIMING_KEY)
+    if frames is None:
+        return
+    discarded = [frames.pop(transaction, {})]
+    if transaction.parent is None:
+        discarded.extend(frames.values())
+        session.info.pop(_DRAIN_TIMING_KEY, None)
+    for frame in discarded:
+        for line in frame:
+            line.log()
+
+
+def _finish_drain_line(session: Session, line: _DrainLine, raised: bool) -> None:
+    """Buffer successful drains; raised or projection-free calls log at drain exit."""
+    frames = session.info.get(_DRAIN_TIMING_KEY, {})
+    if not raised and any(line in frame for frame in frames.values()):
+        return
+    for frame in frames.values():
+        frame.pop(line, None)
+    line.log()
+
 
 OUTCOME_FIELDS = tuple(
     column.name
@@ -917,43 +995,84 @@ def _lap(laps: dict[str, float], step: str) -> AbstractContextManager[None]:
 async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
     """Project *queued* rows per family, mark the boards holding them, ask for their
     rebuild after commit and move campaign cells; returns the failures."""
-    tally = _Tally()
 
-    def count(*_args: object) -> None:
-        """Count one statement the drain's connection sends."""
+    def clock() -> float:
+        """Read the drain's patchable monotonic clock."""
+        return time.monotonic()
+
+    line = _DrainLine(clock)
+    tally = _Tally(board=DrainBoardTiming(clock), line=line)
+    cursors: dict[Any, float] = {}
+
+    def count(
+        _conn: Any, _cursor: Any, _sql: Any, _args: Any, context: Any, _many: Any
+    ) -> None:
+        """Count one statement and start its client-side cursor duration."""
         tally.statements += 1
+        cursors[context] = clock()
+
+    def finished(
+        _conn: Any, _cursor: Any, _sql: Any, _args: Any, context: Any, _many: Any
+    ) -> None:
+        """Add a cursor's driver, network and scheduling time, not server CPU time."""
+        if (began := cursors.pop(context, None)) is not None:
+            tally.laps["db"] = tally.laps.get("db", 0.0) + clock() - began
+
+    def failed(context: sa.ExceptionContext) -> None:
+        """Account for a failed cursor only when this drain started its context."""
+        if context.connection is connection:
+            finished(None, None, None, None, context.execution_context, None)
 
     # Review (take the connection only once rows remain) does not hold: every caller
     # (project_pending, _project_families, testing.drain_score_queue) has just run a
     # statement on this session, so this returns the connection it holds.
     connection = (await session.connection()).sync_connection
-    started = time.monotonic()
+    assert connection is not None
+    started = clock()
     sa.event.listen(connection, "before_cursor_execute", count)
+    sa.event.listen(connection, "after_cursor_execute", finished)
+    sa.event.listen(connection.engine, "handle_error", failed)
+    token = DRAIN_BOARD_TIMING.set(None)
     session.info[DRAINING_KEY] = True
+    raised = True
     try:
-        return await _drain(session, queued, tally)
+        result = await _drain(session, queued, tally)
+        raised = False
+        return result
     finally:
+        DRAIN_BOARD_TIMING.reset(token)
         session.info.pop(DRAINING_KEY, None)
         sa.event.remove(connection, "before_cursor_execute", count)
+        sa.event.remove(connection, "after_cursor_execute", finished)
+        sa.event.remove(connection.engine, "handle_error", failed)
         # Logged for any call given rows, raised or not, with what it counted so far.
         if queued:
             laps = {**tally.laps, "marks": tally.marks()}
-            _drain_line.info(
-                "score drain families=%d jobs=%d statements=%d skip_ms=%d "
-                "projection_ms=%d run_lock_ms=%d marks_ms=%d campaign_ms=%d "
-                "comparisons_ms=%d total_ms=%d",
+            line.values = (
                 tally.families,
                 len(tally.projected),
                 tally.statements,
                 *(round(laps.get(step, 0.0) * 1000) for step in DRAIN_STEPS),
-                round((time.monotonic() - started) * 1000),
+                round((clock() - started) * 1000),
+                round(laps.get("family_lock", 0.0) * 1000),
+                round(laps.get("turn_lock", 0.0) * 1000),
+                *(
+                    round(tally.board.laps.get(step, 0.0) * 1000)
+                    for step in DRAIN_BOARD_STEPS
+                ),
+                len(tally.board.owners),
+                tally.board.setup_rows,
+                round(laps.get("db", 0.0) * 1000),
             )
+            _finish_drain_line(session.sync_session, line, raised)
 
 
 @dataclass
 class _Tally:
     """What one `drain` call has counted, readable even after it raised."""
 
+    board: DrainBoardTiming
+    line: _DrainLine
     laps: dict[str, float] = field(default_factory=dict)
     families: int = 0
     projected: set[UUID] = field(default_factory=set)
@@ -1072,7 +1191,7 @@ async def _decide(
 
 
 async def _project_and_mark(
-    session: AsyncSession, org: str, name: str, plan: _Plan, laps: dict[str, float]
+    session: AsyncSession, org: str, name: str, plan: _Plan, tally: _Tally
 ) -> None:
     """Project one family, mark the boards its decision named, ask for their rebuild
     and dequeue its rows; every lock it needs is held already."""
@@ -1082,10 +1201,11 @@ async def _project_and_mark(
     from ge_api.services.analyze_stats import mark_family_boards
 
     rows, jobs = plan.rows, plan.jobs
-    with _lap(laps, "projection"):
+    with _lap(tally.laps, "projection"):
         digests = await project_changes(
             session, [(org, name, row.job_id) for row in rows]
         )
+    _note_projection(session.sync_session, tally.line)
     owners: list[tuple[str, UUID]] = []
     # Review (a run end that skips the drain strands a held mark) does not hold: a
     # status change drains, a retry decision asks, a cancel asks at its commit, a
@@ -1177,12 +1297,15 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     failed = 0
     # A lock that fails queues its rows for the next change, which this transaction's
     # commit leaves: it cannot lock a family once the marks have begun.
-    if error := await _isolated(session, partial(lock_families, session, families)):
+    with _lap(laps, "family_lock"):
+        error = await _isolated(session, partial(lock_families, session, families))
+    if error:
         ids = [row.queue_id for row in queued]
         await _fail(session, ids, "families", error)
         session.info.setdefault(LOCK_FAILED_KEY, set()).update(ids)
         failed, queued = len(families), []
     tally.looping = time.monotonic()
+    DRAIN_BOARD_TIMING.set(tally.board)
     by_family: dict[tuple[str, str], list[Any]] = {}
     for row in queued:
         by_family.setdefault((row.task_org, row.task_name), []).append(row)
@@ -1197,7 +1320,8 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     asked_runs = await settled_runs(session, asked)
     own = {job for plan in plans.values() for job in plan.jobs}
     planned_runs = await settled_runs(session, own) | asked_runs
-    await lock_runs(session, planned_runs)
+    with _lap(laps, "turn_lock"):
+        await lock_runs(session, planned_runs)
     errors: dict[tuple[str, str], Exception] = {}
     for family, plan in plans.items():
         if error := await _isolated(
@@ -1223,7 +1347,7 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     for (org, name), plan in plans.items():
         ids = [row.queue_id for row in plan.rows]
         error = errors.get((org, name)) or await _isolated(
-            session, partial(_project_and_mark, session, org, name, plan, laps)
+            session, partial(_project_and_mark, session, org, name, plan, tally)
         )
         if error is None:
             projected |= plan.jobs
@@ -1231,6 +1355,7 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         failed += 1
         await _fail(session, ids, f"{org}/{name}", error)
     tally.looped = time.monotonic()
+    DRAIN_BOARD_TIMING.set(None)
     await ask_settled_now(session)
     if (held := session.info.get(DEFER_KEY)) is not None:
         held |= projected

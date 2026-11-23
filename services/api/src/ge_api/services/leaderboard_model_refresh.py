@@ -43,7 +43,12 @@ from ge_api.services.model_setup_tables import (
     lock_setup,
     setup_kind,
 )
-from ge_api.services.pass_timing import pass_count, pass_lap
+from ge_api.services.pass_timing import (
+    DRAIN_BOARD_TIMING,
+    drain_board_lap,
+    pass_count,
+    pass_lap,
+)
 from ge_api.services.run_groups import canonical_run_group_digest
 
 logger = logging.getLogger(__name__)
@@ -166,57 +171,62 @@ async def mark_model_group_settings(
     if setup is None:
         return False
     column = setup.settings_column
-    # A setup already storing a trial of the change is marked whoever builds it.
-    stored = (
-        set()
-        if counted is None
-        else set(
-            await session.scalars(
-                sa.select(setup.table.settings_id).where(
-                    getattr(setup.table, setup.owner_column) == owner_id,
-                    await counted.stored_on(session, setup.table),
+    timing = DRAIN_BOARD_TIMING.get()
+    with drain_board_lap("mark_select"):
+        # A setup already storing a trial of the change is marked whoever builds it.
+        stored = (
+            set()
+            if counted is None
+            else set(
+                await session.scalars(
+                    sa.select(setup.table.settings_id).where(
+                        getattr(setup.table, setup.owner_column) == owner_id,
+                        await counted.stored_on(session, setup.table),
+                    )
                 )
             )
         )
-    )
-    rows = await session.execute(
-        sa.select(
-            LeaderboardModelSettings.id,
-            LeaderboardModelSettings.definition,
-            _setup_builder(),
-        )
-        .outerjoin(
-            CustomBenchmark,
-            CustomBenchmark.benchmark_id
-            == LeaderboardModelSettings.custom_benchmark_id,
-        )
-        .where(column == owner_id)
-    )
-    ids = []
-    # Review (#1830, batch these per-setup reads) kept: each (builder, families) answer
-    # is read once per change, and Evidence rule 4 asks for a measured slow drain first;
-    # production held one setup, none personal, on 2026-11-01.
-    for settings_id, definition, builder in rows:
-        held = setup_families(definition)
-        if families is not None and held is not None and not held & set(families):
-            continue
-        # A setup counts only the change's trials on the families it saved.
-        sees = counted if counted is None or held is None else counted.on(held)
-        if sees is None or settings_id in stored or await sees(session, builder):
-            ids.append(settings_id)
-    if held_only and ids:
-        # A score mark holds a setup's board, never its row (`mark_setups`).
-        boards = await session.execute(
-            sa.select(setup.table.settings_id, setup.table.board_id).where(
-                setup.table.settings_id.in_(ids)
+        rows = await session.execute(
+            sa.select(
+                LeaderboardModelSettings.id,
+                LeaderboardModelSettings.definition,
+                _setup_builder(),
             )
+            .outerjoin(
+                CustomBenchmark,
+                CustomBenchmark.benchmark_id
+                == LeaderboardModelSettings.custom_benchmark_id,
+            )
+            .where(column == owner_id)
         )
-        pairs = boards.tuples().all()
-        marks = await marks_of(session, [board for _, board in pairs])
-        scored = {s for s, b in pairs if b in marks and marks[b][1] == SCORE}
-        ids = [settings_id for settings_id in ids if settings_id in scored]
+        ids = []
+        # Review (#1830, batch these per-setup reads) kept: each (builder, families)
+        # answer is read once per change, and Evidence rule 4 asks for measured need.
+        # Production held one setup, none personal, on 2026-11-01.
+        for settings_id, definition, builder in rows:
+            if timing is not None:
+                timing.setup_rows += 1
+            held = setup_families(definition)
+            if families is not None and held is not None and not held & set(families):
+                continue
+            # A setup counts only the change's trials on the families it saved.
+            sees = counted if counted is None or held is None else counted.on(held)
+            if sees is None or settings_id in stored or await sees(session, builder):
+                ids.append(settings_id)
+        if held_only and ids:
+            # A score mark holds a setup's board, never its row (`mark_setups`).
+            boards = await session.execute(
+                sa.select(setup.table.settings_id, setup.table.board_id).where(
+                    setup.table.settings_id.in_(ids)
+                )
+            )
+            pairs = boards.tuples().all()
+            marks = await marks_of(session, [board for _, board in pairs])
+            scored = {s for s, b in pairs if b in marks and marks[b][1] == SCORE}
+            ids = [settings_id for settings_id in ids if settings_id in scored]
     if ids:
-        await mark_setups(session, kind, ids, why, changes)
+        with drain_board_lap("mark_write"):
+            await mark_setups(session, kind, ids, why, changes)
     return bool(ids)
 
 
