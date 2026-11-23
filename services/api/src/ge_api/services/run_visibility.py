@@ -32,6 +32,7 @@ from ge_api.db.tables import (
     TrialGrade,
 )
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkShare
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import (
     lineage_parent,
@@ -75,7 +76,7 @@ def _not_unreviewed_or_draft() -> tuple[sa.ColumnElement[bool], ...]:
     """Not a run of a generated task awaiting security approval, and not a run of a
     draft revision: neither reaches a visitor or every signed-in account."""
     return (
-        ~_on_task(Task.generated_origin == "unapproved"),
+        ~_on_task(Task.generated_origin == GENERATED_ORIGIN_UNAPPROVED),
         ~ran_a_draft(JobSubmission.job_id).correlate(JobSubmission),
     )
 

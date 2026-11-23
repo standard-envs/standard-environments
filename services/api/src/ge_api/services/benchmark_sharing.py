@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task, User
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkInvalid,
     CustomBenchmarkNotFound,
@@ -57,7 +58,7 @@ async def require_approved_members(
                     Task.task_id.in_(members),
                     Task.task_id.in_(list(adding)),
                 ),
-                Task.generated_origin == "unapproved",
+                Task.generated_origin == GENERATED_ORIGIN_UNAPPROVED,
             )
         )
     )

@@ -22,6 +22,7 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmark,
     CustomBenchmarkTask,
 )
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.task_access import (
     benchmark_grant as benchmark_grant,
 )
@@ -140,7 +141,7 @@ def unapproved_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
         .join(generated, generated.task_id == RunGroupTask.task_id)
         .where(
             RunGroupTask.group_id == group.group_id,
-            generated.generated_origin == "unapproved",
+            generated.generated_origin == GENERATED_ORIGIN_UNAPPROVED,
         )
         .correlate_except(RunGroupTask, generated)
         .exists()

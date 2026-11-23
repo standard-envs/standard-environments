@@ -13,6 +13,7 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmarkShare,
     CustomBenchmarkTask,
 )
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_core.models.review import ReviewState
 from ge_core.models.task import SHARE_SCOPED, TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -54,7 +55,7 @@ def unapproved_origin(task_id: Any) -> sa.ColumnElement[bool]:
         sa.select(1)
         .where(
             generated.task_id == task_id,
-            generated.generated_origin == "unapproved",
+            generated.generated_origin == GENERATED_ORIGIN_UNAPPROVED,
         )
         .correlate_except(generated)
         .exists()

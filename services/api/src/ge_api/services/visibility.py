@@ -23,6 +23,7 @@ from ge_api.db.tables import (
     TaskShare,
     Trial,
 )
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.task_access import (
     public_benchmark,
@@ -402,7 +403,7 @@ async def _require_security_approval(session: AsyncSession, task_id: UUID) -> No
     mark = await session.scalar(
         sa.select(Task.generated_origin).where(Task.task_id == task_id)
     )
-    if mark == "unapproved":
+    if mark == GENERATED_ORIGIN_UNAPPROVED:
         raise VisibilityForbidden(
             "Skill2Env sharing requires a security approval; request sharing first"
         )

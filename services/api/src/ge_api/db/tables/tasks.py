@@ -20,7 +20,7 @@ the review pipeline, and two enums over one lifecycle drift (SPEC 7).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -39,6 +39,9 @@ from ge_core.models.task import (
     default_visibility_for_new_tasks,
     gate_outcome,
 )
+
+GENERATED_ORIGIN_APPROVED: Final = "approved"
+GENERATED_ORIGIN_UNAPPROVED: Final = "unapproved"
 
 
 class Task(Base):
@@ -106,7 +109,8 @@ class Task(Base):
         ),
         sa.CheckConstraint(
             "generated_origin IS NULL OR "
-            "generated_origin IN ('approved', 'unapproved')",
+            f"generated_origin IN ('{GENERATED_ORIGIN_APPROVED}', "
+            f"'{GENERATED_ORIGIN_UNAPPROVED}')",
             name="generated_origin_kind",
         ),
         sa.Index("ix_tasks_domain_state", "domain", "state"),
