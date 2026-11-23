@@ -92,6 +92,7 @@ from ge_api.services.owner_key_spend import (
     group_spends_owner_keys,
 )
 from ge_api.services.regrade import (
+    NO_STORED_BUNDLE,
     RegradeEligibilityUnavailable,
     RegradeRoot,
     has_provenance_decision,
@@ -656,6 +657,7 @@ class _RegradeEvidence:
     refusals: Mapping[UUID, list[Trial]]
     active: frozenset[UUID]  # lineage roots with a regrade queued or running
     hidden: frozenset[tuple[str, UUID]]  # (owner, task version) the owner cannot see
+    unrunnable: frozenset[tuple[str, UUID]]  # (owner, version) it sees but cannot run
     chosen: Mapping[tuple[str, UUID], Task]  # (owner, root's task): version it may run
 
     @classmethod
@@ -664,7 +666,8 @@ class _RegradeEvidence:
     ) -> _RegradeEvidence:
         """Read the evidence of every candidate in *found* in batched reads, before
         any task.toml."""
-        # Which trial versions each owner can no longer see, read before any task.toml.
+        # Which trial versions each owner cannot see, or sees but cannot run, read
+        # before any task.toml.
         versions: defaultdict[str, set[UUID]] = defaultdict(set)
         for candidate in found:
             if candidate.trial is not None and candidate.trial.task_id is not None:
@@ -676,14 +679,24 @@ class _RegradeEvidence:
             for user_id in {candidate.owner for candidate in found}
         }
         hidden: set[tuple[str, UUID]] = set()
+        unrunnable: set[tuple[str, UUID]] = set()
         for user_id, task_ids in versions.items():
-            seen = await session.scalars(
-                sa.select(Task.task_id).where(
-                    Task.task_id == sa.any_(uuid_array(list(task_ids))),
-                    visible_to(principals[user_id]),
+            seen = dict(
+                (
+                    await session.execute(
+                        sa.select(Task.task_id, runnable_to(principals[user_id])).where(
+                            Task.task_id == sa.any_(uuid_array(list(task_ids))),
+                            visible_to(principals[user_id]),
+                        )
+                    )
                 )
+                .tuples()
+                .all()
             )
             hidden.update((user_id, task_id) for task_id in task_ids - set(seen))
+            unrunnable.update(
+                (user_id, task_id) for task_id, run in seen.items() if not run
+            )
         # A source-only regrade's own trials and its source agent's, as the press reads.
         payload_job_ids: set[UUID] = set()
         for candidate in found:
@@ -723,13 +736,15 @@ class _RegradeEvidence:
             else {}
         )
         candidates = dict(root_trials)
+        # Review (PR 2646): a slot with no lineage is walked too, as the press walks
+        # every trial, so each root carries its count (`RegradeRoot.trial_count`). Plain
+        # runs alone pay one batched job read for it; beside a lineage their ids join
+        # the walk's job read, and a separate count read would cost three more queries.
         candidates.update(
             {
                 candidate.trial.trial_id: candidate.trial
                 for candidate in found
-                if candidate.root_id is None
-                and candidate.source_id is not None
-                and candidate.trial is not None
+                if candidate.root_id is None and candidate.trial is not None
             }
         )
         resolved_roots = await resolve_regrade_roots(session, list(candidates.values()))
@@ -794,18 +809,33 @@ class _RegradeEvidence:
         active = frozenset(
             root for root in (await session.scalars(in_flight) if roots else ()) if root
         )
+        # The walk counted each root's job (`RegradeRoot.trial_count`); one more read
+        # counts the rest, a source-only regrade's source job.
+        walked = {
+            root.trial.job_id for root in resolved_roots.values() if not root.cyclic
+        }
+        trial_counts = dict(
+            await source_job_trial_counts(
+                session,
+                {job_id for job_id in payload_job_ids | source_ids if job_id} - walked,
+            )
+        )
+        trial_counts.update(
+            (root.trial.job_id, root.trial_count)
+            for root in resolved_roots.values()
+            if root.trial.job_id is not None and root.trial_count is not None
+        )
         return cls(
             resolved=resolved_roots,
             root_trials=root_trials,
             sources=sources,
             trial_payloads=trial_payloads,
-            trial_counts=await source_job_trial_counts(
-                session, {job_id for job_id in payload_job_ids | source_ids if job_id}
-            ),
+            trial_counts=trial_counts,
             proven_failures=proven_source_failures,
             refusals=await regrade_refusals(session, roots),
             active=active,
             hidden=frozenset(hidden),
+            unrunnable=frozenset(unrunnable),
             chosen=chosen,
         )
 
@@ -903,23 +933,27 @@ class _RegradeEvidence:
                 and provenance_failure(provenance) is None
             )
             if not proven:
-                own_payloads = (
-                    self.trial_payloads.get(source_trial.job_id, [])
+                count = (
+                    self.trial_counts.get(source_trial.job_id)
                     if source_trial.job_id is not None
-                    else []
+                    else None
                 )
                 refusal = source_agent_refusal(
                     source_trial.harbor_payload,
-                    source_agent_requests(
-                        source_trial.harbor_payload, len(own_payloads)
-                    ),
+                    source_agent_requests(source_trial.harbor_payload, count),
                 )
                 if refusal:
                     return refusal
-            # `retry_grading_job` finds no version the owner can see and run, or none.
+            # `retry_grading_job` finds no version the owner can see and run, or none;
+            # a version other than the root's must also be runnable to the owner.
             if trial is not None and (
                 (candidate.owner, trial.task_id) in self.hidden
                 or self.version(candidate) is None
+                or (
+                    graded is not None
+                    and trial.task_id != graded.task_id
+                    and (candidate.owner, trial.task_id) in self.unrunnable
+                )
             ):
                 # Review: `no task None` is the press's `no_task_refusal` text (#2436).
                 return no_task_refusal(trial.task_id or (graded or trial).task_id)
@@ -928,6 +962,8 @@ class _RegradeEvidence:
         task = self.version(candidate)
         if trial is None or task is None or graded is None:
             return None  # A retained CAS tree can be regraded without a trial row.
+        if task.archive_digest is None:  # `regrade_task_choices` refuses it unread
+            return task_regrade_refusal_reason([NO_STORED_BUNDLE])
         if self.reads_toml(candidate):
             return None  # `_withheld_regrades` applies the press's task.toml rule
         # Its record's run ran this version's steps, so only Harbor's recorded verdict

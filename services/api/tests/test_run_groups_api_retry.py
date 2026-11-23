@@ -52,7 +52,7 @@ from ge_api.services.run_groups import (
     cancel_run_group,
     read_run_group_attempt_slots,
 )
-from ge_api.testing import as_user
+from ge_api.testing import as_user, statement_binds
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -1027,6 +1027,71 @@ async def test_automatic_retry_rolls_back_a_partially_affordable_source(
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 1
     )
+
+
+# Review finding shown invalid (lookup results unchecked): this test checks the binds; a
+# lookup that returns nothing or raises fails test_comparison_verdicts.py's landed-job
+# and regrade verdict tests, which drain through `follow_comparisons`.
+@pytest.mark.parametrize("kept", [False, True])
+async def test_automatic_retry_binds_as_many_parameters_for_any_source_size(
+    client, session, users, kept
+) -> None:
+    """The scheduler binds a source's slots as one array, so a three-slot source binds
+    no more parameters per statement than a one-slot source, scheduled or refused."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+
+    async def binds(slots: int) -> dict[str, int]:
+        """The most parameters each statement bound while the scheduler decided a failed
+        source of *slots* slots, which kept a trial when *kept*."""
+        request = _request(
+            dataset_id, tasks, key=f"automatic-retry-binds-{kept}-{slots}"
+        )
+        run = request["run"]
+        assert isinstance(run, dict)
+        run["n_attempts"] = slots
+        run["automatic_retry"] = {"max_retries": 1, "spend_ceiling_usd": "10"}
+        response = await client.post("/run-groups", json=request, headers=as_user(USER))
+        source_id = UUID(response.json()["children"][0]["job_id"])
+        source = await session.get(JobSubmission, source_id)
+        assert source is not None
+        source.status = RunStatus.FAILED
+        source.failure_stage = "agent"
+        source.failure_reason = "runner_transport"
+        source.failure_retryable = True
+        if kept:
+            session.add(Job(job_id=source_id, harbor_payload={}))
+            session.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=source_id,
+                    trial_name="retained-success",
+                    task_id=tasks[0].task_id,
+                    task_name=tasks[0].name,
+                    task_digest=tasks[0].digest,
+                    agent_name="nop",
+                    submitted_by=USER,
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload={},
+                )
+            )
+        await session.flush()
+        with statement_binds(session) as bound:
+            result = await schedule_automatic_run_group_retries(
+                session, now=datetime.now(UTC), limit=10
+            )
+        made = 0 if kept else slots
+        assert (result.evaluated, result.created, result.refused) == (
+            slots,
+            made,
+            slots - made,
+        )
+        return bound
+
+    one = await binds(1)
+    three = await binds(3)
+
+    # An expanding IN binds one parameter per id, so the larger source would bind more.
+    assert {sql: n for sql, n in three.items() if n != one.get(sql)} == {}
 
 
 async def test_automatic_retry_defers_when_a_source_slot_is_locked(

@@ -1069,12 +1069,12 @@ since in production they were mostly quotas that reset hours later.
   withheld from operator and automatic regrades, except the pre-start automatic retry
   above; ingest stores an errored grade with its reason when the source check refuses.
   A zero-counter source is verified only by its job's answered gateway calls on a job
-  that ran exactly one trial, with every agent output recorded and every execution
-  finished; a grader exception then counts as grading only, and a multi-trial job's
-  shared calls prove nothing. Nor do the calls of a job whose judge rides the agent's
-  own gateway (`JobGatewayRoute.judge_model` matching a self-hosted or CheaperInference
-  judge route, with or without litellm's `openai/` wrapper): its usage mixes the judge's
-  traffic, so the job is left out of the count.
+  that ran exactly one trial and was not planned for more, with every agent output
+  recorded and every execution finished; a grader exception then counts as grading only,
+  and a multi-trial job's shared calls prove nothing. Nor do the calls of a job whose
+  judge rides the agent's own gateway (`JobGatewayRoute.judge_model` matching a
+  self-hosted or CheaperInference judge route, with or without litellm's `openai/`
+  wrapper): its usage mixes the judge's traffic, so the job is left out of the count.
   An unknown provenance record and a legacy row with no record both use the existing
   source-evidence path. Unattested source trials on that path are tracked in #2472.
   On that path a GCP Batch source-only grade that scores is stored errored unless its
@@ -1394,7 +1394,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   the cancelled regrades that a Retry cancelled group capped below the group's size leaves
   current). A trial whose version the job's owner (else the viewer) can no
   longer see is named `no task <id>`, as `retry_grading_job` refuses it for that owner,
-  and so is a trial whose task row is gone, or that has no task id when the trial it
+  and so is a trial graded at another version than its root's that the owner can see
+  but not run (a View grant, which `runnable_to` refuses), a trial whose task row is gone, or that has no task id when the trial it
   regrades has none either (`no task None`). A failed regrade whose own trial has no task
   id takes the newest version of its lineage root's task that the owner may run
   (`latest_regrade_choice`), and with none it is named `no task <root's task id>`; one
@@ -1403,9 +1404,20 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   its root's (that newest version, or the one its own trial graded) is named `a regrade
   against another task version or lane needs lane admission` (`VERSION_NEEDS_ADMISSION`)
   when the task's own reasons pass. Those reasons, Harbor's task.toml rule and recorded
-  verdicts, are read on the lineage root's record, as the press reads them, and the
-  task.toml is read only when the root's run graded in place or the slot grades another
-  version. One
+  verdicts, are read on the lineage root's record, as the press reads them. The press
+  reads the task.toml of every version the owner can see (`regrade_task_choices`). The
+  preview reads only the version the slot would grade, and only when the slot's own run
+  or its root's run graded in place, or the slot grades another version than the root's
+  run ran. Otherwise that run ran the version's steps, so Harbor's same-steps rule passes,
+  but a version with no stored bundle is still named `task cannot be regraded: task has no
+  stored bundle` with no read, as `regrade_task_choices` refuses every such version. A
+  record's agent is proven by its job's answered gateway calls only when
+  `source_job_trial_counts` gives that job one admitted trial, the count the press reads,
+  for a lineage root's record as for a slot's own. The lineage walk reads that count
+  once for every record, a plain run's included, and keeps it on
+  `RegradeRoot.trial_count`, so neither the preview nor the press (`retry_grading_job`)
+  reads a record count of its own. The preview's one other count read covers only the
+  jobs the walk did not count, such as a source-only regrade's source job. One
   `visible_to` read per owner decides this before any task.toml is read, so no viewer
   sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
   its lineage walk included, binds its ids as one array, so the preview still loads for a

@@ -966,6 +966,35 @@ def statement_log(session: AsyncSession) -> Iterator[list[str]]:
 
 
 @contextmanager
+def statement_binds(session: AsyncSession) -> Iterator[dict[str, int]]:
+    """The most parameters each statement bound inside the block, by its text with each
+    placeholder list folded to one `$`."""
+    bound: dict[str, int] = {}
+    engine = session.bind.engine.sync_engine
+
+    def record(_conn, _cursor, sql: str, values, context, _many) -> None:
+        """Skip savepoints, inserts (they bind each new row) and SQLAlchemy's eager
+        loads (they bind their keys 500 at a time)."""
+        # Review finding shown invalid: only the mssql dialect sends a statement with no
+        # context (`Connection._cursor_execute`), and only SQLAlchemy's selectin loader
+        # names a bind `primary_keys`; no application query here does.
+        if (
+            sql.lstrip().startswith("INSERT")
+            or "SAVEPOINT" in sql
+            or ("primary_keys" in getattr(context.compiled, "binds", {}))
+        ):
+            return
+        folded = re.sub(r"\$\d+(::\w+)?(, \$\d+(::\w+)?)*", "$", sql)
+        bound[folded] = max(bound.get(folded, 0), len(values))
+
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield bound
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+
+
+@contextmanager
 def plan_modes_seen(session: AsyncSession, marker: str) -> Iterator[list[str]]:
     """The `plan_cache_mode` in force as each statement containing *marker* is sent."""
     modes: list[str] = []

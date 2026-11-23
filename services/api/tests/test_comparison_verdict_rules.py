@@ -5,10 +5,11 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.dialects import postgresql
 
 from ge_api.analysis_targets import MeasuredVerdict
 from ge_api.services.analyze_statistics import pair
-from ge_api.services.comparison_verdicts import verdict_rows
+from ge_api.services.comparison_verdicts import _scored, verdict_rows
 from ge_api.services.metric_registry import VERDICT_MEASURES, VerdictMeasure
 
 BASE, EDIT, THIRD = uuid4(), uuid4(), uuid4()
@@ -147,3 +148,18 @@ def test_mean_reward_is_the_first_measure_and_pass_at_k_its_own_line() -> None:
 
     assert keys[:2] == ["reward", "pass@0.5"]
     assert "cost_usd" in keys
+
+
+def test_a_comparisons_groups_bind_as_one_array_at_any_count() -> None:
+    """`_scored` binds the comparison's groups as one array, so three groups render no
+    more parameters than one."""
+
+    def params(count: int) -> int:
+        """The parameters `_scored` renders for *count* groups, expanded as sent."""
+        compiled = _scored([uuid4() for _ in range(count)]).compile(
+            dialect=postgresql.dialect(), compile_kwargs={"render_postcompile": True}
+        )
+        return len(compiled.params)
+
+    # An expanding IN renders one parameter per group in each of its two reads.
+    assert params(3) == params(1)

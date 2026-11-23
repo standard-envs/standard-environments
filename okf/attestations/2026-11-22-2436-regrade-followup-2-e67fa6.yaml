@@ -1,0 +1,100 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T17:31:25.119124Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview's task.toml sentences against _RegradeEvidence.reads_toml (candidate.graded_in_place, the slot's own job's flag, or the source job's sandbox_graded_in_place, or another version) and regrade_task_choices in regrade.py, which reads every visible version's bundle."
+  details: "The note named only the root's run as the in-place trigger; it now names the slot's own run too, and says the press reads every visible version's task.toml while the preview reads only the version the slot would grade."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T17:31:27.003088Z"
+  kind: reread
+  status: pass
+  method: "Read the drain paragraph against follow_comparisons and _comparisons_of in comparison_verdicts.py after binding both job-id lists as uuid arrays."
+  details: "Added that _comparisons_of binds the drained job ids as one array, so a drain past asyncpg's 32767-parameter limit, such as an automatic retry's replacements for one large source, still finds its comparisons."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T17:33:05.118378Z"
+  kind: reread
+  status: pass
+  method: "Read the follow_comparisons and reconcile_comparisons paragraphs against comparison_verdicts.py (savepoint per comparison, LockOrderError re-raised, _move_issue's reach(session, 'issues')), score_projection.drain's call after follow_queued_jobs, and the repoint's call in custom_benchmarks.py."
+  details: "Unchanged: binding _comparisons_of's job ids as arrays changes no ordering, lock or savepoint this note states; the bind is stated once in analyze-board.md."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T17:51:12.426336Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview's no-task sentence against _RegradeEvidence.read (one visible_to read per owner selecting runnable_to) and withheld (unrunnable for a trial version other than its root's), and retry_grading_job's runnable_to check when the wanted version is not the root's."
+  details: "Added that a trial graded at another version than its root's that the owner can see but not run (a View grant) is named no task <id>, as the press refuses it; this was the case #2640 named as left out."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:15:56.303782Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade preview paragraph against _RegradeEvidence.withheld (the bundle check before reads_toml, and source_agent_requests fed by trial_counts from source_job_trial_counts over the root trials' and own trials' jobs), regrade.task_toml_regrade_reasons (NO_STORED_BUNDLE), regrade_task_choices, and retry_grading_job's source_job_trial_counts read in jobs.py."
+  details: "Added that a version with no stored bundle is named task cannot be regraded: task has no stored bundle with no read, as regrade_task_choices refuses it, and that a record's agent is proven by answered gateway calls only when source_job_trial_counts gives its job one admitted trial, for a lineage root's record as for a slot's own."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:28.420803Z"
+  kind: reread
+  status: pass
+  method: "Read the guide-authoring and test_docs_seed_content.py paragraphs (lines 70-95) against the Regrade paragraph edit in retry-and-rerun.json and the new test_retry_guide_states_the_taskless_regrade_fallback."
+  details: "Unchanged: the note describes how guides are seeded and which cross-guide facts the content tests hold; it states nothing about the Regrade paragraph's taskless fallback or stored-bundle refusal, which live in the guide and run-submission.md."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:17:29.981711Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md and analyze-board.md changed. Searched each for stored bundle, source_job_trial_counts, gateway call, answered, no task, withheld, preview, uuid_array, one array and _comparisons_of; the hits are about campaign judges, bundle safety policy, task previews and live ATIF previews, none about the Regrade preview or the comparison lookup. The notes were not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T21:49:59.740511Z"
+  kind: reread
+  status: pass
+  method: "Reread the zero-counter paragraph against source_job_trial_counts (planned total and shared judge route exclusions) and the Regrade preview paragraph against _RegradeEvidence.read and resolve_regrade_roots; did not reread unrelated sections."
+  details: "States the two jobs whose gateway calls prove nothing, and that the preview takes each record's trial count from the lineage walk (RegradeRoot.trial_count)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-22T22:05:14.497081Z"
+  kind: reread
+  status: pass
+  method: "Reread the Regrade preview paragraph's count sentences against retry_grading_job in services/api/src/ge_api/services/jobs.py (source_agent_requests fed by root_resolution.trial_count, no source_job_trial_counts import left) and resolve_regrade_roots's trial_count; did not reread unrelated sections."
+  details: "Says the press (retry_grading_job) also takes its root's trial count from the lineage walk and reads no count of its own."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-23T01:31:18.804434Z"
+  kind: reread
+  status: unknown
+  method: "Reread the Regrade preview's zero-counter and record-count paragraphs after rebasing onto #2647, against _RegradeEvidence.read in run_group_retries.py, resolve_regrade_roots and source_job_trial_counts in regrade.py, and retry_grading_job in jobs.py. Did not reread the rest of the note."
+  details: "Merged #2647's judge-gateway text with this PR's not-planned-for-more clause, and said the preview counts plain runs and source-only jobs in one batched read while a walked root carries its own count.\nRetraction: Retracted: that reread recorded c34b0136d's design, which stopped walking plain runs and so read their counts twice; a test caught it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-23T01:40:05.450053Z"
+  kind: reread
+  status: pass
+  method: "Reread the Regrade preview's zero-counter and record-count paragraphs against _RegradeEvidence.read in run_group_retries.py and resolve_regrade_roots and source_job_trial_counts in regrade.py, after walking plain runs again. Did not reread the rest of the note."
+  details: "The walk counts every record's job, a plain run's included; the preview's one other count read covers only jobs the walk did not count, such as a source-only regrade's source job. Keeps #2647's judge-gateway text with this PR's not-planned-for-more clause."

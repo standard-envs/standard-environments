@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -412,6 +412,7 @@ class RegradeRoot:
     source_agent_job_id: UUID | None
     source_failure: AttemptFailure | None = None
     cyclic: bool = False
+    trial_count: int | None = None  # its job's `source_job_trial_counts`, when checked
 
 
 async def resolve_regrade_roots(
@@ -586,6 +587,13 @@ async def resolve_regrade_roots(
                 resolved[start_id] = RegradeRoot(
                     root.trial, root.source_agent_job_id, failure
                 )
+        # Each root keeps the count read above, so a caller reads no count of its own.
+        resolved = {
+            start_id: replace(root, trial_count=root_counts.get(root.trial.job_id))
+            if root.trial.job_id is not None
+            else root
+            for start_id, root in resolved.items()
+        }
     return resolved
 
 
@@ -671,6 +679,10 @@ def recorded_version_refusal(
     return None
 
 
+#: The press's per-version reason for a task whose bundle was never stored or is gone.
+NO_STORED_BUNDLE = "task has no stored bundle"
+
+
 async def task_toml_regrade_reasons(
     task: Task,
     task_toml: str | None,
@@ -680,7 +692,7 @@ async def task_toml_regrade_reasons(
     """Harbor's regrade rule for *task*'s stored task.toml, over *trial*'s record when
     given, which Harbor's recorded refusals bind per version; checked in a thread."""
     if task.archive_digest is None:
-        return ["task has no stored bundle"]
+        return [NO_STORED_BUNDLE]
     if task_toml is None:
         return ["task bundle has no task.toml"]
     if trial is None:
@@ -800,6 +812,9 @@ async def latest_task_versions(
     session: AsyncSession, tasks: Iterable[Task], principal: Principal
 ) -> dict[tuple[str, str], int]:
     """The newest version of each task the principal may run, by org and name."""
+    # Review finding shown invalid: every caller passes stored rows (round completion
+    # reads its tasks by joining `Trial.task_id`), and the View-grant rule is stated
+    # once, on `latest_runnable_versions`.
     newest = await latest_runnable_versions(
         session, {task.task_id for task in tasks}, principal
     )

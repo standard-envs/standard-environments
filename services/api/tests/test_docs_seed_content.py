@@ -546,3 +546,29 @@ def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
     ]
     assert len(offers) * 2 > len(PINNED_HARNESS_PROVIDER_SUPPORT)
     assert {_option_values(option) for option in offers} == {stated}
+
+
+def test_retry_guide_states_the_taskless_regrade_fallback():
+    """The Regrade paragraph grades a taskless kept trial against its original trial's
+    newest runnable version, and names the stored-bundle refusal the preview applies."""
+    from ge_api.services.regrade import NO_STORED_BUNDLE
+
+    text = _inline(
+        _block("retry-and-rerun", "retry-and-rerun-group-regrade")["content"]
+    )
+
+    assert "never recorded on it or on the original trial" not in text
+    assert '"no task None" when neither trial has one' in text
+    assert "graded against the newest version of that task the owner may run" in text
+    assert f"task cannot be regraded: {NO_STORED_BUNDLE}" in text
+
+
+def test_retry_guide_states_which_jobs_gateway_calls_prove():
+    """The zero-counter rule names the jobs `source_job_trial_counts` leaves out: one
+    planned for more than one trial, and one whose judge uses the agent's route."""
+    text = _inline(
+        _block("retry-and-rerun", "retry-and-rerun-group-regrade-source")["content"]
+    )
+
+    assert "its job ran exactly one trial and was not planned for more" in text
+    assert "A job whose judge rides the agent's own gateway is left out" in text

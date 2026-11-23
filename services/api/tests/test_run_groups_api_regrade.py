@@ -21,7 +21,11 @@ from run_groups_api_support import (
     create_run_group_attempt_replacement,
 )
 
+import ge_api.services.jobs as job_service
+import ge_api.services.regrade as regrade_policy
 from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
     Job,
     JobGatewayRoute,
     JobProviderPhase,
@@ -32,6 +36,7 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_group_retries import (
     _operator_retry_request_digest,
@@ -39,6 +44,8 @@ from ge_api.services.run_group_retries import (
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.task_runtime import RUNTIME_INDEX_REVISION
 from ge_api.testing import as_user, local_trial_dir, ship_local_run, write_bundle
+from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.config import MeterSettings
 from ge_core.harbor.pin import running_harbor_commit
 from ge_core.harbor.regrade_policy import HARBOR_COMMIT_KEY
 from ge_core.models.market import CredentialSource
@@ -2242,12 +2249,12 @@ async def test_regrade_reads_an_in_place_root_record_against_its_chosen_version(
     assert state["regrade_skipped_details"] == response.json()["skipped_details"] != {}
 
 
-@pytest.mark.parametrize("own", ["taskless", "newer", "taskless root"])
+@pytest.mark.parametrize("own", ["taskless", "newer", "taskless root", "view only"])
 async def test_regrade_withholds_another_version_than_its_root_as_the_press_does(
     client, session, users, tmp_path, stored_bundle, bundle_storage, own
 ) -> None:
-    """The group press admits no other version than its root's and finds none for a
-    taskless root, so a regrade the newer version would grade is withheld in both."""
+    """The group press admits no other version than its root's, finds none for a
+    taskless root, and needs another version to be one the owner may run."""
     key = f"regrade-other-{own.replace(' ', '-')}"
     group_id, tasks, _, roots, regrades = await _two_regraded_slots(
         client, session, tmp_path, stored_bundle, bundle_storage, key
@@ -2279,6 +2286,37 @@ async def test_regrade_withholds_another_version_than_its_root_as_the_press_does
         kept[0].task_id = None
     elif own == "newer":
         kept[0].task_id = newer.task_id
+    elif own == "view only":
+        # Another contributor's private version, shared with the owner without Edit.
+        newer.contributor_id = "dev-reviewer"
+        newer.visibility = TaskVisibility.PRIVATE
+        benchmark = CustomBenchmark(
+            owner_id="dev-reviewer",
+            name="View only",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        session.add(benchmark)
+        await session.flush()
+        session.add(
+            CustomBenchmarkTask(
+                benchmark_id=benchmark.benchmark_id,
+                ordinal=0,
+                task_id=newer.task_id,
+                task_digest=newer.digest,
+            )
+        )
+        session.add(
+            CustomBenchmarkShare(
+                benchmark_id=benchmark.benchmark_id,
+                user_id=USER,
+                granted_by="dev-reviewer",
+                can_edit=False,
+            )
+        )
+        kept[0].task_id = newer.task_id
+        withheld = {f"no task {newer.task_id}": 1}
     else:
         roots[0].task_id = None
         withheld = {f"no task {first.task_id}": 1}
@@ -2328,3 +2366,145 @@ async def test_a_source_only_retry_is_offered_without_its_own_trial(
     pressed = await _regrade(client, group_id, "source-only-offered-press")
 
     assert pressed.status_code == 202 and pressed.json()["created_count"] == 1
+
+
+async def test_regrade_withholds_a_version_with_no_stored_bundle_as_the_press_does(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A slot graded at its root's own version whose bundle is gone is refused by the
+    press's per-version rule, so the panel names that refusal and offers the other."""
+    group_id, tasks, _, _, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-no-bundle"
+    )
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        await _keep_trial(session, job, task, tmp_path, bundle_storage)
+    tasks[0].archive_digest = None
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-no-bundle-again")
+
+    withheld = {"task cannot be regraded: task has no stored bundle": 1}
+    assert state["regrade_skipped_details"] == withheld
+    assert state["regradable_count"] == 1
+    assert response.status_code == 202, response.text
+    assert response.json()["created_count"] == 1, response.text
+    assert response.json()["skipped_details"] == withheld
+
+
+def _answered_zero_counter(payload: dict) -> dict:
+    """*payload* as a zero-counter agent whose job's gateway answered two calls, left
+    unscored by a grader timeout."""
+    return {
+        **payload,
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {"requests": 2, "failed_requests": 0, "scope": "job"},
+        "_ge_attempt_outcome": "failed",
+        "_ge_attempt_failure": {
+            "phase": "verifier",
+            "code": "verifier_not_scored",
+            "message": "grader timed out",
+            "retryable": False,
+        },
+    }
+
+
+async def test_regrade_reads_a_roots_answered_calls_as_the_press_does(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A root whose one-trial job's gateway answered calls proves its agent ran, as the
+    press reads it from the job's trial count, so the panel offers both slots."""
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-calls"
+    )
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        await _keep_trial(session, job, task, tmp_path, bundle_storage)
+    roots[0].harbor_payload = _answered_zero_counter(roots[0].harbor_payload)
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-root-calls-again")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["skipped_details"] == {}, response.text
+    assert response.json()["created_count"] == 2, response.text
+    assert state["regrade_skipped_details"] == {}
+    assert state["regradable_count"] == 2
+
+
+async def test_regrade_withholds_a_root_whose_judge_shares_its_gateway_as_pressed(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A root's answered calls prove nothing when its judge uses the agent's gateway
+    route, so the panel withholds that slot for the reason the press skips it."""
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-judge"
+    )
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        await _keep_trial(session, job, task, tmp_path, bundle_storage)
+    roots[0].harbor_payload = _answered_zero_counter(roots[0].harbor_payload)
+    session.add(
+        JobGatewayRoute(
+            job_id=roots[0].job_id,
+            gateway_id="https://gateway.example",
+            key_alias=f"ge-job-{roots[0].job_id}",
+            model="openai/gpt-5",
+            secret_ref=f"secret://gateway/{roots[0].job_id}",
+            judge_model="openai/sh-0a1b2c3d-ownjudge",
+        )
+    )
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-root-judge-again")
+
+    assert response.status_code == 202, response.text
+    skipped = response.json()["skipped_details"]
+    assert response.json()["created_count"] == 1, response.text
+    assert sum(skipped.values()) == 1, response.text
+    assert state["regrade_skipped_details"] == skipped
+    assert state["regradable_count"] == 1
+
+
+async def test_a_regrade_counts_its_roots_trials_once(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, monkeypatch
+) -> None:
+    """A regrade takes its root's trial count from the lineage walk, so queueing one
+    counts the root's job once instead of reading the count again."""
+    _, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-count-once"
+    )
+    _fail(regrades[0], stage="grader", reason="grader_transport")
+    kept = await _keep_trial(session, regrades[0], tasks[0], tmp_path, bundle_storage)
+    roots[0].harbor_payload = _answered_zero_counter(roots[0].harbor_payload)
+    await session.flush()
+    counted: list[set[UUID]] = []
+    real = regrade_policy.source_job_trial_counts
+
+    async def count(read_on, job_ids):
+        """Record the jobs each count read names, then read them."""
+        counted.append(set(job_ids))
+        return await real(read_on, job_ids)
+
+    monkeypatch.setattr(regrade_policy, "source_job_trial_counts", count)
+    monkeypatch.setattr(job_service, "source_job_trial_counts", count, raising=False)
+
+    queued = await job_service.retry_grading_job(
+        session,
+        kept.trial_id,
+        meter=NoopCostMeter(MeterSettings()),
+        principal=Principal(user_id=USER, role=Role.CONTRIBUTOR),
+        storage=bundle_storage,
+        may_spend_owner_keys=False,
+    )
+
+    assert queued.retry_of_trial_id == roots[0].trial_id
+    assert counted == [{roots[0].job_id}]
