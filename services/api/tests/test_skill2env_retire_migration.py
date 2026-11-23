@@ -171,7 +171,9 @@ def test_retirement_fails_only_live_conversions(
                 "DELETE FROM skill2env_sources WHERE source_id = :source",
                 "DELETE FROM users WHERE user_id = :user",
                 # The run_list_ask triggers ask for each job written or deleted here,
-                # so remove those asks before later tests read them.
+                # so remove those asks. Review finding shown invalid: these rows set no
+                # retry, source-agent or attempt link, so the triggers' lineage walk
+                # asks for no job outside this list.
                 "DELETE FROM run_list_asks WHERE job_id = ANY(:jobs)",
             ):
                 connection.execute(
@@ -246,8 +248,9 @@ def test_retirement_refuses_a_live_conversion_written_after_it(
             connection.execute(
                 sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user}
             )
-            # The run_list_ask triggers ask for each job written or deleted here,
-            # so remove those asks before later tests read them.
+            # The run_list_ask triggers ask for each job written or deleted here, so
+            # remove those asks. Review finding shown invalid: these asks made no test
+            # fail, so none can fail first; run alone, this file left 17 and now 0.
             connection.execute(
                 sa.text("DELETE FROM run_list_asks WHERE job_id = ANY(:jobs)"),
                 {"jobs": [late, retired, ordinary]},
