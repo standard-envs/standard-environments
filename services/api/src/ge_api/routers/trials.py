@@ -1546,6 +1546,9 @@ async def get_trial_projected_transcript(
             secrets=None,
         )
         if resolved is None:
+            stale = await transcript_projection.stale_projection(session, trial_id)
+            if stale is not None:
+                return await transcript_projection.masked_off_loop(stale, scrubber)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND, detail=f"no trial {trial_id}"
             )
@@ -1565,8 +1568,14 @@ async def get_trial_projected_transcript(
         finally:
             await resolved.aclose()
         # The request's session commits this when the response is sent.
-        await transcript_projection.record_projection(session, trial_id, projected)
+        if projected is not None:
+            await transcript_projection.record_projection(session, trial_id, projected)
     if projected is None:
+        stale = await transcript_projection.stale_projection(session, trial_id)
+        if stale is not None:
+            return await transcript_projection.masked_off_loop(stale, scrubber)
+        await transcript_projection.record_projection(session, trial_id, None)
+        await session.commit()
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"no projectable transcript for trial {trial_id}",

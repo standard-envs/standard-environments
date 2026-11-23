@@ -93,7 +93,7 @@ test('prepared documents conjunctively require authorization and supported versi
     assert.equal(ast.table, `${kind}_display_projections`);
     requireAuthorization(ast, `${kind}_id`, kind);
     requireScalar(ast, `${kind}_id`, '=', taskId);
-    requireScalar(ast, 'projector_version', '=', 1);
+    requireScalar(ast, 'projector_version', '=', kind === 'task' ? 1 : 2);
     requireScalar(ast, 'state', '=', 'ready');
     if (kind === 'trial') {
       requireScalar(ast, 'scrub_version', '=', 2);

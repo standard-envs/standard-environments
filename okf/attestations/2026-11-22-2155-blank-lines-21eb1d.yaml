@@ -1,0 +1,20 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "deepseek/lane6-2155"
+  at: "2026-11-22T14:17:47.404584Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-transcript-projection paragraph against transcript_projection.py, the version migration, _fold_stream and the two probe/version tests; the rest was not re-read."
+  details: "T55 #2155: the stored fold feeds blank lines and projects carry a version with lazy refresh."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "deepseek/lane6-2155"
+  at: "2026-11-22T14:19:10.902367Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched this note's body for transcript, projection, fold and playback; no passage describes either. Its 'trial' and 'cache' hits are the Temporal worker/cache context, not the transcript projection. Read no body text apart from that search and did not re-read the note."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "deepseek/lane6-2155"
+  at: "2026-11-22T18:13:55.236490Z"
+  kind: reread
+  status: pass
+  method: "Read the prepared playback version paragraph against trial_display.PROJECTOR_VERSION and current_display; the rest was not re-read."
+  details: "T55 #2155: prepared playback bumps to projector version 2 so Cline blank lines refresh."

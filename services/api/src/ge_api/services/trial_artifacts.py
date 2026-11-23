@@ -1417,10 +1417,19 @@ def projection_eligible(agent_name: str | None) -> bool:
 
 
 def project_single_step_transcript(
-    trial_dir: PurePath, agent_name: str, tree: StoredTree | None = None
+    trial_dir: PurePath,
+    agent_name: str,
+    tree: StoredTree | None = None,
+    *,
+    max_bytes: int | None = None,
 ) -> ProjectedTranscriptRead | None:
     """Fold and scrub native playback for the retained-artifact response."""
-    document = read_single_step_transcript_source(trial_dir, agent_name, tree)
+    try:
+        document = read_single_step_transcript_source(
+            trial_dir, agent_name, tree, max_bytes=max_bytes
+        )
+    except TooLarge:
+        return None
     if document is None:
         return None
     session_id = document.get("session_id")
@@ -1495,7 +1504,7 @@ def _fold_stream(
     projector: IncrementalProjector, opened: _Opened, *, max_bytes: int | None = None
 ) -> tuple[Projection, list[dict[str, Any]]] | None:
     """Fold a raw transcript line by line (181); None when the file changed.
-    Strict UTF-8, and "\n" is the only delimiter: U+2028/2029 is data."""
+    Prepared display is budgeted; the projected endpoint is the any-size path."""
     # Legacy artifact responses retain whole steps; prepared reads supply a byte cap.
     steps: list[dict[str, Any]] = []
     batch: list[str] = []
@@ -1512,8 +1521,6 @@ def _fold_stream(
     with opened.reader() as source:
         for raw in _snapshot_lines(source, opened.size):
             line = raw.decode("utf-8").rstrip("\n")
-            if not line:
-                continue
             batch.append(line)
             if len(batch) >= _FOLD_BATCH_LINES:
                 append_steps(projector.feed(batch).steps)

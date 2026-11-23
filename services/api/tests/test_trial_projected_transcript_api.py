@@ -910,6 +910,37 @@ async def test_the_first_view_stores_the_projection_and_later_views_read_it(
     assert second.json() == first.json()
 
 
+async def test_an_older_stored_projection_survives_its_source_files(
+    client, session, users, tmp_path
+) -> None:
+    """A version-1 row still serves when the trial tree is gone."""
+    import shutil
+
+    from ge_api.db.tables import TrialTranscriptProjection
+
+    task = await _task(session, name="goose-old-row")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
+    first = await client.get(url, headers=as_user(RUNNER))
+    assert first.status_code == 200, first.text
+    row = await session.get(TrialTranscriptProjection, trial.trial_id)
+    assert row is not None
+    row.version = 1
+    await session.commit()
+    shutil.rmtree(_trajectory_json(trial).parents[4])
+
+    second = await client.get(url, headers=as_user(RUNNER))
+
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()
+
+
 async def test_a_stranger_reads_no_stored_projection(
     client, session, users, tmp_path
 ) -> None:
@@ -960,7 +991,15 @@ async def test_owner_deletion_removes_stored_projection_and_blocks_stale_rows(
     assert deleted["deleted_job_ids"] == [trial.job_id]
     assert await session.get(TrialTranscriptProjection, trial.trial_id) is None
     assert (await client.get(url, headers=headers)).status_code == 404
-    session.add(TrialTranscriptProjection(trial_id=trial.trial_id, document=cached))
+    from ge_api.services.transcript_projection import TRANSCRIPT_PROJECTION_VERSION
+
+    session.add(
+        TrialTranscriptProjection(
+            trial_id=trial.trial_id,
+            document=cached,
+            version=TRANSCRIPT_PROJECTION_VERSION,
+        )
+    )
     await session.flush()
     assert (await client.get(url, headers=headers)).status_code == 404
 
@@ -990,7 +1029,7 @@ async def test_an_invalid_utf8_transcript_is_not_eligible(
 
 
 async def test_a_projection_with_no_recognized_steps_is_not_eligible(
-    client, session, users, tmp_path
+    client, session, users, tmp_path, monkeypatch
 ) -> None:
     """Valid but unsupported records fold to nothing; an empty fold must not
     replace the bounded tail-and-download view (PR 243, Codex)."""
@@ -1016,6 +1055,25 @@ async def test_a_projection_with_no_recognized_steps_is_not_eligible(
     )
 
     assert response.status_code == 404, response.text
+    from ge_api.db.tables import TrialTranscriptProjection
+    from ge_api.services.transcript_projection import TRANSCRIPT_PROJECTION_VERSION
+
+    row = await session.get(TrialTranscriptProjection, trial.trial_id)
+    assert row is not None and row.document is None
+    assert row.version == TRANSCRIPT_PROJECTION_VERSION
+    from ge_api.routers import trials as trials_router
+
+    def fail_if_folded(*_args, **_kwargs):
+        """Fail if the route tries to fold the cached negative row again."""
+        raise AssertionError("the cached negative row must not fold again")
+
+    monkeypatch.setattr(trials_router, "project_single_step_transcript", fail_if_folded)
+    assert (
+        await client.get(
+            f"/trials/{trial.trial_id}/artifacts/projected-transcript",
+            headers=as_user(RUNNER),
+        )
+    ).status_code == 404
 
 
 async def test_projected_agent_metadata_is_scrubbed(
@@ -1055,3 +1113,34 @@ async def test_projected_agent_metadata_is_scrubbed(
     assert response.status_code == 200, response.text
     assert secret not in response.text
     assert response.json()["agent"]["model_name"].startswith("model?key=")
+
+
+async def test_a_stale_projection_serves_when_the_new_fold_has_no_steps(
+    client, session, users, tmp_path
+) -> None:
+    """The route falls back to a stale row when the source resolves but folds empty."""
+    from ge_api.db.tables import TrialTranscriptProjection
+
+    task = await _task(session, name="goose-stale-empty-fold")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
+    first = await client.get(url, headers=as_user(RUNNER))
+    assert first.status_code == 200, first.text
+    row = await session.get(TrialTranscriptProjection, trial.trial_id)
+    assert row is not None
+    row.version = 1
+    _goose_txt(trial).write_text(
+        json.dumps({"type": "status", "status": "thinking"}) + "\n"
+    )
+    await session.commit()
+
+    second = await client.get(url, headers=as_user(RUNNER))
+
+    assert second.status_code == 200, second.text
+    assert second.json() == first.json()

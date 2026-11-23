@@ -45,7 +45,7 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub, scrub_structure
 from ge_core.storage_stream import TooLarge
 
-PROJECTOR_VERSION = 1
+PROJECTOR_VERSION = 2
 SCRUB_VERSION = 2
 CHUNK_BYTES = 128 * 1024
 MAX_METADATA_BYTES = 1024 * 1024
@@ -281,7 +281,8 @@ async def read_display(
             }
         scrub_row = row or root
         stale_scrub = scrub_row is not None and (
-            scrub_row.scrub_generation != epoch
+            scrub_row.projector_version != PROJECTOR_VERSION
+            or scrub_row.scrub_generation != epoch
             or scrub_row.scrub_owner_id != loaded[1].submitted_by
         )
         await enqueue_display(session, trial_id=trial_id, retry_failed=stale_scrub)

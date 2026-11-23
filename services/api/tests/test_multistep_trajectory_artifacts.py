@@ -909,6 +909,41 @@ def test_a_download_closed_before_its_first_chunk_closes_its_file(
     assert closed
 
 
+def test_cline_probe_blank_lines_split_the_stored_fold_like_live(tmp_path):
+    """The stored fold feeds every physical line, as the live tail does, so the
+    warning paragraphs are separate steps instead of one joined step."""
+    from ge_api.services import trial_artifacts
+    from ge_core.native_projection_registry import incremental_projector_for
+
+    fixture = (
+        Path(__file__).parents[3]
+        / "packages/ge-core/tests/fixtures/cline-cli-stream.jsonl"
+    )
+    lines = fixture.read_text().splitlines()[:254]
+    log = tmp_path / "trial" / "agent" / "cline-cli.txt"
+    log.parent.mkdir(parents=True)
+    log.write_text("\n".join(lines) + "\n")
+    entry = trial_artifacts._Entry(
+        name="agent/cline-cli.txt",
+        kind="agent-transcript",
+        root=tmp_path / "trial",
+        segments=("agent",),
+        filename="cline-cli.txt",
+        tree=None,
+    )
+    opened = trial_artifacts._open_entry(entry)
+    assert opened is not None
+    with opened:
+        folded = trial_artifacts._fold_stream(
+            incremental_projector_for("cline-cli"), opened
+        )
+    assert folded is not None
+    _, steps = folded
+    assert len(steps) == 10
+    assert len(steps[1]["message"].splitlines()) == 4
+    assert len(steps[2]["message"].splitlines()) == 4
+
+
 def test_the_fold_reads_only_what_the_file_held_when_opened(tmp_path):
     """Lines appended after the open are never fed: the fold stops at that size."""
     from ge_api.services import trial_artifacts
@@ -2039,3 +2074,16 @@ def test_combined_download_masks_a_registered_json_credential_whole():
 
     assert parsed == scrub_structure(document, scrubber)
     assert "acct-77" not in json.dumps(parsed)
+
+
+def test_a_blank_heavy_transcript_is_bounded_before_it_is_retained(tmp_path):
+    """A source alternating prose and blanks cannot expand into unbounded steps."""
+    from ge_api.services.trial_artifacts import project_single_step_transcript
+
+    log = tmp_path / "trial" / "agent" / "cline.txt"
+    log.parent.mkdir(parents=True)
+    log.write_text("x\n\n" * 1000)
+    assert (
+        project_single_step_transcript(tmp_path / "trial", "cline-cli", max_bytes=1024)
+        is None
+    )
