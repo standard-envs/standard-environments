@@ -115,6 +115,7 @@ async def _docker_reasons(services: Services, session: AsyncSession) -> list[str
 
 
 async def _gcpbatch_reasons(services: Services, session: AsyncSession) -> list[str]:
+    """Return configuration refusals or the completed check for the selected policy."""
     settings = services.settings
     task_cas = (
         CasLocation(bucket=settings.storage.bucket, project=settings.storage.project)

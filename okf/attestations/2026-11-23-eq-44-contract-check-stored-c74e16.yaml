@@ -162,3 +162,17 @@
   status: pass
   method: "Read the startup retry and publication-key refusal passages against the service completion fence and the control lease writer. Scoped reread."
   details: "Startup retries a fenced-out completion. The live lease records a refusal for the current selected policy even before the first check."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T18:23:22.785085Z"
+  kind: reread
+  status: pass
+  method: "Read the readiness passages against the queued cold job, both startup branches and shared-build settlement in the worker, and against the selected-policy SQL reader and its five callers. The rest of each note was not re-read."
+  details: "Startup inspects before the shared build transaction; a cold queued job inspects inside its own transaction. Startup and verified shared-build settlement store the readiness check."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T18:23:22.785085Z"
+  kind: reread
+  status: pass
+  method: "Read the readiness passages against the queued cold job, both startup branches and shared-build settlement in the worker, and against the selected-policy SQL reader and its five callers. The rest of each note was not re-read."
+  details: "Startup inspects before the shared build transaction; a cold queued job inspects inside its own transaction. Startup and verified shared-build settlement store the readiness check."

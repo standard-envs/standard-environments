@@ -3449,17 +3449,15 @@ class JobService:
     async def _start_shared_runner_image(
         self,
         session: AsyncSession,
-        runner: Any,
         request: RunnerImageRequest,
         *,
         environment: str,
         exemplar: UUID | None,
+        inspection: tuple[list[str], str | None],
     ) -> PreparationBuild | None:
         """Record a contract's verdict: ready when the registry already holds its image,
         else a build started now; None while the registry cannot be read."""
-        reasons, verified = await self._probe_runner_contract(
-            runner, request, environment, startup=exemplar is None
-        )
+        reasons, verified = inspection
         state, digest, run_id = "building", None, None
         if not reasons and verified is not None:
             state, digest = "ready", verified
@@ -3514,10 +3512,8 @@ class JobService:
         runner: RunnerImagePreparation,
         request: RunnerImageRequest,
         environment: str,
-        *,
-        startup: bool,
     ) -> tuple[list[str], str | None]:
-        """Record the configured image's verdict from a fresh preparation probe."""
+        """Record the configured image's verdict at control worker startup."""
         claim = await self._claim_runner_contract(runner, request, environment)
         reasons, digest = await runner.inspect_runner_image(None)
         if not reasons and digest is not None:
@@ -3525,8 +3521,7 @@ class JobService:
                 self._check_runner_digest(digest, request)
             except RunnerPreparationFailed as exc:
                 reasons = [str(exc)]
-        # Startup retries on its own. A job-driven retry can lose its last waiter.
-        if claim is not None and (startup or not probe_failed(reasons)):
+        if claim is not None:
             reason = shape_scrub("; ".join(reasons)) if reasons else None
             if digest is None and reason is None:
                 reason = "not ready: no verified runner image"
@@ -3539,7 +3534,7 @@ class JobService:
                     digest=digest if not reasons else None,
                     reason=reason,
                 )
-            if startup and completed is None:
+            if completed is None:
                 raise ConnectionError("runner contract startup probe lost its claim")
         return reasons, digest
 
@@ -3557,12 +3552,15 @@ class JobService:
         row = await self._preparation_row(session, request.workflow_id)
         if row is None:
             try:
+                reasons, verified = await runner.inspect_runner_image(None)
+                if not reasons and verified is not None:
+                    self._check_runner_digest(verified, request)
                 row = await self._start_shared_runner_image(
                     session,
-                    runner,
                     request,
                     environment=job.environment,
                     exemplar=job.job_id,
+                    inspection=(reasons, verified),
                 )
             except (RPCError, ConnectionError, OSError):
                 row, waiting_on = None, "Temporal"
@@ -3824,6 +3822,9 @@ class JobService:
                             ),
                         )
                     raise
+                reasons, verified = await self._probe_runner_contract(
+                    runner, request, environment
+                )
                 async with self._sessionmaker() as session:
                     row = await self._preparation_row(
                         session, request.workflow_id, lock=True
@@ -3835,16 +3836,13 @@ class JobService:
                     if row is None:
                         row = await self._start_shared_runner_image(
                             session,
-                            runner,
                             request,
                             environment=environment,
                             exemplar=None,
+                            inspection=(reasons, verified),
                         )
                         retry |= row is None
                     else:
-                        reasons, _ = await self._probe_runner_contract(
-                            runner, request, environment, startup=True
-                        )
                         retry |= probe_failed(reasons)
                     await session.commit()
             except ValueError as exc:

@@ -1022,12 +1022,12 @@ GCP Batch readiness reads the last completed check for the active deployment and
 runner policy. If that policy has no completed check, the lane reports
 `not ready: no check recorded`. The control worker records a check at startup and
 when runner preparation settles for the selected contract. An older build settles
-its own row. A job's transient registry fault preserves the last completed check
-because its last waiter can cancel. Startup retries transient faults and stops on
-control-lease loss. When startup cannot establish publication trust, the live control
-lease records a refusal for the matching selected reference. After an out-of-band
-`make build-batch-runner` push, restart the
-control worker to record the new check. Launch and preparation keep their fresh
+its own row. A queued job's configured-image probe serves its own preparation when
+the shared build row is missing. Startup probes before opening the build transaction,
+retries transient faults, and stops on control-lease loss. When startup cannot
+establish publication trust, the live control lease records a refusal for the
+matching selected reference. After an out-of-band `make build-batch-runner` push,
+restart the control worker to record the new check. Launch and preparation keep their fresh
 registry and signature checks, so the stored verdict affects lane readiness only.
 
 The adapter still uses a generation to fence image selection and provenance during

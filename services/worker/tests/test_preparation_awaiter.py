@@ -479,6 +479,54 @@ async def test_transient_job_probe_preserves_last_ready_check_for_fresh_job(
     assert (fresh.wait_reason, fresh.runner_image_digest) == (None, DIGEST)
 
 
+async def test_cold_job_prepares_in_its_own_transaction(
+    lane, sessions, isolated_engine, monkeypatch
+) -> None:
+    """A cold job opens only its existing transaction and still adopts a ready image."""
+    await _select_policy(lane, sessions)
+    [job_id] = await _jobs(sessions, 1)
+    lane.runner.reasons = []
+    inspect = lane.runner.inspect_runner_image
+    transactions = active = peak = 0
+    during_inspection: list[int] = []
+
+    def begin(*_: object) -> None:
+        """Count transactions opened by the prepare call."""
+        nonlocal transactions
+        transactions += 1
+
+    def checkout(*_: object) -> None:
+        """Track how many connections the one job holds together."""
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+
+    def checkin(*_: object) -> None:
+        """Release one connection from the job's count."""
+        nonlocal active
+        active -= 1
+
+    async def observe(reference: str | None = None) -> tuple[list[str], str | None]:
+        """Record the connection count at the real registry seam."""
+        during_inspection.append(active)
+        return await inspect(reference)
+
+    engine = isolated_engine.sync_engine
+    hooks = (("begin", begin), ("checkout", checkout), ("checkin", checkin))
+    for event, hook in hooks:
+        sa.event.listen(engine, event, hook)
+    monkeypatch.setattr(lane.runner, "inspect_runner_image", observe)
+    try:
+        assert await lane.service.prepare_wait(job_id, "run-1") is False
+    finally:
+        for event, hook in hooks:
+            sa.event.remove(engine, event, hook)
+
+    assert (transactions, peak, during_inspection) == (1, 1, [1])
+    [job] = await _rows(sessions, [job_id])
+    assert (job.wait_reason, job.runner_image_digest) == (None, DIGEST)
+
+
 async def test_startup_configuration_refusal_records_under_the_live_lease(
     lane, sessions, monkeypatch
 ) -> None:
@@ -631,47 +679,150 @@ async def test_startup_recovers_after_a_transient_registry_probe_failure(
     assert lane.builds.started == []
 
 
-async def test_startup_retries_when_a_job_supersedes_its_probe(
+async def test_startup_registry_probe_does_not_hold_shared_build_lock(
     lane, sessions, monkeypatch
 ) -> None:
-    """A stale successful startup probe retries after a job claims the lane."""
+    """Settlement can lock the existing build while startup checks the registry."""
+    await _select_policy(lane, sessions)
+    async with sessions.begin() as session:
+        session.add(
+            PreparationBuild(
+                deployment=DEPLOYMENT,
+                workflow_id=lane.request.workflow_id,
+                kind="runner_image",
+                environment="gcpbatch",
+                state="building",
+                run_id="run-1",
+            )
+        )
+
+    startup_inspecting = asyncio.Event()
+    release_startup = asyncio.Event()
+    original_preparation_row = lane.service._preparation_row
+    bound_timeout = False
+
+    async def pause_registry_inspect(reference: str | None = None):
+        """Hold startup inside the external registry probe."""
+        lane.runner.inspections.append(reference)
+        startup_inspecting.set()
+        await asyncio.wait_for(release_startup.wait(), timeout=5)
+        return ["gcpbatch_probe_failed: registry unavailable"], None
+
+    async def short_lock_timeout(session, workflow_id: str, **options):
+        """Bound a competing Postgres row lock attempt to this session."""
+        nonlocal bound_timeout
+        if bound_timeout:
+            bound_timeout = False
+            await session.execute(sa.text("SET LOCAL lock_timeout = '500ms'"))
+        return await original_preparation_row(session, workflow_id, **options)
+
+    monkeypatch.setattr(lane.runner, "inspect_runner_image", pause_registry_inspect)
+    monkeypatch.setattr(lane.service, "_preparation_row", short_lock_timeout)
+    startup = asyncio.create_task(lane.service.prepare_runner_images())
+    settlement_error: Exception | None = None
+    settled: list[UUID] | None = None
+    try:
+        await asyncio.wait_for(startup_inspecting.wait(), timeout=5)
+        bound_timeout = True
+        try:
+            settled = await asyncio.wait_for(
+                lane.service.settle_preparation(
+                    lane.request.workflow_id, "failed", "lock witness"
+                ),
+                timeout=3,
+            )
+        except (sa.exc.DBAPIError, TimeoutError) as exc:
+            settlement_error = exc
+        if settlement_error is None:
+            settled_build = await _verdict(sessions, lane.request.workflow_id)
+            assert (settled_build.state, settled_build.error) == (
+                "failed",
+                "lock witness",
+            )
+    finally:
+        release_startup.set()
+        startup_retry = await asyncio.wait_for(startup, timeout=5)
+
+    assert settlement_error is None, (
+        "settlement must take the existing build row while startup is inspecting"
+    )
+    assert settled == []
+    assert startup_retry is True
+    assert lane.runner.inspections[0] is None
+
+
+@pytest.mark.parametrize(
+    ("digest", "expected_reason"),
+    [
+        ("registry.test/ge/runner:latest", "runner image digest is invalid"),
+        (
+            REPOSITORY.rsplit("/", 1)[0] + "/other@sha256:" + "c" * 64,
+            "runner image digest names another image",
+        ),
+    ],
+    ids=["malformed", "foreign-repository"],
+)
+async def test_startup_refuses_malformed_or_foreign_configured_digests(
+    lane, sessions, monkeypatch, digest, expected_reason
+) -> None:
+    """Malformed or foreign configured images stay refused and never become ready."""
     policy = await _select_policy(lane, sessions)
-    [job_id] = await _jobs(sessions, 1)
+
+    async def inspect_configured_digest(reference: str | None = None):
+        """Return the malformed or foreign configured image for startup to reject."""
+        lane.runner.inspections.append(reference)
+        return [], digest
+
+    monkeypatch.setattr(lane.runner, "inspect_runner_image", inspect_configured_digest)
+    assert await lane.service.prepare_runner_images() is False
+
+    refused = await _contract_check(sessions)
+    assert (refused.preparation_identity, refused.policy_updated_at) == (
+        lane.identity,
+        policy.updated_at,
+    )
+    assert refused.digest is None
+    assert refused.reason == expected_reason
+    assert refused.checked_at is not None
+    assert lane.runner.inspections == [None]
+    assert lane.builds.started == []
+    async with sessions() as session:
+        assert (
+            await session.get(PreparationBuild, (DEPLOYMENT, lane.request.workflow_id))
+            is None
+        )
+
+
+async def test_startup_retries_when_another_probe_supersedes_its_claim(
+    lane, sessions, monkeypatch
+) -> None:
+    """A stale successful startup probe retries after a newer real claim."""
+    policy = await _select_policy(lane, sessions)
     startup_inspecting = asyncio.Event()
     release_startup = asyncio.Event()
     inspections = 0
 
     async def inspect_runner_image(reference: str | None = None):
-        """Pause startup after its claim while a job records a transient failure."""
+        """Pause startup after its claim while a newer claim is recorded."""
         nonlocal inspections
         inspections += 1
         lane.runner.inspections.append(reference)
         if inspections == 1:
             startup_inspecting.set()
             await asyncio.wait_for(release_startup.wait(), timeout=5)
-            return [], DIGEST
-        if inspections == 2:
-            return ["gcpbatch_probe_failed: registry unavailable"], None
         return [], DIGEST
 
     monkeypatch.setattr(lane.runner, "inspect_runner_image", inspect_runner_image)
     startup = asyncio.create_task(lane.service.prepare_runner_images())
     try:
         await asyncio.wait_for(startup_inspecting.wait(), timeout=5)
-        assert await lane.service.prepare_wait(job_id, "run-1") is True
-        [waiting] = await _rows(sessions, [job_id])
-        assert waiting.wait_reason == "runner_image"
-        async with sessions.begin() as session:
-            await session.execute(
-                sa.update(JobSubmission)
-                .where(JobSubmission.job_id == job_id)
-                .values(status=RunStatus.CANCELLED)
-            )
-        assert await lane.service.held_preparation_heads() == []
+        newer_claim = await lane.service._claim_runner_contract(
+            lane.runner, lane.request, "gcpbatch"
+        )
+        assert newer_claim is not None
     finally:
         release_startup.set()
         startup_retry = await asyncio.wait_for(startup, timeout=5)
-
     assert startup_retry is True
     async with sessions() as session:
         assert (
@@ -700,7 +851,7 @@ async def test_startup_retries_when_a_job_supersedes_its_probe(
     )
     assert (verified.digest, verified.reason) == (DIGEST, None)
     assert verified.checked_at is not None
-    assert lane.runner.inspections == [None, None, None]
+    assert lane.runner.inspections == [None, None]
     assert lane.builds.started == []
 
 

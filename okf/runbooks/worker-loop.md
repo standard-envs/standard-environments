@@ -1124,12 +1124,11 @@ VM trial was run. This acceptance predates signed v2 receipts.
 
 
 The API attaches runner publication verification when it builds its services.
-At startup the control worker checks the current policy even if its build is already
-ready. A transient startup probe or a startup probe whose claim was replaced retries
-while the worker holds the control lease.
-Fresh shared preparation records completed checks and leaves the previous check
-in place on a transient job probe. Exact build verification writes the lane verdict
-only for the build's own current contract. A claim and the selected policy generation
+At startup the control worker checks the current policy before opening the shared
+build transaction. A transient probe or a probe whose claim was replaced retries
+while the worker holds the control lease. A queued job uses its own registry
+inspection when the shared build row is missing. Startup checks and exact build
+verification write the lane verdict. A claim and the selected policy generation
 keep older probes from replacing it.
 
 Launches prepare missing or incompatible GCP toolchain images automatically.

@@ -29,6 +29,7 @@ class _FakeGcpRunner(GcpBatchRunner):
     """Expose the configured reference and fail if readiness probes a registry."""
 
     def __init__(self, runner_image_reference: str) -> None:
+        """Set the image reference the lane uses to find its selected policy."""
         self._test_runner_image_reference = runner_image_reference
 
     @property
@@ -116,6 +117,7 @@ def _no_live_preflight(monkeypatch: pytest.MonkeyPatch) -> None:
 async def test_gcpbatch_reasons_uses_a_persisted_mismatch_after_services_restart(
     api_app, session: AsyncSession
 ) -> None:
+    """Read the stored mismatch after rebuilding the services container."""
     deployment = api_app.state.services.settings.deployment
     reason = "runner_image_behind_contract: stored result"
     await _store_policy_and_check(session, deployment, digest=None, reason=reason)
@@ -130,6 +132,7 @@ async def test_gcpbatch_reasons_uses_a_persisted_mismatch_after_services_restart
 async def test_gcpbatch_reasons_uses_a_persisted_ready_check_after_services_restart(
     api_app, session: AsyncSession
 ) -> None:
+    """Read a completed ready check from a fresh services container."""
     deployment = api_app.state.services.settings.deployment
     await _store_policy_and_check(session, deployment)
     runner = _FakeGcpRunner(_RUNNER_IMAGE_REFERENCE)
@@ -154,6 +157,7 @@ async def test_gcpbatch_reasons_uses_a_persisted_ready_check_after_services_rest
 async def test_gcpbatch_reasons_refuses_missing_stale_or_pending_evidence(
     api_app, session: AsyncSession, evidence: str
 ) -> None:
+    """Require a completed check for the current policy and image reference."""
     deployment = api_app.state.services.settings.deployment
     runner_reference = _RUNNER_IMAGE_REFERENCE
     if evidence != "no-policy":
@@ -185,6 +189,7 @@ async def test_gcpbatch_reasons_refuses_missing_stale_or_pending_evidence(
 async def test_gcpbatch_reasons_skips_stored_read_when_settings_already_refuse(
     api_app, session: AsyncSession, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Return a configuration refusal before reading the stored check."""
     deployment = api_app.state.services.settings.deployment
     await _store_policy_and_check(session, deployment)
     runner = _FakeGcpRunner(_RUNNER_IMAGE_REFERENCE)
@@ -219,6 +224,7 @@ async def test_gcpbatch_reasons_skips_stored_read_when_settings_already_refuse(
 async def test_gcpbatch_reasons_tolerates_no_runner_registered(
     api_app, session: AsyncSession
 ) -> None:
+    """Return configuration reasons when the runner has no registered adapter."""
     services = _gcp_services(api_app.state.services, None)
 
     assert await _gcpbatch_reasons(services, session) == []
