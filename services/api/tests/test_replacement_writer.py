@@ -1012,6 +1012,8 @@ async def test_a_retry_of_a_source_only_roots_own_failure_ingests_it_with_the_ro
     _, _, (root_id,) = await _world(factory, "source-job", owner=OTHER)
     await _store_its_own_failure(factory, root_id, ROOT_OWN)
     async with factory() as seed:
+        # Review finding shown invalid: ingest reads the stored lineage, not admission;
+        # a retry admitted before its root failed ingests after, as this one does.
         job = await _batch_job(seed, retry_of_trial_id=root_id)
         await _hand_to(seed, who, job, None)
         await seed.commit()

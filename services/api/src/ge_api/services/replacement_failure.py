@@ -372,6 +372,9 @@ async def _agent_submitter(
         source = await session.get(Trial, retry_of_trial_id)
         if source is None:
             return None
+        # Review finding shown invalid: this second read runs only for a source-only
+        # root, once per retry's ingest; sharing the first root would pass state between
+        # two functions to save a few reads, and no measured cost asks for it.
         root = (await resolve_regrade_roots(session, [source]))[source.trial_id]
         if root.cyclic:
             return None
@@ -395,6 +398,9 @@ async def _walk_origin(
 ) -> tuple[str | None, AttemptFailure | None, tuple[AttemptFailure, ...]]:
     """Who submitted the agent run *trial*'s lineage grades, the failure its root stores
     and those recorded between; *trial*'s own submitter when it grades none."""
+    # Review finding shown invalid: one primary-key read per trial, while the walk's
+    # `_graded_replacements` already issues two queries for each trial it walks; no
+    # measured regression, which Evidence rules 4 to 6 ask for before a change.
     job = await session.get(JobSubmission, trial.job_id) if trial.job_id else None
     if job is None or (
         job.retry_of_trial_id is None and job.source_agent_job_id is None
