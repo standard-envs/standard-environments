@@ -17,7 +17,6 @@ from test_attempt_outcome_backfill_replacements import (
     _batch_job,
     _grader_errored_in,
     _proven,
-    _scored_in,
     _stored,
 )
 from test_replacement_writer import (
@@ -38,8 +37,6 @@ from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.regrade import resolve_regrade_roots
 from ge_api.services.replacement_failure import fail_stored_attempt, inherited_by
 from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, AttemptFailure
-
-THIRD = "third-user"
 
 
 async def test_a_regrade_root_holds_the_trials_between_as_their_agent_failures(
@@ -160,26 +157,7 @@ async def test_a_retry_of_a_source_only_roots_own_failure_ingests_it_with_the_ro
     assert shown.get("message") == (PRIVATE if kept else None)
 
 
-async def test_a_retry_below_a_trial_with_its_own_failure_keeps_it_with_its_submitter(
-    isolated_engine,
-    held,  # noqa: F811
-) -> None:
-    """A source-only grading by B holds its own failure; a third user's retry of it
-    failed in the agent on a text of its own, and that user's retry of that keeps it."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    _, _, (root_id,) = await _world(factory, "source-job", owner=OTHER)
-    await _store_its_own_failure(factory, root_id, ROOT_OWN)
-    async with factory() as seed:
-        middle_job = await _batch_job(seed, retry_of_trial_id=root_id)
-        middle = await _scored_in(seed, _trial(412), middle_job)
-        await _hand_to(seed, THIRD, middle_job, middle.trial_id)
-        job = await _batch_job(seed, retry_of_trial_id=middle.trial_id)
-        await _hand_to(seed, THIRD, job, None)
-        await seed.commit()
-    mine = AttemptFailure("agent", SOURCE_FAILURE.code, "ValueError: mine", False)
-    await _store_its_own_failure(factory, middle.trial_id, mine)
-
-    retry_id, _ = await _ingest_replacement(factory, job, held, THIRD)
-
-    shown = await _shown_to(factory, retry_id, THIRD)
-    assert shown.get("message") == "ValueError: mine"
+# Review finding shown invalid: a retry below a retry's own failure is covered by
+# `test_a_retry_below_an_own_failure_stores_its_text_only_for_its_submitter` in
+# test_replacement_source_evidence_owner.py (who=THIRD): the same world, ingest and
+# assertion on that middle trial's text, so no case is missing here.
