@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: Searched score_projection, Session hooks, and score drain in outcome classification. Did not reread the full note."
   details: "The Session hooks emit measurements only. They leave projection and outcome classification unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/eq-slow-score-marks"
+  at: "2026-11-23T17:05:58.362221Z"
+  kind: reread
+  status: pass
+  method: "Read the drain timing paragraph against the initial score-family lock in score_projection.py and its advisory lock call. Scoped reread."
+  details: "The new family_lock_ms field records the existing family lock stage before marks."

@@ -47,7 +47,8 @@ from ge_worker.settings import WorkerSettings
 DRAIN_LINE = re.compile(
     r"score drain families=(\d+) jobs=(\d+) statements=(\d+) skip_ms=\d+"
     r" projection_ms=\d+ run_lock_ms=\d+ marks_ms=\d+ campaign_ms=\d+"
-    r" comparisons_ms=\d+ total_ms=\d+ turn_lock_ms=\d+ owner_lock_ms=\d+"
+    r" comparisons_ms=\d+ total_ms=\d+ family_lock_ms=\d+ turn_lock_ms=\d+"
+    r" owner_lock_ms=\d+"
     r" holdings_ms=\d+ mark_select_ms=\d+ mark_write_ms=\d+ owners=\d+"
     r" setup_rows=\d+ db_ms=\d+ projection_to_commit_ms=\d+"
 )
@@ -278,6 +279,7 @@ async def test_real_mark_phases_and_commit_window_are_measured(
         projected = [False]
         after_projection = [0.0]
         injected = {
+            "family_lock": 0.0,
             "turn_lock": 0.0,
             "owner_lock": 0.0,
             "holdings": 0.0,
@@ -297,6 +299,20 @@ async def test_real_mark_phases_and_commit_window_are_measured(
             injected[phase] += seconds
             if projected[0]:
                 after_projection[0] += seconds
+
+        real_family_lock = score_projection.lock_families
+        family_lock_state: list[tuple[bool, bool]] = []
+
+        async def delayed_family_lock(session, families):
+            """Delay the drain's first family lock before board timing starts."""
+            draining = bool(session.info.get(score_projection.DRAINING_KEY))
+            board_not_started = DRAIN_BOARD_TIMING.get() is None
+            if draining and board_not_started:
+                family_lock_state.append((draining, board_not_started))
+                spend("family_lock", 1.75)
+            return await real_family_lock(session, families)
+
+        monkeypatch.setattr(score_projection, "lock_families", delayed_family_lock)
 
         project = score_projection.project_changes
         failed_cursor_states: list[str | None] = []
@@ -352,9 +368,11 @@ async def test_real_mark_phases_and_commit_window_are_measured(
         await session.commit()
 
         assert failed_cursor_states == ["22012"]
+        assert family_lock_state == [(True, True)]
         assert all(injected.values())
         [line] = _drain_lines(caplog)
         fields = _fields(line)
+        assert fields["family_lock_ms"] >= round(injected["family_lock"] * 1000)
         assert fields["turn_lock_ms"] >= round(injected["turn_lock"] * 1000)
         assert fields["owner_lock_ms"] >= round(injected["owner_lock"] * 1000)
         assert fields["holdings_ms"] >= round(injected["holdings"] * 1000)
@@ -383,6 +401,80 @@ async def test_real_mark_phases_and_commit_window_are_measured(
             )
             is None
         )
+
+
+async def test_a_retry_uses_the_earliest_projection_that_survives_its_savepoint(
+    isolated_engine, caplog, monkeypatch
+) -> None:
+    """A failed mark's projection is discarded before later family times are merged."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        session.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
+        await session.flush()
+        benchmark, tasks = await _score_benchmark(session, count=2)
+        group = await _score_group(session, benchmark, tasks)
+        await session.commit()
+        await _model_settings(session, benchmark, tasks)
+        await session.commit()
+        first, second = sorted(tasks, key=lambda task: (task.org, task.name))
+        first_family, second_family = (first.org, first.name), (second.org, second.name)
+        trials = []
+        for task in tasks:
+            _job, trial = await _score_trial(session, group, task, reward=0.5)
+            trials.append(trial)
+
+        caplog.clear()
+        now = [0.0]
+        monkeypatch.setattr(
+            score_projection, "time", SimpleNamespace(monotonic=lambda: now[0])
+        )
+        projection_order: list[tuple[str, str]] = []
+        real_project = score_projection.project_changes
+
+        async def checkpointed_project(session, changes):
+            """Run a real family projection, then advance its completion checkpoint."""
+            rows = await real_project(session, changes)
+            projection_order.append((changes[0][0], changes[0][1]))
+            now[0] += 10.0
+            return rows
+
+        monkeypatch.setattr(score_projection, "project_changes", checkpointed_project)
+        real_mark = analyze_stats.mark_family_boards
+        failed_first_mark = [False]
+
+        async def fail_first_mark(session, families, *args, **kwargs):
+            """Roll back the first family's initial projection once, then retry."""
+            owners = await real_mark(session, families, *args, **kwargs)
+            if first_family in families and not failed_first_mark[0]:
+                failed_first_mark[0] = True
+                raise DBAPIError("SELECT 1", {}, _SerializationFailure())
+            return owners
+
+        monkeypatch.setattr(analyze_stats, "mark_family_boards", fail_first_mark)
+        monkeypatch.setattr(score_projection, "can_drain", lambda: False)
+
+        await score_projection.project_pending(session)
+        assert failed_first_mark == [True]
+        assert projection_order == [first_family, first_family, second_family]
+        now[0] = 50.0
+        await session.commit()
+
+        [line] = _drain_lines(caplog)
+        fields = _fields(line)
+        assert fields["projection_to_commit_ms"] == 30000
+        trial_ids = {trial.trial_id for trial in trials}
+        persisted = set(
+            (
+                await session.scalars(
+                    sa.select(TrialOutcome.trial_id).where(
+                        TrialOutcome.trial_id.in_(trial_ids)
+                    )
+                )
+            ).all()
+        )
+        assert persisted == trial_ids
 
 
 async def test_a_drain_without_a_successful_projection_has_no_commit_window(

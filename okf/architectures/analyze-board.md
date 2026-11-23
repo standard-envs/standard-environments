@@ -171,8 +171,8 @@ the commit (see "Marks and the rebuild"). The writers:
   unscored skip, the projection, the run-end reads
   (`run_lock_ms`, every `runs_ended` call with its lock wait), the rest of the family loop
   (`marks_ms`), `follow_queued_jobs` (`campaign_ms`), the comparisons and the whole drain. A
-  failed or retried attempt counts in its step, so the steps sum to `total_ms` to within
-  rounding and the microseconds of the listener's setup.
+  failed or retried attempt counts in its step. `family_lock_ms` measures initial
+  acquisition of the score-family locks before the marks loop begins.
 
   The marks sub-laps show the initial turn lock, owner locks, holdings reads and rereads,
   per-owner mark selection, and mark writes. They break down `marks_ms`. `owners` counts

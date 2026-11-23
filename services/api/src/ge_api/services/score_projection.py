@@ -123,9 +123,9 @@ class _DrainLine:
         _drain_line.info(
             "score drain families=%d jobs=%d statements=%d skip_ms=%d "
             "projection_ms=%d run_lock_ms=%d marks_ms=%d campaign_ms=%d "
-            "comparisons_ms=%d total_ms=%d turn_lock_ms=%d owner_lock_ms=%d "
-            "holdings_ms=%d mark_select_ms=%d mark_write_ms=%d owners=%d "
-            "setup_rows=%d db_ms=%d projection_to_commit_ms=%d",
+            "comparisons_ms=%d total_ms=%d family_lock_ms=%d turn_lock_ms=%d "
+            "owner_lock_ms=%d holdings_ms=%d mark_select_ms=%d mark_write_ms=%d "
+            "owners=%d setup_rows=%d db_ms=%d projection_to_commit_ms=%d",
             *self.values,
             round(held * 1000),
         )
@@ -1054,6 +1054,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                 tally.statements,
                 *(round(laps.get(step, 0.0) * 1000) for step in DRAIN_STEPS),
                 round((clock() - started) * 1000),
+                round(laps.get("family_lock", 0.0) * 1000),
                 round(laps.get("turn_lock", 0.0) * 1000),
                 *(
                     round(tally.board.laps.get(step, 0.0) * 1000)
@@ -1296,7 +1297,9 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     failed = 0
     # A lock that fails queues its rows for the next change, which this transaction's
     # commit leaves: it cannot lock a family once the marks have begun.
-    if error := await _isolated(session, partial(lock_families, session, families)):
+    with _lap(laps, "family_lock"):
+        error = await _isolated(session, partial(lock_families, session, families))
+    if error:
         ids = [row.queue_id for row in queued]
         await _fail(session, ids, "families", error)
         session.info.setdefault(LOCK_FAILED_KEY, set()).update(ids)
