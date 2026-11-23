@@ -806,8 +806,9 @@ A run group reports two partitions of the same children:
   including jobs that never produced a trial (capacity, configuration) and
   jobs demoted by their trials.
 - **Trial axis** (`attempts`): trials by outcome (`scored`, `failed`, `void`, `unscored`).
-  `no_answer_count` is the subset of `scored` whose verifier never judged.
-  `complete_count` is the sum of the four outcomes; `total_count`
+  `no_answer_count` is the subset of `scored` whose verifier never judged;
+  `refusal_count` is the subset whose agent refused the task, and an attempt
+  holds one score reason, so none is in both. `complete_count` is the sum of the four outcomes; `total_count`
   is the planned trial count. A void or failed trial of a succeeded job that an operator
   reran (`void_trial`) is netted out by the trial each rerun names
   (`run_group_attempt_executions.replaces_trial_id`, `net_of_reruns`), so the four still

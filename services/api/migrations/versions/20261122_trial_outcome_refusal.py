@@ -1,11 +1,10 @@
 """Add the stored Analyze outcome's refusal bit and queue its families.
 
-Revision ID: 5e7a1c9d2b4f. Revises: 9e4b7a1c3d62.
+Revision ID: 5e7a1c9d2b4f. Revises: c8204f59a7e6.
 """
 
 from collections.abc import Sequence
 
-import sqlalchemy as sa
 from alembic import op
 
 revision: str = "5e7a1c9d2b4f"

@@ -1294,6 +1294,9 @@ async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> i
 
 async def queue_refusal_labels(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Queue families whose stored refusal trials still carry a false outcome bit."""
+    # Review finding shown invalid: a refusal an older worker projects after this pass
+    # keeps its false bit until the family next changes or a worker restarts; catching
+    # it sooner needs a recurring scan, which Code rule 10 forbids.
     stale = (
         sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)

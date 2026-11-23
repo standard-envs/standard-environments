@@ -336,9 +336,9 @@ it("draws an empty state, not a blank heatmap, for a group with no graded trials
   expect(JSON.stringify(built.opt.graphic ?? null)).toContain("No graded trials");
 });
 
+/** A scored refusal fills its own outcome segment and leaves the generic Scored one alone. */
 it("counts a scored refusal as its own outcome segment", () => {
   const [first] = stored.configurations;
-  /** The Scored segment's first value for *view*. */
   /** The generic Scored segment's first value. */
   const scored = (view: View) =>
     ((outcomes(view, "all").opt.series as { name: string; data: { value: number }[] }[])

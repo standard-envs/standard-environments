@@ -63,3 +63,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched for refusal, outcome and Trial outcomes; no campaign claim names them. Read no other body text and did not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/lane2-2645"
+  at: "2026-11-23T12:18:48.194241Z"
+  kind: reread
+  status: pass
+  method: "Read the attempts-axis paragraph (refusal_count as a subset of scored beside no_answer_count) against schemas.py, run_groups.py and group_trial_outcomes.py regraded counting; the rest was not re-read."
+  details: "T55 #1889: refusal_count is named as the scored subset whose agent refused, one score reason per attempt."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-2645"
+  at: "2026-11-23T12:18:49.795651Z"
+  kind: reread
+  status: pass
+  method: "Read the Trial outcomes sentence against analyze_queries OUTCOMES, analyze_stats row key and the board-charts outcome series; the rest was not re-read."
+  details: "T55 #1889: the Trial outcomes stack names its Scored, refusal segment beside Scored, no answer."

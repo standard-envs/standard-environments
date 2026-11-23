@@ -606,6 +606,31 @@ async def test_the_start_up_pass_projects_rows_another_transaction_left(session,
     assert (await _outcome(session, trial)).score_reward == 0.5
 
 
+async def test_the_start_up_pass_labels_a_refusal_an_older_worker_left_unlabeled(
+    session, users
+):
+    """A stored refusal with a false outcome bit and no queue row (an older worker
+    drained the migration's) is queued and rebuilt by the start-up pass."""
+    from ge_api.services.score_projection import project_queued, queue_refusal_labels
+
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.0)
+    trial.harbor_payload = {**trial.harbor_payload, SCORE_REASON_KEY: REFUSAL}
+    await session.flush()
+    await _commit(session)
+    assert (await _outcome(session, trial)).refusal
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(refusal=False)
+    )
+    assert await _queued(session, task) == []
+    # The queue rows' own commit projects them, so the count is not this test's check.
+    await project_queued(_sessions(session))
+    assert (await _outcome(session, trial)).refusal
+    assert await queue_refusal_labels(_sessions(session)) == 0
+
+
 async def test_the_counted_trial_migration_repairs_rows_the_old_rule_stored(
     session, users
 ):
