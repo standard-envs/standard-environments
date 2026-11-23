@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 from uuid import UUID
@@ -666,15 +666,11 @@ def compute_round_trials(
     return eligible
 
 
-def eligible_round_trials(
-    scope: RoundScope,
-    *,
-    ungraded: bool = False,
-    rank_samples: bool = False,
-    include_run_metrics: bool = True,
+def numbered_stored_trials(
+    scope: RoundScope, *, ungraded: bool = False, rank_samples: bool = False
 ) -> sa.CTE:
-    """Number the stored eligible trials in *scope* into rounds, with the columns
-    `compute_round_trials` gives; `ungraded` selects stored unpositioned errors."""
+    """The stored eligible trials in *scope* numbered into rounds, before a task's
+    versions narrow to one: every trial a round's score depends on."""
     # A trial and its lineage root must both fall in scope, as the rebuilt lineage
     # requires: a root outside it leaves the trial with no root there.
     in_scope = scope.restrict_lineage(
@@ -700,7 +696,7 @@ def eligible_round_trials(
         ),
         order_by=sample_order,
     )
-    numbered = (
+    return (
         scope.restrict_rounds(
             sa.select(
                 Trial.trial_id,
@@ -751,6 +747,22 @@ def eligible_round_trials(
         .cte("numbered_stored_trials")
         .prefix_with("MATERIALIZED")
     )
+
+
+def eligible_round_trials(
+    scope: RoundScope,
+    *,
+    ungraded: bool = False,
+    rank_samples: bool = False,
+    include_run_metrics: bool = True,
+    numbered: sa.CTE | None = None,
+) -> sa.CTE:
+    """Number the stored eligible trials in *scope* into rounds, with the columns
+    `compute_round_trials` gives; `ungraded` selects stored unpositioned errors."""
+    if numbered is None:
+        numbered = numbered_stored_trials(
+            scope, ungraded=ungraded, rank_samples=rank_samples
+        )
     # A task run on several versions is one trial per round: the newest version's.
     represented = sa.select(
         numbered,
@@ -842,48 +854,54 @@ def round_score_columns(eligible: sa.CTE) -> list[sa.ColumnElement[Any]]:
     ]
 
 
-async def dataset_leaderboard(
-    session: AsyncSession,
-    principal: Principal | None,
-    dataset_id: UUID,
-    *,
-    limit: int,
-    offset: int,
-    incomplete_offset: int,
-    missing_limit: int,
-    missing_offset: int,
-    section: Literal["all", "completed", "progress"] = "all",
-) -> DatasetLeaderboard:
-    """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
-    task_count = int(
-        await session.scalar(
-            sa.select(sa.func.count())
-            .select_from(CanonicalDatasetTask)
-            .where(CanonicalDatasetTask.dataset_id == dataset_id)
-        )
-        or 0
-    )
-    if task_count == 0:
-        return DatasetLeaderboard([], 0, 0, None)
-    # Only public members, as the community rounds use, so a hidden task's projection
-    # never shows through the public page's status.
-    updating, stale = await scores_state(
-        session,
-        list(
-            await session.scalars(
-                sa.select(CanonicalDatasetTask.task_id)
-                .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
-                .where(
-                    CanonicalDatasetTask.dataset_id == dataset_id, public_task_clause()
-                )
-            )
-        ),
+ROUND_KEYS = ("config_digest", "round_pool", "round_number")
+
+
+def round_matches(left: Any, right: Any) -> sa.ColumnElement[bool]:
+    """Join one round to another by its full identity."""
+    return sa.and_(*(left.c[key] == right.c[key] for key in ROUND_KEYS))
+
+
+def pinned_task() -> sa.ColumnElement[bool]:
+    """A dataset member's task row, at the digest the dataset pinned."""
+    return sa.and_(
+        Task.task_id == CanonicalDatasetTask.task_id,
+        Task.digest == CanonicalDatasetTask.task_digest,
     )
 
+
+@dataclass(frozen=True, slots=True)
+class DatasetRounds:
+    """One dataset's rounds before any page is cut: their trials, the complete rounds
+    and the incomplete ones offered, and the complete count beside the member count."""
+
+    eligible: sa.CTE
+    complete: sa.CTE
+    incomplete: sa.CTE
+    total: sa.CTE
+
+
+def dataset_rounds(
+    dataset_id: UUID,
+    readable: sa.ColumnElement[bool],
+    *,
+    include_run_metrics: bool = True,
+    numbered: sa.CTE | None = None,
+) -> DatasetRounds:
+    """Every round of a dataset, unpaged: complete when it covers every pinned member,
+    hidden ones too, else offered unless a gap task is not public or not *readable*."""
     eligible = eligible_round_trials(
-        community_scope(dataset_id), include_run_metrics=section != "progress"
+        community_scope(dataset_id),
+        include_run_metrics=include_run_metrics,
+        numbered=numbered,
     )
-    round_scores = (
+    member_count = (
+        sa.select(sa.func.count())
+        .select_from(CanonicalDatasetTask)
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .scalar_subquery()
+    )
+    rounds = (
         sa.select(
             eligible.c.config_digest,
             eligible.c.config,
@@ -891,7 +909,7 @@ async def dataset_leaderboard(
             eligible.c.round_number,
             *(
                 round_score_columns(eligible)
-                if section != "progress"
+                if include_run_metrics
                 else [
                     sa.func.avg(eligible.c.reward).label("score"),
                     sa.func.max(eligible.c.finished_at).label("completed_at"),
@@ -900,13 +918,14 @@ async def dataset_leaderboard(
             ),
             *(
                 (sa.func.sum(eligible.c.is_imported).label("imported_task_count"),)
-                if section != "progress"
+                if include_run_metrics
                 else ()
             ),
             sa.func.sum(eligible.c.is_outdated).label("older_version_task_count"),
             sa.func.array_agg(sa.distinct(eligible.c.credential_source)).label(
                 "credential_sources"
             ),
+            member_count.label("member_count"),
         )
         .group_by(
             eligible.c.config_digest,
@@ -916,30 +935,15 @@ async def dataset_leaderboard(
         )
         .cte("community_round_scores")
     )
-    rounds = round_scores
     complete_rounds = (
         sa.select(rounds)
-        .where(rounds.c.covered_tasks == task_count)
+        .where(rounds.c.covered_tasks == rounds.c.member_count)
         .cte("complete_community_rounds")
     )
     round_total = (
-        sa.select(sa.func.count().label("total"))
+        sa.select(sa.func.count().label("total"), member_count.label("member_count"))
         .select_from(complete_rounds)
         .cte("community_round_total")
-    )
-    page = (
-        sa.select(complete_rounds)
-        .order_by(
-            complete_rounds.c.score.desc(),
-            complete_rounds.c.completed_at.desc(),
-            complete_rounds.c.config_digest,
-            complete_rounds.c.round_pool,
-            complete_rounds.c.round_number,
-        )
-        .limit(limit)
-        .offset(offset)
-        .where(sa.true() if section != "progress" else sa.false())
-        .cte("community_round_page")
     )
     candidate_eligible = eligible.alias("candidate_eligible_trial")
     # Bundle topology differs from the runner's environment.type/source_build;
@@ -947,29 +951,18 @@ async def dataset_leaderboard(
     blocking_missing_task = (
         sa.select(1)
         .select_from(CanonicalDatasetTask)
-        .join(
-            Task,
-            sa.and_(
-                Task.task_id == CanonicalDatasetTask.task_id,
-                Task.digest == CanonicalDatasetTask.task_digest,
-            ),
-        )
+        .join(Task, pinned_task())
         .outerjoin(
             candidate_eligible,
             sa.and_(
-                candidate_eligible.c.config_digest == rounds.c.config_digest,
-                candidate_eligible.c.round_pool == rounds.c.round_pool,
-                candidate_eligible.c.round_number == rounds.c.round_number,
+                round_matches(candidate_eligible, rounds),
                 candidate_eligible.c.task_id == CanonicalDatasetTask.task_id,
             ),
         )
         .where(
             CanonicalDatasetTask.dataset_id == dataset_id,
             candidate_eligible.c.task_id.is_(None),
-            sa.or_(
-                ~public_task_clause(),
-                ~visible_to(principal),
-            ),
+            sa.or_(~public_task_clause(), ~readable),
         )
         .correlate(rounds)
         .exists()
@@ -978,36 +971,14 @@ async def dataset_leaderboard(
     # holds a task this viewer cannot open is not offered to them.
     incomplete_rounds = (
         sa.select(rounds)
-        .where(rounds.c.covered_tasks < task_count, ~blocking_missing_task)
+        .where(rounds.c.covered_tasks < rounds.c.member_count, ~blocking_missing_task)
         .cte("reachable_incomplete_community_rounds")
     )
-    incomplete_round_total = (
-        sa.select(sa.func.count()).select_from(incomplete_rounds).scalar_subquery()
-    )
-    nearest = (
-        sa.select(incomplete_rounds)
-        .order_by(
-            incomplete_rounds.c.covered_tasks.desc(),
-            incomplete_rounds.c.round_number,
-            incomplete_rounds.c.completed_at.desc(),
-            incomplete_rounds.c.config_digest,
-            incomplete_rounds.c.round_pool,
-        )
-        .limit(1)
-        .offset(incomplete_offset)
-        .where(sa.true() if section != "completed" else sa.false())
-        .cte("nearest_incomplete_community_round")
-    )
-    round_keys = ("config_digest", "round_pool", "round_number")
-    selected = sa.union(
-        sa.select(*(page.c[key] for key in round_keys)),
-        sa.select(*(nearest.c[key] for key in round_keys)),
-    ).cte("selected_community_rounds")
+    return DatasetRounds(eligible, complete_rounds, incomplete_rounds, round_total)
 
-    def matches(left: Any, right: Any) -> sa.ColumnElement[bool]:
-        """Join one selected round by its full identity."""
-        return sa.and_(*(left.c[key] == right.c[key] for key in round_keys))
 
+def round_shares(eligible: sa.CTE, selected: sa.CTE) -> tuple[sa.CTE, sa.CTE]:
+    """The contributor and judge shares of each *selected* round, largest first."""
     contributor_shares = (
         sa.select(
             eligible.c.config_digest,
@@ -1018,7 +989,7 @@ async def dataset_leaderboard(
             sa.func.count().label("task_count"),
         )
         .select_from(eligible)
-        .join(selected, matches(eligible, selected))
+        .join(selected, round_matches(eligible, selected))
         .outerjoin(User, User.user_id == eligible.c.contributor_user_id)
         .group_by(
             eligible.c.config_digest,
@@ -1037,6 +1008,8 @@ async def dataset_leaderboard(
             sa.func.jsonb_agg(
                 aggregate_order_by(
                     sa.func.jsonb_build_object(
+                        "user_id",
+                        contributor_shares.c.contributor_user_id,
                         "display_name",
                         contributor_shares.c.display_name,
                         "attributed",
@@ -1065,7 +1038,7 @@ async def dataset_leaderboard(
             sa.func.count().label("trial_count"),
         )
         .select_from(eligible)
-        .join(selected, matches(eligible, selected))
+        .join(selected, round_matches(eligible, selected))
         .group_by(
             eligible.c.config_digest,
             eligible.c.round_pool,
@@ -1099,6 +1072,80 @@ async def dataset_leaderboard(
         )
         .cte("round_judges")
     )
+    return round_contributors, round_judges
+
+
+async def dataset_leaderboard(
+    session: AsyncSession,
+    principal: Principal | None,
+    dataset_id: UUID,
+    *,
+    limit: int,
+    offset: int,
+    incomplete_offset: int,
+    missing_limit: int,
+    missing_offset: int,
+    section: Literal["all", "completed", "progress"] = "all",
+) -> DatasetLeaderboard:
+    """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
+    # Only public members, as the community rounds use, so a hidden task's projection
+    # never shows through the public page's status.
+    updating, stale = await scores_state(
+        session,
+        list(
+            await session.scalars(
+                sa.select(CanonicalDatasetTask.task_id)
+                .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
+                .where(
+                    CanonicalDatasetTask.dataset_id == dataset_id, public_task_clause()
+                )
+            )
+        ),
+    )
+
+    relation = dataset_rounds(
+        dataset_id,
+        visible_to(principal),
+        include_run_metrics=section != "progress",
+    )
+    eligible, complete_rounds = relation.eligible, relation.complete
+    incomplete_rounds, round_total = relation.incomplete, relation.total
+    page = (
+        sa.select(complete_rounds)
+        .order_by(
+            complete_rounds.c.score.desc(),
+            complete_rounds.c.completed_at.desc(),
+            complete_rounds.c.config_digest,
+            complete_rounds.c.round_pool,
+            complete_rounds.c.round_number,
+        )
+        .limit(limit)
+        .offset(offset)
+        .where(sa.true() if section != "progress" else sa.false())
+        .cte("community_round_page")
+    )
+    incomplete_round_total = (
+        sa.select(sa.func.count()).select_from(incomplete_rounds).scalar_subquery()
+    )
+    nearest = (
+        sa.select(incomplete_rounds)
+        .order_by(
+            incomplete_rounds.c.covered_tasks.desc(),
+            incomplete_rounds.c.round_number,
+            incomplete_rounds.c.completed_at.desc(),
+            incomplete_rounds.c.config_digest,
+            incomplete_rounds.c.round_pool,
+        )
+        .limit(1)
+        .offset(incomplete_offset)
+        .where(sa.true() if section != "completed" else sa.false())
+        .cte("nearest_incomplete_community_round")
+    )
+    selected = sa.union(
+        sa.select(*(page.c[key] for key in ROUND_KEYS)),
+        sa.select(*(nearest.c[key] for key in ROUND_KEYS)),
+    ).cte("selected_community_rounds")
+    round_contributors, round_judges = round_shares(eligible, selected)
     progress_judges = round_judges.alias("progress_judges")
     progress_contributors = round_contributors.alias("progress_contributors")
     missing_eligible = eligible.alias("missing_eligible_trial")
@@ -1111,13 +1158,7 @@ async def dataset_leaderboard(
             Task.version.label("missing_task_version"),
         )
         .select_from(CanonicalDatasetTask)
-        .join(
-            Task,
-            sa.and_(
-                Task.task_id == CanonicalDatasetTask.task_id,
-                Task.digest == CanonicalDatasetTask.task_digest,
-            ),
-        )
+        .join(Task, pinned_task())
         .join(
             nearest,
             sa.true(),
@@ -1132,7 +1173,7 @@ async def dataset_leaderboard(
             # floor the round's trials are scanned once.
             CanonicalDatasetTask.task_id.not_in(
                 sa.select(missing_eligible.c.task_id).join(
-                    missing_round, matches(missing_eligible, missing_round)
+                    missing_round, round_matches(missing_eligible, missing_round)
                 )
             ),
             public_task_clause(),
@@ -1184,6 +1225,7 @@ async def dataset_leaderboard(
     result = await session.execute(
         sa.select(
             round_total.c.total,
+            round_total.c.member_count.label("members"),
             *page.c,
             round_judges.c.judges,
             round_contributors.c.contributors,
@@ -1195,7 +1237,9 @@ async def dataset_leaderboard(
             progress_judges.c.judges.label("progress_judges"),
             nearest.c.round_number.label("progress_round_number"),
             nearest.c.covered_tasks.label("progress_covered_tasks"),
-            nearest.c.older_version_task_count.label("progress_older_version_tasks"),
+            nearest.c.older_version_task_count.label(
+                "progress_older_version_task_count"
+            ),
             nearest.c.completed_at.label("progress_completed_at"),
             nearest.c.score.label("progress_score"),
             progress_contributors.c.contributors.label("progress_contributors"),
@@ -1216,10 +1260,10 @@ async def dataset_leaderboard(
             ),
         )
         .outerjoin(nearest, sa.true())
-        .outerjoin(round_judges, matches(page, round_judges))
-        .outerjoin(round_contributors, matches(page, round_contributors))
-        .outerjoin(progress_judges, matches(nearest, progress_judges))
-        .outerjoin(progress_contributors, matches(nearest, progress_contributors))
+        .outerjoin(round_judges, round_matches(page, round_judges))
+        .outerjoin(round_contributors, round_matches(page, round_contributors))
+        .outerjoin(progress_judges, round_matches(nearest, progress_judges))
+        .outerjoin(progress_contributors, round_matches(nearest, progress_contributors))
         .order_by(
             page.c.score.desc(),
             page.c.completed_at.desc(),
@@ -1229,7 +1273,10 @@ async def dataset_leaderboard(
         )
     )
     result_rows = result.mappings().all()
-    total = int(result_rows[0]["total"]) if result_rows else 0
+    task_count = int(result_rows[0]["members"])
+    if task_count == 0:
+        return DatasetLeaderboard([], 0, 0, None)
+    total = int(result_rows[0]["total"])
     observed = await observed_efforts(
         session,
         {
@@ -1239,84 +1286,32 @@ async def dataset_leaderboard(
             if digest
         },
     )
-    rows = []
-    for row in result_rows:
-        # The total row survives an offset past the last page through the outer
-        # join; no leaderboard item does.
-        if row["config_digest"] is None:
-            continue
-        configuration = public_configuration(
-            row["config"],
-            row["judges"],
-            levels=logged_levels(
-                row["config"]["harness"],
-                row["config"]["model_name"],
-                observed.get(row["config_digest"], ()),
-            ),
-        )
-        rows.append(
-            DatasetLeaderboardRow(
-                configuration=configuration,
-                contributors=_contributors(row["contributors"]),
-                round_number=row["round_number"],
-                score=float(row["score"]),
-                completed_at=row["completed_at"],
-                task_count=task_count,
-                retained_metrics=retained_metrics_from_row(row),
-                cost_usd=(
-                    float(row["cost_usd"]) if row["cost_covered_tasks"] else None
-                ),
-                cost_covered_tasks=row["cost_covered_tasks"],
-                runtime_seconds=(
-                    float(row["runtime_seconds"])
-                    if row["runtime_covered_tasks"]
-                    else None
-                ),
-                runtime_covered_tasks=row["runtime_covered_tasks"],
-                attempt_count=row["attempt_count"],
-                imported_task_count=row["imported_task_count"],
-                older_version_task_count=row["older_version_task_count"],
-                round_id=row["round_id"],
-                latest_analysis_id=row["latest_analysis_id"],
-            )
-        )
+    # The total row survives an offset past the last page through the outer join; no
+    # leaderboard item does.
+    rows = [
+        round_row(row, task_count=task_count, observed=observed)
+        for row in result_rows
+        if row["config_digest"] is not None
+    ]
     nearest_incomplete_round = None
-    if result_rows and result_rows[0]["progress_config"] is not None:
-        candidate = result_rows[0]
-        nearest_incomplete_round = DatasetLeaderboardProgressRead(
-            configuration=progress_configuration(
-                candidate["progress_config"],
-                candidate["progress_config_digest"],
-                candidate["progress_judges"],
-                candidate["progress_credential_sources"],
-                levels=logged_levels(
-                    candidate["progress_config"]["harness"],
-                    candidate["progress_config"]["model_name"],
-                    observed.get(candidate["progress_config_digest"], ()),
-                ),
-            ),
-            contributors=_contributors(candidate["progress_contributors"]),
-            round_number=candidate["progress_round_number"],
-            covered_task_count=candidate["progress_covered_tasks"],
-            older_version_task_count=candidate["progress_older_version_tasks"],
+    if result_rows[0]["progress_config"] is not None:
+        nearest_incomplete_round = progress_read(
+            {
+                key.removeprefix("progress_"): value
+                for key, value in result_rows[0].items()
+                if key.startswith("progress_")
+            },
             task_count=task_count,
-            latest_completed_at=candidate["progress_completed_at"],
-            score_so_far=float(candidate["progress_score"]),
-            missing_task_total=task_count - candidate["progress_covered_tasks"],
-            missing_task_limit=missing_limit,
-            missing_task_offset=missing_offset,
-            missing_tasks=[
-                DatasetLeaderboardMissingTaskRead.model_validate(task)
-                for task in candidate["progress_missing_tasks"] or []
-            ],
+            observed=observed,
+            missing_limit=missing_limit,
+            missing_offset=missing_offset,
         )
-    incomplete_total = int(result_rows[0]["progress_total"]) if result_rows else 0
     return DatasetLeaderboard(
         rows,
         total,
         task_count,
         nearest_incomplete_round,
-        incomplete_total,
+        int(result_rows[0]["progress_total"]),
         incomplete_offset,
         updating,
         stale,
@@ -1343,6 +1338,80 @@ def _contributors(
         )
         for share in shares
     ]
+
+
+def _levels(row: Mapping[Any, Any], observed: Mapping[str, Iterable[str]]) -> set[str]:
+    """The efforts a round's configuration ran at, read live by the caller."""
+    config = row["config"]
+    return logged_levels(
+        config["harness"], config["model_name"], observed.get(row["config_digest"], ())
+    )
+
+
+def round_row(
+    row: Mapping[Any, Any],
+    *,
+    task_count: int,
+    observed: Mapping[str, Iterable[str]],
+) -> DatasetLeaderboardRow:
+    """One ranked round from its relation row, as a read or a stored row gives it."""
+    return DatasetLeaderboardRow(
+        configuration=public_configuration(
+            row["config"], row["judges"], levels=_levels(row, observed)
+        ),
+        contributors=_contributors(row["contributors"]),
+        round_number=row["round_number"],
+        score=float(row["score"]),
+        completed_at=row["completed_at"],
+        task_count=task_count,
+        retained_metrics=retained_metrics_from_row(row),
+        cost_usd=float(row["cost_usd"]) if row["cost_covered_tasks"] else None,
+        cost_covered_tasks=row["cost_covered_tasks"],
+        runtime_seconds=(
+            float(row["runtime_seconds"]) if row["runtime_covered_tasks"] else None
+        ),
+        runtime_covered_tasks=row["runtime_covered_tasks"],
+        attempt_count=row["attempt_count"],
+        imported_task_count=row["imported_task_count"],
+        older_version_task_count=row["older_version_task_count"],
+        round_id=row.get("round_id"),
+        latest_analysis_id=row.get("latest_analysis_id"),
+    )
+
+
+def progress_read(
+    row: Mapping[str, Any],
+    *,
+    task_count: int,
+    observed: Mapping[str, Iterable[str]],
+    missing_limit: int,
+    missing_offset: int,
+) -> DatasetLeaderboardProgressRead:
+    """The nearest incomplete round from its relation row, as a read or a stored row
+    gives it; `missing_tasks` is already the window the caller asked for."""
+    return DatasetLeaderboardProgressRead(
+        configuration=progress_configuration(
+            row["config"],
+            row["config_digest"],
+            row["judges"],
+            row["credential_sources"],
+            levels=_levels(row, observed),
+        ),
+        contributors=_contributors(row["contributors"]),
+        round_number=row["round_number"],
+        covered_task_count=row["covered_tasks"],
+        older_version_task_count=row["older_version_task_count"],
+        task_count=task_count,
+        latest_completed_at=row["completed_at"],
+        score_so_far=float(row["score"]),
+        missing_task_total=task_count - row["covered_tasks"],
+        missing_task_limit=missing_limit,
+        missing_task_offset=missing_offset,
+        missing_tasks=[
+            DatasetLeaderboardMissingTaskRead.model_validate(task)
+            for task in row["missing_tasks"] or []
+        ],
+    )
 
 
 def progress_configuration(

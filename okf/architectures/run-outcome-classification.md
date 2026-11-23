@@ -1840,6 +1840,16 @@ round is one group's attempt at one target and is computed on read, never regist
 for the error rate. The aggregate columns shared by both consumers live in
 `round_score_columns`; see `okf/datasets/custom-benchmarks.md` for the metrics.
 
+`numbered_stored_trials(scope)` is the numbering step of that query, and
+`eligible_round_trials` narrows it to one version per task slot (it takes the numbered
+rows as an optional `numbered=` argument, so a caller that also needs them reads them
+once). `dataset_rounds(dataset_id, readable)` builds the dataset leaderboard's unpaged
+complete, incomplete and total rounds over the full round key (configuration digest,
+round pool, round number), with the dataset's member count read in the same statement;
+`dataset_leaderboard` pages it, and the completion panel reads the rounds through
+`dataset_leaderboard` too (2026-11-23). A leaderboard read now sends four statements, not five,
+and still one of them scores.
+
 Incomplete progress is separate and actionable: every viewer gets the communal
 rounds, and a round is offered only when every missing task is visible to that viewer.
 An ineligible attempt leaves its task missing instead of hiding the entire

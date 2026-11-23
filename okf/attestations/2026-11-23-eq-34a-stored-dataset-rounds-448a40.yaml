@@ -1,0 +1,35 @@
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/eq/34a-stored-dataset-rounds"
+  at: "2026-11-23T14:46:43.960699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for dataset_leaderboard, numbered_stored_trials, eligible_round_trials, dataset_rounds, stored_dataset, round-registry and leaderboard: no match. Not read otherwise; it is named only because run-outcome-classification.md, which this PR edits, is one it depends on."
+  details: "No change to this note."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq/34a-stored-dataset-rounds"
+  at: "2026-11-23T14:46:44.943715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for StoredDataset, stored_dataset, StoredBenchmarkRound, stored_rounds, analyze_board_parts_drop and trial_ids: no match in in-app-docs, task-qa or skill2env-authoring, and one unrelated trial_ids sentence in run-submission (about run activity). Not read otherwise; each is named only because db/tables/__init__.py (and test_migrations.py for skill2env-authoring) is a listed source, and this PR adds two table exports there and a migration round-trip test."
+  details: "No change to these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq/34a-stored-dataset-rounds"
+  at: "2026-11-23T14:46:44.943715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for StoredDataset, stored_dataset, StoredBenchmarkRound, stored_rounds, analyze_board_parts_drop and trial_ids: no match in in-app-docs, task-qa or skill2env-authoring, and one unrelated trial_ids sentence in run-submission (about run activity). Not read otherwise; each is named only because db/tables/__init__.py (and test_migrations.py for skill2env-authoring) is a listed source, and this PR adds two table exports there and a migration round-trip test."
+  details: "No change to these notes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq/34a-stored-dataset-rounds"
+  at: "2026-11-23T14:46:44.943715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for StoredDataset, stored_dataset, StoredBenchmarkRound, stored_rounds, analyze_board_parts_drop and trial_ids: no match in in-app-docs, task-qa or skill2env-authoring, and one unrelated trial_ids sentence in run-submission (about run activity). Not read otherwise; each is named only because db/tables/__init__.py (and test_migrations.py for skill2env-authoring) is a listed source, and this PR adds two table exports there and a migration round-trip test."
+  details: "No change to these notes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq/34a-stored-dataset-rounds"
+  at: "2026-11-23T14:46:44.943715Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for StoredDataset, stored_dataset, StoredBenchmarkRound, stored_rounds, analyze_board_parts_drop and trial_ids: no match in in-app-docs, task-qa or skill2env-authoring, and one unrelated trial_ids sentence in run-submission (about run activity). Not read otherwise; each is named only because db/tables/__init__.py (and test_migrations.py for skill2env-authoring) is a listed source, and this PR adds two table exports there and a migration round-trip test."
+  details: "No change to these notes."
