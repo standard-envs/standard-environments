@@ -1205,10 +1205,10 @@ def _recorded_status(active: str, quant: str, **reported: Any) -> dict[str, Any]
     }
 
 
-async def test_refresh_clears_lane_stamp_only_when_loaded_facts_change(
+async def test_refresh_preserves_lane_stamp_when_loaded_facts_change(
     client: httpx.AsyncClient, users: dict[str, str], api_app, session: AsyncSession
 ) -> None:
-    """A changed load needs a new lane check; an unchanged refresh does not."""
+    """A refresh preserves the last lane-attempt time whether facts change or not."""
     headers = as_user(users["contributor"])
     flash = "unsloth/Qwen3.8-Flash-Next-GGUF"
 
@@ -1233,7 +1233,7 @@ async def test_refresh_clears_lane_stamp_only_when_loaded_facts_change(
     column = sa.select(ModelEndpoint.studio_lane_refreshed_at).where(
         ModelEndpoint.endpoint_id == endpoint_id
     )
-    assert await session.scalar(column) is None
+    assert await session.scalar(column) == stamp
 
     await session.execute(statement.values(studio_lane_refreshed_at=stamp))
     await _refresh(client, headers, str(endpoint_id))

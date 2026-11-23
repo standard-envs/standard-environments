@@ -210,7 +210,7 @@ async def test_first_certificate_survives_a_worker_reply_captured_before_it(
             assert final is not None
             endpoint = await reader.get(ModelEndpoint, endpoint_id)
             assert endpoint is not None
-            assert endpoint.studio_lane_refreshed_at is None
+            assert endpoint.studio_lane_refreshed_at is not None
             assert final.context_length == 4096
             assert final.judge_certified_at == certificate, (
                 "a worker observation captured before successful certification "

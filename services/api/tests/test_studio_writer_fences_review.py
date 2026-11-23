@@ -223,7 +223,7 @@ async def test_api_writer_commits_its_mutation_with_lane_fence(
             assert await _committed_fence(factory, endpoint_id) == (generation, stamp)
             await api.commit()
 
-    assert await _committed_fence(factory, endpoint_id) == (generation + 1, None)
+    assert await _committed_fence(factory, endpoint_id) == (generation + 1, stamp)
     async with factory() as reader:
         endpoint = await reader.get(ModelEndpoint, endpoint_id)
         model = await reader.get(EndpointModel, (endpoint_id, model_id))

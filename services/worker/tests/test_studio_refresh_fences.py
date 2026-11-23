@@ -65,7 +65,7 @@ class PublicResolver:
 async def test_stale_worker_refresh_cannot_overwrite_api_load_cleanup(
     isolated_engine, tmp_path
 ) -> None:
-    """A late status reply preserves the API's cleared model flags, lease and stamp."""
+    """A late status reply preserves the API's cleared model flags and lease."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     endpoint_id = uuid4()
     owner = f"refresh-fence-owner-{uuid4()}"
@@ -146,11 +146,13 @@ async def test_stale_worker_refresh_cannot_overwrite_api_load_cleanup(
         await asyncio.wait_for(transport.reached.wait(), timeout=5)
         await asyncio.wait_for(_clear_loaded_flags(factory, endpoint_id), timeout=5)
         await asyncio.wait_for(_clear_lease(factory, endpoint_id, lease), timeout=5)
-        assert await stored_facts() == (False, False, None, None)
+        assert await stored_facts() == (False, False, before - timedelta(hours=1), None)
         transport.release.set()
         await asyncio.wait_for(worker_task, timeout=5)
         assert transport.calls == 1
-        assert await stored_facts() == (False, False, None, None)
+        facts = await stored_facts()
+        assert (facts[0], facts[1], facts[3]) == (False, False, None)
+        assert facts[2] >= before
     finally:
         transport.release.set()
         if not worker_task.done():
@@ -209,10 +211,10 @@ async def _refresh_locked(worker, endpoint_id, transport, store):
     )
 
 
-async def test_explicit_null_clear_fences_a_refresh_that_started_with_null(
+async def test_invalidation_fences_a_refresh_that_started_with_null_stamp(
     isolated_engine, tmp_path
 ) -> None:
-    """NULL-to-NULL invalidation advances the counter and defeats a delayed probe."""
+    """Invalidation advances the counter and defeats a delayed probe."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     endpoint_id = await _seed_refresh_endpoint(factory)
     transport = HeldStatus()
@@ -248,7 +250,7 @@ async def test_explicit_null_clear_fences_a_refresh_that_started_with_null(
                 )
             )
             assert loaded == [False, False]
-            assert endpoint.studio_lane_refreshed_at is None
+            assert endpoint.studio_lane_refreshed_at is not None
             assert endpoint.studio_loaded_facts_version == 1
         assert transport.calls == 1
     finally:

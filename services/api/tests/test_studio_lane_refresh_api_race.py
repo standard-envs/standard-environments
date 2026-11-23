@@ -26,7 +26,7 @@ from ge_core.ports.identity import Role
 from ge_worker import studio_admission
 
 
-async def test_api_loaded_change_clears_worker_stamp_committed_during_probe(
+async def test_api_loaded_change_preserves_worker_stamp_committed_during_probe(
     isolated_engine, tmp_path, monkeypatch
 ) -> None:
     """A stale API None must still invalidate the stamp a worker committed mid-probe."""
@@ -148,5 +148,5 @@ async def test_api_loaded_change_clears_worker_stamp_committed_during_probe(
                     ModelEndpoint.endpoint_id == endpoint_id
                 )
             )
-            is None
+            == stamp
         )

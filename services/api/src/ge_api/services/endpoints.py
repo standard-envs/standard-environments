@@ -1141,12 +1141,11 @@ async def probe_now(
 async def _invalidate_studio_lane_facts(
     session: AsyncSession, endpoint_id: UUID
 ) -> None:
-    """Clear the lane check and advance its fact fence, even when already unchecked."""
+    """Advance the fact fence without resetting the last-attempt cooldown."""
     await session.execute(
         sa.update(ModelEndpoint)
         .where(ModelEndpoint.endpoint_id == endpoint_id)
         .values(
-            studio_lane_refreshed_at=None,
             studio_loaded_facts_version=ModelEndpoint.studio_loaded_facts_version + 1,
         )
         .execution_options(synchronize_session=False)
@@ -1252,7 +1251,6 @@ async def refresh_endpoint(
     # Rows whose served facts or gateway state changed; the rest are already
     # registered and an on-read probe leaves the gateway alone (Codex, PR 419).
     changed_rows: list[EndpointModel] = []
-    lane_facts_changed = False
     for probed in result.models:
         seen.add(probed.model_id)
         row = existing.get(probed.model_id)
@@ -1273,7 +1271,6 @@ async def refresh_endpoint(
             taken.add(row.gateway_alias)
             session.add(row)
             endpoint.models.append(row)
-        lane_facts_before = row.studio_lane_facts
         supports_tools = (
             probed.supports_tools
             if probed.supports_tools is not None
@@ -1413,8 +1410,6 @@ async def refresh_endpoint(
         # configuration, never what is served, so they sit outside `facts`.
         if probed.load_settings is not None:
             row.load_settings = probed.load_settings
-        if row.studio_lane_facts != lane_facts_before:
-            lane_facts_changed = True
         if existed:
             rename = _realias(
                 row,
@@ -1486,8 +1481,7 @@ async def refresh_endpoint(
             logger.warning(
                 "gateway kept %s after it disappeared: %s", row.gateway_alias, exc
             )
-    if lane_facts_changed:
-        await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
+    await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
     await session.flush()
     if refused or unconfirmed:
         names = ", ".join(sorted(row.display_name for row in refused + unconfirmed))

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -218,10 +218,22 @@ async def test_route_edit_rejects_old_worker_reply_and_checks_new_route(
             assert endpoint.last_probe_at is None
             assert model.loaded is True
             assert model.context_length == 4096
-            assert endpoint.studio_lane_refreshed_at is None
+            assert endpoint.studio_lane_refreshed_at is not None
         assert old_route.calls == 1
         await asyncio.wait_for(worker_refresh(new_route), timeout=5)
-        assert new_route.calls == 1, "the old source must not throttle the new route"
+        # The 2026-11-23 ruling keeps the old attempt's cooldown after an edit;
+        # the new route is read once that existing window has passed.
+        assert new_route.calls == 0
+        async with factory.begin() as expire:
+            await expire.execute(
+                sa.update(ModelEndpoint)
+                .where(ModelEndpoint.endpoint_id == endpoint_id)
+                .values(
+                    studio_lane_refreshed_at=datetime.now(UTC) - timedelta(minutes=1)
+                )
+            )
+        await asyncio.wait_for(worker_refresh(new_route), timeout=5)
+        assert new_route.calls == 1
         async with factory() as reader:
             model = await reader.get(EndpointModel, (endpoint_id, _MODEL_ID))
             assert model is not None and model.context_length == 12288

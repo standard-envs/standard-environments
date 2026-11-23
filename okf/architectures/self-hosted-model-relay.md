@@ -417,12 +417,11 @@ rows are never rewritten.
    (unreachable keeps the stored facts, logs once). The endpoint row stores when the
    worker last reached a check, including a failed or cut check, so a restart keeps the
    same window; a timestamp-only write sends no page change notice. A dispatched load
-   that fails, a refresh or certification change to facts the worker can overwrite,
-   or a route/source change clears that timestamp and advances
-   `studio_loaded_facts_version` in the same transaction.
-   After Studio I/O, the worker applies
-   facts and stamp only if the version is unchanged and the endpoint row is not locked;
-   a skipped endpoint remains due. Neither housekeeping field wakes endpoint pages.
+   that fails, a successful API refresh, a certification change to facts the worker can
+   overwrite, or a route/source change advances `studio_loaded_facts_version` without
+   clearing the last-attempt timestamp. After Studio I/O, an unlocked endpoint records
+   the attempt; the worker applies its facts only if the version is unchanged. A locked endpoint
+   remains due. Neither housekeeping field wakes endpoint pages.
    The first pass uses one 30 s window for every due endpoint's DNS lookup, key read
    and `/v1/status`; later settling and load passes do not probe again in that tick
    (2026-11-21, PR 2499 parity: the refresh runs under the admission lock, and a

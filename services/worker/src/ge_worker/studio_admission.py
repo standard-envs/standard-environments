@@ -336,37 +336,45 @@ async def _publish_lane_observation(
     refreshed_at: datetime,
     live: StudioStatus | None,
 ) -> None:
-    """Publish a reached observation only while its endpoint fence remains current."""
-    owned = await session.scalar(
-        sa.select(ModelEndpoint.endpoint_id)
-        .where(
-            ModelEndpoint.endpoint_id == endpoint.endpoint_id,
-            ModelEndpoint.studio_loaded_facts_version == version,
+    """Stamp reached attempts without stale facts, retaining any newer attempt time."""
+    owned = (
+        await session.execute(
+            sa.select(
+                ModelEndpoint.studio_loaded_facts_version,
+                ModelEndpoint.studio_lane_refreshed_at,
+            )
+            .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+            # API refresh holds this row across Studio and gateway I/O; skip
+            # rather than hold global admission on its network round trips.
+            .with_for_update(of=ModelEndpoint, skip_locked=True)
         )
-        .with_for_update(of=ModelEndpoint, skip_locked=True)
-    )
+    ).one_or_none()
     if owned is None:
         return
-    models = (
-        await session.scalars(
-            sa.select(EndpointModel)
-            .where(EndpointModel.endpoint_id == endpoint.endpoint_id)
-            .execution_options(populate_existing=True)
-        )
-    ).all()
-    changed = _apply_lane_status(models, live) if live is not None else False
-    await session.execute(
+    current_version, current_stamp = owned
+    # Both scalars came from the locked row; keep a later attempt's cooldown.
+    latest_stamp = (
+        refreshed_at if current_stamp is None else max(current_stamp, refreshed_at)
+    )
+    write = (
         sa.update(ModelEndpoint)
         .where(
             ModelEndpoint.endpoint_id == endpoint.endpoint_id,
-            ModelEndpoint.studio_loaded_facts_version == version,
+            ModelEndpoint.studio_loaded_facts_version == current_version,
         )
-        .values(
-            studio_lane_refreshed_at=refreshed_at,
-            studio_loaded_facts_version=version + int(changed),
-        )
-        .execution_options(synchronize_session="fetch")
+        .values(studio_lane_refreshed_at=latest_stamp)
     )
+    if current_version == version:
+        models = (
+            await session.scalars(
+                sa.select(EndpointModel)
+                .where(EndpointModel.endpoint_id == endpoint.endpoint_id)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        changed = _apply_lane_status(models, live) if live is not None else False
+        write = write.values(studio_loaded_facts_version=version + int(changed))
+    await session.execute(write.execution_options(synchronize_session="fetch"))
 
 
 def _apply_lane_status(models: Collection[EndpointModel], live: StudioStatus) -> bool:

@@ -28,6 +28,11 @@ if TYPE_CHECKING:
     from ge_core.adapters.studio_control import StudioStatus
 
 
+def _effective_quantization(observed: str | None, declared: str | None) -> str | None:
+    """Prefer the observed build, falling back to the owner's declaration."""
+    return observed or declared
+
+
 class ModelEndpoint(Base):
     """One self-hosted server belonging to one user."""
 
@@ -281,7 +286,8 @@ class EndpointModel(Base):
 
     @property
     def effective_quantization(self) -> str | None:
-        return self.quantization or self.declared_quantization
+        """Return the observed build or the owner's declaration."""
+        return _effective_quantization(self.quantization, self.declared_quantization)
 
     @property
     def sampling(self) -> SamplingValues | None:
@@ -354,9 +360,12 @@ class StudioLaneFacts:
     training_context_length: int | None = field(
         metadata={"status": "native_context_length", "missing": "none"}
     )
+    # Review: an unusable report has a control character in an argument or exceeds
+    # 32,768 argument characters; stored settings stand, as for an unreachable server.
     load_settings: LoadSettingValues = field(
         metadata={"status": "load_settings", "missing": "none"}
     )
+    # PR 479: the active build keeps a UI-side variant change visible at admission.
     quantization: str | None = field(
         metadata={"status": "gguf_variant", "missing": "empty"}
     )
@@ -400,5 +409,5 @@ class StudioLaneFacts:
         return (
             self.context_length,
             self.training_context_length,
-            self.quantization or declared_quantization,
+            _effective_quantization(self.quantization, declared_quantization),
         )

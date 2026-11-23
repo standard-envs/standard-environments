@@ -60,3 +60,17 @@
   status: pass
   method: "Read the Studio lane and worker refresh passages against the shared fact contract, writer invalidations and real transaction witnesses; unrelated sections not reread."
   details: "Route, certification and relay-source changes advance the fence; precheck and publication locks are distinct."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent5"
+  at: "2026-11-23T05:09:13.792384Z"
+  kind: reread
+  status: pass
+  method: "Read the lane admission and refresh paragraph against _invalidate_studio_lane_facts, _refresh_lane_facts and _publish_lane_observation and the route-edit witnesses; the rest of the note was not reread."
+  details: "Record the last-attempt cooldown across route edits and version-fenced probes."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent5"
+  at: "2026-11-23T05:14:50.344297Z"
+  kind: reread
+  status: pass
+  method: "Read lane admission and refresh paragraph against _invalidate_studio_lane_facts, refresh_endpoint, _refresh_lane_facts and _publish_lane_observation and the route-edit and no-op-refresh witnesses; the rest of the note was not reread."
+  details: "Record successful API refresh fencing and the last-attempt cooldown across edits and version-fenced probes."
