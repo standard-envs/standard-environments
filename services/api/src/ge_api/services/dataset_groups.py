@@ -220,7 +220,7 @@ def _validate(
     validate_groups(current, [group])
 
 
-async def _lock(session: AsyncSession, dataset_id: UUID) -> None:
+async def lock_dataset_groups(session: AsyncSession, dataset_id: UUID) -> None:
     """Serialize group writes on one dataset, as a custom benchmark's row lock does."""
     await session.execute(
         sa.select(
@@ -253,7 +253,7 @@ async def create_dataset_group(
     admin's to create, and a custom one is its creator's alone."""
     if body.kind == "public" and not principal.is_admin:
         raise DatasetGroupForbidden("only an admin can create a public group")
-    await _lock(session, dataset_id)
+    await lock_dataset_groups(session, dataset_id)
     taken = await session.scalar(
         sa.select(sa.func.count()).where(
             LeaderboardGroup.dataset_id == dataset_id,
@@ -357,7 +357,7 @@ async def publish_campaign_group(
 ) -> UUID | None:
     """Make the dataset's Community group count a finished campaign's (harness, version,
     provider, model), seeding a new one from complete rounds; returns it if changed."""
-    await _lock(session, dataset_id)
+    await lock_dataset_groups(session, dataset_id)
     row = await _community_row(session, dataset_id)
     if row is not None:
         extended = _with_models(row.definition, [model])
@@ -405,7 +405,7 @@ async def update_dataset_group(
 ) -> DatasetLeaderboardGroup:
     """Replace one group read at *body*'s version; its stored kind stands, so `kind`
     here is ignored, and a public group is an admin's to change."""
-    await _lock(session, dataset_id)
+    await lock_dataset_groups(session, dataset_id)
     row = await _one(session, dataset_id, group_id, principal)
     if not _editable(row, principal):
         raise DatasetGroupForbidden("only an admin can change a public group")
@@ -427,7 +427,7 @@ async def delete_dataset_group(
     session: AsyncSession, dataset_id: UUID, group_id: UUID, principal: Principal
 ) -> None:
     """Remove one group; a public group is an admin's to remove."""
-    await _lock(session, dataset_id)
+    await lock_dataset_groups(session, dataset_id)
     row = await _one(session, dataset_id, group_id, principal)
     if not _editable(row, principal):
         raise DatasetGroupForbidden("only an admin can remove a public group")

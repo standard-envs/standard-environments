@@ -1,0 +1,20 @@
+- note: "okf/architectures/campaigns.md"
+  by: "sonnet/eq-c4-publish-once"
+  at: "2026-11-23T19:14:18.243245Z"
+  kind: reread
+  status: pass
+  method: "Reread the publishing paragraph (line 127) after its rewrite against _classify, _read, _record, _publish and publish_campaign in campaign_reconcile.py and lock_campaigns in lock_order.py; searched the note for publish_error, published_at, publish_campaign, _classify and reconcile_campaigns, and line 65 stays true. Did not reread the UI, join or claim sections."
+  details: "Sweep sorts due campaigns with two batched reads; only ready ones take locks, one commit each; blocked and split are written only when their error text changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "sonnet/eq-c4-publish-once"
+  at: "2026-11-23T19:14:19.232211Z"
+  kind: reread
+  status: pass
+  method: "Reread the Community group paragraph (lines 316-326) against dataset_groups.py (lock_dataset_groups) and publish_campaign in campaign_reconcile.py, where a ready campaign takes it before the campaign lock; searched the note for dataset_groups, lock_dataset_groups, lock_campaigns and published_at. Did not reread the rest of the note."
+  details: "lock_dataset_groups is taken by publish_campaign for a ready Library campaign, before the campaign lock, and held through the marks."
+- note: "okf/architectures/docs-authoring.md"
+  by: "sonnet/eq-c4-publish-once"
+  at: "2026-11-23T18:58:05.215249Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/campaigns.json changed (one Rules row added). Searched the note for campaigns.json, Campaign guide, Rules table and docs_seed/campaigns: no match; its only campaign mentions are lines 172 and 191, which this change does not touch. Did not read the rest."
