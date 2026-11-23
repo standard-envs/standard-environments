@@ -2353,6 +2353,7 @@ export function useVault(
     queryKey: credentialKey,
     queryFn: ({ signal }) => api.fetchCredentials(signal),
   });
+  useLiveSubjects([liveSubject.credentials(devUserId)], credentialKey);
 
   const credentialOptions = useQuery({
     queryKey: queryKeys.credentialOptions(devUserId),

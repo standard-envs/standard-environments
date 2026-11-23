@@ -399,6 +399,8 @@ export const liveSubject = {
   user: (id: string | null | undefined) => (id ? `user:${id}` : null),
   /** The viewer's runs appearing, finishing or going, which is all a run list shows. */
   userRuns: (id: string | null | undefined) => (id ? `user_runs:${id}` : null),
+  /** A stored credential changed, so the owner's vault re-reads its metadata. */
+  credentials: (id: string | null | undefined) => (id ? `credentials:${id}` : null),
   endpoints: (id: string | null | undefined) => (id ? `endpoints:${id}` : null),
   listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),

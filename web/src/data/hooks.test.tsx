@@ -1143,6 +1143,52 @@ describe("useVault", () => {
     vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
   });
 
+  it("re-reads a passive same-user vault on its credential event without focus or local mutation", async () => {
+    const active = {
+      id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+      provider: "openai" as const,
+      kind: "api_key" as const,
+      health: "valid" as const,
+      label: "codex_key",
+      fingerprint: "fp",
+      hint: "sk-…safe",
+      credentialSource: "byo_api_key" as const,
+      usable: true,
+      listsModels: true,
+      isDefault: false,
+      createdAt: "2026-11-18T00:00:00Z",
+    };
+    const loads = vi
+      .spyOn(api, "fetchCredentials")
+      .mockResolvedValueOnce([active])
+      .mockResolvedValueOnce([]);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), { wrapper: Wrapper });
+
+    try {
+      await waitFor(() => expect(mounted.result.current.resources.credentials).toEqual([active]));
+      await waitFor(() => expect(streamSubjects()).toContain("endpoints:dev-contributor"));
+
+      await act(async () => {
+        emitChange(["credentials:dev-reviewer"]);
+        await Promise.resolve();
+      });
+      expect(loads).toHaveBeenCalledTimes(1);
+      expect(mounted.result.current.resources.credentials).toEqual([active]);
+      expect(client.getMutationCache().getAll()).toHaveLength(0);
+
+      await act(async () => {
+        emitChange(["credentials:dev-contributor"]);
+      });
+      await waitFor(() => expect(loads).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(mounted.result.current.resources.credentials).toEqual([]));
+      expect(client.getMutationCache().getAll()).toHaveLength(0);
+    } finally {
+      mounted.unmount();
+      client.clear();
+    }
+  });
+
   it("isolates credential metadata by identity and aborts the old request", async () => {
     // Identity travels through the bridge cookie, not this call's arguments
     // (403); the test simulates the server's per-identity answer directly.
