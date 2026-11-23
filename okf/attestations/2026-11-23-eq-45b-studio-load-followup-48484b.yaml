@@ -1,0 +1,7 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/eq-45b-studio-load-followup"
+  at: "2026-11-23T12:02:14.666989Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lapse sentences of the load-task paragraph against studio_control._refresh_loaded: the snapshot _owned_load returns False on an expired lease (interrupted), the locked recheck passes allow_expired=error is not None so a started verification that failed or timed out still commits failed past the lease, and a lapse after a clean status and before the lock returns False. Test: test_a_lease_lapsing_after_a_clean_verification_ends_interrupted fails when that second return False returns True. The rest of the note was not re-read."
+  details: "Lapse sentence qualified: interrupted ending is for a lapse before verification or after a clean one, a failed or timed-out verification stays failed."

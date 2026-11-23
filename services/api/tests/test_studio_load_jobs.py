@@ -69,6 +69,15 @@ class StudioResolver:
         return ("1.1.1.1",)
 
 
+class AfterTheLease(datetime):
+    """A clock already past every Studio load lease, so a lease reads as lapsed."""
+
+    @classmethod
+    def now(cls, tz=None):
+        """Return the real time moved beyond the longest lease a load is given."""
+        return datetime.now(tz) + timedelta(seconds=control._SETTINGS_LEASE_SECONDS + 1)
+
+
 async def _seed(factory) -> tuple[UUID, str]:
     """Commit the owner and endpoint before separate process sessions use them."""
     owner = f"studio-owner-{uuid4().hex}"
@@ -441,17 +450,16 @@ async def test_stale_load_cannot_overwrite_new_request(studio) -> None:
 
     studio.server = HeldStudioServer()
     old_jobs, new_jobs = {}, {}
-    await _start(studio, old_jobs)
-    old_task = old_jobs[studio.endpoint_id]
-    assert await asyncio.wait_for(studio.server.started.get(), timeout=10) == 0
-    async with studio.factory() as writer:
-        endpoint = await writer.get(ModelEndpoint, studio.endpoint_id)
-        endpoint.studio_load_expires_at = datetime.now(UTC) - timedelta(seconds=1)
-        await writer.commit()
-    new = await _start(studio, new_jobs)
-    new_task = new_jobs[studio.endpoint_id]
-    assert await asyncio.wait_for(studio.server.started.get(), timeout=10) == 1
     try:
+        await _start(studio, old_jobs)
+        old_task = old_jobs[studio.endpoint_id]
+        assert await asyncio.wait_for(studio.server.started.get(), timeout=10) == 0
+        async with studio.factory() as writer:
+            endpoint = await writer.get(ModelEndpoint, studio.endpoint_id)
+            endpoint.studio_load_expires_at = datetime.now(UTC) - timedelta(seconds=1)
+            await writer.commit()
+        new = await _start(studio, new_jobs)
+        assert await asyncio.wait_for(studio.server.started.get(), timeout=10) == 1
         async with studio.factory() as writer:
             endpoint = await writer.get(ModelEndpoint, studio.endpoint_id)
             lease = endpoint.studio_load_expires_at
@@ -479,7 +487,128 @@ async def test_stale_load_cannot_overwrite_new_request(studio) -> None:
     finally:
         studio.server.release[0].set()
         studio.server.release[1].set()
-        await asyncio.wait_for(new_task, timeout=10)
+        started = [*old_jobs.values(), *new_jobs.values()]
+        await asyncio.wait_for(asyncio.gather(*started, return_exceptions=True), 10)
+
+
+class AcceptingStudioServer(StudioServer):
+    """Accept a load only once released, so its lease can lapse in flight."""
+
+    def __init__(self) -> None:
+        """Expose the dispatch and the release as event handshakes."""
+        super().__init__()
+        self.reached = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def request(self, method: str, url: str, **kwargs) -> HttpResponse:
+        """Hold the load request, then answer it as a loaded model."""
+        if method == "POST" and url.endswith("/v1/load"):
+            self.loads += 1
+            self.reached.set()
+            await self.release.wait()
+            return HttpResponse(200, b"{}")
+        return await super().request(method, url, **kwargs)
+
+
+async def test_stop_loads_awaits_an_evicted_load_still_cleaning_up(studio) -> None:
+    """Shutdown waits for an evicted task's cleanup, though the registry dropped it."""
+    from ge_api.routers.studio_control import stop_loads
+
+    studio.server = AcceptingStudioServer()
+    jobs = {}
+    await _start(studio, jobs)
+    evicted = jobs[studio.endpoint_id]
+    await asyncio.wait_for(studio.server.reached.wait(), timeout=10)
+    async with studio.factory() as holder:
+        # The cancelled task's cleanup takes this endpoint lock, so it waits here.
+        await holder.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": f"endpoint:{studio.endpoint_id}"},
+        )
+        async with studio.factory() as evictor:
+            await control.evict_job(
+                evictor, jobs, studio.endpoint_id, gateway_alias=studio.alias
+            )
+            await evictor.commit()
+        assert jobs == {}
+        stopping = asyncio.create_task(
+            stop_loads(SimpleNamespace(state=SimpleNamespace(studio_loads=jobs)))
+        )
+        try:
+            # A bounded negative wait: only the held cleanup can keep shutdown waiting.
+            done, _ = await asyncio.wait({stopping}, timeout=1)
+            assert not done, "stop_loads returned while an evicted load was cleaning up"
+        finally:
+            await holder.rollback()
+            await asyncio.wait_for(stopping, 10)
+    assert evicted.done()
+
+
+async def test_shutdown_skips_a_load_from_another_loop() -> None:
+    """A task left pending by another loop is not cancelled from this loop."""
+
+    async def finish() -> None:
+        """Await the stranded task from its own loop once it was cancelled."""
+        await asyncio.gather(stranded, return_exceptions=True)
+
+    other = asyncio.new_event_loop()
+    stranded = other.create_task(asyncio.Event().wait())
+    await asyncio.to_thread(other.run_until_complete, asyncio.sleep(0))
+    control._started_loads.add(stranded)
+    try:
+        await control.cancel_loads()
+        assert not stranded.cancelling()
+    finally:
+        control._started_loads.discard(stranded)
+        stranded.cancel()
+        await asyncio.to_thread(other.run_until_complete, finish())
+        other.close()
+
+
+async def test_a_load_finishing_after_its_lease_lapsed_clears_the_stale_flags(
+    studio, monkeypatch
+) -> None:
+    """A lapsed lease clears the loaded flags and leaves the row interrupted."""
+    from ge_api.db.tables.studio_load_jobs import StudioLoadJob
+
+    studio.server = AcceptingStudioServer()
+    async with studio.factory() as writer:
+        await writer.execute(
+            sa.update(EndpointModel)
+            .where(EndpointModel.endpoint_id == studio.endpoint_id)
+            .values(loaded=True)
+        )
+        await writer.commit()
+    jobs = {}
+    first = await _start(studio, jobs, started_by_worker=True)
+    task = jobs[studio.endpoint_id]
+    await asyncio.wait_for(studio.server.reached.wait(), timeout=10)
+    monkeypatch.setattr(control, "datetime", AfterTheLease)
+    studio.server.release.set()
+    await asyncio.wait_for(task, timeout=10)
+    monkeypatch.undo()
+    async with studio.factory() as reader:
+        row = await reader.get(StudioLoadJob, studio.endpoint_id)
+        endpoint = await reader.get(ModelEndpoint, studio.endpoint_id)
+        loaded = await reader.scalar(
+            sa.select(EndpointModel.loaded).where(
+                EndpointModel.endpoint_id == studio.endpoint_id
+            )
+        )
+    assert loaded is False
+    assert row is not None and row.state == "loading" and row.started_by_worker
+    assert endpoint.studio_load_expires_at is None
+    # Worker admission treats it as interrupted: no failure to consume, a fresh load.
+    new_jobs = {}
+    outcome = await _outcome(studio, new_jobs)
+    assert not outcome.failed
+    assert studio.endpoint_id in new_jobs
+    await asyncio.gather(*new_jobs.values(), return_exceptions=True)
+    async with studio.factory() as reader:
+        current = await reader.get(StudioLoadJob, studio.endpoint_id)
+    assert current.failure_consumed_by_job_id is None
+    assert current.load_request_id != first.load_request_id
+    assert studio.server.loads == 2
 
 
 @asynccontextmanager
@@ -830,6 +959,45 @@ class LoadedStudioServer(StudioServer):
         else:
             return await super().request(method, url, **kwargs)
         return HttpResponse(200, json.dumps(body).encode())
+
+
+class LapsingAfterStatusServer(LoadedStudioServer):
+    """Answer a clean verification, then lapse the lease before the locked recheck."""
+
+    def __init__(self, monkeypatch) -> None:
+        """Keep the patcher that moves the clock once status was served."""
+        super().__init__()
+        self.monkeypatch = monkeypatch
+
+    async def request(self, method: str, url: str, **kwargs) -> HttpResponse:
+        """Serve the live status, then read every later clock as past the lease."""
+        response = await super().request(method, url, **kwargs)
+        if url.endswith("/v1/status"):
+            self.monkeypatch.setattr(control, "datetime", AfterTheLease)
+        return response
+
+
+async def test_a_lease_lapsing_after_a_clean_verification_ends_interrupted(
+    studio, monkeypatch
+) -> None:
+    """A lapse between the clean snapshot and the locked recheck commits nothing."""
+    from ge_api.db.tables.studio_load_jobs import StudioLoadJob
+
+    studio.server = LapsingAfterStatusServer(monkeypatch)
+    jobs = {}
+    first = await _start(studio, jobs, started_by_worker=True)
+    await asyncio.wait_for(jobs[studio.endpoint_id], timeout=10)
+    monkeypatch.undo()
+    async with studio.factory() as reader:
+        row = await reader.get(StudioLoadJob, studio.endpoint_id)
+        endpoint = await reader.get(ModelEndpoint, studio.endpoint_id)
+    assert row is not None and row.state == "loading"
+    assert row.load_request_id == first.load_request_id
+    assert endpoint.studio_load_expires_at is None
+    new_jobs = {}
+    outcome = await _outcome(studio, new_jobs)
+    assert not outcome.failed
+    await asyncio.gather(*new_jobs.values(), return_exceptions=True)
 
 
 @pytest.mark.parametrize("outcome", ["loaded", "failed", "cancelled"])

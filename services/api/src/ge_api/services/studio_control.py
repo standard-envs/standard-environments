@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets as _secrets
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -74,10 +74,15 @@ from ge_core.scrubber import has_credential_shape, scrub
 
 logger = logging.getLogger(__name__)
 
+#: Every load task this process started and has not seen finish, evicted ones too:
+#: they leave their registry, but shutdown must still await them.
+_started_loads: set[asyncio.Task[None]] = set()
+
 __all__ = [
     "StudioLoadJob",
     "StudioProgressView",
     "begin_load",
+    "cancel_loads",
     "evict_job",
     "load_job_snapshot",
     "load_options_for",
@@ -333,6 +338,17 @@ def _truncate_error(message: str, secrets: tuple[str, ...] = ()) -> str:
     return message[: _MAX_ERROR_LENGTH - len(_TRUNCATION_SUFFIX)] + _TRUNCATION_SUFFIX
 
 
+async def cancel_loads(handles: Iterable[asyncio.Task[None]] = ()) -> None:
+    """Cancel and await every started load and the given handles, never re-cancelling
+    a task already cleaning up after its own cancel."""
+    loop = asyncio.get_running_loop()
+    tasks = {*handles, *(task for task in _started_loads if task.get_loop() is loop)}
+    for task in tasks:
+        if not task.cancelling():
+            task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+
+
 async def evict_job(
     session: AsyncSession,
     jobs: dict[UUID, asyncio.Task[None]],
@@ -586,13 +602,13 @@ async def _watch_load(
             logger.exception(
                 "load cancellation read failed for endpoint %s", endpoint_id
             )
-            # polling-allowed: retry _watch_load failure-only backoff, ends with lease
+            # polling-allowed: retry _watch_load failure-only backoff, ends with task
+            # Review (backoff has no ceiling), shown invalid: a wake or the task ending
+            # ends the wait. An unseen retirement only lets a retired load run on and
+            # _owned_load refuses its outcome, so the result stays correct.
             # A failed read is no committed fact, but its wake is spent: read again.
-            left = (lease_until - datetime.now(UTC)).total_seconds()
             with suppress(TimeoutError):
-                await asyncio.wait_for(
-                    changed.wait(), timeout=min(delay, left) if left > 0 else None
-                )
+                await asyncio.wait_for(changed.wait(), timeout=delay)
             delay *= 2
             continue
         delay = 1.0
@@ -734,8 +750,9 @@ async def _refresh_loaded(
     target: ProbeTarget,
     options: StudioLoadOptions,
     sent_secrets: tuple[str, ...],
-) -> None:
-    """Refresh and verify the owning request, committing its outcome with facts."""
+) -> bool:
+    """Refresh and verify the owning request, committing its outcome with facts; False
+    when it no longer owns the row (a lapsed lease included), so nothing was written."""
     deadline = asyncio.get_running_loop().time() + max(
         0.0, (lease_until - datetime.now(UTC)).total_seconds()
     )
@@ -744,7 +761,7 @@ async def _refresh_loaded(
             snapshot_session, endpoint_id, load_request_id, lease_until
         )
         if snapshot is None:
-            return
+            return False
         observed_endpoint, observed_row = snapshot
         model_id = observed_row.model_id
         snapshot_session.expunge_all()
@@ -779,10 +796,13 @@ async def _refresh_loaded(
             load_request_id,
             lease_until,
             lock=True,
+            # Review (lapse is interrupted), shown invalid: the deadline ends at the
+            # lease, so a timeout is a failure to record; interrupting it would reload
+            # an endpoint that never answers and record no failure.
             allow_expired=error is not None,
         )
         if owned is None:
-            return
+            return False
         endpoint, row = owned
         state: Literal["loaded", "failed"] = "failed"
         partial_refusal = False
@@ -844,6 +864,7 @@ async def _refresh_loaded(
                     409, f"model loaded but the partial refresh commit failed: {exc}"
                 ) from exc
             raise
+    return True
 
 
 async def begin_load(
@@ -919,6 +940,7 @@ async def begin_load(
         load_sent = False
         finished = False
         cancelled = False
+        lapsed = False
         sent_secrets = _sent_secrets(None, options)
         error = _INTERRUPTED
         task = asyncio.current_task()
@@ -975,7 +997,7 @@ async def begin_load(
                         load_request_id,
                     )
                 try:
-                    await _refresh_loaded(
+                    finished = await _refresh_loaded(
                         sessionmaker,
                         endpoint_id,
                         load_request_id,
@@ -996,7 +1018,8 @@ async def begin_load(
                     raise StudioControlError(
                         409, f"model loaded but the endpoint refresh failed: {exc}"
                     ) from exc
-                finished = True
+                # Not owned any more: end interrupted, as a cancel does, never failed.
+                lapsed = not finished
             except StudioControlError as exc:
                 error = _truncate_error(exc.message, sent_secrets)
             except asyncio.CancelledError:
@@ -1016,7 +1039,7 @@ async def begin_load(
                         endpoint_id,
                         load_request_id,
                         lease_until,
-                        "loading" if cancelled else "failed",
+                        "loading" if cancelled or lapsed else "failed",
                         error,
                         clear_loaded=load_sent,
                         expected_routing=routing,
@@ -1027,6 +1050,8 @@ async def begin_load(
         previous = jobs.get(endpoint_id)
         task = asyncio.create_task(run())
         jobs[endpoint_id] = task
+        _started_loads.add(task)
+        task.add_done_callback(_started_loads.discard)
         if previous is not None:
             previous.cancel()
 
