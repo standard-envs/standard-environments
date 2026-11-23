@@ -42,3 +42,10 @@
   status: pass
   method: "Read the Regrade trial-count paragraph against run_group_retries._trial_regrade_job (regrade_root_trial with check_source, walked_root=root), jobs.retry_grading_job (walked_root replaces only its lineage walk before the FOR SHARE job locks; resolve_regrade_roots runs again under them) and results.ingest_job_result/ingest_trial_result (with_for_update(key_share=True), rendered FOR NO KEY UPDATE); the rest of the note was not reread."
   details: "The run-group press passes the root its source-checked walk found to retry_grading_job as walked_root, which skips its walk before the locks; the source check runs again under the job locks because ingest holds FOR NO KEY UPDATE on its job."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-3"
+  at: "2026-11-23T02:11:08.404003Z"
+  kind: reread
+  status: pass
+  method: "Read the record-count paragraph against regrade.resolve_regrade_roots (one source_job_trial_counts read over each non-cyclic root's job and source agent job under check_source; RegradeRoot keeps trial_count and source_trial_count) and run_group_retries._RegradeEvidence.read (walk_counts from non-cyclic roots; the batched read covers payload and source jobs minus those keys); the rest of the note was not reread."
+  details: "The walk keeps a root's source job count as RegradeRoot.source_trial_count, so the preview's other count read covers only jobs the walk did not count."

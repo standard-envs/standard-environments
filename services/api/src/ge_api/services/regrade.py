@@ -413,6 +413,7 @@ class RegradeRoot:
     source_failure: AttemptFailure | None = None
     cyclic: bool = False
     trial_count: int | None = None  # its job's `source_job_trial_counts`, when checked
+    source_trial_count: int | None = None  # its source agent job's, when checked
 
 
 async def resolve_regrade_roots(
@@ -589,9 +590,15 @@ async def resolve_regrade_roots(
                 )
         # Each root keeps the count read above, so a caller reads no count of its own.
         resolved = {
-            start_id: replace(root, trial_count=root_counts.get(root.trial.job_id))
-            if root.trial.job_id is not None
-            else root
+            start_id: replace(
+                root,
+                trial_count=root_counts.get(root.trial.job_id)
+                if root.trial.job_id is not None
+                else None,
+                source_trial_count=root_counts.get(root.source_agent_job_id)
+                if root.source_agent_job_id is not None
+                else None,
+            )
             for start_id, root in resolved.items()
         }
     return resolved

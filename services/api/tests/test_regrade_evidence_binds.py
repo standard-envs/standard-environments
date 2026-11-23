@@ -287,3 +287,52 @@ async def test_regrade_evidence_counts_each_records_job_once(
     assert evidence.trial_counts == {root.job_id: 1, own.job_id: 1}
     # `source_job_trial_counts` counts each job's trials grouped by job.
     assert sum("GROUP BY trials.job_id" in statement for statement in statements) == 1
+
+
+async def test_regrade_evidence_counts_a_source_only_regrades_jobs_once(
+    client,
+    session,
+    users,
+    tmp_path,
+    stored_bundle,  # noqa: F811
+    bundle_storage,
+) -> None:
+    """A source-only regrade's walk counts its own job and its source job, and the
+    evidence takes both counts from it instead of reading the source job again."""
+    _, tasks, jobs = await _group(
+        client, session, count=2, key="regrade-source-count-once", archive=stored_bundle
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    _fail(jobs[1], stage="grader", reason="grader_transport")
+    jobs[1].source_agent_job_id = jobs[0].job_id
+    own = await _keep_trial(session, jobs[1], tasks[0], tmp_path, bundle_storage)
+    await session.flush()
+    candidate = _RegradeCandidate(
+        trial=own,
+        task=tasks[0],
+        root_id=None,
+        graded_in_place=False,
+        purged_at=None,
+        status=RunStatus.FAILED,
+        terminal_status=RunStatus.FAILED,
+        owner=USER,
+        source_id=jobs[0].job_id,
+        provenance=None,
+    )
+    statements: list[str] = []
+    connection = (await session.connection()).sync_connection
+
+    def capture(_conn, _cursor, statement, _params, _context, _many) -> None:
+        """Keep each statement the evidence read sends."""
+        statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture)
+    try:
+        evidence = await _RegradeEvidence.read(session, [candidate])
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture)
+
+    assert evidence.trial_counts == {jobs[0].job_id: 1, jobs[1].job_id: 1}
+    # `source_job_trial_counts` counts each job's trials grouped by job.
+    assert sum("GROUP BY trials.job_id" in statement for statement in statements) == 1

@@ -807,21 +807,29 @@ class _RegradeEvidence:
         active = frozenset(
             root for root in (await session.scalars(in_flight) if roots else ()) if root
         )
-        # The walk counted each root's job (`RegradeRoot.trial_count`); one more read
-        # counts the rest, a source-only regrade's source job.
-        walked = {
-            root.trial.job_id for root in resolved_roots.values() if not root.cyclic
+        # The walk counted each root's job and source job (`RegradeRoot`); one more read
+        # counts any job it did not.
+        walk_counts = {
+            job_id: count
+            for root in resolved_roots.values()
+            if not root.cyclic
+            for job_id, count in (
+                (root.trial.job_id, root.trial_count),
+                (root.source_agent_job_id, root.source_trial_count),
+            )
+            if job_id is not None
         }
         trial_counts = dict(
             await source_job_trial_counts(
                 session,
-                {job_id for job_id in payload_job_ids | source_ids if job_id} - walked,
+                {job_id for job_id in payload_job_ids | source_ids if job_id}
+                - walk_counts.keys(),
             )
         )
         trial_counts.update(
-            (root.trial.job_id, root.trial_count)
-            for root in resolved_roots.values()
-            if root.trial.job_id is not None and root.trial_count is not None
+            (job_id, count)
+            for job_id, count in walk_counts.items()
+            if count is not None
         )
         return cls(
             resolved=resolved_roots,
