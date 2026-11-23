@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:42:13.427141Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gateway-alert paragraph's first sentence against the triage log search times (alert opened 00:26:52Z, ConnectTimeout 00:29:59Z)."
+  details: "The note no longer says the ConnectTimeout line opened the alert."
