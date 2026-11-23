@@ -566,16 +566,21 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
     beast: dict[str, object],
 ) -> None:
     """A failed read inside the listing aborts on this Mac's bash.
-    Dying at startup, or treating the queue as empty, is not that abort."""
+    The TLS read must run, and a startup option error is not that abort."""
     root: Path = beast["root"]  # type: ignore[assignment]
+    reached = root / "tls-ca-read"
     sed = root / "bin" / "sed"
     sed.write_text(
         "#!/usr/bin/env bash\n"
-        'if [[ "$*" == *TLS_CA_FILE* ]]; then exit 2; fi\n'
+        'if [[ "$*" == *TLS_CA_FILE* ]]; then\n'
+        '  printf reached >"$GE_TLS_READ"\n'
+        "  exit 2\n"
+        "fi\n"
         'exec /usr/bin/sed "$@"\n'
     )
     sed.chmod(0o755)
     env = dict(beast["env"])  # type: ignore[arg-type]
+    env["GE_TLS_READ"] = str(reached)
     done = subprocess.run(
         ["bash", str(BEAST_RELEASE), "--apply"],
         env=env,
@@ -583,5 +588,6 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
         text=True,
     )
 
+    assert reached.is_file(), done.stdout + done.stderr
     assert done.returncode != 0, done.stdout + done.stderr
     assert "inherit_errexit" not in done.stdout + done.stderr
