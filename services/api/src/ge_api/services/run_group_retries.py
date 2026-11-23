@@ -736,10 +736,8 @@ class _RegradeEvidence:
             else {}
         )
         candidates = dict(root_trials)
-        # Review (PR 2646): a slot with no lineage is walked too, as the press walks
-        # every trial, so each root carries its count (`RegradeRoot.trial_count`). Plain
-        # runs alone pay one batched job read for it; beside a lineage their ids join
-        # the walk's job read, and a separate count read would cost three more queries.
+        # Review note: plain runs join the walk for their trial counts. Its source reads
+        # skip ids with no `source_agent_job_id`, so they cost one batched job read.
         candidates.update(
             {
                 candidate.trial.trial_id: candidate.trial
@@ -809,21 +807,29 @@ class _RegradeEvidence:
         active = frozenset(
             root for root in (await session.scalars(in_flight) if roots else ()) if root
         )
-        # The walk counted each root's job (`RegradeRoot.trial_count`); one more read
-        # counts the rest, a source-only regrade's source job.
-        walked = {
-            root.trial.job_id for root in resolved_roots.values() if not root.cyclic
+        # The walk counted each root's job and source job (`RegradeRoot`); one more read
+        # counts any job it did not.
+        walk_counts = {
+            job_id: count
+            for root in resolved_roots.values()
+            if not root.cyclic
+            for job_id, count in (
+                (root.trial.job_id, root.trial_count),
+                (root.source_agent_job_id, root.source_trial_count),
+            )
+            if job_id is not None
         }
         trial_counts = dict(
             await source_job_trial_counts(
                 session,
-                {job_id for job_id in payload_job_ids | source_ids if job_id} - walked,
+                {job_id for job_id in payload_job_ids | source_ids if job_id}
+                - walk_counts.keys(),
             )
         )
         trial_counts.update(
-            (root.trial.job_id, root.trial_count)
-            for root in resolved_roots.values()
-            if root.trial.job_id is not None and root.trial_count is not None
+            (job_id, count)
+            for job_id, count in walk_counts.items()
+            if count is not None
         )
         return cls(
             resolved=resolved_roots,
@@ -2535,6 +2541,9 @@ async def _trial_regrade_job(
             blended_usd_per_million_tokens=regrade.blended_usd_per_million_tokens,
             may_spend_owner_keys=regrade.may_spend_owner_keys,
             lane_refusal=regrade.lane_refusal,
+            # `retry_grading_job` uses this root instead of walking again before its
+            # locks, and still runs the source check under them.
+            walked_root=root,
         )
     except (
         JobSubmissionRefused,

@@ -1395,7 +1395,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   current). A trial whose version the job's owner (else the viewer) can no
   longer see is named `no task <id>`, as `retry_grading_job` refuses it for that owner,
   and so is a trial graded at another version than its root's that the owner can see
-  but not run (a View grant, which `runnable_to` refuses), a trial whose task row is gone, or that has no task id when the trial it
+  but not run (a View grant, which `runnable_to` refuses), a trial whose task row is
+  gone, or that has no task id when the trial it
   regrades has none either (`no task None`). A failed regrade whose own trial has no task
   id takes the newest version of its lineage root's task that the owner may run
   (`latest_regrade_choice`), and with none it is named `no task <root's task id>`; one
@@ -1416,8 +1417,14 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   for a lineage root's record as for a slot's own. The lineage walk reads that count
   once for every record, a plain run's included, and keeps it on
   `RegradeRoot.trial_count`, so neither the preview nor the press (`retry_grading_job`)
-  reads a record count of its own. The preview's one other count read covers only the
-  jobs the walk did not count, such as a source-only regrade's source job. One
+  reads a record count of its own. The walk also keeps a root's source job count
+  (`RegradeRoot.source_trial_count`), so the preview's one other count read covers only
+  jobs the walk did not count, such as a cyclic lineage's. The press walks each slot's
+  lineage with the source check before its locks and passes the root it found to
+  `retry_grading_job` as `walked_root`, which then skips its own walk before the locks.
+  The source check runs again under the job locks, because trial ingest holds `FOR NO
+  KEY UPDATE` on its job until it commits, so a trial written after the first walk is
+  still read. One
   `visible_to` read per owner decides this before any task.toml is read, so no viewer
   sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
   its lineage walk included, binds its ids as one array, so the preview still loads for a

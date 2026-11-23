@@ -1974,6 +1974,7 @@ async def retry_grading_job(
     may_spend_owner_keys: bool,
     lane_refusal: Callable[[str], str | None] = lambda lane: None,
     purpose: str = REPLACE_GRADING,
+    walked_root: Trial | None = None,
 ) -> JobSubmission:
     """Queue one native Harbor regrade against retained agent evidence. *env* may
     pick another reviewed judge, *task_id* pin a version, *environment* pick a lane;
@@ -1994,7 +1995,8 @@ async def retry_grading_job(
     grading = await session.get(JobSubmission, trial.job_id, populate_existing=True)
     if grading is None:
         raise JobSubmissionRefused("retained trial has no source job")
-    root = await regrade_root_trial(session, trial)
+    # A caller that already walked *source_trial_id*'s lineage passes the root it found.
+    root = walked_root or await regrade_root_trial(session, trial)
     # Authorize the run the grading stands for, not only the trial asked for: a judge
     # someone added is their trial, but a replace of it would replace the owner's grade.
     if not await may_grade(session, root, principal, purpose):
@@ -2035,6 +2037,8 @@ async def retry_grading_job(
     grading = locked_jobs.get(trial.job_id)
     if grading is None:
         raise JobSubmissionRefused("the source job is no longer recorded")
+    # Walk again under the job locks: trial ingest holds FOR NO KEY UPDATE on its job
+    # until it commits, so this walk reads every trial an ingest wrote after the first.
     root_resolution = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
     if root_resolution.cyclic:
         raise JobSubmissionRefused(GRADING_LINEAGE_CYCLIC)
