@@ -7,6 +7,7 @@ import asyncio
 import logging
 from collections.abc import Callable
 from contextlib import suppress
+from typing import overload
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -149,6 +150,16 @@ async def projected_transcript(
     if trial_id is not None:
         await record_projection(session, trial_id, projected)
     return projected
+
+
+@overload
+async def masked_off_loop(
+    projected: ProjectedTranscriptRead, scrubber: Callable[[str], str]
+) -> ProjectedTranscriptRead: ...
+
+
+@overload
+async def masked_off_loop(projected: None, scrubber: Callable[[str], str]) -> None: ...
 
 
 async def masked_off_loop(
