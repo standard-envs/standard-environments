@@ -25,3 +25,10 @@
   status: pass
   method: "Reread the one paragraph changed in round 2 (effort backfill and replay write order) against the code: ingest_trial_result updates the trial row before record_default_efforts (results.py), _backfill_replayed_usage now calls patch_payload before record_default_efforts, and _store patches the trial before record_observed_efforts; the two order tests (test_the_effort_backfill_writes_the_trial_row_before_the_digest_row, test_a_replay_writes_the_trial_row_before_its_digest_row) were red on the digest-first order and are green. The rest of the note was read at the earlier stamp and not re-read."
   details: "Round 2: the effort backfill and the replay write a trial's row before its digest row, as ingest does."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-23T00:56:14.840454Z"
+  kind: reread
+  status: pass
+  method: "Reread the one paragraph changed in round 3 (effort backfill commits) against the code: backfill_reasoning_efforts commits after each row's record_observed_efforts or _store (reasoning_effort_backfill.py) instead of once per page, held by test_the_backfill_commits_each_row_before_it_locks_the_next_trial, red before and green after. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 3: the effort backfill commits each row alone."

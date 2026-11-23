@@ -198,6 +198,8 @@ async def backfill_reasoning_efforts(
                 strict=True,
             )
         )
+        # Each row commits alone, so a digest row is never held while a later trial's
+        # lock is awaited, which a writer holding that trial could deadlock with.
         for row in rows:
             if row.retained:
                 found.append(row.trial_id)
@@ -205,6 +207,7 @@ async def backfill_reasoning_efforts(
                     await record_observed_efforts(
                         session, row.evaluation_config_digest, row.retained
                     )
+                    await session.commit()
                 continue
             levels = read[row.trial_id]
             if isinstance(levels, BaseException):
@@ -218,7 +221,7 @@ async def backfill_reasoning_efforts(
                 (found if levels else none_stated).append(row.trial_id)
                 if not dry_run:
                     await _store(session, row, sorted(levels))
-        await session.commit()
+                    await session.commit()
         done += len(rows)
         cursor = rows[-1].trial_id
     more = await session.scalar(

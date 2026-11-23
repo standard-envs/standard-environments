@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 import pytest
+import sqlalchemy as sa
 from test_custom_benchmark_leaderboard import _launch
 from test_custom_benchmark_rounds_api import OWNER, _benchmark, _trial
 from test_leaderboard_model_groups import _body, _group, _settings, _setup_row, _url
@@ -29,7 +30,7 @@ from ge_api.testing import as_user, build_setup, stored_setup, worker_sessions
 
 #: A Claude Code session as 2.1.309 writes it (trials b23ab15f, 86d7b362): the request
 #: the CLI sent carries the level, and the assistant lines repeat it.
-CLAUDE_SESSION = [
+CLAUDE_SESSION: list[dict] = [
     {"type": "assistant", "effort": "medium", "perTurnEffort": "medium"},
     {"type": "api-request", "params": {"output_config": {"effort": "medium"}}},
 ]
@@ -170,6 +171,47 @@ async def test_the_backfill_reads_logs_with_no_transaction_open(
     await backfill_reasoning_efforts(session, resolve)
 
     assert open_during_read == [False]
+
+
+async def test_the_backfill_commits_each_row_before_it_locks_the_next_trial(
+    engine, session, users, tmp_path
+) -> None:
+    """Trials share a digest row, so a page that kept it while it waited for a later
+    trial's lock could deadlock with a writer holding that trial; each row commits."""
+    benchmark, tasks = await _benchmark(session, 2)
+    run = await _launch(session, benchmark, tasks, tasks)
+    trials = [await _default(session, run, task) for task in tasks]
+    assert trials[0].evaluation_config_digest == trials[1].evaluation_config_digest
+    resolve = _resolver(
+        {
+            t.trial_id: _log(tmp_path / str(i), t, CLAUDE_SESSION)
+            for i, t in enumerate(trials)
+        },
+        tmp_path,
+    )
+    events: list[str] = []
+
+    def statement(conn, cursor, text, *_) -> None:
+        """Keep each statement that writes either row, in the order it was sent."""
+        if text.startswith("UPDATE trials "):
+            events.append("trial")
+        elif text.startswith("INSERT INTO configuration_observed_efforts "):
+            events.append("digest")
+
+    def commit(_session) -> None:
+        """Keep each commit of the page's session."""
+        events.append("commit")
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", statement)
+    sa.event.listen(session.sync_session, "after_commit", commit)
+    try:
+        await backfill_reasoning_efforts(session, resolve)
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", statement)
+        sa.event.remove(session.sync_session, "after_commit", commit)
+
+    assert events.count("trial") == 2
+    assert events[events.index("digest") + 1] == "commit"
 
 
 async def test_the_backfill_resumes_after_a_trial_and_stops_at_a_limit(
