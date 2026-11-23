@@ -2016,9 +2016,10 @@ def _regrade_source_ids_within_budget(
 ) -> list[UUID]:
     """Regrade sources the slot budget keeps, in the replacement loop's order. One that
     no longer fits is skipped, and a *refused* one is kept without spending a slot."""
-    # Review finding shown invalid: this is the caller's existing
-    # max_replacements slot budget, already bounded 1..256, not a new cap.
-    # The regrade ruling uses that budget to choose which Batch trees to read.
+    # Review findings shown invalid: this is the caller's existing max_replacements
+    # slot budget, already bounded 1..256, not a new cap. A refused source spends no
+    # slot, so a press can read past it; the walk's note in `_operator_source_snapshots`
+    # gives that read's bound: each source at most once per press.
     remaining = max_replacements
     kept: list[UUID] = []
     for source_job_id, slots in slot_counts.items():
