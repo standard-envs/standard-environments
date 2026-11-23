@@ -1,0 +1,6 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane8/2658-dead-parent-lookup"
+  at: "2026-11-23T09:44:08.461548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for results.py's ingest count section; did not re-read the note (text unchanged, dependency-only)."
