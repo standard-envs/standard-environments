@@ -173,6 +173,11 @@ def test_retirement_fails_only_live_conversions(
                 "DELETE FROM job_submissions WHERE job_id = ANY(:jobs)",
                 "DELETE FROM skill2env_sources WHERE source_id = :source",
                 "DELETE FROM users WHERE user_id = :user",
+                # The run_list_ask triggers ask for each job written or deleted here,
+                # so remove those asks. Review finding shown invalid: these rows set no
+                # retry, source-agent or attempt link, so the triggers' lineage walk
+                # asks for no job outside this list.
+                "DELETE FROM run_list_asks WHERE job_id = ANY(:jobs)",
             ):
                 connection.execute(
                     sa.text(statement), {"jobs": jobs, "source": source, "user": user}
@@ -245,6 +250,14 @@ def test_retirement_refuses_a_live_conversion_written_after_it(
             )
             connection.execute(
                 sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user}
+            )
+            # The run_list_ask triggers ask for each job written or deleted here, so
+            # remove those asks. Review finding shown invalid: an assert after either
+            # cleanup would test the cleanup, not the migration, and inside `finally`
+            # it would hide the test body's own failure.
+            connection.execute(
+                sa.text("DELETE FROM run_list_asks WHERE job_id = ANY(:jobs)"),
+                {"jobs": [late, retired, ordinary]},
             )
         engine.dispose()
 

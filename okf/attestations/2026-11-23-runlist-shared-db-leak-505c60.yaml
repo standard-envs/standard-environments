@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/runlist-shared-db-leak"
+  at: "2026-11-23T17:18:01.024282Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because its source services/api/tests/test_studio_in_use_events.py changed: three tests there (stage and Studio notifications, job and route writes, real committed release) now commit to their own isolated_engine database instead of the shared engine, with unchanged assertions. Searched the note for test_studio_in_use_events, studio_in_use, isolated, shared database and committed, and read item 4 (studio_control _wait_for_endpoint), whose claims those tests check and which still holds. The rest of the note was not re-read."
+  details: "No note text changes: only the test database those three tests commit to moved."
