@@ -15,8 +15,10 @@ from test_replacement_writer import (
     PRIVATE,
     SOURCE_FAILURE,
     _hand_to,
+    _ingest_replacement,
     _shown_to,
     _store_its_own_failure,
+    _world,
     held,  # noqa: F401 (fixture)
 )
 
@@ -26,6 +28,8 @@ from ge_core.harbor.attempt_outcome import AttemptFailure
 from ge_core.ports.identity import Role
 
 ROOT_OWN = AttemptFailure("agent", SOURCE_FAILURE.code, PRIVATE, False)
+THIRD = "third-user"
+THEIRS = AttemptFailure("agent", SOURCE_FAILURE.code, "ValueError: theirs", False)
 #: The retained agent trial of A's source, which stores no trial of its own.
 PASSED = _TrialEvidence(agent_record={"agent_result": {"n_input_tokens": 412}})
 
@@ -82,3 +86,31 @@ async def test_a_retry_below_a_passing_sources_root_reads_its_text_by_the_eviden
     shown = await _shown_to(factory, retry_id, who)
     assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
     assert shown.get("message") == (PRIVATE if kept else None)
+
+
+@pytest.mark.parametrize(("who", "kept"), [("dev-admin", False), (THIRD, True)])
+async def test_a_retry_below_an_own_failure_stores_its_text_only_for_its_submitter(
+    isolated_engine,
+    held,  # noqa: F811
+    who,
+    kept,
+) -> None:
+    """A's source job is graded by B; a third user's retry of that failed in the agent
+    on a text of its own, and a retry of it stores that text only for the third user."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, _, (root_id,) = await _world(factory, "source-job", owner=OTHER)
+    await _store_its_own_failure(factory, root_id, ROOT_OWN)
+    async with factory() as seed:
+        middle_job = await _batch_job(seed, retry_of_trial_id=root_id)
+        middle = await _scored_in(seed, _trial(412), middle_job)
+        await _hand_to(seed, THIRD, middle_job, middle.trial_id)
+        job = await _batch_job(seed, retry_of_trial_id=middle.trial_id)
+        await _hand_to(seed, who, job, None)
+        await seed.commit()
+    await _store_its_own_failure(factory, middle.trial_id, THEIRS)
+
+    retry_id, _ = await _ingest_replacement(factory, job, held, who)
+
+    shown = await _shown_to(factory, retry_id, who)
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == (THEIRS.message if kept else None)

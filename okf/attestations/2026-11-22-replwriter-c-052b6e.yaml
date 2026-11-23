@@ -54,3 +54,10 @@
   status: pass
   method: "Read the sentence on a source-only root whose source passed against inherited_from_source, _agent_submitter, resolve_regrade_roots (agent_records), source_agent_trial_failure and the two callers in results.py, and test_replacement_source_evidence_owner.py, red before and green after. The rest of the note was not re-read."
   details: "Ingest and its recheck resolve a retry's owner with the retained agent record the failure was read with."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T05:19:35.812120Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on a retried trial's own failure against _agent_submitter and _walk_origin (replacement_failure.py), the uncut call in _regrade_source_failure (results.py) that makes the failure the root's whole or the parent's stored one, and test_a_retry_below_an_own_failure_stores_its_text_only_for_its_submitter."
+  details: "A retry's ingest below a trial that stored an agent failure of its own takes that trial's submitter as origin, so a retry by anyone else stores no text."

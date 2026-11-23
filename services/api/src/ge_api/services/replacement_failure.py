@@ -370,8 +370,8 @@ async def _agent_submitter(
     source_agent_job_id: UUID | None,
     agent_record: Mapping[str, Any] | None = None,
 ) -> str | None:
-    """Who submitted the agent run *failure* came from: the root of the retry chain when
-    the text is its own, else its source job; None when neither resolves."""
+    """Who submitted the agent run *failure* came from: the retried trial when it is its
+    own, the chain's root when the text is the root's, else the root's source job."""
     if retry_of_trial_id is not None:
         source = await session.get(Trial, retry_of_trial_id)
         if source is None:
@@ -387,6 +387,12 @@ async def _agent_submitter(
         if root.cyclic:
             return None
         whole = root.whole
+        if failure != whole and failure == recorded_agent_failure(
+            source.harbor_payload or {}
+        ):
+            # Not the root's copy: the retried trial's own failure stays with its
+            # submitter, as `_walk_origin` keeps it.
+            return source.submitted_by
         if root.source_agent_job_id is None or (
             root.whole_is_own and whole is not None and failure.message == whole.message
         ):
