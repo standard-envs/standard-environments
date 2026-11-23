@@ -471,6 +471,20 @@ async def _until_next_run(notice: asyncio.Queue[str], current: str) -> tuple[str
     raise AssertionError(seen)
 
 
+async def test_a_hand_off_notice_is_not_another_start_of_this_run() -> None:
+    """The notice that names the next run is the hand-off, not a further start.
+    A list of every start taken when that run appears counts the hand-off too."""
+    notice: asyncio.Queue[str] = asyncio.Queue()
+    for run in ("current", "current", "next", "next", "later"):
+        notice.put_nowait(run)
+    await _one(notice)
+    second, first_more = await _until_next_run(notice, "current")
+    _, second_more = await _until_next_run(notice, second)
+    assert second == "next"
+    assert 1 + first_more == 2
+    assert 1 + second_more == 2
+
+
 # Review (PR 2469), shown invalid: one process runs one version of this loop.
 # The recorded replay locks the pre-patch commands, and this test locks a run
 # that adopts a lower count. Resuming a history recorded by the old code needs
