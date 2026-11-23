@@ -1031,9 +1031,10 @@ def test_reaper_proof_for_a_leaves_a_relaunch_written_after_it(tmp_path: Path) -
     assert handle_a is not None
     run_b = _land_relaunch(runner, job_id, runtime_path)
 
-    runner._status_sync(handle_a, supervisor_exited=True)
+    seen = runner._status_sync(handle_a, supervisor_exited=True)
 
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
+    assert seen.status is RunStatus.RUNNING
 
 
 async def test_start_pass_proof_for_a_leaves_a_relaunch_written_after_it(
@@ -1087,7 +1088,9 @@ def test_own_launchs_unclaimed_intent_is_still_retired_at_once(
     runner._write_handle(own)
 
     if exit_proof:
-        runner._status_sync(own, supervisor_exited=True)
+        seen = runner._status_sync(own, supervisor_exited=True)
+        assert seen.status is RunStatus.FAILED
+        assert seen.error == "harbor process disappeared without an exit code"
     else:
         assert runner._runtime_state_sync(job_id) is RuntimeState.INACTIVE
 
@@ -1097,8 +1100,8 @@ def test_own_launchs_unclaimed_intent_is_still_retired_at_once(
 def test_handle_without_a_launch_nonce_retires_nothing_at_once(
     tmp_path: Path,
 ) -> None:
-    """A handle written before launch nonces were recorded leaves the intent to
-    its bounded expiry."""
+    """A handle written before launch nonces were recorded retires nothing at once,
+    so the run stays unresolved while the intent's owner lives."""
     runner = LocalHarborRunner(tmp_path / "runs")
     job_id, runtime_path, run_b = _relaunch(
         runner, old_pid=_reaped_pid(), old_nonce=None
@@ -1106,9 +1109,10 @@ def test_handle_without_a_launch_nonce_retires_nothing_at_once(
     old = runner.read_handle(job_id)
     assert old is not None
 
-    runner._status_sync(old, supervisor_exited=True)
+    seen = runner._status_sync(old, supervisor_exited=True)
 
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
+    assert seen.status is RunStatus.RUNNING
 
 
 def test_handle_files_load_across_the_launch_nonce_change(tmp_path: Path) -> None:
