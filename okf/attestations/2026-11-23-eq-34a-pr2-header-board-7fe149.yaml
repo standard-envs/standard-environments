@@ -39,3 +39,16 @@
   status: unknown
   method: "Dependency-only: named because services/api/tests/test_harbor_dataset_import.py changed and this note lists it as a resource. Searched the note for that file name (two hits: the resource list and the Test polling families paragraph, lines 1108-1124, which I read) and for stored_dataset_rounds and row census (no hits). Did not read the rest of the note."
   details: "The test change adds stored_dataset_rounds to a set in test_the_row_census_is_derived_from_the_schema; the note's passage about this file concerns polling loops in concurrency tests and stays accurate."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-23T23:06:17.715517Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the sentence at lines 1850-1851 (statement counts of a leaderboard read) against dataset_leaderboard in dataset_leaderboard.py (a dataset with no members returns after the one member-finding statement) and test_an_empty_dataset_answers_after_one_statement (asserts one statement, no scoring). Did not re-verify the unchanged claims 'four statements, not five' and 'one of them scores', and did not read the rest of the note."
+  details: "Fixed the malformed clause: a dataset with no members sends one statement and scores nothing; the four-statement wording is as merged in #2694."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-23T23:06:18.642653Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/run-outcome-classification.md changed and this note lists it as a resource. Searched this note for dataset_leaderboard, no members, statements and the note's name (two hits: the resource list and line 30 on the reward contract, neither about the changed sentence). Did not read the rest of the note."
