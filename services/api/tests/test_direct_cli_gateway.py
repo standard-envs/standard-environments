@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -22,7 +22,12 @@ from test_jobs_api import (  # noqa: F401  (task is a fixture)
 from ge_api.db.tables import JobGatewayRoute, JobModelRoute, UserCredential
 from ge_api.deps import get_harness_registry
 from ge_api.services.credentials import register_credential
-from ge_api.services.jobs import JobSubmissionRefused, _own_key_gateway_model
+from ge_api.services.jobs import (
+    JobSubmissionRefused,
+    PlatformGatewayIntent,
+    _own_key_gateway_model,
+    _with_user_gateway_budget,
+)
 from ge_api.services.sandbox import gateway_when_reachable
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import GatewayCatalogSource, ModelCatalogService
@@ -43,10 +48,16 @@ MODEL = "openai/gpt-4.1"
 class _KeyScopedGateway:
     """OpenRouter's catalog as the key's own listing, which prices the own-key route."""
 
-    def __init__(self, efforts: tuple[str, ...], priced: bool = True) -> None:
-        """Name the levels the listed model offers and whether it carries a price."""
+    def __init__(
+        self,
+        efforts: tuple[str, ...],
+        priced: bool = True,
+        request_usd: Decimal | None = None,
+    ) -> None:
+        """Name the levels offered, whether it is priced, and its request charge."""
         self.efforts = efforts
         self.priced = priced
+        self.request_usd = request_usd
 
     async def list_models(self, selected, freshness) -> ModelCatalog:
         """One priced model, carrying the key it was listed with."""
@@ -69,6 +80,7 @@ class _KeyScopedGateway:
                         output_usd_per_token=Decimal("0.000002"),
                         input_cache_read_usd_per_token=None,
                         input_cache_write_usd_per_token=None,
+                        request_usd=self.request_usd,
                         observed_at=now,
                     ),
                 ),
@@ -89,6 +101,7 @@ async def _own_key(
     efforts=("low", "high"),
     priced=True,
     max_job_usd: float = 10.0,
+    request_usd: Decimal | None = None,
 ):
     """An OpenRouter key, the own-key gateway wired (goose carries the smoke proof),
     and the direct route's double beside it, so either route can answer a launch."""
@@ -105,7 +118,11 @@ async def _own_key(
     await _store_openrouter_list(session)
     row = MODEL_PROVIDERS["openrouter"]
     api_app.state.model_catalogs = ModelCatalogService(
-        {"openrouter": GatewayCatalogSource(row, _KeyScopedGateway(efforts, priced))},
+        {
+            "openrouter": GatewayCatalogSource(
+                row, _KeyScopedGateway(efforts, priced, request_usd)
+            )
+        },
         {"openrouter": row},
     )
     return await register_credential(
@@ -207,6 +224,7 @@ async def test_only_an_order_one_gateway_job_can_carry_is_taken(
     registry = await api_app.dependency_overrides[get_harness_registry]()
 
     def takes(*targets: tuple[str, str]) -> bool:
+        """Whether the own-key route accepts an order of these pairs."""
         return None is not _own_key_gateway_model(
             [ModelTarget(harness, model) for harness, model in targets],
             credential,
@@ -329,6 +347,34 @@ def test_local_docker_dials_the_gateway_at_its_own_host_address() -> None:
     assert gateway_when_reachable(lifecycle, docker_only, "gcpbatch") is None
 
 
+@pytest.mark.parametrize("environment", ["gcpbatch", "gke"])
+def test_every_cloud_lane_needs_a_gateway_address_it_can_dial(environment) -> None:
+    """The worker refuses any non-Docker lane on a Docker-only address."""
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    loopback = MeterSettings(litellm_runtime_base_url="http://127.0.0.1:4000")
+
+    assert gateway_when_reachable(lifecycle, loopback, environment) is None
+    assert gateway_when_reachable(lifecycle, loopback, "docker") is lifecycle
+
+
+def test_the_own_key_budget_adds_the_per_request_charge() -> None:
+    """A route's request charge counts once per trial, as the direct quote counts it."""
+    intent = PlatformGatewayIntent(
+        lifecycle=_RecordingGatewayRouteLifecycle(),
+        plan=object(),
+        credential_id=uuid4(),
+        input_cost_per_token=1e-6,
+        output_cost_per_token=2e-6,
+        request_usd=1.0,
+    )
+
+    budget = _with_user_gateway_budget(
+        0.6, intent, estimated_tokens_per_trial=20_000, trial_count=1
+    )
+
+    assert budget == pytest.approx(1.06)
+
+
 async def test_a_price_the_own_key_route_lacks_runs_direct_as_before(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -369,6 +415,28 @@ async def test_a_launch_only_the_direct_quote_fits_runs_direct(
     assert direct is not None
 
 
+async def test_a_per_request_charge_is_in_the_redirected_launch_estimate(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The gateway estimate keeps the request charge the direct quote already counts."""
+    credential = await _own_key(
+        api_app, session, tmp_path, max_job_usd=50.0, request_usd=Decimal("5")
+    )
+
+    response = await _submit(
+        client,
+        task,
+        credential,
+        [("goose", MODEL)],
+        agent_options={"reasoning_effort": "high"},
+    )
+
+    assert response.status_code == 202, response.text
+    gateway, _ = await _routes(session, response)
+    assert gateway is not None
+    assert response.json()["estimated_usd"] >= 5.0
+
+
 class _AnyPlan:
     """A registry whose every plan exists, so only the option rule is under test."""
 
@@ -384,6 +452,7 @@ def test_every_harness_of_the_order_must_carry_the_named_option() -> None:
     )
 
     def model_for(*harnesses: str, options=None):
+        """The gateway model chosen for these harnesses and launch options, if any."""
         return _own_key_gateway_model(
             [ModelTarget(harness, MODEL) for harness in harnesses],
             credential,

@@ -3565,7 +3565,7 @@ choice) is refused as on main, never frozen onto the gateway. A key never takes 
 provider's row: OpenRouter lists `openai/`, `anthropic/` and `deepseek/` ids too, so such an
 id with an OpenRouter key and no gateway stays on the direct OpenRouter route. The nine CLIs on the direct OpenRouter route are the one exception (#1610): `submit_task_job`
 receives `gateway_lifecycle` from the routers (the jobs router, and run groups per child)
-unless a cloud VM cannot dial it (local Docker is not checked), and an order of exact targets that are all of those CLIs
+unless a cloud lane cannot dial it (the worker's launch rule; local Docker is not checked), and an order of exact targets that are all of those CLIs
 on the submitter's own OpenRouter key, one model, one registry plan, no `model_effort` and
 only launch options every CLI carries and the gateway catalog lists for the model, takes the
 own-key route with no `gateway` field. Anything else stays on the direct route, and so does

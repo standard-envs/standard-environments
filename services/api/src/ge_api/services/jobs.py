@@ -535,6 +535,8 @@ class PlatformGatewayIntent:
     cache_creation_input_token_cost: float | None = None
     catalog_endpoint: str | None = None
     catalog_observed_at: datetime | None = None
+    #: The per-request charge a fresh quote carried, which the token rates omit.
+    request_usd: float | None = None
     #: The user key this route was admitted on; an in-place edit swaps it.
     credential_secret_ref: str | None = None
 
@@ -643,15 +645,16 @@ def own_key_estimated_usd(
     price: PlatformGatewayIntent | OwnKeyPrice,
     *,
     estimated_tokens: int,
+    request_usd_total: float = 0.0,
 ) -> float:
-    """Budget the highest input/cache rate plus output, keeping the original base."""
+    """Budget the top input/cache rate, output and request charges, over the base."""
     input_per_token = max(
         price.input_cost_per_token or 0.0,
         price.cache_read_input_token_cost or 0.0,
         price.cache_creation_input_token_cost or 0.0,
     )
     per_token = input_per_token + (price.output_cost_per_token or 0.0)
-    return max(base_estimated_usd, per_token * estimated_tokens)
+    return max(base_estimated_usd, per_token * estimated_tokens + request_usd_total)
 
 
 def _with_user_gateway_budget(
@@ -668,6 +671,7 @@ def _with_user_gateway_budget(
         base_estimated_usd,
         intent,
         estimated_tokens=estimated_tokens_per_trial * trial_count,
+        request_usd_total=(intent.request_usd or 0.0) * trial_count,
     )
 
 
@@ -691,9 +695,8 @@ def _launch_estimate_usd(
         tokens_per_trial=tokens_per_trial,
         usd_per_million_tokens=blended_usd_per_million_tokens,
     )
-    # A caller may know that a particular task costs more. It may never claim
-    # less than the platform can derive from the requested fan-out, whatever
-    # API/CLI/service entrypoint reached this function.
+    # A caller may claim a task costs more, never less than the platform derives
+    # from the requested fan-out, whatever entrypoint reached this function.
     base = max(server_estimate, caller_estimated_usd or 0.0)
     total = _with_user_gateway_budget(
         base,
@@ -1176,6 +1179,9 @@ async def _litellm_byok_intent(
         cache_creation_input_token_cost=price.cache_creation_input_token_cost,
         catalog_endpoint=price.catalog_endpoint,
         catalog_observed_at=price.catalog_observed_at,
+        request_usd=float(price.model.price.request_usd or 0)
+        if price.model.price is not None
+        else None,
         model_supports_reasoning=catalog_reasoning(price.model)[0],
         model_default_reasoning_effort=catalog_reasoning(price.model)[1],
     )

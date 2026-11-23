@@ -1361,8 +1361,8 @@ as before and with no new refusal, when own-key routing is off, the order names 
 models or the CLIs' registry plans differ, no smoke-proven registry plan fits, a named
 launch option is not carried by every CLI of the order or not listed for the model in the
 gateway catalog, the key is not the submitter's OpenRouter key, the launch names no
-`credential_id`, a cloud VM cannot dial the gateway (`gateway_when_reachable` checks
-gcpbatch only, as admission does, so local Docker is never held back), the own-key budget
+`credential_id`, a cloud lane (gcpbatch or GKE) cannot dial the gateway (`gateway_when_reachable`
+mirrors the worker's launch check, so local Docker is never held back), the own-key budget
 (`_launch_estimate_usd`, whose blended floor can exceed the direct quote) fails the spend
 ceiling, an active direct job of the same order is still running (it is replayed as it
 started, never refused as a changed gateway intent), or `_litellm_byok_intent` refuses it
