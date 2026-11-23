@@ -8,6 +8,7 @@ import json
 import logging
 from collections import Counter, defaultdict
 from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -1887,6 +1888,11 @@ class _SourceProvenanceSnapshot:
     error: TaskStorageUnreachable | None = None
 
 
+def _agent_failed(provenance: Mapping[str, Any] | None) -> bool:
+    """Whether source provenance records an agent failure, which a regrade refuses."""
+    return provenance is not None and provenance.get("outcome") == "failed"
+
+
 async def _source_provenance_state(
     session: AsyncSession, source: JobSubmission
 ) -> _SourceProvenanceState:
@@ -1974,16 +1980,14 @@ def _current_slot_candidates(
     )
 
 
-async def _regrade_source_ids_within_budget(
+async def _regrade_source_slot_counts(
     session: AsyncSession,
     group: RunGroup,
     *,
     job_ids: frozenset[UUID] | None,
     reason_codes: tuple[SystemErrorKind, ...] | None,
-    max_replacements: int,
-) -> list[UUID]:
-    """Regrade sources the slot budget keeps, in the replacement loop's order.
-    A source is kept when its slot count still fits, and a miss does not spend it."""
+) -> dict[UUID, int]:
+    """Each regrade source's current slot count, in the replacement loop's order."""
     rows = tuple(
         AutomaticRetryCandidate(*row)
         for row in (
@@ -2004,16 +2008,25 @@ async def _regrade_source_ids_within_budget(
         if selected is not None and classification.reason not in selected:
             continue
         rows_by_source.setdefault(row.source.job_id, []).append(row)
+    return {job_id: len(source_rows) for job_id, source_rows in rows_by_source.items()}
+
+
+def _regrade_source_ids_within_budget(
+    slot_counts: Mapping[UUID, int], max_replacements: int, refused: AbstractSet[UUID]
+) -> list[UUID]:
+    """Regrade sources the slot budget keeps, in the replacement loop's order. One that
+    no longer fits is skipped, and a *refused* one is kept without spending a slot."""
     # Review finding shown invalid: this is the caller's existing
     # max_replacements slot budget, already bounded 1..256, not a new cap.
     # The regrade ruling uses that budget to choose which Batch trees to read.
     remaining = max_replacements
     kept: list[UUID] = []
-    for source_job_id, source_rows in rows_by_source.items():
-        if len(source_rows) > remaining:
+    for source_job_id, slots in slot_counts.items():
+        if slots > remaining:
             continue
         kept.append(source_job_id)
-        remaining -= len(source_rows)
+        if source_job_id not in refused:
+            remaining -= slots
     return kept
 
 
@@ -3035,7 +3048,7 @@ async def _create_run_group_attempt_replacement(
             if grader_regrade
             else None
         )
-        if provenance is not None and provenance.get("outcome") == "failed":
+        if _agent_failed(provenance):
             refusal = source_agent_failure_refusal(provenance_failure(provenance))
             assert refusal is not None
             raise RunGroupRefused(refusal)
@@ -3267,17 +3280,30 @@ async def _operator_source_snapshots(
                 )
             )
         ):
-            source_ids = await _regrade_source_ids_within_budget(
-                session,
-                visible_group,
-                job_ids=job_ids,
-                reason_codes=reason_codes,
-                max_replacements=max_replacements,
+            slot_counts = await _regrade_source_slot_counts(
+                session, visible_group, job_ids=job_ids, reason_codes=reason_codes
             )
-            budgeted_source_ids = set(source_ids)
-            source_snapshots = await _prefetch_source_provenance(
-                session, source_ids, regrade.storage, reason_codes=reason_codes
-            )
+            budgeted_source_ids = set()
+            while True:
+                # A source whose read shows its agent failed is refused under the lock
+                # and spends no slot, so the walk reads on past it before the lock.
+                refused = {
+                    job_id
+                    for job_id, snapshot in source_snapshots.items()
+                    if _agent_failed(snapshot.outcome)
+                }
+                source_ids = _regrade_source_ids_within_budget(
+                    slot_counts, max_replacements, refused
+                )
+                unread = [
+                    job_id for job_id in source_ids if job_id not in budgeted_source_ids
+                ]
+                if not unread:
+                    break
+                budgeted_source_ids.update(unread)
+                source_snapshots |= await _prefetch_source_provenance(
+                    session, unread, regrade.storage, reason_codes=reason_codes
+                )
     return source_snapshots, budgeted_source_ids
 
 

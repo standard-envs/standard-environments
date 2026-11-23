@@ -1149,9 +1149,13 @@ since in production they were mostly quotas that reset hours later.
   rows from the same query builder (`_current_slot_candidates`); only the loop adds its
   row lock.
   That budget is the caller's existing replacement limit,
-  not a separate cap. A Batch source outside that read stays outside it, including
-  when an earlier source is refused and spends no slot, because reading the tree
-  then would hold the retry lock. Its runs count under `replacement_limit`, which the runs
+  not a separate cap. A source whose read shows its agent failed is refused under the
+  lock and spends no slot, so the budget read counts no slot for it either. The budget
+  read moves on to the next source and repeats until the limit fills or no candidate is
+  left, all before the retry lock (`_operator_source_snapshots`). A Batch source still outside
+  that read stays outside it when an earlier source is refused under the lock for
+  another reason, because reading the tree then would hold the retry lock. Its runs count
+  under `replacement_limit`, which the runs
   table shows as over the replacement limit. The runs table always asks for the highest
   limit, and the budget read takes sources in slot order (task, target, sample), so a
   later press reads the source once the sources ahead of it no longer fill the limit. A

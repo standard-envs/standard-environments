@@ -409,11 +409,11 @@ async def test_regrade_prefetch_keeps_the_later_source_the_reason_filter_matches
     assert reads == [later.job_id]
 
 
-async def test_a_refused_batch_source_does_not_read_the_next_tree(
+async def test_a_refused_batch_source_leaves_its_slot_to_the_next_batch_tree(
     client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
 ) -> None:
-    """A refused Batch source spends no slot and the next Batch tree stays unread."""
-    from ge_api.db.tables import RunGroupAttemptCurrentExecution
+    """A Batch source whose read shows its agent failed spends no slot, so the same
+    press reads and regrades the next one; later presses refuse only the first."""
     from ge_api.services import run_group_retries
 
     group_id, _, sources = await _failed_batch_sources(
@@ -439,27 +439,32 @@ async def test_a_refused_batch_source_does_not_read_the_next_tree(
         return await original(job_id, *args)
 
     monkeypatch.setattr(run_group_retries, "retained_agent_provenance", fail_the_first)
-    response = await client.post(
-        f"/run-groups/{group_id}/retry",
-        json={
-            "idempotency_key": "budget-refused-batch-1",
-            "max_replacements": 1,
-            "action": "regrade",
-        },
-        headers=as_user(USER),
-    )
-    assert response.status_code == 202, response.text
-    body = response.json()
-    assert body["created_count"] == 0, body
-    assert reads == [first.job_id]
-    assert "unavailable" not in response.text
-    assert body["skipped_reasons"].get("replacement_limit", 0) >= 1
-    current = await session.scalar(
-        sa.select(RunGroupAttemptCurrentExecution.job_id).where(
-            RunGroupAttemptCurrentExecution.job_id == later.job_id
+    presses = []
+    for press in range(3):
+        response = await client.post(
+            f"/run-groups/{group_id}/retry",
+            json={
+                "idempotency_key": f"budget-refused-batch-{press}",
+                "max_replacements": 1,
+                "action": "regrade",
+            },
+            headers=as_user(USER),
         )
+        assert response.status_code == 202, response.text
+        presses.append((list(reads), response.json()))
+        reads.clear()
+    (first_reads, first_body), *later_presses = presses
+    assert first_reads == [first.job_id, later.job_id]
+    assert first_body["created_count"] == 1, first_body
+    assert first_body["skipped_reasons"] == {"refused": 1}, first_body
+    replacement = await session.get(
+        JobSubmission, UUID(first_body["replacement_job_ids"][0])
     )
-    assert current == later.job_id
+    assert replacement.source_agent_job_id == later.job_id
+    for press_reads, body in later_presses:
+        assert press_reads == [first.job_id]
+        assert body["created_count"] == 0, body
+        assert body["skipped_reasons"] == {"refused": 1}, body
 
 
 async def test_a_refused_batch_trial_leaves_its_slot_to_a_later_batch_trial(

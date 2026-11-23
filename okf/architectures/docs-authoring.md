@@ -85,8 +85,10 @@ an unused Google Cloud reservation has been released and where to find the quota
 It also says Retry agent never shows on a regrade, which runs no agent, and that its trial
 page grades that answer again; the trial guide says a regrade that failed at any stage can
 offer Regrade. The Retry and rerun guide says a Regrade's replacement limit also bounds
-the Batch evidence read, a Batch source outside that limit stays unread when an earlier
-source is refused, with its runs listed as over the replacement limit (a later Regrade
+the Batch evidence read. A source whose read shows its agent failed is refused without
+taking a slot, so the same press reads on to the next source. A Batch source outside
+that limit stays unread when an earlier source is refused for another reason, with its
+runs listed as over the replacement limit (a later Regrade
 reaches them once the runs ahead of them no longer fill the limit), and a source graded from its trial still takes a slot that refusal did not spend.
 The admin row of that roles table says only the owner runs on the owner's keys (the gateway's provider keys). No
 checked-in guide may call them "platform keys" or "platform funding", or a variant such as "platform-funded";
