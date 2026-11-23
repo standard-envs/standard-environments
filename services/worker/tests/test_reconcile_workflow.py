@@ -449,6 +449,43 @@ async def test_a_run_continues_as_new_without_losing_a_tick(temporal) -> None:
     assert 5 <= STARTED.count("every") <= 8
 
 
+async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
+    """A loop that opened on 6 ticks adopts 2 from configure and continues as new
+    there, instead of finishing the range it started with."""
+    STARTED.clear()
+    START_NOTICES.clear()
+    notice: asyncio.Queue[None] = asyncio.Queue()
+    START_NOTICES["kept"] = (asyncio.get_running_loop(), notice)
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=WORKFLOWS,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ),
+    ):
+        handle = await env.client.start_workflow(
+            ReconcileWorkflow.run,
+            _input(("kept", 1), iterations=6),
+            id=f"reconcile.{uuid4()}",
+            task_queue=QUEUE,
+        )
+        await asyncio.wait_for(notice.get(), timeout=30)
+        await handle.signal(
+            ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
+        )
+        for _ in range(4):
+            await env.sleep(timedelta(seconds=1))
+            latest = await env.client.get_workflow_handle(handle.id).describe()
+            if latest.run_id != handle.first_execution_run_id:
+                break
+        else:
+            raise AssertionError(f"still on the first run, starts={STARTED}")
+        assert len(STARTED) <= 3, STARTED
+    START_NOTICES.clear()
+
+
 async def test_a_configure_signal_swaps_the_registry_in_the_running_loop(
     temporal,
 ) -> None:

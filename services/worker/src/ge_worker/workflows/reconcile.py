@@ -24,6 +24,9 @@ with workflow.unsafe.imports_passed_through():
 _NOT_FOUND = "ExternalWorkflowExecutionNotFound"
 #: The housekeeping method that starts the dispatcher again (signal-with-start).
 _REVIVE = ReconcileRow("dispatcher-wake", 1, "wake_dispatcher")
+#: One id per iteration, so a run already looping adopts a lower count on its
+#: next tick and a replay of the ticks already recorded stays on the old path.
+ADOPT_ITERATION_BOUND = "reconcile-adopt-iteration-bound"
 
 
 def slot_of(at: datetime, tick_seconds: float) -> int:
@@ -105,16 +108,23 @@ class ReconcileWorkflow:
 
     @workflow.signal
     def configure(self, request: ReconcileInput) -> None:
-        """Use *request*'s registry and tick from the next iteration on."""
+        """Use *request* from the next iteration on, including a lower tick count."""
         self._configured = request
 
     @workflow.run
     async def run(self, request: ReconcileInput) -> None:
-        """Tick until the run has looped `iterations_per_run` times (or the server
-        suggests it), then continue as new with the registry and last tick."""
+        """Tick until this run reaches its current `iterations_per_run` (a configure
+        signal can lower it) or the server suggests it, then continue as new."""
         last = request.last_at or workflow.now()
-        for _ in range(request.iterations_per_run):
-            if self._configured is not None:
+        for i in range(request.iterations_per_run):
+            # `range` is fixed when the run starts. A per-iteration patch lets this
+            # tick adopt a lower count; a replay of an earlier tick takes the old path.
+            if workflow.patched(f"{ADOPT_ITERATION_BOUND}/{i}"):
+                if self._configured is not None:
+                    request, self._configured = self._configured, None
+                if i >= request.iterations_per_run:
+                    break
+            elif self._configured is not None:
                 request, self._configured = self._configured, None
             now = workflow.now()
             work = [
