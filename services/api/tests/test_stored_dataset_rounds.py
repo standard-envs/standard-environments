@@ -591,11 +591,12 @@ async def test_the_header_and_rows_come_from_one_snapshot(session, users) -> Non
     }
 
 
+@pytest.mark.parametrize("seeded", [False, True], ids=["new header", "existing header"])
 async def test_a_second_build_scores_after_the_first_commits(
-    isolated_engine, monkeypatch
+    isolated_engine, monkeypatch, seeded: bool
 ) -> None:
-    """A build that scored before another one committed does not overwrite it: the
-    second waits for the header lock, then scores what the first wrote."""
+    """A build that scored before another committed does not overwrite it: the second
+    waits for the header lock and scores what the first wrote, new header or old."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
     )
@@ -612,6 +613,8 @@ async def test_a_second_build_scores_after_the_first_commits(
             .where(CanonicalDatasetTask.dataset_id == fixture.dataset)
             .values(app_identities=[])
         )
+        if seeded:
+            await build_dataset_rounds(seeding, fixture.dataset)
         await seeding.commit()
     entered, release = asyncio.Event(), asyncio.Event()
     calls: list[UUID] = []
