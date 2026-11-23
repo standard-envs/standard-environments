@@ -4,11 +4,25 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from ge_core.gcp_batch.manifest import SecretPayload
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
-from ge_core.scrubber import Scrubber, scrub_materials
+from ge_core.scrubber import Scrubber, nested_secrets, scrub_materials
+
+
+@pytest.mark.parametrize(
+    "key", ["token", "tokens", "tokenValue", "token_value", "access_token"]
+)
+def test_nested_secrets_reads_every_token_named_key_of_a_sign_in_file(key: str) -> None:
+    """A sign-in file may call its token field plain `token`, which the sensitive-key
+    policy alone does not name, so any key holding "token" is read."""
+    token = "opaque-meta-token-0123456789abcdefghijklmnop"
+    blob = json.dumps({"providers": {"meta": {key: token, "token_type": "Bearer"}}})
+
+    assert nested_secrets(blob) == [token]
 
 
 def test_scrub_materials_collects_every_credential_shaped_value() -> None:

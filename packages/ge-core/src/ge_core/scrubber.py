@@ -783,8 +783,8 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
 
 
 def nested_secrets(material: str) -> list[str]:
-    """The credential-shaped strings under a sensitive key inside JSON *material*, so
-    one a task prints bare is masked; none when *material* is not readable JSON."""
+    """The credential-shaped strings under a sensitive or token-named key in JSON
+    *material*, so one a task prints bare is masked; none for unreadable JSON."""
     try:
         parsed = json.loads(material)
     except (ValueError, RecursionError):
@@ -800,7 +800,7 @@ def nested_secrets(material: str) -> list[str]:
         elif (
             isinstance(value, str)
             and key
-            and is_sensitive_key(key)
+            and (is_sensitive_key(key) or "token" in key.lower())
             and has_credential_shape(value)
         ):
             found.append(value)

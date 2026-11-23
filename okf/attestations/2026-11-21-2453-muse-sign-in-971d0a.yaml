@@ -179,3 +179,10 @@
   status: pass
   method: "Re-read the TM-05 row against nested_secrets in ge_core/scrubber.py, its three collectors (scrub_materials via gcp_batch/runner.py, _live_preview_scrubber in ge_worker/service.py, scrubber_for_materials in ge_api/services/job_logs.py), and the tests: test_scrub_materials.py, the worker preview test in test_job_submission.py and the existing scrubber_for_materials tests. Did not re-read the rest of the note."
   details: "TM-05 names nested_secrets as the one walk the Batch VM publication, the worker preview and the API retained-log and file reads share, so a bare token printed from a sign-in file is masked on each path."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:04:43.554625Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against nested_secrets in ge_core/scrubber.py (a key is read when is_sensitive_key or its lowercase name holds token) and the parametrized test_nested_secrets_reads_every_token_named_key_of_a_sign_in_file in test_scrub_materials.py. Did not re-read the rest of the note."
+  details: "TM-05 says nested_secrets reads every string under a sensitive or token-named key, so a sign-in file's bare token field is masked on all three scrubber paths."
