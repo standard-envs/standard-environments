@@ -2504,6 +2504,8 @@ async def _ingest_stored_regrade(
             _gateway_usage=job_usage,
         )
 
+    # Legacy shape: source_agent_job_id and source_agent_provenance stay null, as
+    # migrations 20260922 and 20261120 left existing rows (added without backfill).
     session.add(
         JobSubmission(
             job_id=regrade_job_id,
