@@ -449,6 +449,21 @@ async def test_a_run_continues_as_new_without_losing_a_tick(temporal) -> None:
     assert 5 <= STARTED.count("every") <= 8
 
 
+async def _two_cuts(env: WorkflowEnvironment, handle) -> list[int]:
+    """Start counts at the first two continue-as-new hand-offs."""
+    seen = {handle.first_execution_run_id}
+    cuts: list[int] = []
+    for _ in range(12):
+        await env.sleep(timedelta(seconds=1))
+        latest = await env.client.get_workflow_handle(handle.id).describe()
+        if latest.run_id not in seen:
+            seen.add(latest.run_id)
+            cuts.append(len(STARTED))
+            if len(cuts) == 2:
+                return cuts
+    raise AssertionError(f"runs={len(seen)} starts={STARTED}")
+
+
 # Review (PR 2469), shown invalid: one process runs one version of this loop.
 # The recorded replay locks the pre-patch commands, and this test locks a run
 # that adopts a lower count. Resuming a history recorded by the old code needs
@@ -479,20 +494,9 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
         await handle.signal(
             ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
         )
-        seen = {handle.first_execution_run_id}
-        cuts: list[int] = []
-        for _ in range(10):
-            await env.sleep(timedelta(seconds=1))
-            latest = await env.client.get_workflow_handle(handle.id).describe()
-            if latest.run_id not in seen:
-                seen.add(latest.run_id)
-                cuts.append(len(STARTED))
-                if len(cuts) == 2:
-                    break
-        else:
-            raise AssertionError(f"runs={len(seen)} starts={STARTED}")
+        cuts = await _two_cuts(env, handle)
         assert cuts[0] <= 3, STARTED
-        assert cuts[1] - cuts[0] <= 2, STARTED
+        assert cuts[1] - cuts[0] == 2, STARTED
         first = await env.client.get_workflow_handle(
             handle.id, run_id=handle.first_execution_run_id
         ).fetch_history()
@@ -502,6 +506,39 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
             if event.event_type == EventType.EVENT_TYPE_MARKER_RECORDED
         ]
         assert len(markers) == 1, len(markers)
+    START_NOTICES.clear()
+
+
+async def test_a_late_configure_ends_a_run_past_the_new_count() -> None:
+    """A lower count signaled after the loop has passed it ends the run on the
+    next tick, and the run continued as new keeps that count."""
+    STARTED.clear()
+    START_NOTICES.clear()
+    notice: asyncio.Queue[None] = asyncio.Queue()
+    START_NOTICES["kept"] = (asyncio.get_running_loop(), notice)
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=WORKFLOWS,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ),
+    ):
+        handle = await env.client.start_workflow(
+            ReconcileWorkflow.run,
+            _input(("kept", 1), iterations=6),
+            id=f"reconcile.{uuid4()}",
+            task_queue=QUEUE,
+        )
+        for _ in range(4):
+            await asyncio.wait_for(notice.get(), timeout=30)
+        await handle.signal(
+            ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
+        )
+        cuts = await _two_cuts(env, handle)
+        assert cuts[0] < 6, STARTED
+        assert cuts[1] - cuts[0] == 2, STARTED
     START_NOTICES.clear()
 
 
