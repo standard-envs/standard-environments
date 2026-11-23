@@ -355,14 +355,14 @@ async def test_a_later_score_on_a_returned_fork_marks_the_parents_boards(
     )
     await drain_score_queue(session)
     marked: list[tuple[str, UUID]] = []
-    original = analyze_stats.mark_model_group_settings
+    original = analyze_stats.mark_model_settings_of
 
-    async def spy(active: AsyncSession, kind: str, owner_id: UUID, *args, **kwargs):
-        """Record each owner a family change marks, then mark it."""
-        marked.append((kind, owner_id))
-        return await original(active, kind, owner_id, *args, **kwargs)
+    async def spy(active: AsyncSession, kind: str, owners, *args, **kwargs):
+        """Record each owner a family change marks, then mark them."""
+        marked.extend((kind, owner_id) for owner_id in owners)
+        return await original(active, kind, owners, *args, **kwargs)
 
-    monkeypatch.setattr(analyze_stats, "mark_model_group_settings", spy)
+    monkeypatch.setattr(analyze_stats, "mark_model_settings_of", spy)
     await _scored(session, library.fork, seed="after-return")
 
     assert ("dataset", library.dataset) in marked

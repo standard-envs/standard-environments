@@ -175,11 +175,22 @@ the commit (see "Marks and the rebuild"). The writers:
   acquisition of the score-family locks before the marks loop begins.
 
   The marks sub-laps show the initial turn lock, owner locks, holdings reads and rereads,
-  per-owner mark selection, and mark writes. They break down `marks_ms`. `owners` counts
+  mark selection, and mark writes. They break down `marks_ms`. `owners` counts
   distinct holding owners the mark loop examined, and `setup_rows` counts rows it examined
-  for model-group marks. `db_ms` measures elapsed time within the driver's cursor calls
-  during the drain, including lock wait, network time and client scheduling around the
-  call. The difference from `total_ms` is elapsed time outside cursor calls.
+  for model-group marks. Each read and write of the mark loop covers every holder of a kind
+  at once: their benchmarks or datasets, saved groups, the groups' tasks, boards, stored
+  trials, model setups, the mark upsert and the /rounds check. The ids go in as one array
+  each, so no holder count reaches asyncpg's parameter limit. Read one owner at a time, a
+  family held by 30 benchmarks ran 544 statements a drain (2026-11-23), which held
+  `trial_outcomes` past a migration's 2 s lock wait. Whether each builder may count the
+  change is batched too: each reader hands `CountedBy.read_all` every (builder, families)
+  pair it needs. That is one read of the builders' accounts (`identity.read_principals`,
+  the accounts `can_sign_in` admits) and one select with an `exists` per pair. A drain's
+  statements then grow with neither the holders nor how many users own them. Before
+  this, each of 30 owners added four statements. `db_ms` measures elapsed time within
+  the driver's cursor calls during the drain, including lock wait, network time and client
+  scheduling around the call. The difference from `total_ms` is elapsed time outside
+  cursor calls.
 
   `projection_to_commit_ms` runs from the earliest successful projection in the drain to
   its outer transaction's commit. It is zero if the drain did not project or its transaction

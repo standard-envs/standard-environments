@@ -1,0 +1,48 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-23T18:59:46.810270Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'When a board is marked and when it is calculated' (the score-drain bullet and its marks sub-laps) against analyze_stats.mark_family_boards, _benchmark_boards, _dataset_boards, _held_boards, _storing, _rounds_owners and leaderboard_model_refresh.mark_model_settings_of; the rest of the note was not re-read."
+  details: "The drain's mark loop reads and writes every holder of a kind in one statement each, with array binds; statements now grow with distinct (builder, families) pairs, not holders."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-23T18:59:48.032892Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only as a source of analyze-board.md. Searched campaigns.md for mark_family, marks_ms, campaign_ms and analyze-board: it cites the board note only as a source and states nothing about the mark loop's statements. The campaigns note was not re-read against code."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-23T20:03:31.096528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four for read_principal, can_sign_in, _to_principal, principal_for and locked_principal, and security-threat-model and identity-lifecycle for tombstone and is_active resolution. The diff adds identity.read_principals, a batch reader for board marks that admits only can_sign_in accounts, as the repository does (TM-32). No request path or sign-in rule changed. The rest of each note was not read."
+  details: "identity.read_principals added for CountedBy.read_all; no note text changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-23T20:03:31.096528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four for read_principal, can_sign_in, _to_principal, principal_for and locked_principal, and security-threat-model and identity-lifecycle for tombstone and is_active resolution. The diff adds identity.read_principals, a batch reader for board marks that admits only can_sign_in accounts, as the repository does (TM-32). No request path or sign-in rule changed. The rest of each note was not read."
+  details: "identity.read_principals added for CountedBy.read_all; no note text changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-23T20:03:31.096528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four for read_principal, can_sign_in, _to_principal, principal_for and locked_principal, and security-threat-model and identity-lifecycle for tombstone and is_active resolution. The diff adds identity.read_principals, a batch reader for board marks that admits only can_sign_in accounts, as the repository does (TM-32). No request path or sign-in rule changed. The rest of each note was not read."
+  details: "identity.read_principals added for CountedBy.read_all; no note text changes."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-23T20:03:31.096528Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four for read_principal, can_sign_in, _to_principal, principal_for and locked_principal, and security-threat-model and identity-lifecycle for tombstone and is_active resolution. The diff adds identity.read_principals, a batch reader for board marks that admits only can_sign_in accounts, as the repository does (TM-32). No request path or sign-in rule changed. The rest of each note was not read."
+  details: "identity.read_principals added for CountedBy.read_all; no note text changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-23T20:04:13.301068Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score-drain bullet against CountedBy.read_all, identity.read_principals and the four readers that call it (_benchmark_boards, _dataset_boards, _rounds_owners, mark_model_settings_of); the rest of the note was not re-read."
+  details: "Builder checks are batched too: one account read and one exists select per reader, so statements grow with neither holders nor distinct owners."

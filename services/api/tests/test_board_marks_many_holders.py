@@ -1,0 +1,282 @@
+"""One change marks every owner holding its family in a fixed number of statements, and
+each owner's boards exactly as its own builder may count the change (issue 1830)."""
+
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from leaderboard_groups_support import store_groups
+from test_analyze_board_public import _dataset, _group
+from test_board_marks_privacy import _private, _public
+from test_custom_benchmark_rounds_api import OWNER, STRANGER, _trial
+from test_custom_benchmark_rounds_api import _benchmark as _bench
+from test_custom_benchmark_rounds_api import _group as _run_group
+from test_dataset_reads_api import CURATOR, READER, _run, _score
+from test_fork_run_returns import _fork
+
+from ge_api.db.tables import (
+    AnalyzeDatasetJudgeStats,
+    AnalyzeDatasetStats,
+    AnalyzeGroupStats,
+    AnalyzeJudgeStats,
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    User,
+)
+from ge_api.services import analyze_parts
+from ge_api.services.analyze_parts import DATA, SCORE
+from ge_api.services.analyze_stats import mark_family_boards
+from ge_api.testing import as_user, drain_score_queue
+from ge_core.ports.identity import Role
+from ge_core.ports.runner import RunStatus
+
+
+async def _listing(session, owner: str, tasks) -> CustomBenchmark:
+    """Another benchmark of *owner* listing these tasks, with no saved groups."""
+    benchmark = CustomBenchmark(
+        owner_id=owner,
+        name=f"holder-{uuid4().hex}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(benchmark)
+    await session.flush()
+    session.add_all(
+        CustomBenchmarkTask(
+            benchmark_id=benchmark.benchmark_id,
+            ordinal=index,
+            task_id=task.task_id,
+            task_digest=task.digest,
+        )
+        for index, task in enumerate(tasks)
+    )
+    await session.flush()
+    return benchmark
+
+
+async def _statements(session, families, jobs) -> int:
+    """How many statements one mark of these families for *jobs* runs, after a first
+    mark has placed every holder's boards; each mark commits, as a drain's does."""
+    await session.commit()
+    await mark_family_boards(session, families, jobs=jobs)
+    await session.commit()
+    seen = []
+    connection = (await session.connection()).sync_connection
+    count = lambda *_args: seen.append(1)  # noqa: E731
+    sa.event.listen(connection, "before_cursor_execute", count)
+    try:
+        await mark_family_boards(session, families, jobs=jobs)
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", count)
+    await session.commit()
+    return len(seen)
+
+
+def _saved(tasks) -> dict:
+    """A saved group comparing these tasks, as the group save writes it."""
+    return {
+        "group_id": str(uuid4()),
+        "name": "Saved group",
+        "legacy": False,
+        "task_ids": [str(task.task_id) for task in tasks],
+        "run_group_ids": None,
+        "task_version_from": 1,
+        "task_version_to": 1,
+        "harness_versions": {"codex": ["1.0.0"]},
+        "task_versions": "combine",
+        "harnesses": "combine",
+        "harness_version_mode": "combine",
+    }
+
+
+async def _holder(session, tasks, distinct: bool) -> None:
+    """One more holder: the owner's listing, or a new account's with a saved group
+    comparing these tasks, as holders by different users are in production."""
+    if not distinct:
+        await _listing(session, OWNER, tasks)
+        return
+    user = User(user_id=f"holder-{uuid4().hex}", role=Role.CONTRIBUTOR)
+    session.add(user)
+    await session.flush()
+    benchmark = await _listing(session, user.user_id, tasks)
+    await store_groups(session, benchmark, [_saved(tasks)])
+    await session.flush()
+
+
+@pytest.mark.parametrize("distinct", [False, True])
+async def test_a_change_marks_every_holder_in_statements_that_do_not_grow_with_them(
+    session, users, distinct
+):
+    """Two holders or seven, one owner's or each a different user's, cost one change
+    the same reads and writes (2026-11-23: 30 holders ran 544 statements a drain)."""
+    benchmark, tasks = await _bench(session, 2)
+    await _public(session, tasks)
+    run = await _run_group(session, benchmark, tasks)
+    job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    family = {(tasks[0].org, tasks[0].name)}
+    await _holder(session, tasks, distinct)
+    few = await _statements(session, family, [job.job_id])
+    for _ in range(5):
+        await _holder(session, tasks, distinct)
+    assert await _statements(session, family, [job.job_id]) == few
+
+
+async def test_a_group_counts_only_the_change_on_the_families_it_compares(
+    session, users
+):
+    """One change holds a run its owner may read on one task and a private one on the
+    other: the group comparing the first is marked, the one comparing the second not."""
+    benchmark, tasks = await _bench(session, 2)
+    await _public(session, tasks)
+    seen, unseen = _saved(tasks[:1]), _saved(tasks[1:])
+    await store_groups(session, benchmark, [seen, unseen])
+    run = await _run_group(session, benchmark, tasks)
+    public, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    hidden, trial = await _trial(session, run, tasks[1], submitted_by=STRANGER)
+    await _private(session, hidden, trial)
+    families = {(task.org, task.name) for task in tasks}
+    await mark_family_boards(session, families, jobs=[public.job_id, hidden.job_id])
+    boards = {
+        group: set(
+            await session.scalars(
+                sa.select(AnalyzeGroupStats.board_id).where(
+                    AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+                    AnalyzeGroupStats.group_id == UUID(saved["group_id"]),
+                )
+            )
+        )
+        for group, saved in (("seen", seen), ("unseen", unseen))
+    }
+    marks = await analyze_parts.marks_of(session, [*boards["seen"], *boards["unseen"]])
+    assert boards["seen"] and set(marks) == boards["seen"]
+
+
+async def _boards(session, holders) -> dict:
+    """Every stored board of these (kind, owner) holders, by holder."""
+    tables = {
+        "benchmark": ((AnalyzeGroupStats, AnalyzeJudgeStats), "benchmark_id"),
+        "dataset": ((AnalyzeDatasetStats, AnalyzeDatasetJudgeStats), "dataset_id"),
+    }
+    found = {}
+    for kind, owner in holders:
+        kinds, column = tables[kind]
+        found[kind, owner] = {
+            board
+            for table in kinds
+            for board in await session.scalars(
+                sa.select(table.board_id).where(getattr(table, column) == owner)
+            )
+        }
+    return found
+
+
+async def _held(session):
+    """A public dataset with a public group and a reader's custom one, listed by an
+    owner's benchmark and a stranger's, every board built and clean."""
+    dataset, members, _ = await _dataset(session)
+    await _group(session, dataset, members)
+    custom = await _group(session, dataset, members, kind="custom", creator=READER)
+    mine = await _listing(session, OWNER, members)
+    theirs = await _listing(session, STRANGER, members)
+    first = await _run(session, members[0], status=RunStatus.SUCCEEDED)
+    await _score(session, first, members[0], seed="first", config_version="1.0.0")
+    await drain_score_queue(session)
+    holders = {
+        "mine": ("benchmark", mine.benchmark_id),
+        "theirs": ("benchmark", theirs.benchmark_id),
+        "pool": ("dataset", dataset),
+    }
+    boards = await _boards(session, holders.values())
+    by_name = {name: boards[holder] for name, holder in holders.items()}
+    by_name["custom"] = set(
+        await session.scalars(
+            sa.select(AnalyzeDatasetStats.board_id).where(
+                AnalyzeDatasetStats.dataset_id == dataset,
+                AnalyzeDatasetStats.group_id == custom,
+            )
+        )
+    )
+    by_name["pool"] -= by_name["custom"]
+    assert all(by_name.values())
+    every = [b for found in by_name.values() for b in found]
+    assert not await analyze_parts.marks_of(session, every)
+    holders["custom"] = holders["pool"]
+    return members, holders, by_name
+
+
+@pytest.mark.parametrize(
+    ("submitter", "owner_only", "marked"),
+    [
+        (STRANGER, False, {"mine", "theirs", "pool", "custom"}),
+        (STRANGER, True, {"theirs"}),
+        (READER, True, {"mine", "custom"}),
+    ],
+)
+async def test_one_change_marks_each_holder_only_as_its_builder_counts_it(
+    session, users, submitter, owner_only, marked
+):
+    """Three builders hold one family: the owner (also the custom group's reader), a
+    stranger and the community pool; a private run marks only its submitter's boards."""
+    members, holders, boards = await _held(session)
+    job = await _run(
+        session, members[0], status=RunStatus.SUCCEEDED, submitted_by=submitter
+    )
+    trial = await _score(session, job, members[0], seed="late", config_version="1.0.0")
+    if owner_only:
+        await _private(session, job, trial)
+    family = {(members[0].org, members[0].name)}
+    owners = await mark_family_boards(session, family, jobs=[job.job_id])
+    assert set(owners) == {holders[name] for name in marked}
+    every = [b for found in boards.values() for b in found]
+    marks = await analyze_parts.marks_of(session, every)
+    assert set(marks) == {b for name in marked for b in boards[name]}
+
+
+async def test_a_score_on_a_returned_fork_marks_every_holder_of_its_parent(
+    client, session, users
+):
+    """A returned fork's run counts as its parent's, so its late score marks every
+    board holding the parent's family, each builder's included."""
+    members, _, boards = await _held(session)
+    fork = await _fork(session, members[0])
+    returned = await client.post(
+        f"/forks/{fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert returned.status_code == 200, returned.text
+    await drain_score_queue(session)
+    every = [b for found in boards.values() for b in found]
+    assert not await analyze_parts.marks_of(session, every)
+    job = await _run(session, fork, status=RunStatus.SUCCEEDED)
+    await _score(session, job, fork, seed="after-return", config_version="1.0.0")
+    await drain_score_queue(session, rebuild=False)
+    assert set(await analyze_parts.marks_of(session, every)) == set(every)
+
+
+@pytest.mark.parametrize("held_only", [True, False])
+async def test_a_held_only_mark_reaches_only_holders_with_a_score_mark(
+    session, users, held_only
+):
+    """A pause marks only boards a score mark holds (the owner's), not the stranger's
+    data-marked ones or the clean dataset; a mark without `held_only` marks them all."""
+    members, holders, boards = await _held(session)
+    family = (members[0].org, members[0].name)
+    mine = sorted(boards["mine"])
+    await analyze_parts.mark_boards(session, mine, SCORE, [(*family, ["d"])])
+    await analyze_parts.mark_boards(session, sorted(boards["theirs"]), DATA)
+    await session.commit()
+    job = await _run(
+        session, members[0], status=RunStatus.SUCCEEDED, submitted_by=STRANGER
+    )
+    await _score(session, job, members[0], seed="late", config_version="1.0.0")
+    owners = await mark_family_boards(
+        session, {family}, jobs=[job.job_id], held_only=held_only
+    )
+    every = [b for found in boards.values() for b in found]
+    marks = await analyze_parts.marks_of(session, every)
+    if held_only:
+        assert owners == [holders["mine"]]
+        assert set(marks) == {*mine, *boards["theirs"]}
+    else:
+        assert set(owners) == set(holders.values())
+        assert set(marks) == set(every)

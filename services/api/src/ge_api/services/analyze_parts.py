@@ -19,9 +19,10 @@ from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import AnalyzeBoardPart, Task, TaskRunReturn, Trial
-from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.identity import read_principals
 from ge_api.services.lock_order import reach
 from ge_api.services.run_visibility import counted_trials
+from ge_core.ports.identity import Principal
 
 #: The row lists split into parts by the fields one scored trial changes. On APEX one
 #: trial rewrites 12 KB of these, against 2.8 MB split by measure and run group.
@@ -305,6 +306,7 @@ class _ChangeReads:
     counts: dict[tuple[str | None, frozenset[tuple[str, str]] | None], bool] = field(
         default_factory=dict
     )
+    principals: dict[str, Principal | None] = field(default_factory=dict)
 
 
 class CountedBy:
@@ -351,28 +353,51 @@ class CountedBy:
     async def __call__(self, session: AsyncSession, builder: str | None) -> bool:
         """Whether a board built as *builder* may count a trial of these jobs; a gone
         account counts nothing, since its board stores nothing."""
-        key = (builder, self.families)
-        if key not in self._cache.counts:
-            self._cache.counts[key] = await self._reads(session, builder)
-        return self._cache.counts[key]
+        await CountedBy.read_all(session, [(self, builder)])
+        return self._cache.counts[(builder, self.families)]
 
-    async def _reads(self, session: AsyncSession, builder: str | None) -> bool:
-        """`counted_trials` for the account, or for the community pool when None."""
-        if not self.jobs or self.families == frozenset():
-            return False
-        principal = None
-        if builder is not None:
-            principal = await DatabasePrincipalRepository.read_principal(
-                session, builder
+    @staticmethod
+    async def read_all(
+        session: AsyncSession, asks: Iterable[tuple[CountedBy | None, str | None]]
+    ) -> None:
+        """Answer each (view, builder) not yet read: one read of the builders' accounts,
+        then one select holding an `exists` per answer, so later calls read nothing."""
+        missing: dict[
+            tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy
+        ] = {}
+        for view, builder in asks:
+            if view is None or (key := (builder, view.families)) in view._cache.counts:
+                continue
+            if not view.jobs or view.families == frozenset():
+                view._cache.counts[key] = False
+            else:
+                missing.setdefault(key, view)
+        if not missing:
+            return
+        cache = next(iter(missing.values()))._cache
+        unread = {b for b, _ in missing if b is not None and b not in cache.principals}
+        if unread:
+            found = await read_principals(session, unread)
+            cache.principals.update({b: found.get(b) for b in unread})
+        checks: dict[tuple[str | None, frozenset[tuple[str, str]] | None], Any] = {}
+        # Each builder's clause is built once and shared by all of its family sets.
+        clauses: dict[str | None, sa.ColumnElement[bool]] = {}
+        for (builder, families), view in missing.items():
+            principal = None if builder is None else cache.principals[builder]
+            if builder is not None and principal is None:
+                # A gone account counts nothing, since its board stores nothing.
+                cache.counts[builder, families] = False
+                continue
+            if builder not in clauses:
+                clauses[builder] = counted_trials(principal)
+            checks[builder, families] = sa.exists().where(
+                Trial.job_id == sa.any_(uuid_array(view.jobs)),
+                clauses[builder],
+                view._on_families(),
             )
-            if principal is None:
-                return False
-        found = sa.exists().where(
-            Trial.job_id == sa.any_(uuid_array(self.jobs)),
-            counted_trials(principal),
-            self._on_families(),
-        )
-        return bool(await session.scalar(sa.select(found)))
+        if checks:
+            row = (await session.execute(sa.select(*checks.values()))).one()
+            cache.counts.update(zip(checks, map(bool, row), strict=True))
 
     def _on_families(self) -> sa.ColumnElement[bool]:
         """A trial on one of the held families or on a returned fork of one, which a

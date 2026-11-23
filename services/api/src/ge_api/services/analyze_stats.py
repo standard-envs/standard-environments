@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONPATH, array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import undefer
 
-from ge_api.db.base import in_arrays, uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     AnalyzeBoardConfig,
     AnalyzeBoardPart,
@@ -125,6 +125,7 @@ from ge_api.services.leaderboard_model_refresh import (
     SetupBuildSnapshot,
     lock_and_verify_setup,
     mark_model_group_settings,
+    mark_model_settings_of,
     mark_setups,
     marked_model_group_owners,
     rebuild_model_group_settings,
@@ -235,12 +236,28 @@ async def _group_families(
     """The families a saved group compares; None for a legacy group, which holds all."""
     if group.legacy:
         return None
-    rows = (
-        await session.execute(
-            sa.select(Task).where(Task.task_id == sa.any_(uuid_array(group.task_ids)))
-        )
-    ).all()
-    return set(selected_families(stored, group, list(rows)).values())
+    return _saved_compared(stored, group, await _group_tasks(session, [group]))
+
+
+async def _group_tasks(
+    session: AsyncSession, groups: Iterable[LeaderboardComparisonGroup]
+) -> list[Any]:
+    """The task rows every one of these saved groups lists, in one read."""
+    ids = sorted({task for group in groups for task in group.task_ids})
+    if not ids:
+        return []
+    found = sa.select(Task).where(Task.task_id == sa.any_(uuid_array(ids)))
+    return list((await session.execute(found)).all())
+
+
+def _saved_compared(
+    stored: list[dict[str, Any]], group: LeaderboardComparisonGroup, rows: list[Any]
+) -> set[Family] | None:
+    """The families a saved group compares among task *rows* holding its tasks; None
+    for a legacy group, which holds all."""
+    if group.legacy:
+        return None
+    return set(selected_families(stored, group, rows).values())
 
 
 async def _compared_task_ids(
@@ -2526,9 +2543,11 @@ class BoardOwner:
         [AsyncSession, Iterable[Family], UUID | None],
         Awaitable[dict[UUID, set[Family]]],
     ]
-    #: With a `CountedBy`, only the boards whose builder may count the change's jobs.
+    #: Each holder's boards a change on these families makes stale; with a holder's
+    #: `CountedBy`, only the boards whose builder may count the change's jobs.
     affected: Callable[
-        [AsyncSession, UUID, set[Family], CountedBy | None], Awaitable[list[UUID]]
+        [AsyncSession, Mapping[UUID, CountedBy | None], set[Family]],
+        Awaitable[dict[UUID, list[UUID]]],
     ]
     #: Rebuild the owner's marked boards, each in its own commit.
     rebuild: Callable[[async_sessionmaker[AsyncSession], UUID], Awaitable[RebuildPass]]
@@ -2541,54 +2560,92 @@ class BoardOwner:
 
 async def _benchmark_boards(
     session: AsyncSession,
-    benchmark_id: UUID,
+    holders: Mapping[UUID, CountedBy | None],
     families: set[Family],
-    counted: CountedBy | None = None,
-) -> list[UUID]:
-    """The stored boards of a custom benchmark's groups comparing one of these families
-    (every partition of each), and its judge pairing when any group is one."""
-    benchmark = await session.get(CustomBenchmark, benchmark_id)
-    if benchmark is None:
-        return []
-    # Every board of a benchmark is built as its owner, who must read the change.
-    if counted is not None and not await counted(session, benchmark.owner_id):
-        return []
-    stored = await benchmark_owner(benchmark).definitions(session)
-    groups = []
-    for group in saved_groups(stored):
-        compared = await _group_families(session, stored, group)
-        if compared is not None and not compared & families:
-            continue
-        # Each group counts only the change's trials on the families it compares.
-        if (
-            counted is None
-            or compared is None
-            or await counted.on(compared)(session, benchmark.owner_id)
-        ):
-            groups.append(group.group_id)
-    if not groups:
-        return []
-    return [
-        *await _group_boards(session, benchmark_id, groups),
-        *await session.scalars(
-            sa.select(AnalyzeJudgeStats.board_id).where(
-                AnalyzeJudgeStats.benchmark_id == benchmark_id
+) -> dict[UUID, list[UUID]]:
+    """Each custom benchmark's stored boards of its groups comparing one of these
+    families (every partition of each), and its judge pairing when any group is one."""
+    if not holders:
+        return {}
+    benchmarks = list(
+        await session.scalars(
+            sa.select(CustomBenchmark).where(
+                CustomBenchmark.benchmark_id == sa.any_(uuid_array(holders))
             )
-        ),
-    ]
+        )
+    )
+    if not benchmarks:
+        return {}
+    builders = {benchmark.benchmark_id: benchmark.owner_id for benchmark in benchmarks}
+    stored: dict[UUID, list[dict[str, Any]]] = {owner: [] for owner in builders}
+    for owner, definition in await session.execute(
+        sa.select(LeaderboardGroup.custom_benchmark_id, LeaderboardGroup.definition)
+        .where(sa.or_(*(benchmark_owner(b).holds() for b in benchmarks)))
+        .order_by(LeaderboardGroup.custom_benchmark_id, LeaderboardGroup.position)
+    ):
+        stored[owner].append(definition)
+    saved = {owner: saved_groups(definitions) for owner, definitions in stored.items()}
+    rows = await _group_tasks(
+        session, [g for groups in saved.values() for g in groups if not g.legacy]
+    )
+    compared = {
+        (owner, group.group_id): _saved_compared(stored[owner], group, rows)
+        for owner, groups in saved.items()
+        for group in groups
+    }
+    # Each group counts only the change's trials on the families it compares.
+    views = {
+        key: None if (c := holders[key[0]]) is None or held is None else c.on(held)
+        for key, held in compared.items()
+        if held is None or held & families
+    }
+    await CountedBy.read_all(
+        session,
+        [(holders[o], b) for o, b in builders.items()]
+        + [(view, builders[key[0]]) for key, view in views.items()],
+    )
+    # Every board of a benchmark is built as its owner, who must read the change.
+    owners = {
+        o: b
+        for o, b in builders.items()
+        if (counted := holders[o]) is None or await counted(session, b)
+    }
+    kept: dict[UUID, list[UUID]] = {}
+    for (owner, group_id), view in views.items():
+        if owner in owners and (view is None or await view(session, owners[owner])):
+            kept.setdefault(owner, []).append(group_id)
+    boards = await _held_boards(session, AnalyzeGroupStats, "benchmark_id", kept)
+    for owner, board in await session.execute(
+        sa.select(AnalyzeJudgeStats.benchmark_id, AnalyzeJudgeStats.board_id).where(
+            AnalyzeJudgeStats.benchmark_id == sa.any_(uuid_array(kept))
+        )
+    ):
+        boards.setdefault(owner, []).append(board)
+    return boards
 
 
 async def _held_boards(
     session: AsyncSession,
     table: Any,
     column: str,
-    owner_id: UUID,
-    groups: Sequence[UUID],
-) -> list[UUID]:
-    """The boards of these groups, every partition; a group with none gets a placeholder
-    (a row holding only a mark), so there is always a board to mark and subscribe to."""
-    owned = (getattr(table, column) == owner_id, table.group_id.in_(groups))
-    built = set(await session.scalars(sa.select(table.group_id).where(*owned)))
+    groups: Mapping[UUID, Sequence[UUID]],
+) -> dict[UUID, list[UUID]]:
+    """Each owner's boards of its *groups*, every partition; a group with none gets a
+    placeholder (a row holding only a mark), so there is always a board to mark."""
+    pairs = sorted({(owner, group) for owner, held in groups.items() for group in held})
+    if not pairs:
+        return {}
+    owner_column = getattr(table, column)
+    owned = in_arrays(
+        (owner_column, table.group_id),
+        uuid_array(owner for owner, _ in pairs),
+        uuid_array(group for _, group in pairs),
+    )
+    built = set(
+        (await session.execute(sa.select(owner_column, table.group_id).where(owned)))
+        .tuples()
+        .all()
+    )
     missing = [
         {
             column: owner_id,
@@ -2597,57 +2654,81 @@ async def _held_boards(
             "trial_ids": [],
             "run_group_ids": [],
         }
-        for group_id in groups
-        if group_id not in built
+        for owner_id, group_id in pairs
+        if (owner_id, group_id) not in built
     ]
     if missing:
         # Two first job ends of one group race here: the later takes the earlier's row.
         await session.execute(insert(table.__table__).on_conflict_do_nothing(), missing)
-    return list(await session.scalars(sa.select(table.board_id).where(*owned)))
+    boards: dict[UUID, list[UUID]] = {}
+    for owner_id, board in await session.execute(
+        sa.select(owner_column, table.board_id).where(owned)
+    ):
+        boards.setdefault(owner_id, []).append(board)
+    return boards
 
 
 async def _group_boards(
     session: AsyncSession, benchmark_id: UUID, groups: Sequence[UUID]
 ) -> list[UUID]:
     """The boards of these custom benchmark groups, as `_held_boards`."""
-    return await _held_boards(
-        session, AnalyzeGroupStats, "benchmark_id", benchmark_id, groups
-    )
+    held = {benchmark_id: groups}
+    found = await _held_boards(session, AnalyzeGroupStats, "benchmark_id", held)
+    return found.get(benchmark_id, [])
 
 
 async def _dataset_boards(
     session: AsyncSession,
-    dataset_id: UUID,
+    holders: Mapping[UUID, CountedBy | None],
     families: set[Family],
-    counted: CountedBy | None = None,
-) -> list[UUID]:
-    """The stored boards of a public dataset's groups comparing one of these families,
-    and the dataset's judge pairing when any group is one."""
-    groups = [
-        g
-        for g in await _dataset_groups(session, dataset_id)
-        if _compared_families(g) & families
-        and (
-            counted is None
-            or await counted.on(_compared_families(g))(session, _dataset_builder(g))
-        )
-    ]
-    if not groups or await session.get(CanonicalDatasetPublication, dataset_id) is None:
-        return []
-    # The pairing reads public groups' boards only, so a public group must count it.
-    paired = counted is None or any(g.kind != "custom" for g in groups)
-    return [
-        *await _dataset_group_boards(session, dataset_id, [g.group_id for g in groups]),
-        *(
-            await session.scalars(
-                sa.select(AnalyzeDatasetJudgeStats.board_id).where(
-                    AnalyzeDatasetJudgeStats.dataset_id == dataset_id
-                )
+) -> dict[UUID, list[UUID]]:
+    """Each public dataset's stored boards of its groups comparing one of these
+    families, and its judge pairing when any group is one."""
+    if not holders:
+        return {}
+    published = list(
+        await session.scalars(
+            sa.select(CanonicalDatasetPublication.dataset_id).where(
+                CanonicalDatasetPublication.dataset_id == sa.any_(uuid_array(holders))
             )
-            if paired
-            else ()
-        ),
+        )
+    )
+    views: dict[UUID, tuple[LeaderboardGroup, CountedBy | None]] = {}
+    for g in await session.scalars(
+        sa.select(LeaderboardGroup)
+        .where(LeaderboardGroup.dataset_id == sa.any_(uuid_array(published)))
+        .order_by(LeaderboardGroup.dataset_id, LeaderboardGroup.group_id)
+    ):
+        assert g.dataset_id is not None
+        if _compared_families(g) & families:
+            counted = holders[g.dataset_id]
+            on = None if counted is None else counted.on(_compared_families(g))
+            views[g.group_id] = (g, on)
+    await CountedBy.read_all(
+        session, [(on, _dataset_builder(g)) for g, on in views.values()]
+    )
+    kept: dict[UUID, list[LeaderboardGroup]] = {}
+    for g, on in views.values():
+        if on is None or await on(session, _dataset_builder(g)):
+            assert g.dataset_id is not None
+            kept.setdefault(g.dataset_id, []).append(g)
+    # The pairing reads public groups' boards only, so a public group must count it.
+    paired = [
+        dataset_id
+        for dataset_id, groups in kept.items()
+        if holders[dataset_id] is None or any(g.kind != "custom" for g in groups)
     ]
+    held = {
+        dataset_id: [g.group_id for g in groups] for dataset_id, groups in kept.items()
+    }
+    boards = await _held_boards(session, AnalyzeDatasetStats, "dataset_id", held)
+    for owner, board in await session.execute(
+        sa.select(
+            AnalyzeDatasetJudgeStats.dataset_id, AnalyzeDatasetJudgeStats.board_id
+        ).where(AnalyzeDatasetJudgeStats.dataset_id == sa.any_(uuid_array(paired)))
+    ):
+        boards.setdefault(owner, []).append(board)
+    return boards
 
 
 def _dataset_builder(group: LeaderboardGroup) -> str | None:
@@ -2660,9 +2741,9 @@ async def _dataset_group_boards(
     session: AsyncSession, dataset_id: UUID, groups: Sequence[UUID]
 ) -> list[UUID]:
     """The boards of these dataset groups, as `_held_boards`."""
-    return await _held_boards(
-        session, AnalyzeDatasetStats, "dataset_id", dataset_id, groups
-    )
+    held = {dataset_id: groups}
+    found = await _held_boards(session, AnalyzeDatasetStats, "dataset_id", held)
+    return found.get(dataset_id, [])
 
 
 #: Every kind of stored board; a new kind is one row here.
@@ -2767,52 +2848,58 @@ async def _with_returned_parents(
     return changed | {(org, name) for org, name in parents}
 
 
-async def _run_holds(
-    session: AsyncSession, benchmark_id: UUID, families: set[Family]
-) -> bool:
-    """Whether a run on this benchmark holds one of these families."""
-    if not families:
-        return False
-    found = await session.scalar(
-        sa.select(RunGroup.group_id)
-        .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
-        .join(Task, Task.task_id == RunGroupTask.task_id)
-        .where(
-            RunGroup.custom_benchmark_id == benchmark_id,
-            sa.tuple_(Task.org, Task.name).in_(sorted(families)),
-        )
-        .limit(1)
-    )
-    return found is not None
-
-
-async def _rounds_owner(
+async def _rounds_owners(
     session: AsyncSession,
-    benchmark_id: UUID,
-    families: set[Family],
-    counted: CountedBy | None,
+    idle: Mapping[UUID, tuple[set[Family], CountedBy | None]],
     held_only: bool,
-) -> bool:
-    """Whether a finished run on this benchmark changes /rounds and its owner may
-    count it, so the pass stores that run even when no comparison board is marked."""
-    if not await _run_holds(session, benchmark_id, families):
-        return False
-    owner = await session.scalar(
-        sa.select(CustomBenchmark.owner_id).where(
-            CustomBenchmark.benchmark_id == benchmark_id
+) -> set[UUID]:
+    """The benchmarks among *idle* whose finished run on a held family changes /rounds
+    and whose owner may count it, so the pass stores that run with no board marked."""
+    held = [
+        (b, org, name) for b, (fams, _) in idle.items() for org, name in sorted(fams)
+    ]
+    if not held:
+        return set()
+    ran = list(
+        await session.scalars(
+            sa.select(RunGroup.custom_benchmark_id)
+            .distinct()
+            .join(RunGroupTask, RunGroupTask.group_id == RunGroup.group_id)
+            .join(Task, Task.task_id == RunGroupTask.task_id)
+            .where(
+                in_arrays(
+                    (RunGroup.custom_benchmark_id, Task.org, Task.name),
+                    uuid_array(benchmark for benchmark, _, _ in held),
+                    text_array(org for _, org, _ in held),
+                    text_array(name for _, _, name in held),
+                )
+            )
         )
     )
-    if owner is None or (counted is not None and not await counted(session, owner)):
-        return False
-    if not held_only:
-        return True
-    # A pause stores only what its stored page lacks, as it builds only held boards.
-    # Review (pre-push, a pause skips a benchmark with no stored page) does not hold:
-    # with no header its rounds read live, so no reader waits on a store.
-    principal = await DatabasePrincipalRepository.read_principal(session, owner)
-    return principal is not None and await stored_rounds_behind(
-        session, benchmark_id, principal
-    )
+    found: set[UUID] = set()
+    owners = (
+        await session.execute(
+            sa.select(CustomBenchmark.benchmark_id, CustomBenchmark.owner_id).where(
+                CustomBenchmark.benchmark_id == sa.any_(uuid_array(ran))
+            )
+        )
+    ).all()
+    await CountedBy.read_all(session, [(idle[b][1], o) for b, o in owners])
+    for benchmark_id, owner in owners:
+        counted = idle[benchmark_id][1]
+        if counted is not None and not await counted(session, owner):
+            continue
+        # A pause stores only what its stored page lacks, as it builds only held
+        # boards. Review (pre-push, a pause skips a benchmark with no stored page) does
+        # not hold: with no header its rounds read live, so no reader waits on a store.
+        if held_only:
+            principal = await DatabasePrincipalRepository.read_principal(session, owner)
+            if principal is None or not await stored_rounds_behind(
+                session, benchmark_id, principal
+            ):
+                continue
+        found.add(benchmark_id)
+    return found
 
 
 async def mark_family_boards(
@@ -2836,8 +2923,8 @@ async def mark_family_boards(
         change = (
             None if jobs is None else CountedBy(await lineage_jobs(session, [*jobs]))
         )
-    # Review (#1830, batch these per-owner reads) kept: the loop already reads per
-    # owner, and the Nov 23 one-owner reproduction put _storing under 1 ms median.
+    # Review (#1830, batch these per-owner reads) applied: a family held by 30
+    # benchmarks ran 544 statements a drain (2026-11-23), so each read covers them all.
     owners: list[tuple[str, UUID]] = []
     with drain_board_lap("holdings"):
         holdings = [
@@ -2851,64 +2938,80 @@ async def mark_family_boards(
     # their rebuild stops storing its trials, so no board keeps serving one unmarked.
     timing = DRAIN_BOARD_TIMING.get()
     for kind, holders in holdings:
-        for owner_id, held in holders.items():
-            if timing is not None:
-                timing.owners.add((kind.kind, owner_id))
-            with drain_board_lap("mark_select"):
-                counted = None if change is None else change.on(held)
-                boards = await kind.affected(session, owner_id, changed, counted)
-                if counted is not None:
-                    # Review (#1830, family-filter these) does not hold: a board storing
-                    # a trial counts it even if its family was not asked about, so the
-                    # board must see the trial's change.
-                    stored = await _storing(session, kind, owner_id, counted)
-                    boards = list(dict.fromkeys([*boards, *stored]))
-                if held_only and boards:
-                    # A pause builds only what a score mark holds (`release_paused`).
-                    marks = await marks_of(session, boards)
-                    boards = [b for b in boards if b in marks and marks[b][1] == SCORE]
-            # A score mark reaches only the setups that saved a changed family.
-            models = await mark_model_group_settings(
-                session,
-                kind.kind,
-                owner_id,
-                why,
-                changes,
-                families=changed if why == SCORE else None,
-                counted=counted,
-                held_only=held_only,
-            )
-            if boards:
-                with drain_board_lap("mark_write"):
-                    await mark_boards(session, boards, why, changes)
-            with drain_board_lap("mark_select"):
-                rounds = (
-                    kind.kind == "benchmark"
-                    and not boards
-                    and not models
-                    and await _rounds_owner(session, owner_id, held, counted, held_only)
-                )
-            if boards or models or rounds:
-                owners.append((kind.kind, owner_id))
+        if not holders:
+            continue
+        if timing is not None:
+            timing.owners.update((kind.kind, owner_id) for owner_id in holders)
+        views = {
+            o: None if change is None else change.on(h) for o, h in holders.items()
+        }
+        with drain_board_lap("mark_select"):
+            boards = await kind.affected(session, views, changed)
+            if change is not None:
+                # Review (#1830, family-filter these) does not hold: a board storing
+                # a trial counts it even if its family was not asked about, so the
+                # board must see the trial's change.
+                stored = await _storing(session, kind, holders, change)
+                for owner_id, found in stored.items():
+                    joined = [*boards.get(owner_id, []), *found]
+                    boards[owner_id] = list(dict.fromkeys(joined))
+            if held_only and boards:
+                # A pause builds only what a score mark holds (`release_paused`).
+                marks = await marks_of(session, [b for v in boards.values() for b in v])
+                boards = {
+                    o: [b for b in found if b in marks and marks[b][1] == SCORE]
+                    for o, found in boards.items()
+                }
+        # A score mark reaches only the setups that saved a changed family.
+        models = await mark_model_settings_of(
+            session,
+            kind.kind,
+            views,
+            why,
+            changes,
+            families=changed if why == SCORE else None,
+            held_only=held_only,
+        )
+        marked = [b for o in holders for b in boards.get(o, [])]
+        if marked:
+            with drain_board_lap("mark_write"):
+                await mark_boards(session, marked, why, changes)
+        idle = {
+            o: (held, views[o])
+            for o, held in holders.items()
+            if kind.kind == "benchmark" and not boards.get(o) and o not in models
+        }
+        with drain_board_lap("mark_select"):
+            rounds = await _rounds_owners(session, idle, held_only)
+        owners += [
+            (kind.kind, o)
+            for o in holders
+            if boards.get(o) or o in models or o in rounds
+        ]
     return owners
 
 
 async def _storing(
-    session: AsyncSession, kind: BoardOwner, owner_id: UUID, counted: CountedBy
-) -> list[UUID]:
-    """The owner's boards already storing a trial of the change's jobs, which a trial
+    session: AsyncSession,
+    kind: BoardOwner,
+    owners: Collection[UUID],
+    change: CountedBy,
+) -> dict[UUID, list[UUID]]:
+    """Each owner's boards already storing a trial of the change's jobs, which a trial
     leaving the builder's view must still mark; setups mark through their own rows."""
     setups = {setup.table for setup in SETUP_KINDS.values()}
-    found: list[UUID] = []
+    found: dict[UUID, list[UUID]] = {}
     for table in kind.tables:
         if table in setups:
             continue
-        found += await session.scalars(
-            sa.select(table.board_id).where(
-                getattr(table, kind.owner_column) == owner_id,
-                await counted.stored_on(session, table),
+        column = getattr(table, kind.owner_column)
+        for owner_id, board in await session.execute(
+            sa.select(column, table.board_id).where(
+                column == sa.any_(uuid_array(owners)),
+                await change.stored_on(session, table),
             )
-        )
+        ):
+            found.setdefault(owner_id, []).append(board)
     return found
 
 
