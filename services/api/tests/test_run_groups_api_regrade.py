@@ -2529,15 +2529,17 @@ async def test_a_slot_regrade_walks_its_lineage_before_and_under_the_locks(
     _fail(jobs[0], stage="grader", reason="grader_transport")
     await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
-    walks: list[tuple[bool, int]] = []
+    walks: list[tuple[bool, int, int]] = []
     statements: list[str] = []
     real = job_service.resolve_regrade_roots
 
     async def walk(read_on, trials, *, check_source=True, **kwargs):
-        """Record whether each walk checks the source and how many statements the
-        press had sent when it began, then walk."""
-        walks.append((check_source, len(statements)))
-        return await real(read_on, trials, check_source=check_source, **kwargs)
+        """Record whether each walk checks the source and the span of statements it
+        sends, then return what it found."""
+        start = len(statements)
+        found = await real(read_on, trials, check_source=check_source, **kwargs)
+        walks.append((check_source, start, len(statements)))
+        return found
 
     monkeypatch.setattr(job_service, "resolve_regrade_roots", walk)
     connection = (await session.connection()).sync_connection
@@ -2554,15 +2556,18 @@ async def test_a_slot_regrade_walks_its_lineage_before_and_under_the_locks(
 
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1, response.text
-    assert [checked for checked, _ in walks] == [True, True]
+    assert [checked for checked, *_ in walks] == [True, True]
     job_locks = [
         index
         for index, statement in enumerate(statements)
         if "FROM job_submissions" in statement and "FOR SHARE" in statement
     ]
-    # The first walk begins before the job locks are sent and the second after them.
+    (_, first, _), (_, second, second_end) = walks
+    # The second walk begins after the job lock and reads the trial count itself, so
+    # no count read before the lock stands in for it.
     assert len(job_locks) == 1
-    assert walks[0][1] <= job_locks[0] < walks[1][1]
+    assert first <= job_locks[0] < second
+    assert any("GROUP BY trials.job_id" in s for s in statements[second:second_end])
 
 
 async def test_a_slot_regrade_reads_a_trial_ingested_after_its_first_walk(
