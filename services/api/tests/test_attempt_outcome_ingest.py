@@ -2464,6 +2464,13 @@ async def _ingest_stored_regrade(
             job_id=parent_job_id,
             submitted_by=users["contributor"],
             harbor_job_config={},
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"parent-route-{parent_job_id}",
+                model="anthropic/claude-sonnet-5",
+                secret_ref=f"secret:parent-route:{parent_job_id}",
+                token_id=f"gateway-token-{parent_job_id}",
+            ),
         )
     )
     await session.flush()
