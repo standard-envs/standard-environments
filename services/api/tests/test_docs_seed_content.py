@@ -48,6 +48,20 @@ def test_credentials_guide_says_where_a_saved_key_or_sign_in_goes():
     assert "no page or API returns one" not in kept
 
 
+def test_retry_guide_says_the_regrade_limit_bounds_the_batch_read():
+    """The retry guide states that a regrade limit bounds the Batch evidence read."""
+    text = "".join(
+        item.get("text", "")
+        for item in _block("retry-and-rerun", "retry-and-rerun-group-regrade")[
+            "content"
+        ]
+        if isinstance(item, dict)
+    )
+    assert "replacement limit also bounds the Batch evidence read" in text
+    assert "stays unread when an earlier source is refused" in text
+    assert "graded from its trial still takes a slot" in text
+
+
 def _block(slug: str, block_id: str) -> dict:
     """One block of a seeded guide, by id."""
     # Not cached: one load of every guide takes about 7 ms.

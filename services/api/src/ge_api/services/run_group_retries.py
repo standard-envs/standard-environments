@@ -1813,6 +1813,16 @@ def _operator_retry_classification(source: JobSubmission) -> RetryClassification
     return classify_retry_outcome(SystemError(SystemErrorKind.PLATFORM_FAILURE))
 
 
+def _batch_grader_source(source: JobSubmission) -> bool:
+    """A Batch grader source whose phase tree is read before the lock."""
+    return (
+        source.environment == "gcpbatch"
+        and source.source_agent_job_id is None
+        and source.retry_of_trial_id is None
+        and _is_grader_regrade(source)
+    )
+
+
 def _is_grader_regrade(source: JobSubmission) -> bool:
     """A grader-stage failure regrades retained output only when the source backs
     exactly one slot: a packed job records no slot-to-trial link (Macroscope PR 244)."""
@@ -1895,6 +1905,90 @@ async def _source_provenance_state(
     )
 
 
+async def _regrade_source_ids_within_budget(
+    session: AsyncSession,
+    group: RunGroup,
+    *,
+    job_ids: frozenset[UUID] | None,
+    reason_codes: tuple[SystemErrorKind, ...] | None,
+    max_replacements: int,
+) -> list[UUID]:
+    """Regrade sources the slot budget keeps, in the replacement loop's order.
+    A source is kept when its slot count still fits, and a miss does not spend it."""
+    rows = tuple(
+        AutomaticRetryCandidate(*row)
+        for row in (
+            await session.execute(
+                sa.select(
+                    RunGroupAttemptSlot,
+                    RunGroupAttemptCurrentExecution,
+                    RunGroupAttemptExecution,
+                    JobSubmission,
+                    RunGroup,
+                )
+                .join(
+                    RunGroupAttemptCurrentExecution,
+                    RunGroupAttemptCurrentExecution.slot_id
+                    == RunGroupAttemptSlot.slot_id,
+                )
+                .join(
+                    RunGroupAttemptExecution,
+                    sa.and_(
+                        RunGroupAttemptExecution.slot_id
+                        == RunGroupAttemptCurrentExecution.slot_id,
+                        RunGroupAttemptExecution.attempt_number
+                        == RunGroupAttemptCurrentExecution.attempt_number,
+                        RunGroupAttemptExecution.job_id
+                        == RunGroupAttemptCurrentExecution.job_id,
+                    ),
+                )
+                .join(
+                    JobSubmission,
+                    JobSubmission.job_id == RunGroupAttemptCurrentExecution.job_id,
+                )
+                .join(RunGroup, RunGroup.group_id == RunGroupAttemptSlot.group_id)
+                .where(
+                    RunGroupAttemptSlot.group_id == group.group_id,
+                    _operator_regrade_candidates(group),
+                    # Review finding shown invalid: the locked query also
+                    # selects void reruns and non-regrade retries, and it
+                    # locks the current execution. This one is regrade-only
+                    # and must not lock, so the statements stay separate.
+                    JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+                    if job_ids is not None
+                    else sa.true(),
+                )
+                .order_by(
+                    RunGroupAttemptSlot.task_id,
+                    RunGroupAttemptSlot.target_ordinal,
+                    RunGroupAttemptSlot.sample_ordinal,
+                )
+            )
+        ).tuples()
+    )
+    selected = set(reason_codes) if reason_codes is not None else None
+    rows_by_source: dict[UUID, list[AutomaticRetryCandidate]] = {}
+    for row in rows:
+        try:
+            classification = _operator_retry_classification(row.source)
+        except RunGroupRefused:
+            continue
+        if selected is not None and classification.reason not in selected:
+            continue
+        rows_by_source.setdefault(row.source.job_id, []).append(row)
+    # Review finding shown invalid: this is the caller's existing
+    # max_replacements slot budget, already bounded 1..256, not a new cap.
+    # The regrade ruling uses that budget to choose which Batch trees to read.
+    remaining = max_replacements
+    kept: list[UUID] = []
+    for source_job_id, source_rows in rows_by_source.items():
+        if len(source_rows) > remaining:
+            continue
+        kept.append(source_job_id)
+        remaining -= len(source_rows)
+    return kept
+
+
 async def _prefetch_source_provenance(
     session: AsyncSession,
     job_ids: Sequence[UUID],
@@ -1906,22 +2000,22 @@ async def _prefetch_source_provenance(
     session is closed before any tree read, so the caller must not have written yet."""
     if storage is None or not job_ids:
         return {}
-    sources = await session.scalars(
-        sa.select(JobSubmission).where(
-            JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+    loaded = {
+        source.job_id: source
+        for source in await session.scalars(
+            sa.select(JobSubmission).where(
+                JobSubmission.job_id == sa.any_(uuid_array(job_ids))
+            )
         )
-    )
+    }
     states: dict[UUID, _SourceProvenanceState] = {}
-    for source in sources:
+    for source in (loaded[job_id] for job_id in job_ids if job_id in loaded):
         if (
             (
                 reason_codes is not None
                 and _operator_retry_classification(source).reason not in reason_codes
             )
-            or source.environment != "gcpbatch"
-            or source.source_agent_job_id is not None
-            or source.retry_of_trial_id is not None
-            or not _is_grader_regrade(source)
+            or not _batch_grader_source(source)
             or await session.scalar(
                 sa.select(sa.exists().where(Trial.job_id == source.job_id))
             )
@@ -3051,7 +3145,7 @@ async def retry_run_group_failures(
 ) -> OperatorRetryResult:
     """`_retry_run_group_failures` under the account ceiling: a rerun is new spend, put
     to it as a first submit is (Codex, PR 441), and a refusal leaves no replacement."""
-    source_snapshots = await _operator_source_snapshots(
+    source_snapshots, budgeted_source_ids = await _operator_source_snapshots(
         session,
         group_id,
         principal,
@@ -3077,6 +3171,7 @@ async def retry_run_group_failures(
             regrade=regrade,
             job_ids=job_ids,
             source_snapshots=source_snapshots,
+            budgeted_source_ids=budgeted_source_ids,
         )
         if not result.replayed and result.replacement_job_ids:
             for submitted_by, estimated_usd in await replacement_estimates(
@@ -3099,9 +3194,9 @@ async def _operator_source_snapshots(
     may_spend_owner_keys: bool,
     regrade: GradingRegrade | None,
     job_ids: frozenset[UUID] | None,
-) -> dict[UUID, _SourceProvenanceSnapshot]:
+) -> tuple[dict[UUID, _SourceProvenanceSnapshot], set[UUID] | None]:
     """Refuse malformed arguments, then read the regrade candidates' Batch evidence
-    before the retry's savepoint, so its tree reads hold no transaction."""
+    before the retry's savepoint, and return that evidence with the budgeted ids."""
     if not isinstance(idempotency_key, str) or not idempotency_key.strip():
         raise RunGroupRefused("retry idempotency key must not be blank")
     if reason_codes is not None and (
@@ -3121,6 +3216,7 @@ async def _operator_source_snapshots(
     if type(max_replacements) is not int or not 1 <= max_replacements <= 256:
         raise RunGroupRefused("max replacements must be between 1 and 256")
     source_snapshots: dict[UUID, _SourceProvenanceSnapshot] = {}
+    budgeted_source_ids: set[UUID] | None = None
     if regrade is not None and not await session.scalar(
         sa.select(
             sa.exists().where(
@@ -3141,43 +3237,18 @@ async def _operator_source_snapshots(
                 )
             )
         ):
-            source_ids = list(
-                await session.scalars(
-                    sa.select(JobSubmission.job_id)
-                    .join(
-                        RunGroupAttemptCurrentExecution,
-                        RunGroupAttemptCurrentExecution.job_id == JobSubmission.job_id,
-                    )
-                    .join(
-                        RunGroupAttemptSlot,
-                        RunGroupAttemptSlot.slot_id
-                        == RunGroupAttemptCurrentExecution.slot_id,
-                    )
-                    .join(
-                        RunGroupAttemptExecution,
-                        sa.and_(
-                            RunGroupAttemptExecution.slot_id
-                            == RunGroupAttemptCurrentExecution.slot_id,
-                            RunGroupAttemptExecution.attempt_number
-                            == RunGroupAttemptCurrentExecution.attempt_number,
-                            RunGroupAttemptExecution.job_id
-                            == RunGroupAttemptCurrentExecution.job_id,
-                        ),
-                    )
-                    .where(
-                        RunGroupAttemptSlot.group_id == group_id,
-                        _operator_regrade_candidates(visible_group),
-                        JobSubmission.job_id == sa.any_(uuid_array(job_ids))
-                        if job_ids is not None
-                        else sa.true(),
-                    )
-                    .distinct()
-                )
+            source_ids = await _regrade_source_ids_within_budget(
+                session,
+                visible_group,
+                job_ids=job_ids,
+                reason_codes=reason_codes,
+                max_replacements=max_replacements,
             )
+            budgeted_source_ids = set(source_ids)
             source_snapshots = await _prefetch_source_provenance(
                 session, source_ids, regrade.storage, reason_codes=reason_codes
             )
-    return source_snapshots
+    return source_snapshots, budgeted_source_ids
 
 
 async def _retry_run_group_failures(
@@ -3195,6 +3266,7 @@ async def _retry_run_group_failures(
     regrade: GradingRegrade | None = None,
     job_ids: frozenset[UUID] | None = None,
     source_snapshots: Mapping[UUID, _SourceProvenanceSnapshot],
+    budgeted_source_ids: set[UUID] | None = None,
 ) -> OperatorRetryResult:
     """Replace failed current slots and void trials of succeeded jobs (only those of
     *job_ids* when given), or regrade with *regrade*; a repeated key replays."""
@@ -3411,8 +3483,38 @@ async def _retry_run_group_failures(
         # Read under the row lock, so the reopen follows a racing cancel's stamps.
         group.reopened_at = datetime.now(UTC)
         await session.flush()
+    unbudgeted_batch = (
+        {
+            job_id
+            for job_id, source_rows in rows_by_source.items()
+            if job_id not in budgeted_source_ids
+            and job_id not in source_snapshots
+            and _batch_grader_source(source_rows[0].source)
+        }
+        if budgeted_source_ids is not None
+        else set()
+    )
+    batch_trials: set[UUID] | None = None
     for source_job_id, source_rows in rows_by_source.items():
         if len(source_rows) > remaining:
+            skipped_reasons["replacement_limit"] += len(source_rows)
+            continue
+        if source_job_id in unbudgeted_batch and batch_trials is None:
+            # Which unbudgeted Batch sources kept a trial, read in one query for all.
+            batch_trials = set(
+                await session.scalars(
+                    sa.select(Trial.job_id)
+                    .where(Trial.job_id == sa.any_(uuid_array(unbudgeted_batch)))
+                    .distinct()
+                )
+            )
+        # Review finding shown invalid for an unread Batch source: giving it the
+        # unspent slot would read its tree under the retry lock, or refuse it as
+        # unavailable. A source that does not need that read still follows the
+        # unspent slot budget, including after a refusal that spends nothing.
+        if source_job_id in unbudgeted_batch and source_job_id not in (
+            batch_trials or ()
+        ):
             skipped_reasons["replacement_limit"] += len(source_rows)
             continue
         source_replacements: list[UUID] = []

@@ -1143,7 +1143,17 @@ since in production they were mostly quotas that reset hours later.
   finished handle (terminal status, released holds) keep the checked outcome. A handle
   change after the locked check cannot change what is graded: the replacement's
   `source_jobs` path is the checked reference, and the Batch launch reads that path
-  (`_foreign_regrade_reference`), never the source's handle. Unknown outcomes use the existing source check;
+  (`_foreign_regrade_reference`), never the source's handle. An operator Regrade prefetches
+  that evidence only for the sources its max_replacements slot budget keeps, in the
+  replacement loop's order. That budget is the caller's existing replacement limit,
+  not a separate cap. A Batch source outside that read stays outside it, including
+  when an earlier source is refused and spends no slot, because reading the tree
+  then would hold the retry lock. A source the limit already excludes when the loop
+  reaches it is skipped before any trial lookup. Which of those Batch sources kept a
+  trial is read in one query under the retry lock, when the first of them still has a
+  slot, and that query also covers later ones the limit then skips.
+  A source graded from its trial follows the unspent
+  slot budget, so that refusal does not block it. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
   If a GCP Batch source's retained evidence is temporarily unreachable, the automatic
   scheduler leaves that source undecided while committing healthy sources from any lane.
