@@ -3448,6 +3448,17 @@ task eligibility first.
 The advisory lock protects the replay check and final task selection. An
 existing own-key rerun replays its frozen group and quote. See
 [platform gateway](platform-gateway.md) for price freshness and refresh rules.
+For a held own-key campaign job, submission stores estimate inputs in
+`ge_own_key_budget` inside the existing `harbor_job_config`. Only a quote fresh
+at submission and expired by campaign fire is eligible, while the route remains
+unminted and unreleased. Before minting, the worker refreshes on the original
+account and checks the estimate and account ceiling; accepted prices and the
+revised `estimated_usd` are stored together. Each job in a multi-task pledge
+keeps its admitted estimate as the upper bound. A legacy pledge can refresh
+when every price component is no higher than stored, with its existing estimate
+as the upper bound for the same account-ceiling check. Other price, ceiling or
+original-key refusals return the task to the board. See
+[platform gateway](platform-gateway.md) for the detailed checks.
 
 **Judges on a saved key (2026-11-09).** Any saved API key judges with no CLI, through the
 gateway. The picker's API-key rows send `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` and

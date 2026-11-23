@@ -440,6 +440,9 @@ so a cancelled run's ingest goes to `job_terminalize` too. `job_launch` and
 `job_recover_launch` stop at the same proof when a cancel or a recovered handle finds the
 run already ended. `phases.phase_of` therefore ranks
 terminal proof above a cancel request: a run that ended has no VM left to stop.
+The [campaign launch ceiling](platform-gateway.md) uses the same terminal
+statuses, terminal proof and cancel intent to identify siblings that
+cannot still launch.
 
 `Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared,
 control, score and finish queues, the dispatcher id and the score drain id from

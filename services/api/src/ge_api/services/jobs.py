@@ -317,6 +317,10 @@ class JobSubmissionRefused(RuntimeError):
     """
 
 
+class OwnKeyCatalogRetryable(JobSubmissionRefused):
+    """The original account's listing failed without a permanent credential verdict."""
+
+
 #: How long a held job waits on the publish it started before failing outright,
 #: with the same "resubmit" text the refusal would have used (422).
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
@@ -590,6 +594,64 @@ class PlatformGatewayIntent:
         )
 
 
+OWN_KEY_BUDGET_CONFIG_KEY = "ge_own_key_budget"
+
+
+@dataclass(frozen=True, slots=True)
+class OwnKeyBudget:
+    """Submission inputs for repricing a held route while keeping other spend."""
+
+    base_estimated_usd: float
+    estimated_tokens: int
+    additional_estimated_usd: float
+
+
+def own_key_budget(config: Mapping[str, Any]) -> OwnKeyBudget | None:
+    """Read complete stored repricing inputs, or None when absent or malformed."""
+    values = config.get(OWN_KEY_BUDGET_CONFIG_KEY)
+    if not isinstance(values, dict):
+        return None
+    base = values.get("base_estimated_usd")
+    tokens = values.get("estimated_tokens")
+    additional = values.get("additional_estimated_usd")
+    if (
+        type(base) not in (int, float)
+        or type(tokens) is not int
+        or tokens <= 0
+        or type(additional) not in (int, float)
+    ):
+        return None
+    try:
+        base = float(cast(int | float, base))
+        additional = float(cast(int | float, additional))
+    except OverflowError:
+        return None
+    if (
+        not math.isfinite(base)
+        or base < 0
+        or not math.isfinite(additional)
+        or additional < 0
+    ):
+        return None
+    return OwnKeyBudget(base, tokens, additional)
+
+
+def own_key_estimated_usd(
+    base_estimated_usd: float,
+    price: PlatformGatewayIntent | OwnKeyPrice,
+    *,
+    estimated_tokens: int,
+) -> float:
+    """Budget the highest input/cache rate plus output, keeping the original base."""
+    input_per_token = max(
+        price.input_cost_per_token or 0.0,
+        price.cache_read_input_token_cost or 0.0,
+        price.cache_creation_input_token_cost or 0.0,
+    )
+    per_token = input_per_token + (price.output_cost_per_token or 0.0)
+    return max(base_estimated_usd, per_token * estimated_tokens)
+
+
 def _with_user_gateway_budget(
     base_estimated_usd: float,
     intent: PlatformGatewayIntent | None,
@@ -597,17 +659,13 @@ def _with_user_gateway_budget(
     estimated_tokens_per_trial: int,
     trial_count: int,
 ) -> float:
+    """Raise an own-key route's base estimate to cover its exact token allowance."""
     if intent is None or intent.credential_id is None:
         return base_estimated_usd
-    input_per_token = max(
-        intent.input_cost_per_token or 0.0,
-        intent.cache_read_input_token_cost or 0.0,
-        intent.cache_creation_input_token_cost or 0.0,
-    )
-    per_token = input_per_token + (intent.output_cost_per_token or 0.0)
-    return max(
+    return own_key_estimated_usd(
         base_estimated_usd,
-        per_token * estimated_tokens_per_trial * trial_count,
+        intent,
+        estimated_tokens=estimated_tokens_per_trial * trial_count,
     )
 
 
@@ -1124,10 +1182,11 @@ async def admit_own_key_price(
             f"{name} credential became unusable during admission"
         )
     if catalog.reason is not None and not catalog.models:
-        # A listing the key cannot read is the key's problem, not a missing price.
-        raise JobSubmissionRefused(
-            f"{name} could not list models for this key ({catalog.reason})"
+        # Report the listing error before checking the model's price.
+        refusal = (
+            OwnKeyCatalogRetryable if catalog.reason.retryable else JobSubmissionRefused
         )
+        raise refusal(f"{name} could not list models for this key ({catalog.reason})")
     match = next(
         (model for model in catalog.models if model.provider_model_id == model_id),
         None,
@@ -3113,6 +3172,7 @@ class ModelAdmission:
         self._public: dict[str, ModelCatalog] = {}
         self._own_key_public: ModelCatalog | None = None
         self._own_key_listings: dict[tuple[str, ModelCredentialRef], ModelCatalog] = {}
+        self.can_be_held = False
 
     async def prime(
         self,
@@ -3136,6 +3196,7 @@ class ModelAdmission:
             refresh_stored_catalog,
         )
 
+        self.can_be_held = can_be_held
         if catalogs is None:
             return self
         # Pass services, user_id and runs together for launch pricing. Public-only
@@ -4421,15 +4482,17 @@ async def submit_task_job(
         estimated_tokens_per_trial=estimated_tokens_per_trial,
         trial_count=trial_count,
     )
+    additional_estimated_usd = 0.0
     if gateway_intent is not None and _billed_gateway_judge(judge_selector):
         # The judge spends on the same key: budget one more trial's worth each.
-        estimated_usd += estimate_task_job_usd(
+        additional_estimated_usd = estimate_task_job_usd(
             agents=["judge"],
             models=None,
             n_attempts=trial_count,
             tokens_per_trial=estimated_tokens_per_trial,
             usd_per_million_tokens=blended_usd_per_million_tokens,
         )
+        estimated_usd += additional_estimated_usd
     bindings: dict[CredentialRole, UUID] = {}
     selected: dict[CredentialRole, UserCredential] = {}
     if submitted_by is None and (credential_id or judge_credential_id):
@@ -4753,11 +4816,14 @@ async def submit_task_job(
         )
         assert gateway_intent is not None
         gateway_model = gateway_intent.plan.gateway_model
-        estimated_usd = _with_user_gateway_budget(
-            base_estimated_usd,
-            gateway_intent,
-            estimated_tokens_per_trial=estimated_tokens_per_trial,
-            trial_count=trial_count,
+        estimated_usd = (
+            _with_user_gateway_budget(
+                base_estimated_usd,
+                gateway_intent,
+                estimated_tokens_per_trial=estimated_tokens_per_trial,
+                trial_count=trial_count,
+            )
+            + additional_estimated_usd
         )
     if active is not None and picked_harnesses is not None:
         # A replay's unpicked default is the release its active job froze.
@@ -4803,6 +4869,17 @@ async def submit_task_job(
     # Review finding declined: Harbor's JobConfig ignores extra fields; the worker
     # reads this submit-time duration before passing the config to either runner.
     config[CREDENTIAL_RUN_SECONDS_CONFIG_KEY] = credential_run_seconds
+    if (
+        model_admission is not None
+        and model_admission.can_be_held
+        and gateway_intent is not None
+        and gateway_intent.credential_id is not None
+    ):
+        config[OWN_KEY_BUDGET_CONFIG_KEY] = {
+            "base_estimated_usd": base_estimated_usd,
+            "estimated_tokens": estimated_tokens_per_trial * trial_count,
+            "additional_estimated_usd": additional_estimated_usd,
+        }
     if (
         source := source_build_environment(environment, environment_kwargs)
     ) is not None:

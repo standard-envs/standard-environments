@@ -445,6 +445,30 @@ it sets one.
 A user-funded route also records the key it was admitted on
 (`job_gateway_routes.credential_secret_ref`, migration 466). The worker's
 `resolve_gateway_api_key` refuses to launch once an edit has replaced that key.
+Only a held campaign pledge whose own-key quote was fresh at submission and
+expired by `fired_at` can be repriced; the route must still be unminted and
+unreleased. New jobs store `ge_own_key_budget` in the existing
+`harbor_job_config`, with the base estimate, total token allowance and
+additional estimate. The worker closes its read transaction before fetching a
+fresh quote from the original account. When that account lists an eligible model
+without a fresh price, admission can borrow its matching public OpenRouter rate.
+Before minting, the worker rechecks the route and credential and recomputes the
+estimate from those inputs. The worker checks the ceiling against that estimate
+plus the stored estimates of siblings that can still launch with unminted keys.
+The balance check uses spend supplied to the configured meter. The worker stores
+trial cost attribution separately. When the check passes, the worker stores the
+refreshed route prices and revised `JobSubmission.estimated_usd` together.
+Each child of a multi-child pledge is limited to its admitted estimate even
+when siblings refresh concurrently. A legacy job without saved inputs can
+refresh only when each input, output, cache-read and cache-write
+price is no higher than its stored counterpart; the existing estimate remains
+the upper bound checked against the same account ceiling before minting. If the
+account listing returns a retryable error such as throttling or a timeout, the
+worker uses the existing gateway transport backoff and restores the unstarted
+launch attempt. Exhausting that budget records a retryable gateway transport
+failure. A nonretryable listing failure, missing price, ceiling refusal, higher
+legacy rate, missing, replaced or unusable key, or route mismatch keeps the
+expiry refusal.
 
 The public OpenRouter list is one stored row, not a list each API process holds.
 `platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,

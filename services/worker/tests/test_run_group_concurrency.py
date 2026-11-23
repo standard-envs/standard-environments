@@ -5,19 +5,22 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_job_submission import FakeRunner, make_service
+from test_job_submission import FakeRunner, RecordingGatewayRoutes, make_service
 
 from ge_api.db.tables import (
     Campaign,
+    CampaignTask,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    JobGatewayRoute,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -29,9 +32,32 @@ from ge_api.db.tables import (
     RunGroupTask,
     Task,
 )
+from ge_api.services import campaign_cells
+from ge_api.services.bundles import harbor_content_digest
+from ge_api.services.credentials import register_credential, replace_credential_secret
+from ge_api.services.jobs import (
+    OWN_KEY_BUDGET_CONFIG_KEY,
+    request_job_cancellation,
+    task_job_config,
+)
+from ge_api.testing import write_bundle
+from ge_core.adapters.cheaperinference_catalog import PRICE_MAX_AGE
+from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.config import MeterSettings
 from ge_core.lanes import VM_LANES
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.meter import CostRecord
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+    ModelPrice,
+)
 from ge_core.ports.runner import RunStatus
 from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
 from ge_worker.settings import WorkerSettings
@@ -58,6 +84,7 @@ async def _seed_capped_group(
     count: int,
     environment: str = "gcpbatch",
     n_attempts: int = 1,
+    task_artifacts: list[tuple[str, str, str]] | None = None,
 ) -> tuple[UUID, list[JobSubmission]]:
     """A run group of `count` PENDING siblings under one `max_concurrency`
     cap, each the current execution of its own slot -- the same lineage
@@ -127,12 +154,21 @@ async def _seed_capped_group(
     await session.flush()
     jobs: list[JobSubmission] = []
     for ordinal in range(count):
+        task_name, task_digest, archive_digest = (
+            task_artifacts[ordinal]
+            if task_artifacts is not None
+            else (
+                f"task-{tag}-{ordinal}",
+                _digest(f"task-{tag}-{ordinal}"),
+                _digest(f"archive-{tag}-{ordinal}"),
+            )
+        )
         task = Task(
             org="ticket-429",
-            name=f"task-{tag}-{ordinal}",
+            name=task_name,
             version=1,
-            digest=_digest(f"task-{tag}-{ordinal}"),
-            archive_digest=_digest(f"archive-{tag}-{ordinal}"),
+            digest=task_digest,
+            archive_digest=archive_digest,
             contributor_id=submitted_by,
             title=f"Task {ordinal}",
             domain="testing",
@@ -151,7 +187,11 @@ async def _seed_capped_group(
                 bundle_path=f"tasks/task-{ordinal}",
                 task_id=task.task_id,
                 task_digest=task.digest,
-                bundle_manifest_digest=_digest(f"bundle-{tag}-{ordinal}"),
+                bundle_manifest_digest=(
+                    task.archive_digest
+                    if task_artifacts is not None
+                    else _digest(f"bundle-{tag}-{ordinal}")
+                ),
                 step_count=1,
                 verifier_environment_mode="separate",
                 environment_type="docker",
@@ -323,6 +363,696 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
     )
 
     assert job.job_id in await _ready_job_ids(session)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "expired",
+        "fresh",
+        "late",
+        "post-fire",
+        "provider-rate-limited-retry",
+        "provider-timeout-retry",
+        "provider-unavailable-retry",
+        "credential-unusable",
+        "unpriced",
+        "replaced",
+        "minted",
+        "over-ceiling",
+        "borrowed",
+        "legacy-lower",
+        "legacy-higher",
+        "stale-at-pledge",
+        "legacy-cache-read-higher",
+        "legacy-cache-write-higher",
+        "multi-higher",
+        "multi-within",
+        "multi-ceiling-over",
+        "multi-ceiling-within",
+        "additional-over-ceiling",
+        "multi-ceiling-first-fails",
+        "multi-ceiling-first-cancelled",
+        "six-cent-ceiling",
+        "budget-changed-during-listing",
+    ],
+)
+async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
+    session, users, bundle_storage, tmp_path, monkeypatch, case: str
+) -> None:
+    """Refresh only an unminted quote that expired while its campaign filled.
+    Variants share the real campaign recount, admission, and gateway launch flow."""
+    user_id = users["contributor"]
+    multiple_children = case in {
+        "multi-higher",
+        "multi-within",
+        "multi-ceiling-over",
+        "multi-ceiling-within",
+        "multi-ceiling-first-fails",
+        "multi-ceiling-first-cancelled",
+        "six-cent-ceiling",
+    }
+    retryable_catalog_cases = {
+        "provider-rate-limited-retry",
+        "provider-timeout-retry",
+        "provider-unavailable-retry",
+    }
+    task_count = 6 if case == "six-cent-ceiling" else 2 if multiple_children else 1
+    task_artifacts = []
+    for ordinal in range(task_count):
+        task_name = f"pledge-{case}-{uuid4().hex[:8]}-{ordinal}"
+        task_bundle = write_bundle(
+            tmp_path / f"pledge-task-{ordinal}",
+            name=f"ticket-429/{task_name}",
+        )
+        task_artifacts.append(
+            (
+                task_name,
+                harbor_content_digest(task_bundle),
+                (await bundle_storage.put_dir_layered(task_bundle)).digest,
+            )
+        )
+    group_id, jobs = await _seed_capped_group(
+        session,
+        submitted_by=user_id,
+        max_concurrency=None,
+        count=task_count,
+        environment="docker",
+        task_artifacts=task_artifacts,
+    )
+    post_fire_join = case == "post-fire"
+    campaign_id = await _share_campaign(
+        session, group_id, status="open" if post_fire_join else "filling"
+    )
+
+    class PerJobGateway(RecordingGatewayRoutes):
+        """Mint a distinct recorded key for each child."""
+
+        async def prepare(self, request):
+            """Preserve the fake gateway's call recording and use a unique ID."""
+            route = await super().prepare(request)
+            return replace(route, token_id=f"hashed-{request.job_id}")
+
+    lifecycle = PerJobGateway()
+    runner = FakeRunner()
+    meter = NoopCostMeter(
+        MeterSettings(
+            default_max_job_usd=0.06 if case == "six-cent-ceiling" else 2.0,
+            default_balance_usd=(
+                0.06
+                if case == "six-cent-ceiling"
+                else 2.0
+                if case
+                in {
+                    "multi-ceiling-over",
+                    "multi-ceiling-within",
+                    "multi-ceiling-first-fails",
+                    "multi-ceiling-first-cancelled",
+                }
+                else None
+            ),
+        )
+    )
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "pledge",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+        meter=meter,
+        worker_settings=(
+            WorkerSettings(
+                max_launches_per_tick=task_count,
+                max_running_jobs=task_count,
+                max_attempts=2,
+            )
+            if case == "six-cent-ceiling"
+            else None
+        ),
+    )
+    provider = (
+        CredentialProvider.ANTHROPIC
+        if case == "borrowed"
+        else CredentialProvider.CHEAPERINFERENCE
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id=user_id,
+        provider=provider,
+        kind=CredentialKind.API_KEY,
+        label=provider.value,
+        secret="ci-held-pledge-fixture-key",
+        salt="held-pledge",
+    )
+    now = datetime.now(UTC)
+    pledged_at = now - (timedelta(minutes=1) if case == "fresh" else timedelta(days=2))
+    fire_at = pledged_at + timedelta(minutes=1) if case == "late" else now
+    if post_fire_join:
+        fire_at = pledged_at - timedelta(minutes=1)
+    model_id = "claude-haiku-5-5" if case == "borrowed" else "gpt-4.1-nano"
+    model = f"{provider.value}/{model_id}"
+    upstream = model if case == "borrowed" else f"openai/{model_id}"
+    endpoint = f"https://api.{provider.value}.com/v1/models"
+    original_estimate = (
+        0.01 if case == "six-cent-ceiling" else 0.5 if multiple_children else 1.5
+    )
+    additional_estimated_usd = 0.3 if case == "additional-over-ceiling" else 0.0
+    original_base_estimate = (
+        0.9
+        if case == "additional-over-ceiling"
+        else 0.4
+        if case == "multi-ceiling-within"
+        else original_estimate
+    )
+    if additional_estimated_usd:
+        original_estimate = original_base_estimate + additional_estimated_usd
+    original_model_rates = (
+        (0.05e-6, 0.05e-6)
+        if case == "six-cent-ceiling"
+        else (1e-6, 4e-6)
+        if case == "multi-ceiling-within"
+        else (1e-6, 3e-6)
+    )
+    original_cache_rates = (
+        (0.05e-6, 0.05e-6) if case == "six-cent-ceiling" else (0.2e-6, 0.4e-6)
+    )
+    initial_observed_at = (
+        pledged_at - PRICE_MAX_AGE - timedelta(seconds=1)
+        if case == "stale-at-pledge"
+        else pledged_at
+    )
+    routes = []
+    for job in jobs:
+        job.estimated_usd = original_estimate
+        job.submitted_at = pledged_at
+        task = await session.get(Task, job.task_id)
+        assert task is not None
+        job.harbor_job_config = task_job_config(
+            task, agents=["goose"], models=[f"openai/{model}"]
+        )
+        legacy = case.startswith("legacy-")
+        if not legacy:
+            job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] = {
+                "base_estimated_usd": original_base_estimate,
+                "estimated_tokens": 100_000,
+                "additional_estimated_usd": additional_estimated_usd,
+            }
+        route = JobGatewayRoute(
+            job_id=job.job_id,
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job.job_id}",
+            model=model,
+            token_id="already-minted" if case == "minted" else None,
+            secret_ref=lifecycle.secret_ref(job.job_id),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
+            provider=credential.provider,
+            upstream_model=upstream,
+            deployment_alias=login_deployment_alias(credential.credential_id, upstream),
+            input_cost_per_token=original_model_rates[0],
+            output_cost_per_token=original_model_rates[1],
+            cache_read_input_token_cost=original_cache_rates[0],
+            cache_creation_input_token_cost=original_cache_rates[1],
+            catalog_endpoint=endpoint,
+            catalog_observed_at=initial_observed_at,
+        )
+        session.add(route)
+        routes.append(route)
+    campaign = await session.get(Campaign, campaign_id)
+    assert campaign is not None
+    campaign.task_total = len(jobs)
+    campaign.created_at = min(pledged_at, fire_at)
+    if post_fire_join:
+        campaign.fired_at = fire_at
+    admitted_ref = credential.secret_ref
+    if case == "replaced":
+        await replace_credential_secret(
+            session,
+            service._services.secrets,
+            credential_id=credential.credential_id,
+            user_id=user_id,
+            secret="ci-replaced-pledge-fixture-key",
+            salt="held-pledge",
+        )
+    await session.commit()
+
+    account_calls: list[tuple[UUID, bool]] = []
+    public_calls: list[tuple[object, FreshnessRequirement, bool]] = []
+    refreshed_rates = (2e-6, 16e-6)
+    refreshed_cache_rates: tuple[float | None, float | None] = (None, None)
+    if case == "over-ceiling":
+        refreshed_rates = (10e-6, 20e-6)
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.5)).allowed
+        assert not (
+            await meter.check_ceiling(user_id=user_id, estimated_usd=3.0)
+        ).allowed
+    elif case == "borrowed":
+        refreshed_rates = (9e-6, 9e-6)
+    elif case == "multi-higher":
+        refreshed_rates = (2e-6, 10e-6)
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.0)).allowed
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.2)).allowed
+        assert not (
+            await meter.check_ceiling(user_id=user_id, estimated_usd=2.4)
+        ).allowed
+    elif case == "multi-within":
+        refreshed_rates = (0.5e-6, 4e-6)
+    elif case == "legacy-lower":
+        refreshed_rates = (0.5e-6, 2.5e-6)
+    elif case == "legacy-higher":
+        # The output rate rose even though the sum of the two rates fell.
+        refreshed_rates = (0.5e-6, 3.2e-6)
+    elif case == "legacy-cache-read-higher":
+        refreshed_rates = (0.5e-6, 2.5e-6)
+        refreshed_cache_rates = (0.3e-6, 0.2e-6)
+    elif case == "legacy-cache-write-higher":
+        refreshed_rates = (0.5e-6, 2.5e-6)
+        refreshed_cache_rates = (0.1e-6, 0.5e-6)
+    elif case == "budget-changed-during-listing":
+        refreshed_rates = (0.5e-6, 2.5e-6)
+    elif case in {
+        "multi-ceiling-over",
+        "multi-ceiling-first-fails",
+        "multi-ceiling-first-cancelled",
+    }:
+        refreshed_rates = (2e-6, 3e-6)
+    elif case == "multi-ceiling-within":
+        refreshed_rates = (0.5e-6, 3.5e-6)
+    elif case == "six-cent-ceiling":
+        refreshed_rates = (0.05e-6, 0.05e-6)
+
+    if case in {
+        "multi-ceiling-over",
+        "multi-ceiling-within",
+        "multi-ceiling-first-fails",
+        "multi-ceiling-first-cancelled",
+    }:
+        single_candidate = 0.4 if case == "multi-ceiling-within" else 0.5
+        group_candidate = single_candidate * len(jobs)
+        other_spend = 1.05 if case == "multi-ceiling-within" else 1.25
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.0)).allowed
+        await meter.record(
+            CostRecord(trial_id=uuid4(), user_id=user_id, cost_usd=other_spend)
+        )
+        single_decision = await meter.check_ceiling(
+            user_id=user_id, estimated_usd=single_candidate
+        )
+        group_decision = await meter.check_ceiling(
+            user_id=user_id, estimated_usd=group_candidate
+        )
+        remaining_at_fire = 0.95 if case == "multi-ceiling-within" else 0.75
+        assert single_decision.allowed
+        assert single_decision.remaining_usd == pytest.approx(remaining_at_fire)
+        assert group_decision.allowed is (case == "multi-ceiling-within")
+        assert group_decision.remaining_usd == pytest.approx(remaining_at_fire)
+        if case == "multi-ceiling-within":
+            assert not (
+                await meter.check_ceiling(user_id=user_id, estimated_usd=1.0)
+            ).allowed
+
+    if case == "six-cent-ceiling":
+        assert [job.estimated_usd for job in jobs] == [0.01] * 6
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=0.06)).allowed
+
+    if case == "additional-over-ceiling":
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.8)).allowed
+        assert not (
+            await meter.check_ceiling(user_id=user_id, estimated_usd=2.1)
+        ).allowed
+
+    class AccountListing:
+        """Return the current price when the worker asks the saved account."""
+
+        unavailable_reasons = {
+            "provider-rate-limited-retry": (
+                CatalogUnavailableReason.PROVIDER_RATE_LIMITED
+            ),
+            "provider-timeout-retry": CatalogUnavailableReason.PROVIDER_TIMEOUT,
+            "provider-unavailable-retry": (
+                CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+            ),
+            "credential-unusable": CatalogUnavailableReason.CREDENTIAL_UNUSABLE,
+        }
+
+        async def list_account_models(self, ref, freshness) -> ModelCatalog:
+            """Capture the credential and transaction state at the provider call."""
+            account_calls.append((ref.credential_id, session.in_transaction()))
+            if case == "budget-changed-during-listing":
+                job = jobs[0]
+                changed_config = dict(job.harbor_job_config)
+                changed_budget = dict(changed_config[OWN_KEY_BUDGET_CONFIG_KEY])
+                changed_budget["estimated_tokens"] += 1
+                changed_config[OWN_KEY_BUDGET_CONFIG_KEY] = changed_budget
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == job.job_id)
+                    .values(harbor_job_config=changed_config)
+                    .execution_options(synchronize_session=False)
+                )
+                await session.commit()
+            unavailable_reason = self.unavailable_reasons.get(case)
+            provider_unavailable = unavailable_reason is not None and (
+                case not in retryable_catalog_cases or len(account_calls) == 1
+            )
+            return ModelCatalog(
+                provider=credential.provider,
+                credential_id=ref.credential_id,
+                endpoint=endpoint,
+                freshness=CatalogFreshness.UNAVAILABLE
+                if provider_unavailable
+                else CatalogFreshness.FRESH,
+                models=()
+                if provider_unavailable
+                else (
+                    CatalogModel(
+                        provider_model_id=model_id,
+                        harbor_model_name=model,
+                        display_name=model_id,
+                        price=None
+                        if case in {"unpriced", "borrowed"}
+                        else ModelPrice(
+                            input_usd_per_token=Decimal(str(refreshed_rates[0])),
+                            output_usd_per_token=Decimal(str(refreshed_rates[1])),
+                            input_cache_read_usd_per_token=(
+                                Decimal(str(refreshed_cache_rates[0]))
+                                if refreshed_cache_rates[0] is not None
+                                else None
+                            ),
+                            input_cache_write_usd_per_token=(
+                                Decimal(str(refreshed_cache_rates[1]))
+                                if refreshed_cache_rates[1] is not None
+                                else None
+                            ),
+                            observed_at=now,
+                        ),
+                    ),
+                ),
+                reason=unavailable_reason if provider_unavailable else None,
+                observed_at=None if provider_unavailable else now,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=0 if provider_unavailable else 1,
+            )
+
+    class PublicListing:
+        """List a public OpenRouter price for Anthropic's unpriced model."""
+
+        async def list_models(self, ref, freshness) -> ModelCatalog:
+            """Capture the public lookup and answer in OpenRouter's model shape."""
+            public_calls.append((ref, freshness, session.in_transaction()))
+            return ModelCatalog(
+                provider=CredentialProvider.OPENROUTER,
+                credential_id=None,
+                endpoint="https://openrouter.ai/api/v1/models",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="anthropic/claude-haiku-5.5",
+                        harbor_model_name="openrouter/anthropic/claude-haiku-5.5",
+                        display_name="Claude Haiku",
+                        price=ModelPrice(
+                            input_usd_per_token=Decimal(str(refreshed_rates[0])),
+                            output_usd_per_token=Decimal(str(refreshed_rates[1])),
+                            observed_at=now,
+                        ),
+                    ),
+                ),
+                observed_at=now,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
+    service._model_catalogs._sources[credential.provider.value] = AccountListing()
+    if case == "borrowed":
+        service._model_catalogs._sources["openrouter"] = PublicListing()
+    ready = await _ready_job_ids(session)
+    assert all((job.job_id in ready) is post_fire_join for job in jobs)
+    for ordinal, job in enumerate(jobs):
+        assert job.task_id is not None
+        session.add(
+            CampaignTask(
+                campaign_id=campaign_id,
+                task_id=job.task_id,
+                ordinal=ordinal,
+                task_name="pledged task",
+                state="claimed",
+                contributor_user_id=user_id,
+                contributor_ref="pledger",
+                group_id=group_id,
+                join_key="held pledge",
+                job_id=job.job_id,
+                claimed_at=pledged_at,
+            )
+        )
+    await session.flush()
+
+    class FireClock(datetime):
+        """Set the campaign's fire time before starting the worker launch."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """The instant the fully pledged campaign fired."""
+            return fire_at
+
+    if not post_fire_join:
+        with monkeypatch.context() as clock:
+            clock.setattr(campaign_cells, "datetime", FireClock)
+            await campaign_cells.recount_campaigns(session, {campaign_id})
+    await session.commit()
+
+    admitted = set(await service.admit())
+    assert admitted == {job.job_id for job in jobs}
+    if case in retryable_catalog_cases:
+        job, route = jobs[0], routes[0]
+        assert job.workflow_run_id is not None
+        original_run_id = job.workflow_run_id
+        before_retry = datetime.now(UTC)
+        await service.launch(job.job_id, original_run_id)
+        after_retry = datetime.now(UTC)
+        await session.refresh(job)
+        await session.refresh(route)
+
+        assert job.status is RunStatus.PENDING
+        assert job.attempts == 0
+        assert job.gateway_launch_retries == 1
+        backoff = timedelta(seconds=60)
+        assert before_retry + backoff <= job.available_at <= after_retry + backoff
+        assert route.token_id is None
+        assert route.catalog_observed_at == initial_observed_at
+        assert (
+            route.input_cost_per_token,
+            route.output_cost_per_token,
+            route.cache_read_input_token_cost,
+            route.cache_creation_input_token_cost,
+        ) == (*original_model_rates, *original_cache_rates)
+        assert runner.submissions == []
+        assert lifecycle.prepared == []
+        assert lifecycle.registered == []
+
+        job.available_at = datetime.now(UTC) - timedelta(seconds=1)
+        await session.commit()
+        # The workflow marks the claim ready once its backoff expires.
+        await service.mark_waiting(job.job_id, original_run_id)
+        readmitted = set(await service.admit())
+        assert readmitted == {job.job_id}
+        await session.refresh(job)
+        assert job.workflow_run_id == original_run_id
+        await service.launch(job.job_id, original_run_id)
+        await session.refresh(job)
+        await session.refresh(route)
+        assert job.gateway_launch_retries == 0
+        assert route.token_id is not None
+        assert len(runner.submissions) == len(lifecycle.prepared) == 1
+        assert route.catalog_observed_at == now
+    stopped_first = case in {
+        "multi-ceiling-first-fails",
+        "multi-ceiling-first-cancelled",
+    }
+    if stopped_first:
+        import ge_worker.store as worker_store
+
+        first, first_route = jobs[0], routes[0]
+        assert first.workflow_run_id is not None
+        assert first.status is RunStatus.RUNNING
+        assert first.attempts == 1
+        assert first.estimated_usd == pytest.approx(0.5)
+        assert first_route.token_id is None
+        if case == "multi-ceiling-first-fails":
+            await worker_store.fail_unstarted_launch(
+                session,
+                first,
+                error="test prelaunch failure",
+                failure_retryable=False,
+            )
+        else:
+            await request_job_cancellation(session, first)
+        await session.refresh(first)
+        await session.refresh(first_route)
+        assert first_route.token_id is None
+        if case == "multi-ceiling-first-fails":
+            assert first.status is RunStatus.FAILED
+            assert first.attempts == 0
+        else:
+            assert first.cancel_requested_at is not None
+            assert first.status is RunStatus.RUNNING
+            assert first.terminal_status is None
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=0.5)).allowed
+    if case not in retryable_catalog_cases:
+        for ordinal, (job, route) in enumerate(zip(jobs, routes, strict=True)):
+            if stopped_first and ordinal == 0:
+                continue
+            assert job.workflow_run_id is not None
+            await service.launch(job.job_id, job.workflow_run_id)
+            await session.refresh(job)
+            await session.refresh(route)
+            if case == "multi-ceiling-over" and ordinal == 0:
+                assert job.status is RunStatus.FAILED
+                assert route.token_id is None
+                assert job.failure_reason == "credential_unusable"
+                assert lifecycle.prepared == lifecycle.registered == []
+                assert (
+                    await meter.check_ceiling(user_id=user_id, estimated_usd=0.5)
+                ).allowed
+            if case == "multi-ceiling-within" and ordinal == 0:
+                assert route.token_id is not None
+                # `meter.record` injects spend to exercise the meter contract.
+                # Production attribution is stored separately.
+                await meter.record(
+                    CostRecord(
+                        trial_id=uuid4(),
+                        job_id=job.job_id,
+                        user_id=user_id,
+                        cost_usd=0.4,
+                    )
+                )
+                single_decision = await meter.check_ceiling(
+                    user_id=user_id, estimated_usd=0.4
+                )
+                group_decision = await meter.check_ceiling(
+                    user_id=user_id, estimated_usd=0.8
+                )
+                assert single_decision.allowed
+                assert single_decision.remaining_usd == pytest.approx(0.55)
+                assert not group_decision.allowed
+                assert group_decision.remaining_usd == pytest.approx(0.55)
+
+    should_read = (
+        legacy
+        or multiple_children
+        or case
+        in {
+            "expired",
+            "provider-rate-limited-retry",
+            "provider-timeout-retry",
+            "provider-unavailable-retry",
+            "credential-unusable",
+            "unpriced",
+            "over-ceiling",
+            "borrowed",
+            "additional-over-ceiling",
+            "budget-changed-during-listing",
+        }
+    )
+    expected_reads = (
+        2 if case in retryable_catalog_cases else 1 if stopped_first else len(jobs)
+    )
+    assert account_calls == (
+        [(credential.credential_id, False)] * expected_reads if should_read else []
+    )
+    assert public_calls == (
+        [(None, FreshnessRequirement.ADMISSION_FRESH, False)]
+        if case == "borrowed"
+        else []
+    )
+    repriced = case in {
+        "expired",
+        "borrowed",
+        "legacy-lower",
+        *retryable_catalog_cases,
+        "multi-within",
+        "multi-ceiling-within",
+        "six-cent-ceiling",
+    }
+    expected_launches = (
+        1
+        if stopped_first or case == "multi-ceiling-over"
+        else len(jobs)
+        if repriced or case == "fresh"
+        else 0
+    )
+    assert len(runner.submissions) == len(lifecycle.prepared) == expected_launches
+    assert all(call.model == model for call in lifecycle.prepared)
+    if not expected_launches:
+        assert lifecycle.registered == []
+    if case == "multi-ceiling-over":
+        assert routes[0].token_id is None
+        assert routes[1].token_id is not None
+    if case == "multi-ceiling-within":
+        assert all(route.token_id is not None for route in routes)
+    if case == "six-cent-ceiling":
+        assert all(route.token_id is not None for route in routes)
+        assert await meter.total_spend(user_id=user_id) == 0.0
+    if case == "budget-changed-during-listing":
+        assert not runner.submissions
+        assert not lifecycle.prepared
+        assert not lifecycle.registered
+        assert routes[0].token_id is None
+    for job, route in zip(jobs, routes, strict=True):
+        stopped = stopped_first and job is jobs[0]
+        group_rejected = case == "multi-ceiling-over" and job is jobs[0]
+        job_repriced = (
+            repriced
+            or (stopped_first and not stopped)
+            or (case == "multi-ceiling-over" and job is jobs[1])
+        )
+        assert route.credential_secret_ref == admitted_ref
+        if stopped:
+            assert route.token_id is None
+        elif group_rejected:
+            assert route.token_id is None
+            assert job.status is RunStatus.FAILED
+            assert job.failure_reason == "credential_unusable"
+            assert job.last_error == (
+                "gateway route unusable: CredentialUnusable: "
+                "CheaperInference price expired before gateway launch"
+            )
+        elif expected_launches:
+            assert job.last_error is None
+        else:
+            assert job.last_error == (
+                "gateway route unusable: CredentialUnusable: "
+                "CheaperInference price expired before gateway launch"
+            )
+            assert job.failure_reason == "credential_unusable"
+        assert route.catalog_observed_at == (
+            now if job_repriced else initial_observed_at
+        )
+        assert (
+            route.input_cost_per_token,
+            route.output_cost_per_token,
+            route.cache_read_input_token_cost,
+            route.cache_creation_input_token_cost,
+        ) == (
+            (*refreshed_rates, *refreshed_cache_rates)
+            if job_repriced
+            else (*original_model_rates, *original_cache_rates)
+        )
+        expected_estimate = (
+            0.4
+            if case == "multi-ceiling-within"
+            else 1.8
+            if repriced and not legacy and not multiple_children
+            else original_estimate
+        )
+        assert job.estimated_usd == pytest.approx(expected_estimate)
+        if case == "budget-changed-during-listing":
+            assert (
+                job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY]["estimated_tokens"]
+                == 100_001
+            )
 
 
 @pytest.mark.parametrize("max_concurrency", [None, 1])
