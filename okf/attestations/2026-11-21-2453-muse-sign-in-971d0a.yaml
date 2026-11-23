@@ -95,3 +95,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because live-events.md (its source) changed item 14's secret-replace sentence about _row_expiry and Meta sign-ins. Searched in-app-docs.md for _row_expiry, SIGN_IN_EXPIRY, replace_credential_secret, expir, Task QA, credential and sign-in: only unrelated hits (bridge sign-in uploads, proposal credentials, decisions that do not expire). Did not read the note."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:18:17.036053Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 2026-11-21 pin-move section against git log and git diff --stat ac78d9da..326c62a9 in the harbor-patches checkout (four commits #106, #109, #107, #108; nine files, trial.py from #109 only), both pyproject pins and the venv's direct_url.json (commit_id 326c62a9). Ran test_pinned_harbor_muse_code_seeds_the_runner_s_sign_in_file_and_removes_it and the cursor-cli twin: both red on a054db56 (Muse on the missing removal, Cursor on MissingModelCredentialError) and green on 326c62a9. Did not re-read earlier pin sections."
+  details: "TIPSHA placeholder filled with 326c62a9; section corrected from three commits to four (adds #109, the multi-step mean over configured steps, which touches src/harbor/trial/trial.py) and its file list fixed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:18:19.351494Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 0.25 pin paragraph against both pyproject pins and the fork's git log ac78d9da..326c62a9 (the four patches #106, #109, #107, #108 are all named); re-read the Muse Code section against the muse ModelProvider row, harbor_roster._credential_kinds and the launcher's free-text model field (agent-selector.tsx, run-setup.tsx). Did not re-read other harness sections."
+  details: "Pin is 326c62a9; paragraph now names #109; Muse section merges the sign-in wording with main's agent-card detail after the rebase."

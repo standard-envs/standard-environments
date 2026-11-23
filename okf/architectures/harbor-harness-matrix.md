@@ -443,7 +443,7 @@ build does not constitute a cloud rollout.
 This section is dated by the first 0.25 pin; each later move is dated in
 [harbor-fork-chain.md](harbor-fork-chain.md).
 
-GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `TIPSHA` (fork branch
+GE pins Harbor 0.25.0 and RewardKit 0.2.4 at fork commit `326c62a9` (fork branch
 `patched/v0.25.0`: the 83 patches of `patched/v0.24.0` replayed onto upstream v0.25.0, plus
 `model-name-aliases` (harbor-patches#87), the oracle's count of skipped steps
 (harbor-patches#89), three gateway route patches (harbor-patches#88), check's absolute
@@ -462,9 +462,10 @@ sealing `thinking_tokens` as `final_metrics.extra["total_reasoning_tokens"]`
 that plans the network of each shared step it replays (harbor-patches#104), and a RewardKit LLM
 judge whose individual requests for one rubric share one cached prefix (harbor-patches#105; GE
 never calls the RewardKit runner that groups rubric parts), and muse-code seeding a `muse login`
-auth.json when no `META_API_KEY` is set (harbor-patches#106), muse-code and cursor-cli removing
-their sign-in file once the CLI ends (harbor-patches#107) and a Cursor login file passing the job
-preflight with no key (harbor-patches#108)). The first 0.25 pin
+auth.json when no `META_API_KEY` is set (harbor-patches#106), a multi-step trial's mean dividing by
+the configured step count so an unrun step counts as 0 (harbor-patches#109), muse-code and
+cursor-cli removing their sign-in file once the CLI ends (harbor-patches#107) and a Cursor login
+file passing the job preflight with no key (harbor-patches#108)). The first 0.25 pin
 was `9aa40e3f`, then `526f8804`, `64be9814`, `27daba73`, `6eec8148`, `3ed8058c`, `5c21e3b6`,
 `efd01db7`, `d81a1977`, `01f41f181`, `5f779de2d`, `3aa7ede39`, `7f93db4f`, `64d7feea` and
 `ac78d9da`. What moved in GE:

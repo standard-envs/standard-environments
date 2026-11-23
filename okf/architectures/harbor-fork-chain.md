@@ -945,12 +945,19 @@ did not move. `git diff 64d7feea..ac78d9da` touches only RewardKit's `judges.py`
 
 ## 2026-11-21 pin move for the Muse Code and Cursor sign-ins
 
-The pin moved from `ac78d9da` to `TIPSHA` on `patched/v0.25.0`, which adds three squash-merged
-commits: harbor-patches#106 (`a054db56`), #107 and #108. Upstream's base did not move.
-`git diff ac78d9da..TIPSHA` touches only `src/harbor/agents/installed/muse_code.py`,
-`src/harbor/agents/installed/cursor_cli.py`, their unit tests and
-`examples/configs/agents/muse-code-job.yaml`, so RewardKit and every other harness are unchanged.
+The pin moved from `ac78d9da` to `326c62a9` on `patched/v0.25.0`, which adds four squash-merged
+commits: harbor-patches#106 (`a054db56`), #109 (`bab01ce6`), #107 (`51b98e05`) and #108.
+Upstream's base did not move. `git diff ac78d9da..326c62a9` touches `muse_code.py` and
+`cursor_cli.py` under `src/harbor/agents/installed/`, their unit tests,
+`examples/configs/agents/muse-code-job.yaml`, and, from #109 only, `src/harbor/trial/trial.py`
+with two tests. RewardKit and every other harness are unchanged.
 `packages/ge-core/pyproject.toml` and `packages/ge-criteria/pyproject.toml` both name the commit.
+
+- **#109.** A multi-step trial's mean reward divides by the task's configured step count, so a
+  step with no verifier result (a verifier failure, or a step never run because the chain stopped
+  on a fatal failure or `min_reward`) counts as 0 instead of leaving the denominator. A chain that
+  passes 2 of 8 steps and stops no longer records 1.0. A regrade shares the function. It rides
+  this pin move because it sits under #107 on the fork; it is not part of the Muse change.
 
 - **#106.** With no `META_API_KEY`, muse-code reads `MUSE_AUTH_JSON_PATH`, the host path of a
   `muse login` auth.json. `check_model_credentials` accepts that path in place of a key. `run()`
@@ -973,6 +980,6 @@ commits: harbor-patches#106 (`a054db56`), #107 and #108. Upstream's base did not
   `packages/ge-core/tests/test_local_runner.py` run Harbor's job preflight and the pinned adapter's
   `run()` on the env GE's channel produces, with no host key. Each expects the runner's file
   uploaded and exactly one command after the CLI's, the one removing that file. On `a054db56`
-  the Muse test fails on the removal and the Cursor test on the preflight; both pass on `TIPSHA`.
+  the Muse test fails on the removal and the Cursor test on the preflight; both pass on `326c62a9`.
 - No real `muse login` file has run through Meta's CLI, so whether the CLI accepts one this way
   is unverified.
