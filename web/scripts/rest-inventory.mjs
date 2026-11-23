@@ -15,6 +15,7 @@ const HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options"
 const WRITES = ["POST", "PUT", "PATCH", "DELETE"];
 const SOURCE_FILE = /\.tsx?$/;
 const TEST_SOURCE = /(^|\.)(test|test-support|fixture)\.tsx?$/;
+const SKIPPED_FOLDERS = ["__fixtures__", "test-support"];
 export const MARK_KINDS = ["read", "write", "file-or-stream", "external"];
 
 /** An OpenAPI path with each `{name}` made `{}`, the form a call's template path takes. */
@@ -97,9 +98,10 @@ function programOf(sources) {
   return ts.createProgram({ rootNames: [...files.keys()], options, host });
 }
 
-/** The `method:` string in an object argument of the call that `node` is an argument of. */
+/** The `method:` string in an object argument of the call `node` is an argument of; null if a function comes first. */
 function methodNamed(node) {
   for (let child = node, parent = node.parent; parent; child = parent, parent = parent.parent) {
+    if (ts.isFunctionLike(parent)) return null;
     if (!ts.isCallExpression(parent) || !parent.arguments.includes(child)) continue;
     for (const argument of parent.arguments.filter(ts.isObjectLiteralExpression)) {
       const property = argument.properties.find(
@@ -228,7 +230,7 @@ function collectSources(webRoot) {
     for (const entry of entries.sort((a, b) => (a.name < b.name ? -1 : 1))) {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) {
-        if (entry.name !== "__fixtures__") walk(path);
+        if (!SKIPPED_FOLDERS.includes(entry.name)) walk(path);
       } else if (SOURCE_FILE.test(entry.name) && !TEST_SOURCE.test(entry.name)) {
         found.push({ file: relative(webRoot, path), text: readFileSync(path, "utf8") });
       }
@@ -271,6 +273,8 @@ function main(argv) {
 }
 
 // Real paths on both sides: a symlinked path (macOS `/var`, a linked checkout) would skip `main` and exit 0.
+// Review finding shown invalid: `argv[1]` is the script node ran or a runner's own file, both real, and
+// `node -e` leaves it undefined, which the first operand covers.
 if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   main(process.argv.slice(2));
 }

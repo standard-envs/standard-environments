@@ -88,6 +88,8 @@ function tree(document, marks = FIXTURE_MARKS, extra = {}) {
 
 /** Run a copy of the script under `webRoot` through a symlink to it, whatever `TMPDIR` holds, and return the result. */
 function cli(webRoot, ...args) {
+  // Review finding shown invalid: `process.cwd()` is the web root under vitest, as in the committed-inventory
+  // tests below; no hung child has been seen (Code rule 12).
   const script = join(webRoot, "scripts", "rest-inventory.mjs");
   copyFileSync(join(process.cwd(), "scripts", "rest-inventory.mjs"), script);
   if (!existsSync(join(webRoot, "node_modules"))) {
@@ -237,6 +239,22 @@ describe("buildInventory", () => {
     expect(rows["GET /x/{id}"].files).toEqual(["src/data/b.ts"]);
   });
 
+  it("does not give a path inside a callback the method of the call that receives the callback", () => {
+    const document = { paths: { "/x": { get: operation("Read"), post: operation("Save") } } };
+    const text = 'retry(async () => { const url = "/x"; return get(url); }, { method: "POST" });';
+
+    const rows = byKey(
+      buildInventory({
+        openapi: document,
+        marks: { tags: {}, routes: {} },
+        sources: [{ file: "src/data/retry.ts", text }],
+      }),
+    );
+
+    expect(rows["GET /x"].files).toEqual(["src/data/retry.ts"]);
+    expect(rows["POST /x"].files).toEqual(["src/data/retry.ts"]);
+  });
+
   it("reads a GET that answers 204 as a read, and a GET with no body as a file", () => {
     const document = {
       paths: { "/probe": { get: operation("Probe", { responses: { 204: {} } }) }, "/blob": { get: operation("Blob", { responses: { 200: {} } }) } },
@@ -280,8 +298,9 @@ describe("run", () => {
     expect(first.split("\n").filter((line) => line.includes('"method"'))).toHaveLength(8);
   });
 
-  it("leaves out test, fixture and test-support files that name a route", () => {
+  it("leaves out test, fixture and test-support files and folders that name a route", () => {
     const sample = {
+      "web/src/data/test-support/helper.ts": 'export const route = "/other";',
       "web/src/data/sample.fixture.ts": 'export const route = "/other";',
       "web/src/data/test-support.ts": 'export const route = "/other";',
       "web/src/data/sample.test.ts": 'export const route = "/other";',
