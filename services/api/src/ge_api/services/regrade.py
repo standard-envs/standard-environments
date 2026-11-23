@@ -414,8 +414,9 @@ class RegradeRoot:
     cyclic: bool = False
     trial_count: int | None = None  # its job's `source_job_trial_counts`, when checked
     source_trial_count: int | None = None  # its source agent job's, when checked
-    #: The trials strictly between the start and this root, the nearest first.
-    between: tuple[Trial, ...] = ()
+    #: The agent failures recorded on the trials strictly between the start and this
+    #: root, the nearest first; a trial that recorded none adds nothing.
+    between: tuple[AttemptFailure, ...] = ()
 
 
 async def resolve_regrade_roots(
@@ -428,7 +429,7 @@ async def resolve_regrade_roots(
     """Walk lineages in batches and check any source-only root's agent."""
     frontier = {trial.trial_id: trial for trial in trials}
     seen = {trial_id: {trial_id} for trial_id in frontier}
-    passed: dict[UUID, list[Trial]] = {trial_id: [] for trial_id in frontier}
+    passed: dict[UUID, list[AttemptFailure]] = {trial_id: [] for trial_id in frontier}
     resolved: dict[UUID, RegradeRoot] = {}
     while frontier:
         job_ids = {
@@ -484,8 +485,10 @@ async def resolve_regrade_roots(
                 )
             else:
                 seen[start_id].add(parent_id)
-                if trial.trial_id != start_id:
-                    passed[start_id].append(trial)
+                if trial.trial_id != start_id and (
+                    own := recorded_agent_failure(trial.harbor_payload or {})
+                ):
+                    passed[start_id].append(own)
                 next_frontier[start_id] = parents[parent_id]
         frontier = next_frontier
     if check_source:

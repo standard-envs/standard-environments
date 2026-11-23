@@ -779,6 +779,38 @@ async def test_a_walk_started_below_anothers_replacement_keeps_the_owners_messag
     assert shown["message"] == SOURCE_FAILURE.message
 
 
+@pytest.mark.parametrize("shape", ["retry", "retry-verified"])
+async def test_a_verifier_failure_between_does_not_hold_back_the_owners_message(
+    isolated_engine, held, shape
+) -> None:
+    """A trial between that failed in the verifier has no agent text of its own, so a
+    walk below it still hands the owner's retry the root's whole failure."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id, below_id, last_id) = await _world(
+        factory, shape, retries=3, owner=OTHER
+    )
+    async with factory() as seed:
+        job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert job is not None
+        await _hand_to(seed, "dev-admin", job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, source_id, SOURCE_FAILURE)
+    grader = AttemptFailure("verifier", VERIFIER_NOT_SCORED, "grader crashed", False)
+    await _store_its_own_failure(factory, middle_id, grader)
+    cut = inherited_by(SOURCE_FAILURE, OTHER, "dev-admin")
+
+    async with factory() as session:
+        below = await session.get(Trial, below_id)
+        assert below is not None
+        await fail_stored_attempt(session, below, cut)
+        await session.commit()
+
+    shown = await _shown_to(factory, last_id, "dev-admin")
+    assert shown["message"] == SOURCE_FAILURE.message
+
+
 @pytest.mark.parametrize("shape", SHAPES)
 @pytest.mark.parametrize(("who", "kept"), [(OTHER, True), ("dev-admin", False)])
 async def test_a_walk_at_a_replacements_own_failure_keeps_it_with_its_submitter(
