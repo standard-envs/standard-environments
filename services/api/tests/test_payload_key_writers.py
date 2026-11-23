@@ -25,9 +25,17 @@ from ge_api.services.reasoning_effort_backfill import (
     _store,
     logging_harnesses,
 )
-from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
+from ge_core.harbor.trajectory_metrics import (
+    RETAINED_METRICS_KEY,
+    summarize_trajectories,
+)
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
+
+#: A retained-metrics summary as ingest stores one.
+SUMMARY = summarize_trajectories(
+    [{"agent": {"model_name": "claude-haiku-5-5"}}], [{"total_cost_usd": 0.1}]
+)
 
 
 def _identity(model):
@@ -94,7 +102,7 @@ async def test_a_job_key_set_keeps_a_key_committed_since_the_row_was_read(
         await seed.flush()
         job_id = await _batch_job(seed)
         trial = await _scored_in(
-            seed, _trial(412, payload_extra={RETAINED_METRICS_KEY: {"n": 1}}), job_id
+            seed, _trial(412, payload_extra={RETAINED_METRICS_KEY: SUMMARY}), job_id
         )
         await seed.commit()
     async with factory() as session:
@@ -108,7 +116,7 @@ async def test_a_job_key_set_keeps_a_key_committed_since_the_row_was_read(
 
     payload = await _stored(factory, Job, job_id)
     assert payload["added"] == 7
-    assert payload[RETAINED_METRICS_KEY] == {"n": 1}
+    assert payload[RETAINED_METRICS_KEY] == SUMMARY
 
 
 @pytest.mark.parametrize("model", [Trial, Job])
@@ -138,7 +146,7 @@ async def test_patch_payload_sets_and_clears_by_key_on_a_row_read_before_a_commi
         await _commit_a_key(factory, model, row_id)
 
         assert await patch_payload(
-            session, held, {RETAINED_METRICS_KEY: {"n": 1}}, clear=("dropped",)
+            session, held, {RETAINED_METRICS_KEY: SUMMARY}, clear=("dropped",)
         )
         await session.commit()
         carried = dict(held.harbor_payload)
@@ -146,7 +154,7 @@ async def test_patch_payload_sets_and_clears_by_key_on_a_row_read_before_a_commi
     stored = await _stored(factory, model, row_id)
     assert stored == carried
     assert stored["added"] == 7 and "dropped" not in stored
-    assert stored[RETAINED_METRICS_KEY] == {"n": 1}
+    assert stored[RETAINED_METRICS_KEY] == SUMMARY
 
 
 async def test_the_effort_backfill_writes_the_trial_row_before_the_digest_row(
