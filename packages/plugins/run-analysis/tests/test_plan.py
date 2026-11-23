@@ -383,6 +383,15 @@ def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_ana
     assert not [name for name in ("sonnet", "opus", "haiku", "fable") if name in text.lower()]
 
 
+def test_the_brief_scores_before_it_reads_the_grade_in_the_facts_file(api, out, capsys):
+    """The first step scores from the evidence and leaves the facts file's grade unread."""
+    fetch(out, EARLY, RERUN)
+    text = Path(plan(out, capsys)["briefs"][0]).read_text()
+    step = text.split("## How to read an entry", 1)[1].split("\n2. ", 1)[0]
+    assert step.index("score the output") < step.index("outcome")
+    assert "leave its outcome, reward, pass or fail" in step and "unread until you have scored" in step
+
+
 def test_brief_lists_attempts_without_the_graders_reward_or_verdict(api, out, capsys):
     """Review (Devin, PR B): the brief says to score each output before reading the grader's score,
     so its attempt list gives neither the reward nor the pass verdict; the facts file holds them."""
