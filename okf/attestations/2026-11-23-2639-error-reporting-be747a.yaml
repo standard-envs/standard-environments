@@ -16,3 +16,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched okf/ for the notes alert-triage requires on publish and deploy; not re-read, only main-vm's deploy row was edited for the retry checkpoint."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T14:28:26.418702Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the marker-only failure path and the body-read skip; the IPv4 comment states the hostname exemption."
