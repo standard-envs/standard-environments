@@ -849,7 +849,7 @@ class Scrubber:
     __slots__ = ("_composites", "_form_bounds", "_forms", "_json_texts", "_secrets")
 
     def __init__(self, secrets: Iterable[str] = ()) -> None:
-        self._secrets: list[str] = []
+        self._secrets: dict[str, None] = {}
         self._composites: list[tuple[str, str]] = []
         self._json_texts: set[str] = set()
         self._forms: dict[str, tuple[str, ...]] = {}
@@ -866,7 +866,7 @@ class Scrubber:
         """Add a secret, refusing anything unsafe to mask."""
         require_credential_shape(secret)
         if secret not in self._secrets:
-            self._secrets.append(secret)
+            self._secrets[secret] = None
             self._forms.pop(secret, None)
             self._form_bounds.pop(secret, None)
             if _json_container_text(secret):

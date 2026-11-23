@@ -13,6 +13,33 @@ from ge_core.ports.gateway_route import GatewayRuntime
 from ge_core.scrubber import Scrubber, nested_secrets, scrub_materials
 
 
+class _CountedSecret(str):
+    """A secret that counts each equality check made against it."""
+
+    compared = 0
+
+    def __eq__(self, other: object) -> bool:
+        """Count the check, then compare as a string does."""
+        type(self).compared += 1
+        return str.__eq__(self, other)
+
+    __hash__ = str.__hash__
+
+
+def test_building_a_scrubber_does_not_compare_each_secret_with_every_other() -> None:
+    """A credential with thousands of nested values built a scrubber in quadratic time
+    (each new secret was compared with all held), so a build checks one by hash."""
+    _CountedSecret.compared = 0
+    secrets = [
+        _CountedSecret(f"opaque-{i:06d}-0123456789abcdefghij") for i in range(1_500)
+    ]
+
+    scrubber = Scrubber(secrets)
+
+    assert len(scrubber) == len(secrets)
+    assert _CountedSecret.compared < len(secrets)
+
+
 @pytest.mark.parametrize(
     "key", ["token", "tokens", "tokenValue", "token_value", "access_token"]
 )
