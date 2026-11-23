@@ -1,0 +1,34 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-23T16:56:13.871057Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the new rounds-header paragraph and the pass-timing phase sentence in analyze-board.md, and the stored-dataset-rounds paragraph in dataset-taxonomy-publication.md, against analyze_stats.py (_dataset_boards, _dataset_header_boards, _rebuild_rounds_header, rebuild_dataset, mark_dataset_boards, backfill_dataset_headers), stored_dataset_rounds.py (create_dataset_headers, build_dataset_rounds) and score_projection.py, and against tests/test_dataset_header_board.py. The 0.75 s figure is a local measurement. Did not re-read the rest of either note."
+  details: "Added the rounds-header paragraph (the header as a board: its marks, the rounds lap, the start-up placeholders, the named gap) and the pass-timing phase sentence; the dataset note now says the header is a board."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-23T16:56:13.871057Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the new rounds-header paragraph and the pass-timing phase sentence in analyze-board.md, and the stored-dataset-rounds paragraph in dataset-taxonomy-publication.md, against analyze_stats.py (_dataset_boards, _dataset_header_boards, _rebuild_rounds_header, rebuild_dataset, mark_dataset_boards, backfill_dataset_headers), stored_dataset_rounds.py (create_dataset_headers, build_dataset_rounds) and score_projection.py, and against tests/test_dataset_header_board.py. The 0.75 s figure is a local measurement. Did not re-read the rest of either note."
+  details: "Added the rounds-header paragraph (the header as a board: its marks, the rounds lap, the start-up placeholders, the named gap) and the pass-timing phase sentence; the dataset note now says the header is a board."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-23T16:56:42.217186Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/architectures/analyze-board.md changed and this note lists it as a resource. Searched this note for stored_dataset, rounds header, dataset_rounds, mark_dataset_boards, rebuild_dataset, BOARD_OWNERS, backfill_dataset and StoredDatasetRounds: the only match is the analyze-board.md resource line. Did not read the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-23T17:01:39.685368Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the final rounds-header paragraph in analyze-board.md (after the last two edits) against analyze_stats.py (mark_dataset_boards takes _lock_dataset; _dataset_boards and _dataset_header_boards take no lock; _rebuild_rounds_header) and the change-class tests in tests/test_dataset_header_board.py and tests/test_fork_run_returns.py. Did not re-read the rest of the note."
+  details: "Added the sentence on when a built header with neither a mark nor a queue row is current, listing the change classes the tests drive; reworded the lock sentence (a family event takes neither the dataset lock nor an existing header row; a publish or group save takes the dataset lock as before)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-23T17:35:22.038122Z"
+  kind: reread
+  status: pass
+  method: "Re-read only the start-up backfill sentences of the rounds-header paragraph in analyze-board.md against analyze_stats.py (backfill_dataset_headers, marked_owners over BOARD_OWNERS tables) and the two tests in test_dataset_header_board.py that cover them. Did not re-read the rest of the note."
+  details: "Added the sentences on a failed start-up backfill (logged as an error, no header made, first event or publish makes it) and on the start pass finding an owner whose only mark is its header."

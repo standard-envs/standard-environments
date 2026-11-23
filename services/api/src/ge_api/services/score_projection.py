@@ -1569,12 +1569,15 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     # Boards stored before pages, pages stored before attempt times or roundless usage,
     # and setups saved before they were stored are each marked once, no score change.
     from ge_api.services.analyze_stats import (
+        backfill_dataset_headers,
         backfill_stored_pages,
         mark_roundless_pages,
         mark_untimed_pages,
     )
     from ge_api.services.leaderboard_model_refresh import backfill_model_setups
 
+    headers = await backfill_dataset_headers(sessions)
+    logger.info("created dataset rounds headers headers=%d", headers)
     backfilled = await backfill_stored_pages(sessions)
     untimed = await mark_untimed_pages(sessions)
     roundless = await mark_roundless_pages(sessions)

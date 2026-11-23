@@ -956,8 +956,10 @@ incomplete one, the ordinals of the public tasks it lacks; contributor names, ob
 effort, round ids and latest analysis ids are read when a row is read. Hidden pinned members still count toward
 the member count, and the build uses the signed-in view of which gaps block a round.
 A build takes the header's row lock before it scores, so two builds of one dataset run in
-turn and the later one scores what the earlier committed. Nothing reads or marks these rows yet: the dataset leaderboard still answers from the
-live relation. `compute_round_trials` still carries its own copy of the representative
+turn and the later one scores what the earlier committed. The header is a board: events that
+change what the rounds read mark it, and `rebuild_dataset` writes the rows again
+(`okf/architectures/analyze-board.md`). Nothing reads the rows yet: the dataset leaderboard
+still answers from the live relation. `compute_round_trials` still carries its own copy of the representative
 rule.
 
 ## Round analyses on the benchmark page (2026-10-11)

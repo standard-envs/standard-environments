@@ -3072,6 +3072,9 @@ async def test_the_start_pass_starts_a_setup_only_owner_whose_start_was_lost(
     from ge_api.services import analyze_parts, analyze_rebuild
 
     dataset, _, _ = await _dataset(session, tasks=1)
+    # The tasks mark the dataset's header; build it so only the setup is owed.
+    await session.commit()
+    await rebuild_all_marked(worker_sessions(session))
     session.add(
         LeaderboardModelSettings(
             dataset_id=dataset,
