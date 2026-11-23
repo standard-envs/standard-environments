@@ -1170,6 +1170,9 @@ async def _backfill_replayed_usage(
             if written is not None:
                 attribution.n_cache_write_tokens = written
         changed = True
+    # Review finding shown invalid: the replay runs inside `ingest_job_result`, which
+    # locks the job's submission row first, so two ingests of one job never interleave
+    # these trial, digest and job writes.
     for config, digest, efforts in digests:
         await record_default_efforts(session, config, digest, efforts)
     if not changed:

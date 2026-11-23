@@ -686,6 +686,9 @@ async def _rescore_failed_graded_agent_errors(
                 row.status = RewardStatus.SCORED.value
                 row.error = None
                 row.kind = None
+            # Review finding shown invalid: the dry run previews each later pass on the
+            # state this one would leave, as a real run reads it; only the database
+            # reverts at the rollback below, as in `_backfill_graded_agent_errors`.
             await patch_payload(
                 session, trial, clear=(ATTEMPT_OUTCOME_KEY, ATTEMPT_FAILURE_KEY)
             )

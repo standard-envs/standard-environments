@@ -34,6 +34,11 @@ CLAUDE_SESSION: list[dict] = [
     {"type": "assistant", "effort": "medium", "perTurnEffort": "medium"},
     {"type": "api-request", "params": {"output_config": {"effort": "medium"}}},
 ]
+#: The same session shape at another level, for a trial that adds one to its digest.
+HIGH_SESSION: list[dict] = [
+    {"type": "assistant", "effort": "high", "perTurnEffort": "high"},
+    {"type": "api-request", "params": {"output_config": {"effort": "high"}}},
+]
 SESSION = "agent/sessions/projects/-app/e85b428f-958b-4f06-8e9d-d535bfea8f92.jsonl"
 
 
@@ -191,9 +196,11 @@ async def test_the_backfill_commits_each_row_before_it_locks_the_next_trial(
             RETAINED_REASONING_EFFORTS_KEY: ["medium"],
         }
         await session.flush()
+    # The second trial adds a level, so it writes the shared digest row too.
+    sessions = [CLAUDE_SESSION, HIGH_SESSION]
     resolve = _resolver(
         {
-            t.trial_id: _log(tmp_path / str(i), t, CLAUDE_SESSION)
+            t.trial_id: _log(tmp_path / str(i), t, sessions[i])
             for i, t in enumerate(trials)
         },
         tmp_path,
@@ -220,7 +227,9 @@ async def test_the_backfill_commits_each_row_before_it_locks_the_next_trial(
         sa.event.remove(session.sync_session, "after_commit", commit)
 
     assert events.count("trial") == (1 if retained_first else 2)
-    assert events[events.index("digest") + 1] == "commit"
+    digests = [at for at, event in enumerate(events) if event == "digest"]
+    assert len(digests) == 2
+    assert all(events[at + 1 : at + 2] == ["commit"] for at in digests)
 
 
 async def test_the_backfill_resumes_after_a_trial_and_stops_at_a_limit(
