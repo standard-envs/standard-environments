@@ -685,3 +685,77 @@ async def test_a_failure_with_no_release_of_its_own_is_stored_at_one_a_try_repor
 
     assert stored == {"0.160.0": "provider_unavailable"}
     assert queued == 0
+
+
+async def test_a_selected_refresh_failure_uses_an_earlier_refused_clis_release(
+    isolated_engine, sessions, store, tmp_path, caplog
+) -> None:
+    """A final refresh failure uses the earlier refused CLI try's release rather
+    than the requested release, even though the selected failure ran no CLI."""
+    caplog.set_level(logging.WARNING, logger="ge_worker.cli_model_listing")
+    sign_ins = []
+    for secret, label, queue in (
+        (_codex_auth("rt-first"), "first", True),
+        (_codex_expiring("rt-second"), "second", False),
+    ):
+        sign_ins.append(
+            await _seed(
+                sessions,
+                store,
+                harness="codex",
+                version="0.159.3",
+                provider=CredentialProvider.OPENAI,
+                secret=secret,
+                label=label,
+                request=queue,
+            )
+        )
+    first, second = sign_ins
+    ran = tmp_path / "cli-ran"
+    bundled = FIXTURES / "codex-0.159.3-debug-models-bundled.json"
+    cli = FakeCli(
+        tmp_path,
+        'grep -q rt-first "$HOME/.codex/auth.json" || exit 99\n'
+        f"echo first >> {shlex.quote(str(ran))}\n"
+        f"cat {shlex.quote(str(bundled))}",
+        "codex-cli 0.160.0",
+    )
+    refreshed = []
+
+    def refuse_refresh(request: httpx.Request) -> httpx.Response:
+        """Fail the due sign-in's refresh after the first sign-in's CLI ran."""
+        assert ran.read_text().split() == ["first"]
+        assert "rt-second" in request.content.decode()
+        refreshed.append(request)
+        return httpx.Response(503, json={})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(refuse_refresh)
+    ) as token_endpoint:
+        with pytest.raises(ListingProviderUnavailable) as failed:
+            await run_listing_sweep(
+                _deps(isolated_engine, store, tmp_path, cli, token_endpoint), limit=2
+            )
+    assert ran.read_text().split() == ["first"]
+    assert len(refreshed) == 1
+    async with sessions() as session, session.begin():
+        row = await read_listing(session, user_id="lister", harness="codex")
+        assert list(row.versions) == ["0.160.0"]
+        entry = row.versions["0.160.0"]["oauth_subscription"]
+        assert (entry["reason"], entry["reported_version"], entry["unusable"]) == (
+            "provider_unavailable",
+            None,
+            [str(first)],
+        )
+        assert len(failed.value.claims) == 1
+        assert failed.value.claims[0].version == "0.159.3"
+        assert len(row.requested) == 1
+        assert row.requested[0]["version"] == "0.159.3"
+        assert row.requested[0]["last_failure"] == "provider_unavailable"
+        queued = await request_unlisted_groups(session, baked={"codex": "0.160.0"})
+
+    [refusal] = _failure_lines(caplog, first)
+    [unavailable] = _failure_lines(caplog, second)
+    assert "reason=credential_unusable cause=account_list_failed exit=0" in refusal
+    assert "reason=provider_unavailable cause=None exit=None" in unavailable
+    assert queued == 0

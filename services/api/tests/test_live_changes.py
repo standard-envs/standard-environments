@@ -8,6 +8,8 @@ import importlib.util
 import re
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -30,6 +32,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunListRow,
     User,
+    UserCredential,
 )
 from ge_api.routers import live as live_router
 from ge_api.schemas import BenchmarkLeaderboardPage
@@ -41,6 +44,7 @@ from ge_api.services.run_group_summaries import store_run_group
 from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.run_list_rows import RUN_LIST_SUBJECT, store_runs
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
@@ -103,6 +107,111 @@ async def _sent(writer: AsyncSession, heard: asyncio.Queue[str]) -> list[str]:
     while (subject := await asyncio.wait_for(heard.get(), timeout=5)) != "end":
         sent.append(subject)
     return sent
+
+
+def _credential(owner: str, *, kind=CredentialKind.API_KEY) -> UserCredential:
+    """A saved key row with synthetic metadata and a unique secret-store reference."""
+    token = uuid4().hex
+    return UserCredential(
+        user_id=owner,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=kind,
+        label=f"saved-{token}",
+        secret_ref=f"file:{token}",
+        fingerprint=token,
+        hint="sk-ant-…test",
+        is_default=False,
+    )
+
+
+async def test_credential_commits_name_only_the_owner_and_skip_usage(isolated_engine):
+    """A saved key's insert, visible edits and delete notify only its owner at commit;
+    last-used and unchanged metadata writes do not wake the vault."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        admin_key = _credential("owner", kind=CredentialKind.ADMIN_KEY)
+        seed.add(admin_key)
+        await seed.commit()
+    credential = _credential("owner")
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(credential)
+        await writer.flush()
+        async with factory() as marker:
+            assert await _sent(marker, heard) == []
+        assert await _sent(writer, heard) == ["credentials:owner"]
+        update = sa.update(UserCredential).where(
+            UserCredential.credential_id == credential.credential_id
+        )
+        await writer.execute(update.values(last_used_at=datetime.now(UTC)))
+        assert await _sent(writer, heard) == []
+        await writer.execute(update.values(label=credential.label))
+        assert await _sent(writer, heard) == []
+        edits = {
+            "is_default": True,
+            "label": "renamed saved key",
+            "fingerprint": uuid4().hex,
+            "hint": "sk-ant-…next",
+            "expires_at": datetime(2030, 1, 1, tzinfo=UTC),
+            "admin_credential_id": admin_key.credential_id,
+            "stated_balance": Decimal("42.50"),
+            "stated_balance_on": date(2026, 11, 22),
+            "revoked_at": datetime.now(UTC),
+        }
+        for column, value in edits.items():
+            await writer.execute(update.values({column: value}))
+            assert await _sent(writer, heard) == ["credentials:owner"], column
+        await writer.execute(
+            sa.delete(UserCredential).where(
+                UserCredential.credential_id == credential.credential_id
+            )
+        )
+        assert await _sent(writer, heard) == ["credentials:owner"]
+
+
+async def test_rolled_back_credential_changes_send_no_subject(isolated_engine):
+    """A rolled-back insert, visible update or delete never reaches another tab."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        credential = _credential("owner")
+        seed.add(credential)
+        await seed.commit()
+    credential_id = credential.credential_id
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(_credential("owner"))
+        await writer.flush()
+        await writer.rollback()
+        assert await _sent(writer, heard) == []
+        await writer.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == credential_id)
+            .values(revoked_at=datetime.now(UTC))
+        )
+        await writer.rollback()
+        assert await _sent(writer, heard) == []
+        await writer.execute(
+            sa.delete(UserCredential).where(
+                UserCredential.credential_id == credential_id
+            )
+        )
+        await writer.rollback()
+        assert await _sent(writer, heard) == []
+
+
+@pytest.mark.parametrize("who", ["contributor", "admin"])
+async def test_credentials_subject_is_private_even_for_admins(session, users, who):
+    """Every role hears its own vault subject and cannot subscribe to another's."""
+    viewer = await DatabasePrincipalRepository.read_principal(session, users[who])
+    assert viewer is not None
+    own = f"credentials:{users[who]}"
+    assert await readable_subjects(
+        session,
+        viewer,
+        [own, f"credentials:{users['reviewer']}", "credentials", "credentials:"],
+    ) == {own}
 
 
 def _job(owner: str) -> JobSubmission:

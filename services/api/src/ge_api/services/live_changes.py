@@ -48,6 +48,7 @@ LIVE_KINDS: dict[
     "harbor_checks": "rest",
     "user": "self",
     "user_runs": "self",
+    "credentials": "self",
     "endpoints": "self",
     "listings": "self",
     "repo_imports": "self",
