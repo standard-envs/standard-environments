@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-2645-fu"
+  at: "2026-11-23T12:55:51.594105Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for project_queued and score_projection and read those passages (start-up retry, untimed pages, unstarted receipts) against the diff; the change is a two-line docstring on _project_queued, so behavior is unchanged. Did not re-read the rest of the note."
+  details: "Docstring of _project_queued keeps its returns-families-done sentence."
