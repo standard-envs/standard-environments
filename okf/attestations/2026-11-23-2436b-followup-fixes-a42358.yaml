@@ -22,3 +22,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by live-events' requires after the trigger sentence was added; not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T02:01:10.762019Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by run_group_retries' requires after the withheld() count change; not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T02:01:10.762019Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by run_group_retries' requires after the withheld() count change; not re-read."
