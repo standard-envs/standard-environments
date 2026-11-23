@@ -135,6 +135,10 @@ AGENT_CREDENTIAL_FILES = (
         path_env="CURSOR_AUTH_JSON_PATH",
         superseded_env=("CURSOR_AUTH_JSON",),
     ),
+    # Review (task code can read this file while the CLI runs) does not hold here: the
+    # CLI must read it, as it reads each file above, and TM-05 in
+    # `security-threat-model.md` records the exposure; a credential proxy is a separate
+    # design, not this entry's fix.
     AgentCredentialFile(
         harness="muse-code",
         blob_env="MUSE_AUTH_JSON",
@@ -748,11 +752,12 @@ def reject_wrong_muse_login(secret: str) -> None:
     # CLI accepts; a file without one is stored with an unknown expiry.
 
 
+# Review (refuse a sign-in with too little life left for the run) does not hold: a
+# run's length is unknown at launch and no incident sets a floor (Code rule 12), so a
+# sign-in is refused once its expiry passes, as the Settings guide says.
+
 #: The expiry reader of each sign-in the platform cannot refresh but whose file states
 #: an expiry; refreshable pairs read theirs from `SUBSCRIPTION_REFRESH`.
-#: Review (refuse a sign-in with too little life left for the run) does not hold: a
-#: run's length is unknown at launch and no incident sets a floor (Code rule 12), so a
-#: sign-in is refused once its expiry passes, as the Settings guide says.
 SIGN_IN_EXPIRY: Mapping[
     tuple[CredentialProvider, CredentialKind], Callable[[str], datetime | None]
 ] = MappingProxyType(

@@ -1,7 +1,5 @@
-"""Read a `muse login` sign-in file (`~/.config/muse/auth.json` on Linux).
-
-`providers.meta` holds the `mechanism`, the `access_token` and an optional Unix-seconds
-`expires_at`, the fields Meta's launcher (`muse-launcher.sh`) reads."""
+"""A `muse login` sign-in file: `providers.meta` holds the `mechanism`, the
+`access_token` and an optional Unix-seconds `expires_at`."""
 
 from __future__ import annotations
 
