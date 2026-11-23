@@ -1,0 +1,140 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T11:54:24.187394Z"
+  kind: reread
+  status: pass
+  method: "Read the backfill walk, recheck and ingest paragraphs (the rewrite of scored replacements, the READ COMMITTED recheck and the lost-recheck passage) against attempt_outcome_backfill.py (fail_stored_attempt, fail_replacements_of, _fail_replacements, _fail_one_attempt), payload_patch.py, the ingest walk in results.py and the attempt-outcome key names. The rest of the note was not re-read."
+  details: "Live ingest of a source's own agent failure now walks its scored replacements; _fail_one_attempt patches only its two keys, and a replacement that stored its own failure keeps it."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T11:54:25.771310Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for replacement, ingest, walk, payload and lost update. It links run-outcome-classification.md only for the reward contract's task mean, which this change does not touch. The rest of the note was not read."
+  details: "Named only because run-outcome-classification.md changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T12:05:08.811786Z"
+  kind: reread
+  status: pass
+  method: "Read the walk, recheck and ingest paragraphs again after adding the stop-below-a-skipped-replacement rule, against _fail_replacements and _walk_replacements (the skipped argument) in attempt_outcome_backfill.py and test_the_walk_goes_no_deeper_than_a_replacement_it_skips. The rest of the note was not re-read."
+  details: "The walk goes no deeper below a replacement the compare-and-set skipped; its own failure's walk owns the replacements under it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T12:52:07.138382Z"
+  kind: reread
+  status: pass
+  method: "Read the walk, recheck and ingest paragraphs again after adding the recheck a walk asks when it skips a replacement, against _fail_replacements in attempt_outcome_backfill.py and test_a_rewalk_rechecks_below_a_replacement_failed_on_its_grader. The rest of the note was not re-read."
+  details: "A walk that skips a replacement asks the source's recheck, a --include-stored-failures rewalk included, so the replacements under it get its own agent failure or the source's."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T12:52:08.763899Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for retry, regrade, withheld and replacement. It covers how guides are seeded and tested, and says nothing of the retry guide's regrade paragraph. The rest of the note was not read."
+  details: "Named only because retry-and-rerun.json gained one sentence."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T12:53:02.522266Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for replacement, recheck, walk, payload and lost update. It links run-outcome-classification.md only for the reward contract's task mean, which this change does not touch. The rest of the note was not read."
+  details: "Named only because run-outcome-classification.md changed again."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T13:35:35.874791Z"
+  kind: reread
+  status: pass
+  method: "Read the walk, recheck and ingest paragraphs again after the walk moved to replacement_failure.py, against fail_stored_attempt, fail_replacements_of, fail_replacements, recheck_replacements and _fail_one_attempt there, backfill_attempt_outcomes in attempt_outcome_backfill.py (the rewalk branch calls fail_replacements and never stamps the source), and results.py's call to fail_replacements_of. The rest of the note was not re-read."
+  details: "The note names replacement_failure.py as the home of the walk and says a --include-stored-failures rewalk stamps no source: the backfill stamps only a trial with no outcome yet."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T14:06:52.857661Z"
+  kind: reread
+  status: pass
+  method: "Read the recheck paragraph again against ask_recheck and _same_ask in replacement_recheck.py, fail_replacements_of, fail_replacements and recheck_replacements in replacement_failure.py, and cli.py, where the backfill command prints its report inside the command and _run_asked_passes drains in the finally after it. The rest of the note was not re-read."
+  details: "The note says an equal ask is queued once in a transaction, and that the command prints its report before the drain, so the report lists the replacements its own walk failed and not a recheck's."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T14:58:00.682132Z"
+  kind: reread
+  status: pass
+  method: "Read the walk, recheck and demotion paragraphs again after the rebase onto main (#2626), against fail_stored_attempt, fail_replacements_of and fail_replacements with their jobs parameter in replacement_failure.py, ask_recheck and _same_ask in replacement_recheck.py, and backfill_attempt_outcomes passing jobs and returning failed_job_ids. The rest of the note was not re-read."
+  details: "A replacement the guarded write skipped is left out of replaced and of the jobs the command demotes; an equal recheck ask is queued once; the command prints its report before the drain."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T15:25:29.265623Z"
+  kind: reread
+  status: pass
+  method: "Read the live-ingest and walk paragraph again after adding its lane sentence, against results.py (fail_replacements_of called from the shared ingest path with no lane condition), replacement_failure.py and the backfill CLI, which also takes no lane. The rest of the note was not re-read."
+  details: "Round 4: the walk applies on every lane (docker, gke, gcpbatch) because ingest and the backfills share it; the guide sentence names Docker, GKE and GCP Batch."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T16:39:53.816365Z"
+  kind: reread
+  status: pass
+  method: "Reread the live-ingest, recheck and ask-queue paragraph after rebasing onto #2634, against replacement_failure.py (recheck_replacements and ask_demotion asking demotion once a recheck failed a replacement), results.py (the live-ingest walk asking the same demotion when it failed one), and replacement_recheck.py (the keyed ask queue). The rest of the note was not re-read."
+  details: "Round 5: recheck and live ingest both ask demotion for the jobs they failed; equal asks are merged by a set of function and arguments, not a scan."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T17:57:31.680650Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement-walk paragraphs and the new owner-rule paragraph against replacement_failure.py (inherited_by, agent_submitter, _walk_replacements), results.py's ingest scrub site, migration 5d2c8e1a7b94 and test_replacement_writer.py and test_replacement_failure_messages_migration.py. Did not re-read the sections on scoring, refusals, judges or the runs page."
+  details: "A replacement stores a source's agent failure text only when its submitter also submitted the agent run, on backfill, live ingest and a retry's own ingest; a migration clears the stored ones."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T17:57:33.355194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for replacement, attempt_failure, failure text, message and owner. It links run-outcome-classification.md only for the reward contract's task mean, which this change does not touch. The rest of the note was not read."
+  details: "Named only because run-outcome-classification.md changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T17:57:35.018121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for failure, read-a-trial, message, owner and replacement. It covers how guides are seeded, bound to targets and tested, and says nothing of the Read a trial guide's failure text. The rest of the note was not read."
+  details: "Named only because read-a-trial.json gained one paragraph."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T18:03:32.184884Z"
+  kind: reread
+  status: pass
+  method: "Read the replacement-walk paragraphs and the owner-rule paragraph again against replacement_failure.py (inherited_by, inherited_from_source, _walk_replacements), results.py (the ingest scrub site and _recheck_replacement), migration 5d2c8e1a7b94 and the replacement writer, recheck and migration tests. Did not re-read the sections on scoring, refusals, judges or the runs page."
+  details: "A replacement's own ingest and recheck, the walk and the migration all keep a source's agent failure text only for the user who submitted the agent run."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T18:11:04.218727Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-rule paragraph a final time against replacement_failure.py (inherited_by, inherited_from_source, _agent_submitter) and results.py's two call sites; corrected the function name it cited. Did not re-read the sections on scoring, refusals, judges or the runs page."
+  details: "The ingest and recheck sites call inherited_from_source; the walk calls inherited_by."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T19:16:29.688733Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-rule paragraph again after adding the withheld-grade exemption, against inherited_by and inherited_from_source in replacement_failure.py, the add() row rewrite in results.py (its error is the message for source_agent_outcome_unknown), the migration's batch predicate and test_the_platforms_withheld_grade_text_is_kept_for_every_submitter. Did not re-read the unrelated sections."
+  details: "The owner rule and migration 5d2c8e1a7b94 skip the platform's source_agent_outcome_unknown text, which the errored reward's error column holds."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T19:53:23.656740Z"
+  kind: reread
+  status: pass
+  method: "Read the merged live-ingest, recheck and demotion paragraph after merging origin/main (#2642 reworded the demotion sentence), against replacement_failure.py (ask_demotion, _demote_jobs, fail_stored_attempt, recheck_replacements, _fail_replacements), main's reworded sentence and test_a_demotion_asked_for_no_jobs_starts_nothing. Did not re-read the unrelated sections."
+  details: "Merged main's demotion wording (a job whose every other attempt had failed ends failed; an attempt with no failure record keeps it succeeded) into the live-ingest paragraph, and kept ask_demotion's empty-ask guard in its new module."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T21:01:01.554209Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-rule, walk and migration paragraphs again after round 7, against inherited_by and the walk's pending/yield lines in replacement_failure.py, GRADED in migration 5d2c8e1a7b94, and _repeats_failure and _rescore_failed_graded_agent_errors in attempt_outcome_backfill.py; the read path (trial_read, _attempt_failure) was not re-read, only its existing blanking of non-owners' messages restated."
+  details: "Another user's replacement keeps a counted exception's type name alone; the walk carries the whole failure and cuts only each stored copy; the migration cuts to that type name for those rows; job promotion accepts an error opening with it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter"
+  at: "2026-11-22T21:42:18.708868Z"
+  kind: reread
+  status: pass
+  method: "Reread the owner-rule paragraph against replacement_failure.py (_walk_replacements agent lookup via JobSubmission.submitted_by, inherited_by, inherited_from_source), the migration and attempt_outcome_backfill._repeats_failure at round 8."
+  details: "Round 8: a rewalk below a verified Batch agent reads the agent's submitter from its job, the same fact _agent_submitter reads for a source job; the paragraph says so."

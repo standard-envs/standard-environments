@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Hashable
 from functools import partial
 
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
@@ -20,15 +20,41 @@ RECHECK_KEY = "ge_replacement_rechecks"
 Recheck = Callable[[AsyncSession], Awaitable[None]]
 
 
+class _Queue(list[Recheck]):
+    """The asks a transaction holds, with the key of each that has one."""
+
+    def __init__(self) -> None:
+        """Start with no asks."""
+        super().__init__()
+        self.keys: set[Hashable] = set()
+
+
+def _ask_key(recheck: Recheck) -> Hashable | None:
+    """The function and arguments that make two asks one, or None if unhashable."""
+    if not isinstance(recheck, partial):
+        return None
+    key = (recheck.func, recheck.args, tuple(sorted(recheck.keywords.items())))
+    try:
+        hash(key)
+    except TypeError:
+        return None
+    return key
+
+
 def ask_recheck(session: AsyncSession, recheck: Recheck) -> None:
-    """Ask for *recheck* once this session's outermost commit succeeds; it runs in a
-    new session on the same engine, so it reads what other transactions committed."""
+    """Ask for *recheck* once this session's outermost commit succeeds, unless an equal
+    ask is queued; it runs in a new session, so it reads what others committed."""
     # Review finding shown invalid: every session here comes from a bound sessionmaker
     # or connection, and nothing sets `binds=` or overrides `get_bind`, so bind is set.
     bind = session.bind
     engine = bind if isinstance(bind, AsyncEngine) else bind.engine
-    _, rechecks = session.sync_session.info.setdefault(RECHECK_KEY, (engine, []))
-    rechecks.append(recheck)
+    queue = session.sync_session.info.setdefault(RECHECK_KEY, (engine, _Queue()))[1]
+    key = _ask_key(recheck)
+    if key is not None:
+        if key in queue.keys:
+            return
+        queue.keys.add(key)
+    queue.append(recheck)
 
 
 def start_rechecks(asked: tuple[AsyncEngine, list[Recheck]]) -> None:

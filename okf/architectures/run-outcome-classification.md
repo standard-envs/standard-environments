@@ -32,7 +32,9 @@ sources:
   - resource: "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
   - resource: "services/api/src/ge_api/services/run_groups.py"
   - resource: "services/api/src/ge_api/services/attempt_outcome_backfill.py"
+  - resource: "services/api/src/ge_api/services/replacement_failure.py"
   - resource: "services/api/src/ge_api/services/replacement_recheck.py"
+  - resource: "services/api/src/ge_api/services/payload_patch.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/services/verifier_details_backfill.py"
   - resource: "services/worker/src/ge_worker/service.py"
@@ -1250,7 +1252,7 @@ Trials ingested before the classification existed keep their stored document.
 only: verifier stdout was not retained), rewrites their scored rewards to
 `errored`, and is idempotent. In the same write it rewrites each scored replacement
 graded from such a trial, and the replacements graded from those, as ingest does once
-the source failure is stored (`fail_stored_attempt`, #2524). The walk passes through a
+the source failure is stored (`fail_stored_attempt` in `replacement_failure.py`, #2524). The walk passes through a
 replacement with no score, and stores the source's failure on each one not yet failed,
 since ingest of a retry reads that failure up the whole chain (#2563); one already
 failed with no score keeps its own failure, and its replacements take that failure when
@@ -1304,14 +1306,36 @@ commit). Ingest rereads its source's failure with the same read (`_recheck_repla
 and `fail_stored_attempt` re-searches for replacements scored since (`recheck_replacements`),
 each failed through `_fail_one_attempt`. With t1, t2 the two commits and r1 > t1, r2 > t2
 their rechecks, both missing needs r1 < t2 and r2 < t1, which no order allows, so no lock
-is taken. Live ingest of a source's own failure walks no replacement, before or after
-this change, so it is not one of the two writers. A recheck that fails a replacement asks again for the walk below it, which the
-same background task runs once that commit lands, so the backfill command's drain waits
-for the whole chain before it exits. Each recheck that fails a replacement also asks for
-`demote_failed_jobs` on the jobs it touched (`ask_demotion`, run after that recheck's commit
-like every other caller's demotion), so a job whose every other attempt had already
-failed, once a recheck fails its last counted one, ends failed with no further command;
-a stored attempt with no failure record and no exception keeps it succeeded. A process
+is taken. Live ingest of a source's own agent failure writes it like the backfills do,
+on every lane (`docker`, `gke`, `gcpbatch`), since ingest and the backfills share the walk.
+After its upsert it calls `fail_replacements_of`, the walk `fail_stored_attempt` also
+calls, and asks the same recheck once it commits. When that walk failed a replacement it
+also asks for `ask_demotion` on the jobs it touched, so a job whose last counted attempt
+it failed ends failed as after a backfill. The writers of a source's failure are
+therefore ingest and the backfills, and a replacement's score is written by its own
+ingest. A failure that is not the agent's walks nothing. `_fail_one_attempt` sets only
+the two keys it owns, `_ge_attempt_outcome` and `_ge_attempt_failure`, in one UPDATE
+(`patch_payload` in `payload_patch.py`), so a key another writer committed after the walk
+read the row survives. For a replacement the UPDATE also requires both keys to hold what
+the walk read. A replacement that stored its own failure meanwhile keeps that failure, its
+rewards and its other keys, and is left out of the report's `replaced` and of the jobs
+the command demotes; the writer that failed it demotes its own. The walk goes
+no deeper below it and asks the source's recheck, a `--include-stored-failures` rewalk
+included: the replacements under it take its own stored agent failure, from its own walk
+or that recheck, or the source's when its failure is not the agent's. The source trial's own stamp has no such condition:
+the backfill stamps only a trial with no outcome yet, and a `--include-stored-failures` rewalk stamps no source, it walks
+the replacements of one already stamped. An ask equal to one already queued in the transaction is queued once, found by a set
+of the function and arguments rather than a scan, so a walk that asks and then skips a
+replacement runs one recheck and a backfill's thousands of asks cost no comparisons
+between them. A recheck that fails a replacement
+asks again for the walk below it, which the same background task runs once that commit
+lands, so the backfill command's drain waits for the whole chain before it exits. Each
+recheck that fails a replacement also asks for `demote_failed_jobs` on the jobs it
+touched (`ask_demotion` in `replacement_failure.py`, run after that recheck's commit like
+every other caller's demotion), so a job whose every other attempt had already failed,
+once a recheck fails its last counted one, ends failed with no further command; a stored
+attempt with no failure record and no exception keeps it succeeded. The command prints its report before that drain, so the
+report lists the replacements its own walk failed and not a recheck's. A process
 that stops between a commit and its recheck, by a crash or by `stop_beside` cancelling
 it at a graceful shutdown, or a recheck that raises (logged as `post-commit <callback>
 failed: <error class>`, for example `post-commit recheck_replacements failed` or
@@ -1325,6 +1349,36 @@ stays succeeded. Pages are keyed on `trial_id`: a bounded run
 prints the `--after` cursor for the next page, because scored trials never
 gain the outcome key and would otherwise pin `--limit` to the same first page.
 It was run once for the d29caaad group that motivated the ticket.
+
+A replacement keeps its source's agent failure text only for the user who submitted the
+agent run. Anyone else's replacement of it, such as a judge another user added to a
+visible run group, stores the code and phase and no message (bar a counted exception's
+type name, below), on every lane (`docker`, `gke`, `gcpbatch`). The message is Harbor's exception text, which can name the
+submitter's paths or a command's output, and the source's own trial page and stream
+already blank it for a non-owner (`trial_read`, `_attempt_failure`), so the replacement's
+owner no longer reads on their own trial what a read of the source hides from them.
+`inherited_by` in `replacement_failure.py` is the one rule. The walk (live ingest of the
+source's failure, the backfills and `recheck_replacements`) compares each replacement's
+submitter with the submitter of the agent run its failure came from, down the chain. It
+carries the whole failure and cuts only the copy each replacement stores, so a replacement
+of the submitter's own below another user's still shows the text. A rewalk scoped below a
+verified agent reads that submitter from the agent's job, since a Batch grader trial that
+only links the agent's id has no trial row under it. A
+replacement's own ingest and its own recheck (`_recheck_replacement`) call
+`inherited_from_source`, which compares its submitter with the one who submitted the
+agent run it grades: its retry chain's root, else its source job's. The rule leaves the
+platform's own `source_agent_outcome_unknown` text ("grade withheld") alone: it is no
+exception text, and the errored reward's `error` column holds it. Another user's
+replacement of an exception whose reward Harbor counts (`GRADED_AGENT_ERROR_TYPES`, a
+refusal before issue 1863) keeps the exception's type name alone, with none of the text
+after it: `--include-graded-timeouts` selects a failed attempt by that type
+(`_rescore_failed_graded_agent_errors`, `_graded_failure_record`), and
+`_promote_graded_jobs` accepts a job error that opens with it (`_repeats_failure`).
+A job's `last_error` is unchanged and public as above, so a replacement job already
+failed keeps the text it stored. Migration `5d2c8e1a7b94` cuts the message from stored
+grading-only agent failures whose submitter did not submit the agent run to that type
+name when it is a counted one, else removes it, except the `source_agent_outcome_unknown`
+code, one UPDATE per key-ordered batch; a test runs the repair over a migrated row.
 
 `--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
 no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,

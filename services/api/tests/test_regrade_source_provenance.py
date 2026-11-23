@@ -818,7 +818,7 @@ async def test_cas_regrade_rechecks_source_trial_failed_after_provenance(
 ) -> None:
     """A later original-agent failure overrides a CAS replacement's old success."""
     from ge_api.db.tables import TrialReward
-    from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+    from ge_api.services.replacement_failure import fail_stored_attempt
     from ge_api.services.results import _TrialEvidence, ingest_trial_result
     from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, AttemptFailure
 
@@ -902,7 +902,7 @@ async def test_regrade_rechecks_an_original_trial_failed_by_backfill(
 ) -> None:
     """A later source failure is not hidden by a replacement's earlier record."""
     from ge_api.db.tables import TrialReward
-    from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+    from ge_api.services.replacement_failure import fail_stored_attempt
     from ge_api.services.results import _TrialEvidence, ingest_trial_result
     from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, AttemptFailure
     from ge_core.harbor.batch_evidence import inspect_batch_runs, tree_digest

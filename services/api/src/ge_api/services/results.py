@@ -80,7 +80,6 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
-from ge_api.services.attempt_outcome_backfill import ask_demotion, fail_stored_attempt
 from ge_api.services.bundles import harbor_content_digest_from_entries
 from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
@@ -114,6 +113,12 @@ from ge_api.services.regrade import (
     source_agent_trial_payloads,
     source_job_trial_counts,
     unknown_source_agent_failure,
+)
+from ge_api.services.replacement_failure import (
+    ask_demotion,
+    fail_replacements_of,
+    fail_stored_attempt,
+    inherited_from_source,
 )
 from ge_api.services.replacement_recheck import ask_recheck
 from ge_api.services.retained_agent_metadata import (
@@ -1817,14 +1822,11 @@ async def _recheck_replacement(
     *,
     trial_id: UUID,
     retry_of_trial_id: UUID | None,
+    source_agent_job_id: UUID | None,
     read: Callable[..., Awaitable[AttemptFailure | None]],
 ) -> None:
     """Fail the scored replacement *trial_id* if *read* now finds a failure on its
     source that ingest's own read missed."""
-    # Review finding shown invalid: a write landing in this read's window only swaps one
-    # stored failure for another, so the replacement stays errored; the whole-payload
-    # write is `_fail_one_attempt`'s for every caller, and closing it takes a lock or a
-    # new writer contract for every backfill.
     trial = await session.get(Trial, trial_id)
     if trial is None or ATTEMPT_OUTCOME_KEY in (trial.harbor_payload or {}):
         return
@@ -1836,8 +1838,15 @@ async def _recheck_replacement(
         else None
     )
     if failure := await read(session, source_payload=source_payload):
+        failure = await inherited_from_source(
+            session,
+            failure,
+            owner=trial.submitted_by,
+            retry_of_trial_id=retry_of_trial_id,
+            source_agent_job_id=source_agent_job_id,
+        )
         jobs: set[UUID] = set()
-        await fail_stored_attempt(session, trial, failure, jobs=jobs)
+        await fail_stored_attempt(session, trial, failure, if_unchanged=True, jobs=jobs)
         ask_demotion(session, jobs)
 
 
@@ -2127,6 +2136,14 @@ async def ingest_trial_result(
         attempt_failure = attempt_failure._replace(
             message=scrub(attempt_failure.message)
         )
+        if grading_only and lineage is not None:
+            attempt_failure = await inherited_from_source(
+                session,
+                attempt_failure,
+                owner=submitted_by,
+                retry_of_trial_id=lineage.retry_of_trial_id,
+                source_agent_job_id=lineage.source_agent_job_id,
+            )
 
     effective_exception_type = exception_info.get("exception_type")
     if scored_error and attempt_failure is None:
@@ -2950,9 +2967,20 @@ async def ingest_trial_result(
         )
         costed = True
 
-    # Review finding shown invalid: live ingest of a source failure walks no replacement
-    # before or after this ask, so the gap is not an ordering this ask could close; the
-    # two writers it pairs are this ingest and the backfills' `fail_stored_attempt`.
+    if attempt_failure is not None and attempt_failure.phase == "agent":
+        # As the backfills do, fail the scored replacements of a source that stores an
+        # agent failure here; any other failure walks nothing. Review finding shown
+        # invalid: two queries per chain link, the backfills' own, and no measured
+        # chain depth or ingest latency asks for a batch or a skip.
+        stored = await session.get(Trial, trial_id, populate_existing=True)
+        if stored is not None:
+            replaced: list[UUID] = []
+            jobs: set[UUID] = set()
+            await fail_replacements_of(
+                session, stored, attempt_failure, replaced=replaced, jobs=jobs
+            )
+            if replaced:
+                ask_demotion(session, jobs)
     if grading_only and lineage is not None and attempt_failure is None:
         # The source's failure may commit after the read above, so read it again once
         # this score has committed (#2534).
@@ -2962,6 +2990,7 @@ async def ingest_trial_result(
                 _recheck_replacement,
                 trial_id=trial_id,
                 retry_of_trial_id=lineage.retry_of_trial_id,
+                source_agent_job_id=lineage.source_agent_job_id,
                 # Review finding shown invalid: these are the read above's inputs, held
                 # only until this commit's own recheck runs, not across requests; a
                 # job's provenance is set once at creation, and the recheck rereads

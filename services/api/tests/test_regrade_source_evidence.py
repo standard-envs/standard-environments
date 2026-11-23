@@ -210,7 +210,7 @@ async def test_backfilled_source_failure_errors_a_replacement_graded_earlier(
     """When the backfill stores a source failure after a replacement was graded, the
     same write errors that replacement's score."""
     from ge_api.db.tables import TrialReward
-    from ge_api.services.attempt_outcome_backfill import fail_stored_attempt
+    from ge_api.services.replacement_failure import fail_stored_attempt
     from ge_api.services.results import _TrialEvidence, ingest_trial_result
     from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, AttemptFailure
 

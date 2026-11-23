@@ -17,11 +17,11 @@ from ge_api.db.tables import Job, JobSubmission, Task, Trial, TrialCriterionResu
 from ge_api.services.attempt_outcome_backfill import (
     ATTESTED_AUTHORITIES,
     _locked_submissions,
-    fail_stored_attempt,
     retained_evidence_validator,
 )
 from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.jobs import is_cas_regrade_config
+from ge_api.services.replacement_failure import fail_stored_attempt
 from ge_api.services.results import (
     _collect_reward_details,
     _task_trees,
