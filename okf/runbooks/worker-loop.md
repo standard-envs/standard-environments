@@ -1361,9 +1361,10 @@ The endpoint row records each reached Studio lane status attempt, including a
 failed or cut read, so a worker restart keeps its existing refresh window; a
 dispatched load that fails, an API change to facts the worker can overwrite, or a
 route/source change advances its version and keeps that timestamp. A worker that
-restarts inside the window after a failed load therefore loads again. A run whose
-frozen build drifted is refused once that load settles and is never admitted on the
-drifted build.
+restarts inside the window after a failed load therefore loads again, once running
+trials on the endpoint drain. A run whose frozen build drifted is never admitted on
+the drifted build. It is refused when that load succeeds, and it gets a retryable load
+failure when that load fails.
 The worker briefly checks due rows with a nonblocking lock and releases it before
 probing; a separate publication lock skips busy or changed endpoints.
 

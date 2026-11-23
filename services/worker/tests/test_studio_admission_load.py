@@ -1293,6 +1293,9 @@ async def test_a_restart_inside_the_refresh_window_never_admits_a_drifted_route(
         loaded=False,
     )
     endpoint_id = endpoint.endpoint_id
+    # A worker checked this endpoint's status just before the run arrived.
+    checked_at = datetime.now(UTC)
+    endpoint.studio_lane_refreshed_at = checked_at
     model.quantization = "UD-IQ1_M"
     job = _job(status=RunStatus.PENDING, alias=alias)
     job.gateway_route.model_quantization = "UD-IQ1_M"
@@ -1309,7 +1312,17 @@ async def test_a_restart_inside_the_refresh_window_never_admits_a_drifted_route(
     )
     await first_jobs[endpoint_id].task
     assert first_jobs[endpoint_id].state == "failed"
-    # A fresh process restarts inside the window a status check just began.
+    session.expire_all()
+    # The failed load keeps that check's cooldown, so no restarted worker probes.
+    assert (
+        await session.scalar(
+            sa.select(ModelEndpoint.studio_lane_refreshed_at).where(
+                ModelEndpoint.endpoint_id == endpoint_id
+            )
+        )
+        == checked_at
+    )
+    # Restamp so the restart lands inside a window however long the first load took.
     await session.execute(
         sa.update(ModelEndpoint)
         .where(ModelEndpoint.endpoint_id == endpoint_id)
