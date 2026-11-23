@@ -280,6 +280,17 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     ]);
   });
 
+  it("marks a kept pick the own key does not list as not offered (PR 2688 r3)", () => {
+    const gone = { ...OWN_KEY_TARGET, providerModelId: "cheaperinference/gone" };
+    render(<AgentSelector {...selectorRoster([routedAt()])} targets={[gone]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).toHaveTextContent(
+      "Selected model — not offered",
+    );
+    cleanup();
+    render(<AgentSelector {...selectorRoster([routedAt()])} targets={[OWN_KEY_TARGET]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).toHaveTextContent("✓ Selected model");
+  });
+
   it("asks each key again when a later roster row lands", async () => {
     const load = vi.fn<LoadCredentialModels>(async () => ({
       items: BOTH.map((id) => model(id)),

@@ -76,7 +76,7 @@
         },
         {
           "type": "text",
-          "text": " list is your API keys and its models are that key's. With no such key saved the harness reads unavailable and says to add one in Settings \u2192 Credentials. When a key is saved but none lists its models (a key its provider refuses, for example), picking the harness says so instead of showing an empty model list.",
+          "text": " list is your API keys and its models are that key's. With no such key saved the harness reads unavailable and says to add one in Settings \u2192 Credentials. When a key is saved but none lists its models (a key its provider refuses, for example), picking the harness says so instead of showing an empty model list. Picking another key keeps the role's model; when that key does not list it, the role says which key does not offer which model and Save stays blocked until you pick a model it lists or another key.",
           "styles": {}
         }
       ],

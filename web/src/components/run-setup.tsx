@@ -456,7 +456,10 @@ export function runTargetRefusal(
             target.credentialId,
           )
           ? null
-          : routeLacksModelRefusal(agent, target)
+          : ownKeyRoute(agent, target)
+            ? routeLacksModelRefusal(agent, target)
+            : // withSatisfyingCredential skips gateway routes, so this id was a key now removed (PR 2688 r3).
+              "The selected credential is no longer available."
         : null
       : nativeCredentialRefusal(agent, target, vaultCredentials);
     if (credentialRefusal) {

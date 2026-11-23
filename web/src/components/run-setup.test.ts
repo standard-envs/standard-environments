@@ -1110,6 +1110,16 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
       "Second does not offer vendor/b; pick a model it lists or another key.",
     );
   });
+
+  it("says the key is gone, not the platform, when a removed key's model is on the gateway (PR 2688 r3)", () => {
+    const shared = {
+      ...goose,
+      gatewayModels: { state: "gateway_proven" as const, choices: ["vendor/b"], freshness: "fresh" as const },
+    };
+    expect(runTargetRefusal([shared], [pick("cred-removed")])).toBe(
+      "The selected credential is no longer available.",
+    );
+  });
 });
 
 describe("runTargetRefusal for a gateway pick past the roster's embedded page", () => {
