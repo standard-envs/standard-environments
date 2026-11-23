@@ -2096,3 +2096,11 @@ def test_a_blank_heavy_transcript_is_bounded_before_it_is_retained(tmp_path):
         )
         is not None
     )
+    # Two batches, each under 30 KB but together over it: the budget is cumulative.
+    log.write_text("x\n\n" * 600)
+    assert (
+        project_single_step_transcript(
+            tmp_path / "trial", "cline-cli", max_bytes=30_000
+        )
+        is None
+    )
