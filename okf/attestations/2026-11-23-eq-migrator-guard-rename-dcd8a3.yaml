@@ -1,0 +1,7 @@
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/eq-migrator-guard-rename"
+  at: "2026-11-23T17:39:36.875149Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs naming the guard (the Zero publication hook sentence and the lock-loss retry paragraph) against migration_retry.py and env.py. Scoped reread; the rest of the runbook was not re-read."
+  details: "The two mentions of the replay guard now name guard_replay_after_partial_commit, the renamed function. No behavior change."

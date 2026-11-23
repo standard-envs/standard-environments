@@ -29,8 +29,8 @@ if str(_SRC) not in sys.path:
 
 from ge_api.db.migration_retry import (  # noqa: E402
     bound_lock_waits,
+    guard_replay_after_partial_commit,
     oldest_lock_holder,
-    replay_only_if_nothing_committed,
     upgrade_until_applied,
 )
 from ge_api.db.tables import Base  # noqa: E402  -- needs the path above
@@ -93,7 +93,7 @@ def run_migrations_online() -> None:
         with (
             connectable.connect() as connection,
             publication_notifications(connection) as watch_publication,
-            replay_only_if_nothing_committed(connection) as revision_applied,
+            guard_replay_after_partial_commit(connection) as revision_applied,
         ):
             context.configure(
                 connection=connection,

@@ -20,8 +20,8 @@ from ge_api.db.migration_retry import (
     RETRY_DELAYS_SECONDS,
     LockLossAfterCommit,
     bound_lock_waits,
+    guard_replay_after_partial_commit,
     oldest_lock_holder,
-    replay_only_if_nothing_committed,
     upgrade_until_applied,
 )
 from ge_api.testing import temporary_migrated_database
@@ -342,7 +342,7 @@ def test_a_deadlock_after_an_autocommit_block_is_not_replayed() -> None:
         """Commit part of the work the way `autocommit_block` does, then lose."""
         with (
             engine.connect() as connection,
-            replay_only_if_nothing_committed(connection),
+            guard_replay_after_partial_commit(connection),
         ):
 
             def lose_on_drop(
@@ -371,7 +371,7 @@ def test_a_deadlock_before_any_commit_is_still_retried() -> None:
         """Lose a deadlock inside an open transaction on the first attempt only."""
         with (
             engine.connect() as connection,
-            replay_only_if_nothing_committed(connection),
+            guard_replay_after_partial_commit(connection),
         ):
             connection.begin()
             if not sleeps:
@@ -391,7 +391,7 @@ def test_a_deadlock_raised_by_the_commit_itself_is_still_retried() -> None:
         """Lose the deadlock inside the first attempt's COMMIT, then apply."""
         with (
             engine.connect() as connection,
-            replay_only_if_nothing_committed(connection),
+            guard_replay_after_partial_commit(connection),
         ):
 
             def lose_at_commit(_connection: object) -> None:
@@ -431,7 +431,7 @@ def test_a_read_queued_behind_blocked_migration_ddl_waits_only_its_lock_limit(
         attempts.append(len(attempts) + 1)
         with (
             engine.connect() as connection,
-            replay_only_if_nothing_committed(connection),
+            guard_replay_after_partial_commit(connection),
         ):
             event.listen(connection, "before_cursor_execute", note_ddl)
             with connection.begin():
