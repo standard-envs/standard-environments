@@ -547,7 +547,7 @@ name is the user's choice, so no name length is safe.
 
 ## Merge-result check
 
-Before a merge, the merger may run `uv run python scripts/merge_check.py <pr>` (at their discretion, Git rule 14)
+Before a merge, the merger may run `uv run python scripts/merge_check.py <pr>` under Git rule 14
 from a checkout of this repository, which tests the PR on the branch it will land
 on. The hook tests a branch head against that branch's own merge base, so two PRs
 that each pass can still break main once both are squashed onto it (#2272 and
