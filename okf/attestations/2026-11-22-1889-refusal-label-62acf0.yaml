@@ -50,3 +50,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: the changed outcome note adds refusal counts; this survey does not describe those counts."
+- note: "okf/architectures/analyze-board.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-23T05:44:14.878571Z"
+  kind: reread
+  status: pass
+  method: "Read the Trial outcomes paragraph against analyze_queries/analyze_stats and the stored trial_outcomes refusal bit; the rest was not re-read."
+  details: "T55 #1889: the Analyze Trial outcomes card has a Scored, refusal segment."
+- note: "okf/architectures/campaigns.md"
+  by: "deepseek/lane6-1889"
+  at: "2026-11-23T05:44:16.556733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for refusal, outcome and Trial outcomes; no campaign claim names them. Read no other body text and did not re-read."
