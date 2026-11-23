@@ -2052,8 +2052,9 @@ async def ingest_trial_result(
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
     )
-    # One count read for both consumers; a decided provenance is excluded by the gate
-    # unless an agent record still needs the proof below.
+    # A replacement is requested only after its source run finished, so the source's
+    # trials exist before it; the retry-parent join names the same job this preload
+    # counts, and the later payload read cannot see a trial this read missed.
     reused_counts: Mapping[UUID, int] | None = None
     if (
         lineage is not None
