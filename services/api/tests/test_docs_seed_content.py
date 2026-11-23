@@ -576,8 +576,8 @@ def test_run_setup_names_the_unrouted_saved_key_refusal():
 
 
 def test_run_setup_says_which_gateway_picks_the_model_search_marks_not_offered():
-    """The run-setup guide says the model search marks a platform-gateway pick missing from
-    the whole gateway list, never one missing only from its first page (PR 2707 r1)."""
+    """The run-setup guide says the model search marks a gateway pick missing from the
+    whole gateway list, never one missing only from its first page (PR 2707 r1)."""
     text = _inline(_block("run-setup", "run-setup-agent-p")["content"])
     assert (
         "A platform-gateway pick missing from the gateway's whole model list is headed "
