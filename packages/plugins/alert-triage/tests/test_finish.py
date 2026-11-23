@@ -237,7 +237,7 @@ def test_an_open_pr_keeps_trailing_prose_that_is_not_a_group(repo, run_dir, targ
     """Only a real group trailer is removed; trailing prose keeps its text."""
     (repo / "a.txt").write_text("fixed\n")
     gh.open_url = URL
-    gh.open_body = "## Existing\n\nError-Group: not assigned yet\n"
+    gh.open_body = "## Existing\n\nDiagnostic output:\nError-Group: none in preview\n"
     outcome = publish_in(repo, run_dir, target)
     assert outcome.state == "opened" and outcome.pr_url == URL
     assert not [args for args, _ in gh.calls if args[:2] == ("pr", "edit")]

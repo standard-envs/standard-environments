@@ -58,10 +58,6 @@ override_resource {
 run "the_job_reads_exactly_the_five_secrets_the_step_names" {
   command = plan
 
-  variables {
-    main_vm_enabled = true
-  }
-
   assert {
     condition = (
       toset([for grant in google_secret_manager_secret_iam_member.plugin_run_reads_alert_triage_secrets : grant.secret_id]) == toset([
@@ -122,9 +118,14 @@ run "resolving_an_error_group_is_an_account_and_a_role_of_its_own" {
     error_message = "The resolver reads and updates an error group in this project and nothing else, and the API is a registry row."
   }
 
+  variables {
+    main_vm_enabled = true
+  }
+
   assert {
     condition = (
-      length(google_service_account_iam_member.deployer_mints_alert_triage_resolver) == length(google_service_account.deployer)
+      length(google_service_account_iam_member.deployer_mints_alert_triage_resolver) > 0
+      && length(google_service_account_iam_member.deployer_mints_alert_triage_resolver) == length(google_service_account.deployer)
       && alltrue([
         for grant in google_service_account_iam_member.deployer_mints_alert_triage_resolver :
         grant.role == "roles/iam.serviceAccountTokenCreator"

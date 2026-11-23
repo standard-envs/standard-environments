@@ -100,9 +100,9 @@ SIGNED_URL = re.compile(
 
 
 EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]++@[\w-]++(?:\.[\w-]++)+")
-# A dotted IPv4 is always masked, even inside a hostname like `10.20.30.40-example.com`.
+# A dotted IPv4 is always masked, even inside a hostname like `10.20.30.40.example.com`.
 IP = re.compile(
-    r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?!\w|\.\w)\b|"
+    r"\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{1,5})?(?!\w)\b|"
     r"(?<![\w:.])(?=[0-9a-f:.]*:)[0-9a-f:.]+(?![\w:.])",
     re.I,
 )
