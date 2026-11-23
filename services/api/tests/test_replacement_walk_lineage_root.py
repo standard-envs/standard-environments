@@ -155,3 +155,9 @@ async def test_a_retry_of_a_source_only_roots_own_failure_ingests_it_with_the_ro
     shown = await _shown_to(factory, retry_id, who)
     assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
     assert shown.get("message") == (PRIVATE if kept else None)
+
+
+# Review finding shown invalid: a retry below a retry's own failure is covered by
+# `test_a_retry_below_an_own_failure_stores_its_text_only_for_its_submitter` in
+# test_replacement_source_evidence_owner.py (who=THIRD): the same world, ingest and
+# assertion on that middle trial's text, so no case is missing here.
