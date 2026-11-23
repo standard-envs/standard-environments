@@ -217,9 +217,9 @@ async def _drain_automatic_retries(
                 deferred_sources.clear()
                 waiting = False
             elif backoff_kind == "deferred":
-                # Review finding shown invalid: the batch after a re-deferral excludes that
-                # source again and decides any other due source before the next sleep, so it
-                # is not extra work; it costs one batch read per failure-only backoff wait.
+                # Review: after a re-deferral the next batch excludes that source and
+                # decides other due sources before sleeping, so it is not extra work;
+                # it costs one batch read per failure-only backoff wait.
                 deferred_sources.clear()
             backoff_kind = None
         try:

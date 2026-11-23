@@ -3,9 +3,48 @@
 from typing import Any
 from unittest.mock import AsyncMock
 
+import pytest
 from db_errors import lock_timeout
 
 from ge_worker import main
+
+
+@pytest.mark.parametrize("failure_kind", ["batch", "deferred"])
+async def test_failure_backoff_precedes_the_next_batch(failure_kind: str) -> None:
+    """Both failure paths wait before attempting another batch."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    from ge_api.services.run_group_retries import AutomaticRetryBatchResult
+
+    events: list[str] = []
+    empty = AutomaticRetryBatchResult(0, 0, 0, 0)
+    deferred = AutomaticRetryBatchResult(0, 0, 0, 0, deferred=(uuid4(),))
+    results = iter([deferred, empty, empty] if failure_kind == "deferred" else [empty])
+    calls = 0
+
+    async def batch(**kwargs: object) -> AutomaticRetryBatchResult:
+        """Record the batch and simulate the selected failure once."""
+        nonlocal calls
+        events.append("batch")
+        calls += 1
+        if failure_kind == "batch" and calls == 1:
+            raise OSError("database down")
+        return next(results)
+
+    async def sleep(delay: float) -> None:
+        """Record the wait without introducing a real delay."""
+        events.append("sleep")
+
+    await main._drain_automatic_retries(
+        SimpleNamespace(automatic_retry_batch=batch), sleep=sleep
+    )
+
+    assert events == (
+        ["batch", "sleep", "batch"]
+        if failure_kind == "batch"
+        else ["batch", "batch", "sleep", "batch"]
+    )
 
 
 async def test_a_failed_drain_is_restarted_after_a_failure_wait(monkeypatch) -> None:
