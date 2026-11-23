@@ -418,6 +418,7 @@ covers:
   - "web/src/data/run-groups-hooks.ts"
   - "web/src/data/run-setup.ts"
   - "web/src/components/run-setup.tsx"
+  - "web/src/components/target-refusal.ts"
   - "web/src/app/(app)/runs/benchmark-run-launcher.tsx"
   - "web/src/lib/harness-versions.ts"
   - "web/src/app/(app)/runs/benchmark-runs.tsx"
@@ -550,7 +551,8 @@ validity gate.
 
 `web/src/components/run-setup.tsx` gates a chosen target through
 `targetIsCurrent` and `runTargetRefusal`, which `benchmark-run-launcher.tsx`
-calls before submission. Both first fill a native target that names no credential
+calls before submission; its key refusals (`selectedKeyRefusal`, `gatewayCredentialRefusal`,
+`routeLacksModelRefusal`) live in `web/src/components/target-refusal.ts` (PR 2700 follow-up). Both first fill a native target that names no credential
 with the roster's satisfying one (`withSatisfyingCredential`, 488), so a selection built
 before the roster could name one self-heals instead of being refused; the launcher
 derives the targets it hands the selector through the same fill, so listing discovery
