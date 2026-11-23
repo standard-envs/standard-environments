@@ -173,15 +173,24 @@ async def test_the_backfill_reads_logs_with_no_transaction_open(
     assert open_during_read == [False]
 
 
+@pytest.mark.parametrize("retained_first", [False, True], ids=["read", "retained"])
 async def test_the_backfill_commits_each_row_before_it_locks_the_next_trial(
-    engine, session, users, tmp_path
+    engine, session, users, tmp_path, retained_first
 ) -> None:
     """Trials share a digest row, so a page that kept it while it waited for a later
     trial's lock could deadlock with a writer holding that trial; each row commits."""
     benchmark, tasks = await _benchmark(session, 2)
     run = await _launch(session, benchmark, tasks, tasks)
     trials = [await _default(session, run, task) for task in tasks]
+    trials.sort(key=lambda trial: trial.trial_id)
     assert trials[0].evaluation_config_digest == trials[1].evaluation_config_digest
+    if retained_first:
+        # The first row already holds its levels, so only its digest row is written.
+        trials[0].harbor_payload = {
+            **trials[0].harbor_payload,
+            RETAINED_REASONING_EFFORTS_KEY: ["medium"],
+        }
+        await session.flush()
     resolve = _resolver(
         {
             t.trial_id: _log(tmp_path / str(i), t, CLAUDE_SESSION)
@@ -210,7 +219,7 @@ async def test_the_backfill_commits_each_row_before_it_locks_the_next_trial(
         sa.event.remove(engine.sync_engine, "before_cursor_execute", statement)
         sa.event.remove(session.sync_session, "after_commit", commit)
 
-    assert events.count("trial") == 2
+    assert events.count("trial") == (1 if retained_first else 2)
     assert events[events.index("digest") + 1] == "commit"
 
 
