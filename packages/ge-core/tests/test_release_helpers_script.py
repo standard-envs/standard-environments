@@ -249,6 +249,8 @@ def beast(tmp_path: Path) -> dict[str, object]:
         ("uv", FAKE_TOOL),
         ("systemctl", FAKE_SYSTEMCTL),
         ("temporal", "#!/usr/bin/env bash\necho '[]'\n"),
+        # The script locks with flock. These tests take no second holder.
+        ("flock", "#!/usr/bin/env bash\nexit 0\n"),
     ):
         (bin_dir / tool).write_text(script)
         (bin_dir / tool).chmod(0o755)
@@ -558,3 +560,27 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
     assert not (
         root / "config" / "systemd" / "user" / "ge-release-healer.timer"
     ).exists()
+
+
+def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
+    beast: dict[str, object],
+) -> None:
+    """A failed read inside the listing aborts on this Mac's bash.
+    It must not continue and treat the queue as empty."""
+    root: Path = beast["root"]  # type: ignore[assignment]
+    sed = root / "bin" / "sed"
+    sed.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ "$*" == *TLS_CA_FILE* ]]; then exit 2; fi\n'
+        'exec /usr/bin/sed "$@"\n'
+    )
+    sed.chmod(0o755)
+    env = dict(beast["env"])  # type: ignore[arg-type]
+    done = subprocess.run(
+        ["bash", str(BEAST_RELEASE), "--apply"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+    assert done.returncode != 0, done.stdout + done.stderr
