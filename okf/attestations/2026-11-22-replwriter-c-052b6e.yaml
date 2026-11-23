@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for RegradeRoot, resolve_regrade_roots, lineage root and between: it names regrade.py only as a source and describes retry lineage without those names. regrade.py gained a RegradeRoot field (between) that only replacement_failure reads. The rest of the note was not read."
   details: "Dependency only: RegradeRoot carries the trials between a retry and its root."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T04:48:33.625219Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on a source-only root whose source passed against inherited_from_source, _agent_submitter, resolve_regrade_roots (agent_records), source_agent_trial_failure and the two callers in results.py, and test_replacement_source_evidence_owner.py, red before and green after. The rest of the note was not re-read."
+  details: "Ingest and its recheck resolve a retry's owner with the retained agent record the failure was read with."

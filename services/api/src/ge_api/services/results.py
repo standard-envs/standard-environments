@@ -1827,6 +1827,7 @@ async def _recheck_replacement(
     retry_of_trial_id: UUID | None,
     source_agent_job_id: UUID | None,
     read: Callable[..., Awaitable[AttemptFailure | None]],
+    agent_record: Mapping[str, Any] | None = None,
 ) -> None:
     """Fail the scored replacement *trial_id* if *read* now finds a failure on its
     source that ingest's own read missed."""
@@ -1847,6 +1848,7 @@ async def _recheck_replacement(
             owner=trial.submitted_by,
             retry_of_trial_id=retry_of_trial_id,
             source_agent_job_id=source_agent_job_id,
+            agent_record=agent_record,
         )
         jobs: set[UUID] = set()
         await fail_stored_attempt(session, trial, failure, if_unchanged=True, jobs=jobs)
@@ -2146,6 +2148,7 @@ async def ingest_trial_result(
                 owner=submitted_by,
                 retry_of_trial_id=lineage.retry_of_trial_id,
                 source_agent_job_id=lineage.source_agent_job_id,
+                agent_record=evidence.agent_record,
             )
 
     effective_exception_type = exception_info.get("exception_type")
@@ -3002,6 +3005,7 @@ async def ingest_trial_result(
                 trial_id=trial_id,
                 retry_of_trial_id=lineage.retry_of_trial_id,
                 source_agent_job_id=lineage.source_agent_job_id,
+                agent_record=evidence.agent_record,
                 # Review finding shown invalid: these are the read above's inputs, held
                 # only until this commit's own recheck runs, not across requests; a
                 # job's provenance is set once at creation, and the recheck rereads

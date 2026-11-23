@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Collection, Iterable, Mapping
 from functools import partial
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -345,6 +346,7 @@ async def inherited_from_source(
     owner: str | None,
     retry_of_trial_id: UUID | None,
     source_agent_job_id: UUID | None,
+    agent_record: Mapping[str, Any] | None = None,
 ) -> AttemptFailure:
     """*failure*, read from a grading-only job's source, as *owner* stores it: only the
     submitter of the agent run keeps an agent failure's text."""
@@ -355,6 +357,7 @@ async def inherited_from_source(
         failure,
         retry_of_trial_id=retry_of_trial_id,
         source_agent_job_id=source_agent_job_id,
+        agent_record=agent_record,
     )
     return inherited_by(failure, owner, origin)
 
@@ -365,6 +368,7 @@ async def _agent_submitter(
     *,
     retry_of_trial_id: UUID | None,
     source_agent_job_id: UUID | None,
+    agent_record: Mapping[str, Any] | None = None,
 ) -> str | None:
     """Who submitted the agent run *failure* came from: the root of the retry chain when
     the text is its own, else its source job; None when neither resolves."""
@@ -375,7 +379,11 @@ async def _agent_submitter(
         # Review finding shown invalid: this second read runs once per retry's ingest,
         # for any root; sharing the first root would pass state between two functions
         # to save a few reads, and no measured cost asks for it.
-        root = (await resolve_regrade_roots(session, [source]))[source.trial_id]
+        # It reads with the record the failure was read with, as that read proves it.
+        records = {source.trial_id: agent_record} if agent_record is not None else None
+        root = (await resolve_regrade_roots(session, [source], agent_records=records))[
+            source.trial_id
+        ]
         if root.cyclic:
             return None
         whole = root.whole
