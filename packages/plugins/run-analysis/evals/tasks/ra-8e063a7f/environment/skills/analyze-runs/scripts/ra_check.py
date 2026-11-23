@@ -46,8 +46,8 @@ def _text(value: Any) -> bool:
 
 
 def _objects(block: dict[str, Any], name: str) -> list[dict[str, Any]] | None:
-    """The block's list of objects under *name* (empty when absent), or None when it is not one."""
-    value = block.get(name, [])
+    """The block's list of objects under *name*, or None when it is absent or not one."""
+    value = block.get(name)
     if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
         return None
     return value
@@ -145,7 +145,7 @@ def check_grader(
     ratings = diagnosis["ratings"]
     problems = [] if _strings(grader.get("missed", [])) else ["grader.missed must be a list of strings"]
     rating = grader.get("rating")
-    if rating is None:
+    if rating is None and "rating" in grader:
         return problems
     if not isinstance(rating, str) or rating not in ratings:
         return [*problems, f"grader.rating must be one of: {', '.join(ratings)}, or null"]

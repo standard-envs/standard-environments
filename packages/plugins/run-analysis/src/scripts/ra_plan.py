@@ -148,6 +148,9 @@ def execution_facts(
 ) -> dict[str, Any]:
     """What a script can state about one execution before any agent reads its files; *observed* is
     its record from the extractor that writes metrics.json."""
+    # Review finding shown invalid: this record holds the grade beside the file list on
+    # purpose. The attempt list omits the grade, and the brief says to score before using
+    # those fields. A second index was declined, so this file stays the one index.
     facts: dict[str, Any] = {name: execution[name] for name in FACT_FIELDS}
     signals = {part.split("=", 1)[1] for part in execution["platform_signal"].split("; ") if "=" in part}
     folder = out / execution["files"]["dir"]
@@ -285,7 +288,7 @@ def unit_section(run: ra_report.Run, unit_id: str) -> str:
         # value is what lets it fix the field. one_line keeps each on its own line.
         reasons = "; ".join(ra_common.one_line(message) for message in messages)
         lines.append(f"- your previous analysis was refused; fix: {reasons}")
-    # Review (Devin, PR B): no outcome, reward or verdict here; the analyst scores before the facts show them.
+    # No outcome, reward or verdict here: the analyst scores each attempt before the facts file shows them.
     for e in unit["executions"]:
         unread = (
             " (its files are not readable with this key: judge it from the facts only)"

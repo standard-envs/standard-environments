@@ -293,6 +293,46 @@ def test_a_rating_or_realism_point_written_as_a_list_is_named_not_raised(tmp_pat
     assert realism[0] == f"realism 1: point must be one of: {', '.join(diagnosis['realism'])}"
 
 
+def test_a_left_out_failures_issues_or_realism_list_is_named_not_read_as_empty(tmp_path):
+    """Review (Sonnet, PR B round 5): an absent list passed as empty, so an analyst that wrote an
+    Issues found section but left `issues` out of the block had its issues dropped from findings.json."""
+    diagnosis = ra_common.diagnosis()
+
+    assert ra_check.check_failures({}, None, diagnosis, tmp_path) == [
+        "failures must be a list of objects, empty when there is none"
+    ]
+    assert ra_check.check_issues({}, diagnosis, tmp_path) == [
+        "issues must be a list of objects, empty when there is none"
+    ]
+    assert ra_check.check_realism({}, diagnosis, tmp_path) == [
+        "realism must be a list of objects, empty when the task meets every point"
+    ]
+    assert ra_check.check_issues({"issues": []}, diagnosis, tmp_path) == []
+
+
+def test_a_grader_left_unrated_is_named_and_only_an_explicit_null_passes():
+    """Review (Sonnet, PR B round 5): an absent `grader.rating` read as null, so a grader the analyst
+    could rate from two known scores went unrated without the analyst saying so."""
+    diagnosis = ra_common.diagnosis()
+
+    left_out = ra_check.check_grader({"grader": {"missed": []}}, 0.3, 0.9, diagnosis)
+    assert left_out == [f"grader.rating must be one of: {', '.join(diagnosis['ratings'])}, or null"]
+    assert ra_check.check_grader({"grader": {"rating": None, "missed": []}}, 0.3, 0.9, diagnosis) == []
+
+
+@pytest.mark.parametrize("last_gap", [0.5, 1.0])
+def test_a_registry_whose_last_rating_leaves_a_gap_uncovered_is_refused(monkeypatch, last_gap):
+    """Review (Sonnet, then Devin on #2608): a finite last `max_gap`, 1.0 included since a recorded
+    reward has no upper bound, left a wider gap no rating and `best_rating` a bare StopIteration."""
+    real = ra_common.load_config
+    registry = real("diagnosis.toml")
+    registry["ratings"]["poor"]["max_gap"] = last_gap
+    monkeypatch.setattr(ra_common, "load_config", lambda name: registry if name == "diagnosis.toml" else real(name))
+
+    with pytest.raises(ra_common.Fatal, match="max_gap"):
+        ra_common.diagnosis()
+
+
 @pytest.mark.parametrize("value", [1.5, -0.1, 0.333, "0.5", True, "missing"])
 def test_own_score_is_a_two_decimal_fraction_or_null(value):
     """The Output Score runs 0.00 to 1.00; anything else is named, and null means unscorable."""

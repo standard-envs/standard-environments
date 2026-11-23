@@ -384,10 +384,10 @@ to check against the files, and the platform's own label is sometimes wrong.
 
 ## How to read an entry
 
-1. Read its facts file to locate the attempt and its evidence. It gives, per attempt: outcome,
-   reward, pass or fail, the platform signal, the exception, the grader's breakdown and last
-   lines, and the file list. Where the recorded evidence lets you, score the output before
-   looking at the outcome, reward or grader's output.
+1. Where the recorded evidence lets you, score the output before you use its outcome,
+   reward or the grader's output. The facts file is the one index for the attempt: it
+   holds the file list and paths together with the outcome, reward, pass or fail and
+   grader breakdown, and those grade fields are used only after the score is written.
 2. Read each attempt's transcript outline, named in the facts as `transcript.outline`: every
    step of the run in a line or two.
 3. Open raw files only where the outline is not enough, using the paths in the facts and the

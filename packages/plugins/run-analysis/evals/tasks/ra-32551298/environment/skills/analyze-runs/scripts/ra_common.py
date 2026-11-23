@@ -6,6 +6,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -74,11 +75,14 @@ def load_config(name: str) -> dict[str, Any]:
 
 
 def diagnosis() -> dict[str, Any]:
-    """The Task QA registry of issue #2341 that the briefs render and ra_check holds each block to,
-    refused when no rating is flagged `refused_on_false_pass`, which the method's rule 2 needs."""
+    """The Task QA registry of issue #2341 that the briefs render and ra_check holds each block to, refused
+    when no rating is flagged `refused_on_false_pass` (rule 2) or the last rating's `max_gap` is not inf."""
     registry = load_config("diagnosis.toml")
-    if not any(row.get("refused_on_false_pass") for row in registry["ratings"].values()):
+    ratings = list(registry["ratings"].values())
+    if not any(row.get("refused_on_false_pass") for row in ratings):
         raise Fatal("diagnosis.toml flags no rating `refused_on_false_pass`; the method's rule 2 needs one")
+    if ratings[-1]["max_gap"] != math.inf:
+        raise Fatal("diagnosis.toml's last rating must take any gap (`max_gap = inf`), or a wide gap has none")
     return registry
 
 
@@ -317,6 +321,9 @@ def built_from(path: Path) -> str | None:
 
 def suggestion_rules() -> str:
     """What a suggestion may never carry, stated once; the comparison brief includes it."""
+    # Review note: the task, group and master briefs need not include it. The rule always let the
+    # grader's breakdown explain what an attempt missed, as `source_says` and `grader.missed` do, and
+    # barred it only from advice to the agent, which only the comparison brief still asks for.
     return (PLUGIN_ROOT / "scripts" / "templates" / "SUGGESTION-RULES.md").read_text(encoding="utf-8").strip()
 
 

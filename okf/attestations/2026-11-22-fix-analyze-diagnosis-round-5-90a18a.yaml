@@ -1,0 +1,6 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-analyze-diagnosis-round-5"
+  at: "2026-11-22T00:52:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched analyze-board.md for suggestion, recommendations.json, [findings], _declared, 0.20 and 0.21 with no match, so keeping the suggestions declaration in plugin.toml changes nothing it states; the note was not re-read."
