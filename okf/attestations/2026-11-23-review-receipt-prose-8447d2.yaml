@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-prose"
+  at: "2026-11-23T19:14:50.741142Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Claude receipt paragraph against review_receipt.py _findings_array and _report after accepting an array on a line of its own and the newest own-message array."
