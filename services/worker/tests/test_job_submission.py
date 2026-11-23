@@ -4381,7 +4381,10 @@ async def test_gateway_token_is_durable_before_runner_submit(
                 sa.select(JobSubmission).where(JobSubmission.job_id == job_id)
             )
             assert job is not None
-            await service.claim_and_launch(worker, claimed_job=job)
+            assert job.workflow_run_id is not None
+            await service.claim_and_launch(
+                worker, claimed_job=job, run_id=job.workflow_run_id
+            )
             await worker.commit()
 
         assert runner.observed_token_id == "hashed-token-id"

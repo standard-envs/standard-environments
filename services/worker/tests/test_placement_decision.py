@@ -364,6 +364,10 @@ async def _admit(service, session, *jobs: JobSubmission) -> None:
 
 async def _launch(service, session, job: JobSubmission) -> None:
     """Lease exactly this sibling the way `store.claim` does, then launch it."""
+    run_id = job.workflow_run_id
+    if run_id is None:
+        run_id = f"run-{job.job_id}"
+        assert await service.bind(job.job_id, run_id)
     if job.environment == "gcpbatch":
         runner = service._runner_for(job)
         request = runner.runner_image_request(job.environment)
@@ -381,7 +385,7 @@ async def _launch(service, session, job: JobSubmission) -> None:
     job.attempts += 1
     job.started_at = now
     await session.commit()
-    await service.claim_and_launch(session, claimed_job=job)
+    await service.claim_and_launch(session, claimed_job=job, run_id=run_id)
 
 
 async def test_first_stall_moves_the_decision_and_later_siblings_start_there(

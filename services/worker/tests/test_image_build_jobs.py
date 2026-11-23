@@ -538,8 +538,11 @@ async def test_terminal_stream_waits_for_commit_and_retry_can_change_outcome(
         await real_commit()
 
     monkeypatch.setattr(session, "commit", fail_terminal_commit)
+    assert claimed.workflow_run_id is not None
     with pytest.raises(RuntimeError, match="terminal commit failed"):
-        await service.claim_and_launch(session, claimed_job=claimed)
+        await service.claim_and_launch(
+            session, claimed_job=claimed, run_id=claimed.workflow_run_id
+        )
 
     await session.rollback()
     await session.refresh(job)
@@ -1466,8 +1469,11 @@ async def test_listener_loss_refresh_fences_concurrent_job_updates(
         monkeypatch.setattr(session, "refresh", observed_refresh)
         monkeypatch.setattr(image_compose, "compose_build_spec", disconnected)
         service, _ = _service(session, tmp_path)
+        assert claimed.workflow_run_id is not None
         running = asyncio.create_task(
-            service.claim_and_launch(session, claimed_job=claimed)
+            service.claim_and_launch(
+                session, claimed_job=claimed, run_id=claimed.workflow_run_id
+            )
         )
         try:
             await asyncio.wait_for(locked.wait(), 10)
@@ -1525,7 +1531,9 @@ async def test_listener_loss_cannot_ack_a_stale_image_build(
     monkeypatch.setattr(image_compose, "compose_build_spec", compose)
     service, _ = _service(session, tmp_path, max_attempts=1)
     with pytest.raises(store.StaleRun):
-        await service.claim_and_launch(session, claimed_job=claimed)
+        await service.claim_and_launch(
+            session, claimed_job=claimed, run_id=original_run
+        )
     await session.refresh(job)
     await session.refresh(row)
     assert job.workflow_run_id == (

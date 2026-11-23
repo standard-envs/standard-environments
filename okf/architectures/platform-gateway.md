@@ -455,6 +455,7 @@ without a fresh price, admission can borrow its matching public OpenRouter rate.
 Before minting, the worker rechecks the route and credential and recomputes the
 estimate from those inputs. The worker checks the ceiling against that estimate
 plus the stored estimates of siblings that can still launch with unminted keys.
+It uses the [submission rounding rule](run-submission.md) for that total.
 The balance check uses spend supplied to the configured meter. The worker stores
 trial cost attribution separately. When the check passes, the worker stores the
 refreshed route prices and revised `JobSubmission.estimated_usd` together.

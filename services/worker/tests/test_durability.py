@@ -1611,7 +1611,10 @@ async def test_cancel_intent_after_reservation_prevents_first_launch(
     claimed.cancel_requested_at = datetime.now(UTC)
     await session.flush()
 
-    await service.claim_and_launch(session, claimed_job=claimed)
+    assert claimed.workflow_run_id is not None
+    await service.claim_and_launch(
+        session, claimed_job=claimed, run_id=claimed.workflow_run_id
+    )
 
     assert claimed.status is RunStatus.CANCELLED
     assert runner.submissions == []

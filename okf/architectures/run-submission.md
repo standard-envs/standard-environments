@@ -3453,7 +3453,9 @@ For a held own-key campaign job, submission stores estimate inputs in
 at submission and expired by campaign fire is eligible, while the route remains
 unminted and unreleased. Before minting, the worker refreshes on the original
 account and checks the estimate and account ceiling; accepted prices and the
-revised `estimated_usd` are stored together. Each job in a multi-task pledge
+revised `estimated_usd` are stored together. Group and comparison submission
+use the same `math.fsum` calculation as held-pledge launch. Reordering the
+same estimates preserves the ceiling decision. Each job in a multi-task pledge
 keeps its admitted estimate as the upper bound. A legacy pledge can refresh
 when every price component is no higher than stored, with its existing estimate
 as the upper bound for the same account-ceiling check. Other price, ceiling or
