@@ -241,6 +241,7 @@ describe("buildInventory", () => {
     expect(rows["GET /x/{id}"].files).toEqual(["src/data/b.ts"]);
   });
 
+  /** The `"/x"` inside the arrow function takes no `method:` from the `retry` call around it, so its GET and POST rows both list the file. */
   it("does not give a path inside a callback the method of the call that receives the callback", () => {
     const document = { paths: { "/x": { get: operation("Read"), post: operation("Save") } } };
     const text = 'retry(async () => { const url = "/x"; return get(url); }, { method: "POST" });';
@@ -300,6 +301,7 @@ describe("run", () => {
     expect(first.split("\n").filter((line) => line.includes('"method"'))).toHaveLength(8);
   });
 
+  /** None of the six data files that name `/other` (two in skipped folders, four by file name) counts as its caller. */
   it("leaves out test, fixture and test-support files and folders that name a route", () => {
     const sample = {
       "web/src/data/test-support/helper.ts": 'export const route = "/other";',
@@ -335,6 +337,7 @@ describe("run", () => {
     expect(readFileSync(join(paths.webRoot, "rest-inventory.json"), "utf8")).toContain('"path":"/new"');
   });
 
+  /** Run through a symlinked path, `--check` exits 1 on a stale file and 0 after a rewrite, so the entry guard still runs `main`. */
   it("exits 1 from the --check command run through a symlink on a stale inventory, and 0 once it is rewritten", () => {
     const { webRoot } = tree(fixtureDocument());
 
@@ -344,6 +347,7 @@ describe("run", () => {
     expect(cli(webRoot, "--check").status).toBe(0);
   });
 
+  /** Under `node -e … -- --check`, `argv[1]` is `--check`, which names no file, so the import prints nothing and exits 0. */
   it("imports without running or throwing when argv[1] names no file, as under node -e with extra arguments", () => {
     const script = pathToFileURL(join(process.cwd(), "scripts", "rest-inventory.mjs")).href;
 
