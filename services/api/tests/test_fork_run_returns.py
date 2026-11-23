@@ -45,7 +45,7 @@ from ge_api.services.run_visibility import (
     run_family,
     task_graded_counts,
 )
-from ge_api.services.task_deletion import remove_version
+from ge_api.services.task_deletion import Removed, mark_removed, remove_version
 from ge_api.services.visibility import public_task_trial_clause, runnable_to
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.review import ReviewState
@@ -287,7 +287,7 @@ async def test_returning_twice_keeps_the_first_record(
 
 
 async def test_deleting_a_returned_fork_refreshes_the_parents_boards(
-    client, session, library
+    client, session, library, monkeypatch
 ) -> None:
     """The source benchmark stops showing a deleted fork's runs at the next rebuild."""
     parent = await _member(session, library.dataset, ordinal=1, seed="second")
@@ -296,10 +296,35 @@ async def test_deleting_a_returned_fork_refreshes_the_parents_boards(
     await client.post(f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR))
     await drain_score_queue(session)
     assert await _queued(session, parent) == 0
+    marked = _family_marks(monkeypatch)
 
     await remove_version(session, fork)
 
-    assert await _queued(session, parent) == 1
+    # `remove_version` projects its queued family row itself, so the mark lands in
+    # the call and no row waits for the commit.
+    assert (parent.org, parent.name) in set().union(*marked)
+    assert await _queued(session, parent) == 0
+    assert await session.get(TaskRunReturn, fork_id) is None
+
+
+async def test_deleting_a_returned_fork_in_a_batch_marks_the_parents_boards(
+    client, session, library, monkeypatch
+) -> None:
+    """With a removed list, remove_version defers the parent's mark to mark_removed."""
+    parent = await _member(session, library.dataset, ordinal=1, seed="second")
+    fork = await _fork(session, parent, seed="deleted")
+    fork_id = fork.task_id
+    await client.post(f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR))
+    await drain_score_queue(session)
+    marked = _family_marks(monkeypatch)
+    removed: list[Removed] = []
+
+    await remove_version(session, fork, removed)
+    assert (parent.org, parent.name) not in set().union(*marked)
+
+    await mark_removed(session, removed)
+    assert (parent.org, parent.name) in set().union(*marked)
+    assert await _queued(session, parent) == 0
     assert await session.get(TaskRunReturn, fork_id) is None
 
 
