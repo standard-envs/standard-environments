@@ -88,6 +88,10 @@ def run_migrations_online() -> None:
             context.configure(
                 connection=connection,
                 target_metadata=target_metadata,
+                # Review (Devin #2698): releases change schema through upgrade head.
+                # Each revision commits its own stamp, including fresh version setup.
+                # Downgrade, relative targets and standalone ensure_version are
+                # outside the release path.
                 transaction_per_migration=True,
                 on_version_apply=revision_applied,
                 # Catches a Python-side type change that would otherwise pass
