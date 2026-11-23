@@ -1221,7 +1221,7 @@ which the 5-minute pass below then recovered. From
 share one run. The first ask runs at once. After each pass the run stays open for `REBUILD_GAP`
 (30 s), so asks arriving together (runs' ends, a removal) share the next pass, and an owed
 mark or an ask that arrived by then runs it. Each ask is one history event and adds no pass, so the run continues as new
-when Temporal suggests it (checked before each pass), and the next run opens with the pass an ask pending then owes. A job whose commit leaves its run with nothing going says so (`runs_ended`),
+when Temporal suggests it or once its history passes 1,000 events (checked before each pass), and the next run opens with the pass an ask pending then owes. A job whose commit leaves its run with nothing going says so (`runs_ended`),
 and that ask ends the gap at once; a job in no run never skips it. The read takes the
 per-run advisory lock (`watched-run:<run>`, a key kept from the removed watched groups so
 processes on both sides of a deploy share it), held to the
