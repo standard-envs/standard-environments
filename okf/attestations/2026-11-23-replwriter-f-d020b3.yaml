@@ -33,3 +33,10 @@
   status: pass
   method: "Read the replacement-walk paragraph (a replacement already failed on the carried failure, and one that verified another agent) against _walk_replacements: the worklist entries now carry the verified agent whose failure they hold, and the guard compares a replacement's verified agent with it."
   details: "Defines 'another agent' as one other than the agent whose failure the walk carries."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-f"
+  at: "2026-11-23T06:44:50.162497Z"
+  kind: reread
+  status: pass
+  method: "Read the _agent_submitter paragraph (root-stored text, equal-text exception) against _agent_submitter in replacement_failure.py and the tests in test_replacement_source_evidence_owner.py."
+  details: "States that a failed source holding the same text as the root's own stored text keeps it with the source job's submitter."

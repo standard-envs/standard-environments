@@ -149,3 +149,34 @@ async def test_a_root_text_stays_with_its_submitter_when_its_source_fails_later(
 
     assert (stored.phase, stored.code) == ("agent", SOURCE_FAILURE.code)
     assert stored.message == (PRIVATE if kept else None)
+
+
+@pytest.mark.parametrize(("who", "kept"), [("dev-admin", True), (OTHER, False)])
+async def test_a_failure_read_from_the_source_stays_with_its_submitter_on_equal_text(
+    isolated_engine, who, kept
+) -> None:
+    """When the root's own text equals the failed source's, a retry below a cut copy
+    reads it as the source's, so only the source job's submitter keeps it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (root_id,) = await _world(factory, "source-job", owner=OTHER)
+    await _store_its_own_failure(factory, root_id, ROOT_OWN)
+    async with factory() as seed:
+        middle_job = await _batch_job(seed, retry_of_trial_id=root_id)
+        middle = await _scored_in(seed, _trial(412), middle_job)
+        await _hand_to(seed, THIRD, middle_job, middle.trial_id)
+        await seed.commit()
+    cut = AttemptFailure("agent", SOURCE_FAILURE.code, None, False)
+    await _store_its_own_failure(factory, middle.trial_id, cut)
+    await _store_its_own_failure(factory, source_id, ROOT_OWN)
+
+    async with factory() as session:
+        stored = await inherited_from_source(
+            session,
+            ROOT_OWN,
+            owner=who,
+            retry_of_trial_id=middle.trial_id,
+            source_agent_job_id=None,
+        )
+
+    assert (stored.phase, stored.code) == ("agent", SOURCE_FAILURE.code)
+    assert stored.message == (PRIVATE if kept else None)

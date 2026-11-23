@@ -412,8 +412,18 @@ async def _agent_submitter(
         # to its submitter; an intermediate trial's text stays on that trial, and a
         # retry of its replacement copies a stored copy that holds none.
         own = recorded_agent_failure(root.trial.harbor_payload or {})
-        if own is not None and own.message and failure.message == own.message:
-            # The text is the one the root stored itself, whatever its source reads now.
+        from_source = (
+            not root.whole_is_own
+            and whole is not None
+            and failure.message == whole.message
+        )
+        if (
+            own is not None
+            and own.message
+            and failure.message == own.message
+            and not from_source
+        ):
+            # The text the root stored itself, unless its failed source has it too.
             return root.trial.submitted_by
         if root.source_agent_job_id is None or (
             root.whole_is_own and whole is not None and failure.message == whole.message

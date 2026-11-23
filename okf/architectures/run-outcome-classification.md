@@ -1418,7 +1418,8 @@ retried trial stored an agent failure of its own that is not the root's whole fa
 `_agent_submitter` takes that trial's submitter, as the walk does, so a retry by anyone else stores
 its code and phase and no text. A failure whose text is the one the root stored itself goes to
 the root's submitter even when the root's source has failed since the failure was read, so the
-owner does not move between ingest and its recheck. `_walk_origin` resolves a
+owner does not move between ingest and its recheck; when that failed source holds the same
+text, the text is read as the source's and stays with the source job's submitter. `_walk_origin` resolves a
 lineage root only for a trial whose job regrades or retries another, and a walk takes the
 root's submitter as origin only for the root's failure as a replacement cut it; a failure
 the start trial stored itself stays with that trial's submitter, as it does when the
