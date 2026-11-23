@@ -262,8 +262,8 @@ async def _walk_replacements(
                 elif agent[0] == trial.job_id and str(agent[1]) in names:
                     passed, whose = inherited, trial.submitted_by
                 elif rewritable:
-                    # A walk started below that agent (a rewalk scoped to a later job)
-                    # passes the failure stored on the agent, as ingest reads it.
+                    # A rewalk scoped to a later job passes the failure stored on the
+                    # agent, as ingest reads it.
                     # Review note: a dry run need not read *stamped* here. A retry that
                     # verified an agent this run fails is that agent's replacement, so
                     # the agent's own walk stamps it first; a test covers it
@@ -289,6 +289,9 @@ async def _walk_replacements(
                 # One already failed keeps its failure, and ingest of its own retries
                 # reads that stored agent failure before the root's (#2563).
                 own = recorded_agent_failure(payload)
+                if own == inherited_by(carried, None, None):
+                    # The failure carried, cut: it stays that failure for its retries.
+                    own = None
                 pending.append(
                     (
                         replacement,

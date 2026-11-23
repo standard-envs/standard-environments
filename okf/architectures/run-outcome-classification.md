@@ -1403,7 +1403,10 @@ decision or, for an older row with none, the source job's trial payloads
 (`resolve_regrade_roots`), and the migration reads neither. `_walk_origin` resolves a
 lineage root only for a trial whose job regrades or retries another, and a walk takes the
 root's submitter as origin only for the root's failure as a replacement cut it; a failure
-the start trial stored itself stays with that trial's submitter.
+the start trial stored itself stays with that trial's submitter. A walk that passes a
+replacement already failed on the failure it carries, cut, treats that copy as the carried
+failure, so a scored retry below it by the agent run's submitter still gets the text; a
+stored failure of any other text stays with the replacement's submitter.
 
 `--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
 no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,
