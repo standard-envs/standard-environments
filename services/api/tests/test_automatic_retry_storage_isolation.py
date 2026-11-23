@@ -373,7 +373,7 @@ async def test_a_source_that_changes_during_its_read_is_decided_on_the_next_pass
 async def test_an_operator_regrade_skips_a_source_that_changes_during_its_read(
     api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
 ) -> None:
-    """The press reports the skip with its reason and stores no decision."""
+    """The press reports the skip and stores no decision, so the next press recovers."""
     from run_groups_api_support import USER
 
     from ge_api.services.run_group_retries import (
@@ -383,7 +383,7 @@ async def test_an_operator_regrade_skips_a_source_that_changes_during_its_read(
     from ge_core.ports.identity import Principal, Role
 
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    group_id, source_id, _, _ = await _source_that_moves_once(
+    group_id, source_id, trial_id, restore_ref = await _source_that_moves_once(
         api_app, factory, bundle_storage, tmp_path, monkeypatch, "moving-operator"
     )
     async with factory.begin() as seed:
@@ -404,20 +404,26 @@ async def test_an_operator_regrade_skips_a_source_that_changes_during_its_read(
         may_spend_owner_keys=True,
         lane_refusal=lambda _: None,
     )
-    async with factory() as retry:
-        result = await retry_run_group_failures(
-            retry,
-            group_id,
-            Principal(user_id=USER, role=Role.CONTRIBUTOR),
-            meter=api_app.state.services.meter,
-            idempotency_key="moving-operator",
-            reason_codes=None,
-            max_replacements=1,
-            now=datetime.now(UTC),
-            may_spend_owner_keys=True,
-            regrade=regrade,
-        )
-        await retry.commit()
+
+    async def press(key: str):
+        """One operator Regrade request under *key*."""
+        async with factory() as retry:
+            result = await retry_run_group_failures(
+                retry,
+                group_id,
+                Principal(user_id=USER, role=Role.CONTRIBUTOR),
+                meter=api_app.state.services.meter,
+                idempotency_key=key,
+                reason_codes=None,
+                max_replacements=1,
+                now=datetime.now(UTC),
+                may_spend_owner_keys=True,
+                regrade=regrade,
+            )
+            await retry.commit()
+        return result
+
+    result = await press("moving-operator")
     assert (result.created_count, result.skipped_count) == (0, 1)
     assert set(result.skipped_details) == {
         "retained source agent outcome is unavailable"
@@ -431,3 +437,16 @@ async def test_an_operator_regrade_skips_a_source_that_changes_during_its_read(
         )
         assert execution is not None
         assert execution.automatic_retry_error == "capacity unavailable"
+
+    await restore_ref()
+    second = await press("moving-operator-again")
+    assert (second.created_count, second.skipped_count) == (1, 0)
+    async with factory() as check:
+        replacement = await check.get(
+            JobSubmission, (await _current_jobs(check))[group_id]
+        )
+        assert replacement is not None and replacement.job_id != source_id
+        assert replacement.source_agent_provenance == {
+            "outcome": "succeeded",
+            "trial_id": str(trial_id),
+        }
