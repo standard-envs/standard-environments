@@ -420,6 +420,15 @@ export function runTargetRefusal(
   if (credentials.size !== 1) {
     return "All ordered targets must use one credential.";
   }
+  // Name a removed key before an ordered-route or another key's refusal can hide it (PR 2700 r1, r2).
+  if (
+    chosenTargets.some((target) => {
+      const agent = cardRow(roster, target);
+      return target.gateway === "litellm" && agent !== undefined && credentialRemoved(agent, target);
+    })
+  ) {
+    return "The selected credential is no longer available.";
+  }
   if (
     chosenTargets.length > 1 &&
     chosenTargets.some((target) => {
@@ -458,10 +467,6 @@ export function runTargetRefusal(
     );
     if (agent.credentialChoiceRequired && !target.gateway && !target.credentialId) {
       return `Choose a credential for ${agent.name}.`;
-    }
-    // Name a removed key before another key that lists the model makes Run ask for one (PR 2700 r1).
-    if (target.gateway === "litellm" && credentialRemoved(agent, target)) {
-      return "The selected credential is no longer available.";
     }
     const byokProvider = missingOwnKeyProvider(agent, target);
     if (byokProvider !== undefined) {

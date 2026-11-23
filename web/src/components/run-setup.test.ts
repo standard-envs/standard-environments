@@ -1127,6 +1127,15 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
     );
   });
 
+  it("says the key is gone, not that ordered runs need live models, for an ordered run on it (PR 2700 r2)", () => {
+    const first = { ...goose, credentialProvider: "anthropic" as const };
+    const second = { ...first, name: "goose-two" };
+    const gone = { ...pick("cred-removed"), providerModelId: "vendor/c" };
+    expect(runTargetRefusal([first, second], [gone, { ...gone, harness: "goose-two" }])).toBe(
+      "The selected credential is no longer available.",
+    );
+  });
+
   it("says the key is gone, not the platform, when a removed key's model is on no route (PR 2688 r5)", () => {
     expect(runTargetRefusal([goose], [{ ...pick("cred-removed"), providerModelId: "vendor/c" }])).toBe(
       "The selected credential is no longer available.",
