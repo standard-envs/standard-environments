@@ -2,6 +2,7 @@ import { act, fireEvent, render, renderHook, screen } from "@testing-library/rea
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
+import type { AgentRosterEntry } from "@/contracts";
 import { JUDGE_SOURCE_LEVELS } from "@/data/judge-source-levels.fixture";
 import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
@@ -252,15 +253,15 @@ it("re-reads a passive same-owner roster and judge catalog on its credential eve
 it("refreshes selected agent and judge models when their credential changes", async () => {
   vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
   /** A model row belonging to the selected credential. */
-  const agentRow = (choice: string) => ({
+  const agentRow = (choice: string): AgentRosterEntry => ({
     name: "codex", state: "available" as const, credentialKinds: ["oauth_subscription", "api_key"],
     routing: { classification: "subscription-cli", acceptedProviders: [], credentialChannel: "undetermined", evidenceFreshness: "fresh" },
     modelCatalog: { state: "credential_derived" as const, choices: [choice] },
     satisfyingCredentialId: "key-1",
   });
   const agents = vi.spyOn(api, "fetchAgentModels")
-    .mockResolvedValueOnce(agentRow("old-agent-model") as never)
-    .mockResolvedValueOnce(agentRow("new-agent-model") as never);
+    .mockResolvedValueOnce(agentRow("old-agent-model"))
+    .mockResolvedValueOnce(agentRow("new-agent-model"));
   const judges = vi.spyOn(api, "fetchJudgeCatalog")
     .mockResolvedValueOnce([{ ...live, models: [{ slug: "old-judge-model", efforts: [] }] }])
     .mockResolvedValueOnce([{ ...live, models: [{ slug: "new-judge-model", efforts: [] }] }]);
