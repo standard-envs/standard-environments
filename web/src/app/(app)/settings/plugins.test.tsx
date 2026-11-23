@@ -556,6 +556,43 @@ it("picks a graph harness on an API key the gateway can call", async () => {
     "langgraph", expect.anything(), undefined, true, [ANTHROPIC_KEY_ID]);
 });
 
+/** A saved pick its key no longer lists stays blocked, and the card says which key lacks it (PR 2688 r1). */
+it("names the model a saved pick's key does not list", async () => {
+  const triage = {
+    agent: "langgraph",
+    model: "anthropic/claude-opus-5-5",
+    credentialId: ANTHROPIC_KEY_ID,
+    agentOptions: {},
+    pickedModel: "anthropic/claude-opus-5-5",
+  };
+  const roled: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "alert-triage",
+    title: "Alert triage",
+    launch: "admins",
+    clis: ["langgraph"],
+    roles: [{ role: "triage", clis: ["langgraph"], ...triage, gateway: "litellm" }],
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
+  vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(roled);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
+  stubAgentRoster({ items: [LANGGRAPH_ROSTER] });
+  nav.go("/settings?section=plugins&plugin=alert-triage");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const saved = await screen.findByRole("group", { name: "How the triage role runs" });
+  expect(
+    await within(saved).findByText(
+      "anthropic_api_key_main does not offer anthropic/claude-opus-5-5; pick a model it lists or another key.",
+    ),
+  ).toBeInTheDocument();
+});
+
 /** An admin opens a run under recent runs and saves one of its kept files. */
 /** A plugin runs on the viewer's own sign-in or API key, so a harness whose gateway smoke
  *  is proven (codex's routing on 2026-11-12) still offers no platform-key route to pick. */

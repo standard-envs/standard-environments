@@ -5359,6 +5359,10 @@ describe("stored CLI lists (main VM)", () => {
     expect(runTargetRefusal([row], [target])).toBe(
       "codex 0.158.0 does not offer gpt-6.1-sol with this credential; pick a model it lists.",
     );
+    // The dropdown shows the kept model, not a listed one it cannot select (PR 2688 r1).
+    const select = screen.getByLabelText("codex model") as HTMLSelectElement;
+    expect(select.value).toBe("gpt-6.1-sol");
+    expect(within(select).getByRole("option", { name: /gpt-6\.1-sol/ })).toHaveProperty("disabled", true);
   });
 
   it("keeps a model the picked release also lists", async () => {

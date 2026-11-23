@@ -456,7 +456,7 @@ export function runTargetRefusal(
             target.credentialId,
           )
           ? null
-          : "All ordered targets must use one credential."
+          : routeLacksModelRefusal(agent, target)
         : null
       : nativeCredentialRefusal(agent, target, vaultCredentials);
     if (credentialRefusal) {
@@ -512,8 +512,10 @@ export function runTargetRefusal(
         // thread PRRT_kwDOT8sw5c6fmk6r) -- page-absence alone stayed silent.
         return NO_LONGER_OFFERED_REFUSAL;
       } else if (nativeListIsWhole(agent)) {
-        // Review finding shown invalid: a stored user list belongs to one credential, which
+        // Review findings shown invalid: a stored user list belongs to one credential, which
         // withSatisfyingCredential has put on the target, and no release is named without a pin.
+        // targetIsCurrent keeps this pick on purpose so the card holds it; Run setup and plugins
+        // both refuse on pickRefusal first (PR 2688 r1).
         const release = target.harnessVersion ? ` ${target.harnessVersion}` : "";
         return `${agent.name}${release} does not offer ${target.providerModelId} with this credential; pick a model it lists.`;
       }

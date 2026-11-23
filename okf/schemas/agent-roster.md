@@ -187,13 +187,19 @@ native pick moves onto an own key's gateway route only when that key offers it, 
 and gateway ids differ; otherwise it takes the key's first model, as before. When
 the card's own key does not list its model, `runTargetRefusal` answers "<key label> does not
 offer <model>; pick a model it lists or another key." ("The platform gateway" when no own key is
-chosen). A native pick is kept and refused only where its list is whole and fresh
+chosen), also when the platform gateway lists that model (PR 2688 r1, which replaced "All
+ordered targets must use one credential." for a single card). A gateway pick moved onto a
+sign-in takes the sign-in's first model, since a gateway id is no native model. The model
+dropdown shows a kept pick no option lists as a disabled "<model> — not offered" row rather
+than displaying a listed model the card does not hold. A native pick is kept and refused only where its list is whole and fresh
 (`nativeListIsWhole`, a stored user list). There a switch to another key of the same provider,
 and `targetsOnListedModels` after a release or list change, keep the pick, and Run answers "<harness>
 <release> does not offer <model> with this credential; pick a model it lists." A partial or
 stale native page keeps ticket 169 §2: absence never refuses, and a switch takes its first
 model, as a switch to another provider's sign-in does. Run setup and the benchmark launcher
-both read this refusal; Settings plugins shares the card's switch but has no Run. The per-key listing those routes read
+both read this refusal. Settings plugins shares the card's switch and blocks Save on it, and
+since PR 2688 r1 it shows the refusal under the card even when the refused pick is dropped from
+the resolved targets. The per-key listing those routes read
 (`GET /settings/credentials/{id}/models`) lists an API key through its provider's own-key row
 with `own_key_catalog`, the catalog the roster and admission use; before, an Anthropic key took
 claude-code's CLI-listed row and read `listing` forever, hiding the route. Since

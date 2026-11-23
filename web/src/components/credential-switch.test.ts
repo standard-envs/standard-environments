@@ -172,6 +172,17 @@ describe("targetForCredential onto a key whose list lacks the pick (T14b)", () =
   it("keeps today's default when only a partial page lacks the pick (169 §2)", () => {
     expect(targetForCredential(codex(false), picked, keyB).providerModelId).toBe("gpt-5.4");
   });
+
+  it("gives a gateway pick the sign-in's first model, since gateway ids are not native (PR 2688 r1)", () => {
+    const gateway = {
+      harness: "codex",
+      providerModelId: "cheaperinference/acme",
+      gateway: "litellm" as const,
+      credentialId: "ci-key",
+      credentialSource: "byo_api_key" as const,
+    };
+    expect(targetForCredential(codex(true), gateway, keyB).providerModelId).toBe("gpt-5.4");
+  });
 });
 
 describe("targetForByokRoute (T14b)", () => {

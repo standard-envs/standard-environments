@@ -1453,6 +1453,26 @@ export function AgentSelector({
             : pickerSource === null
               ? undefined
               : "";
+          // A kept pick no option lists shows disabled, so a select never displays a model the
+          // card does not hold (PR 2688 r1).
+          const pickIsAnOption =
+            !target.providerModelId ||
+            [
+              ...(showNativeRows
+                ? [...(models ?? []).map((model) => model.providerModelId), ...agent.modelCatalog.choices]
+                : []),
+              ...(showOwnerKeysRows
+                ? [...(gatewayModels ?? []).map((model) => model.providerModelId), ...(gatewayChoices ?? []), gatewayModel]
+                : []),
+              ...(selfHostedOnly === ""
+                ? []
+                : (agent.selfHostedModels?.models ?? []).map((model) => model.providerModelId)),
+            ].includes(target.providerModelId);
+          const unlistedPick = pickIsAnOption ? null : (
+            <option value={target.providerModelId} disabled>
+              {target.providerModelId} — not offered
+            </option>
+          );
           const sourceCount =
             (ownRoutesOnly ? 0 : ownerKeysProviders.length) +
             selfHostedSources.length +
@@ -1854,6 +1874,7 @@ export function AgentSelector({
                           choose a model…
                         </option>
                       ) : null}
+                      {unlistedPick}
                       {showNativeRows
                         ? models?.map((model) => (
                             <option
@@ -1954,6 +1975,7 @@ export function AgentSelector({
                           choose a model…
                         </option>
                       ) : null}
+                      {unlistedPick}
                       {showNativeRows
                         ? agent.modelCatalog.choices.map((choice) => (
                             <option key={choice} value={choice}>

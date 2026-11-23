@@ -102,9 +102,11 @@ export function targetForCredential(
     fromProvider === agent.credentialProvider &&
     (agentOffersNativeModel(agent, target.providerModelId) ||
       (agent.credentialProvider === "openrouter" && !leavingGateway));
-  // A same-provider pick the key's whole fresh list lacks is kept for runTargetRefusal to name (T14b).
+  // A same-provider native pick the key's whole fresh list lacks is kept for runTargetRefusal
+  // to name (T14b); a gateway id is no native model, so it takes the list's first (PR 2688 r1).
   const keepForRefusal =
     Boolean(target.providerModelId) &&
+    !target.gateway &&
     fromProvider === agent.credentialProvider &&
     nativeListIsWhole(agent);
   // Review finding declined: this ternary and targetForByokRoute's moved here unchanged from

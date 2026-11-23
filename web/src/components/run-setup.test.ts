@@ -1088,6 +1088,16 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
       "Second does not offer vendor/b; pick a model it lists or another key.",
     );
   });
+
+  it("names the key even when the platform gateway lists the model (PR 2688 r1)", () => {
+    const shared = {
+      ...goose,
+      gatewayModels: { state: "gateway_proven" as const, choices: ["vendor/b"], freshness: "fresh" as const },
+    };
+    expect(runTargetRefusal([shared], [pick("cred-second")])).toBe(
+      "Second does not offer vendor/b; pick a model it lists or another key.",
+    );
+  });
 });
 
 describe("runTargetRefusal for a gateway pick past the roster's embedded page", () => {
