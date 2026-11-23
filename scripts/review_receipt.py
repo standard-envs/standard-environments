@@ -28,6 +28,8 @@ _PATH = re.compile(r"/[\w.@/-]+")
 _FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
 # The built-in review's array may follow a fence in any language; only it reads these.
 _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
+# Or it is a line of its own, maybe in inline code; an array mid-sentence is prose.
+_ARRAY_LINE = re.compile(r"^[ \t]*(`?)(\[.*\])\1[ \t]*$", re.M)
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -52,12 +54,10 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     used = [str(m) for m in final.get("modelUsage") or {}]
     if not any(m.startswith(REVIEW_MODELS) for m in used):
         return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
-    report = _report(final, events, receipt.stem)
     # A findings array names no base and `[]` is a clean review; a failed run is refused
     # above. A receipt catches a forgotten review and is no lock (--no-verify exists),
     # and a stale local main only widens the diff reviewed, so no base is required here.
-    if not report and _findings_array(str(final.get("result") or "")):
-        report = {"status": "complete"}
+    report = _report(final, events, receipt.stem)
     if report is None:
         return None, "the review report is not JSON"
     if not _completed(report):
@@ -291,18 +291,23 @@ def _completed(report: dict) -> bool:
     return status == "complete" or (status == "ok" and report.get("findings") == [])
 
 
-def _findings_array(text: str) -> bool:
-    """Whether text is the built-in `/review` report: an array of findings, maybe empty,
-    bare or fenced. It has no status or scope, so the receipt's file name binds it."""
-    fences = _ANY_FENCE.findall(text)
+def _findings_array(text: str) -> list | None:
+    """The built-in `/review` findings array in text, maybe empty: all of it, else its
+    last fence or array-only line. It has no scope, so the receipt's name binds it."""
     try:
-        value = json.loads(fences[-1] if fences else text)
+        value = json.loads(text)
     except ValueError:
-        return False
-    return isinstance(value, list) and all(
+        spans = [(m.end(), m[1]) for m in _ANY_FENCE.finditer(text)]
+        spans += [(m.end(), m[2]) for m in _ARRAY_LINE.finditer(text)]
+        try:
+            value = json.loads(max(spans)[1]) if spans else None
+        except ValueError:
+            return None
+    findings = isinstance(value, list) and all(
         isinstance(item, dict) and {"file", "line", "summary"} <= item.keys()
         for item in value
     )
+    return value if findings else None
 
 
 def _json(text: str) -> object:
@@ -354,7 +359,12 @@ def _bare_objects(text: str) -> list[dict]:
 def _report(final: dict, events: list, name: str) -> dict | None:
     """The result's JSON report, else the session's own latest JSON message, else its
     run folder's review.json (a review can end on prose); never a subagent's."""
-    stated = _json(str(final.get("result") or ""))
+    result = str(final.get("result") or "")
+    stated = _json(result)
+    if isinstance(stated, dict) and stated:  # a `{}` in prose (PR 2325) is no report
+        return stated
+    if (findings := _findings_array(result)) is not None:
+        return {"status": "complete", "findings": findings}
     if stated is not _NOT_JSON:  # else a prose summary: read the session's own messages
         return stated if isinstance(stated, dict) else None
     texts = [
@@ -366,8 +376,12 @@ def _report(final: dict, events: list, name: str) -> dict | None:
         for block in reversed((event.get("message") or {}).get("content") or [])
         if isinstance(block, dict) and block.get("type") == "text"
     ]
-    for text in texts:
+    for text in texts:  # newest first, so an earlier `[]` never hides later findings
         report = _json(text)
+        if isinstance(report, dict) and report:
+            return report
+        if (findings := _findings_array(text)) is not None:
+            return {"status": "complete", "findings": findings}
         if isinstance(report, dict):
             return report
     return _run_folder_report(events, name)

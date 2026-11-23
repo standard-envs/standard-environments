@@ -179,9 +179,12 @@ Claude result or modelUsage fields. Claude receipts retain their existing succes
 result, accepted model and completed-report checks. The built-in `/review` ends in a JSON
 array of findings, `[]` when there are none, with no status or scope, so that array is its
 completed report and the receipt binds to the commit in its file name; an array of anything
-else is refused. Receipts from the earlier `ce-code-review` command keep the checks below.
-When a Claude review ends on a prose
-recap, its report is the session's own latest JSON message, else the `review.json` in a
+else is refused. The array counts when it is the whole result, or else the last fence or
+line holding only an array, maybe in inline code (2026-11-23, PR 2711's two clean reviews
+wrote `` `[]` `` beside prose); an array mid-sentence is prose. Receipts from the earlier
+`ce-code-review` command keep the checks below. When a Claude review ends on a prose
+recap, its report is the session's own latest JSON message or findings array (the newest
+one, so an earlier `[]` never hides later findings), else the `review.json` in a
 run folder the session's own tool calls name, taken only when its `scope.head_sha` is the
 commit the receipt file is named for: a report leaf run in the background returns off the
 stream.

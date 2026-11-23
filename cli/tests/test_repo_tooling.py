@@ -2539,6 +2539,85 @@ def test_review_receipt_accepts_pr_2325_findings_with_braces_in_prose(
     assert _load_review_receipt().reviewed_head(receipt, main) == (reviewed, "")
 
 
+@pytest.mark.parametrize("shape", ["inline", "prose"])
+def test_review_receipt_accepts_pr_2711_arrays_on_a_line_of_their_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    """Replay PR 2711's d3a6629536 receipts: `[]` in inline code before or after the
+    prose, which Git rule 6 allows, was refused as not JSON."""
+    fixture = Path(__file__).parent / "data" / f"review_receipt_d3a6629536_{shape}.json"
+    main, reviewed = _two_commit_repo(tmp_path)
+    review = tmp_path / ".review"
+    review.mkdir()
+    receipt = review / f"{reviewed[:9]}.json"
+    receipt.write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+
+    assert module.reviewed_head(receipt, main) == (reviewed, "")
+    # The array names no commit, so the file name binds it: never another commit.
+    for name, reason in ((main[:9], "reviews no change"), ("feedface1", "full commit")):
+        other = review / f"{name}.json"
+        other.write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+        assert reason in module.reviewed_head(other, main)[1]
+
+
+def _session_receipt(messages: list[tuple[str | None, str]], result: str) -> list:
+    """A built-in review's events with these (parent tool use, text) messages and
+    result, in the order `claude -p` writes them."""
+    events = json.loads(_built_in_review_receipt(result))
+    said = [
+        {
+            "type": "assistant",
+            "parent_tool_use_id": parent,
+            "message": {"content": [{"type": "text", "text": text}]},
+        }
+        for parent, text in messages
+    ]
+    return events[:2] + said + events[-2:]
+
+
+def test_review_receipt_takes_the_last_findings_array_the_session_wrote() -> None:
+    """An early `[]` never hides the findings a later message of the session reports."""
+    finding = {"file": "a.py", "line": 3, "summary": "The lock is taken late."}
+    events = _session_receipt(
+        [
+            (None, "`[]`\n\nNothing yet."),
+            (None, f"Found one:\n\n{json.dumps([finding])}"),
+        ],
+        "Done.",
+    )
+
+    report = _load_review_receipt()._report(events[-1], events, HEAD[:9])
+
+    assert report == {"status": "complete", "findings": [finding]}
+
+
+@pytest.mark.parametrize(
+    "messages, result",
+    [
+        ([(None, "It returns `[]` when empty.")], "It returns `[]` when empty."),
+        ([("toolu_1", "`[]`")], "Done."),
+        (
+            [(None, "I found no bugs in this change.")],
+            "I found no bugs in this change.",
+        ),
+    ],
+    ids=["mid-sentence", "subagent", "no-array"],
+)
+def test_review_receipt_refuses_a_prose_report_with_no_array_of_its_own(
+    tmp_path: Path, messages: list, result: str
+) -> None:
+    """An array only mid-sentence, only in a subagent's message, or nowhere is no
+    report, so the receipt stays refused as not JSON."""
+    path = tmp_path / f"{HEAD}.json"
+    path.write_text(json.dumps(_session_receipt(messages, result)))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "not JSON" in refused
+
+
 @pytest.mark.parametrize(
     "result",
     [
