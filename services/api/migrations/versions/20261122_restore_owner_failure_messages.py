@@ -60,9 +60,9 @@ WITH RECURSIVE batch AS (
            r.owner AS submitter, r.seen AS path
     FROM chain r
     -- Review finding shown invalid: no production row is a cut retry below a
-    -- source-only root that stored its own text (count 0, 2026-11-23); new ones take
-    -- the runtime path. A source-only regrade's text sits on its source job's agent
-    -- trial, not read here.
+    -- source-only root, whether the root stored its own text or its text sits on its
+    -- source job's agent trial (counts 0 and 0, 2026-11-23); new ones take the
+    -- runtime path.
     WHERE r.parent IS NULL AND r.source_job IS NULL
     ORDER BY r.start_id, cardinality(r.seen) DESC
 ), changed AS (
