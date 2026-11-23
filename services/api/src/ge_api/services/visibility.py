@@ -23,7 +23,6 @@ from ge_api.db.tables import (
     TaskShare,
     Trial,
 )
-from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.task_access import (
     public_benchmark,
@@ -400,10 +399,7 @@ async def revoke_share(
 async def _require_security_approval(session: AsyncSession, task_id: UUID) -> None:
     """Require the separate security decision before exposing a generated version."""
     # test_skill2env_portfolio covers public/share refusal and private run visibility.
-    mark = await session.scalar(
-        sa.select(Task.generated_origin).where(Task.task_id == task_id)
-    )
-    if mark == GENERATED_ORIGIN_UNAPPROVED:
+    if await session.scalar(sa.select(unapproved_origin(task_id))):
         raise VisibilityForbidden(
             "Skill2Env sharing requires a security approval; request sharing first"
         )
