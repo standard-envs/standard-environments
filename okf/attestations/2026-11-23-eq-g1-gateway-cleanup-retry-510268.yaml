@@ -40,3 +40,10 @@
   status: pass
   method: "Read the gateway cleanup passage and the login sweep query against the headless-review PostgreSQL regressions for job and judge route releases. Scoped reread."
   details: "A due pass can clean a stale entry its key release made eligible while leaving unrelated work for an ask."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/g1-gateway-cleanup-retry"
+  at: "2026-11-23T10:40:18.949710Z"
+  kind: reread
+  status: pass
+  method: "Read the Gateway cleanup passage against the disjoint request and the typed request, result, and continuation witnesses. Scoped reread."
+  details: "A known version is sent in one request set. Temporal fixture replays the pre-G1 main commands."

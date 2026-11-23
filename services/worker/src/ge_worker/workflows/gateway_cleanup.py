@@ -166,11 +166,18 @@ class GatewayCleanupWorkflow:
                 continue
 
             self.asked = False
+            due_versions = set(due)
             try:
                 result = await workflow.execute_activity(
                     "gateway_cleanup_pass",
                     CleanupRequest(
-                        held=list(retries), due=due, include_new=include_new
+                        held=[
+                            version
+                            for version in retries
+                            if version not in due_versions
+                        ],
+                        due=due,
+                        include_new=include_new,
                     ),
                     start_to_close_timeout=timedelta(minutes=30),
                     heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),

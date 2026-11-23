@@ -297,7 +297,7 @@ async def test_asks_keep_old_versions_held_filter_to_due_and_clear_replacements(
     before_due = len(released)
     due = await service.run_gateway_cleanup(
         CleanupRequest(
-            held=[*first.refused, *replacement.refused, alias_only_version],
+            held=[*replacement.refused, alias_only_version],
             due=[old_job, old_route, old_login, old_context],
             include_new=False,
         )
@@ -317,7 +317,6 @@ async def test_asks_keep_old_versions_held_filter_to_due_and_clear_replacements(
     before_alias_retry = len(released)
     alias_retry = await service.run_gateway_cleanup(
         CleanupRequest(
-            held=[alias_only_version],
             due=[alias_only_version],
             include_new=False,
         )
@@ -397,7 +396,7 @@ async def test_a_due_key_release_cleans_only_the_entry_it_unblocks(
         assert await service._release_gateway_route(job)
     await session.commit()
     retry = await service.run_gateway_cleanup(
-        CleanupRequest(held=initial.refused, due=initial.refused, include_new=False)
+        CleanupRequest(due=initial.refused, include_new=False)
     )
 
     assert lifecycle.forgotten == [alias]
@@ -455,7 +454,7 @@ async def test_a_due_locked_context_is_retained_without_deleting_its_secret(
             )
             assert locked is not None
             held = await service.run_gateway_cleanup(
-                CleanupRequest(held=[version], due=[version], include_new=False)
+                CleanupRequest(due=[version], include_new=False)
             )
             assert held.retained == [version]
             assert held.refused == []
@@ -466,7 +465,7 @@ async def test_a_due_locked_context_is_retained_without_deleting_its_secret(
             await lock_session.close()
 
         released = await service.run_gateway_cleanup(
-            CleanupRequest(held=[version], due=[version], include_new=False)
+            CleanupRequest(due=[version], include_new=False)
         )
         assert released.retained == []
         assert released.refused == []

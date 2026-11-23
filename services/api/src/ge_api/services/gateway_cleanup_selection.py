@@ -159,6 +159,8 @@ def cleanup_selected(
     unblocked: sa.ColumnElement[bool] | None = None,
 ) -> sa.ColumnElement[bool]:
     """Select due and allowed new targets, excluding this pass's attempts."""
+    # Review: deadlines belong to one deployment's workflow. Shared readers keep
+    # their existing eligibility across deployments on the same database.
     allowed = cleanup_matches(model, request.due)
     allow_new = sa.true() if request.include_new else unblocked
     if allow_new is not None:

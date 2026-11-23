@@ -1460,6 +1460,8 @@ class JobService:
                 "gateway route release failed for %s: %s", job_id, diagnostic
             )
 
+    # Review: the versioned pass supplies bookkeeping to all four readers. The dual
+    # parameters retire with the no-argument activity after old histories drain.
     async def _release_job_routes(
         self,
         session: AsyncSession,
@@ -7139,8 +7141,8 @@ class JobService:
             refused_contexts,
         )
         if request is not None:
-            held = set(request.held)
-            known = (held | set(refused_versions)) - successful_versions
+            requested = set(request.held) | set(request.due)
+            known = (requested | set(refused_versions)) - successful_versions
             async with self._sessionmaker() as session:
                 pending = set(
                     await retained_cleanup_versions(
@@ -7157,7 +7159,7 @@ class JobService:
             ]
             return CleanupResult(
                 refused=refused_versions,
-                retained=list((held & pending) - set(refused_versions)),
+                retained=list((requested & pending) - set(refused_versions)),
                 completed=len(successful_versions),
             )
         left = len(refused_routes) + len(refused_entries) + len(refused_contexts)

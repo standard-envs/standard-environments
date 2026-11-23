@@ -22,7 +22,7 @@ class CleanupVersion:
 
 @dataclass(frozen=True)
 class CleanupRequest:
-    """Known refusals, those now due, and whether the pass can take new work."""
+    """Refusals still waiting, refusals due now, and whether to scan new work."""
 
     held: list[CleanupVersion] = field(default_factory=list)
     due: list[CleanupVersion] = field(default_factory=list)
