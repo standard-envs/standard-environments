@@ -6074,9 +6074,8 @@ class JobService:
     ) -> None:
         """423: fail a PENDING job whose Studio load failed or timed out."""
         for job_id, (error, retryable) in load_failures.items():
-            # test_row_lock_strength fails this site if it goes back to FOR UPDATE. FOR
-            # NO KEY UPDATE still makes a second writer wait (Postgres, 2026-11-23), so
-            # the PENDING check below stays serialized.
+            # FOR NO KEY UPDATE still makes a second writer wait, so the PENDING check
+            # below stays serialized; FOR UPDATE here would block foreign-key checks.
             job = await session.get(
                 JobSubmission,
                 job_id,
