@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/eq-slow-score-marks"
+  at: "2026-11-23T15:21:11.881996Z"
+  kind: reread
+  status: pass
+  method: "Read the edited score drain timing and logging passages against drain, its cursor events, Session commit and rollback hooks, owner locking, and model setup marking. Scoped reread."
+  details: "The score drain reports marks sub-laps, the cursor time and the outer commit window for successful projection."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/eq-slow-score-marks"
+  at: "2026-11-23T15:24:56.394531Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched score_projection.drain, timing, and campaign_ms in the event-chain section. Did not reread the rest of the note."
+  details: "The campaign update still runs in its original lap. The changed Analyze board note describes only added log fields."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/eq-slow-score-marks"
+  at: "2026-11-23T15:24:57.283517Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched score_projection, Session hooks, and score drain in outcome classification. Did not reread the full note."
+  details: "The Session hooks emit measurements only. They leave projection and outcome classification unchanged."

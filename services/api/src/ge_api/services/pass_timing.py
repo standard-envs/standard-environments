@@ -6,7 +6,7 @@ from __future__ import annotations
 import time
 from collections import Counter
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Literal, get_args
@@ -95,6 +95,31 @@ def lap(
         yield
     finally:
         laps[step] = laps.get(step, 0.0) + clock() - start
+
+
+DrainBoardStep = Literal["owner_lock", "holdings", "mark_select", "mark_write"]
+DRAIN_BOARD_STEPS = get_args(DrainBoardStep)
+
+
+@dataclass
+class DrainBoardTiming:
+    """Board work performed inside one score drain."""
+
+    clock: Callable[[], float]
+    laps: dict[str, float] = field(default_factory=dict)
+    owners: set[tuple[str, UUID]] = field(default_factory=set)
+    setup_rows: int = 0
+
+
+DRAIN_BOARD_TIMING: ContextVar[DrainBoardTiming | None] = ContextVar(
+    "drain_board_timing", default=None
+)
+
+
+def drain_board_lap(step: DrainBoardStep) -> AbstractContextManager[None]:
+    """Time this part of board marking when it runs inside a score drain."""
+    timing = DRAIN_BOARD_TIMING.get()
+    return nullcontext() if timing is None else lap(timing.laps, step, timing.clock)
 
 
 @dataclass

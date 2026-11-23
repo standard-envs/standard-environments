@@ -6,20 +6,39 @@ from __future__ import annotations
 import inspect
 import logging
 import re
+import time as clock
 from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_campaign_cells import _campaign, _trial
+from test_custom_benchmark_rounds_api import (
+    OWNER,
+)
+from test_custom_benchmark_rounds_api import (
+    _benchmark as _score_benchmark,
+)
+from test_custom_benchmark_rounds_api import (
+    _group as _score_group,
+)
+from test_custom_benchmark_rounds_api import (
+    _trial as _score_trial,
+)
+from test_leaderboard_model_refresh import _settings as _model_settings
 
+from ge_api.db.tables import ScoreRefreshQueue, TrialOutcome, User
 from ge_api.services import (
     analyze_stats,
     campaign_cells,
     comparison_verdicts,
+    leaderboard_model_refresh,
     run_ends,
     score_projection,
 )
+from ge_api.services.pass_timing import DRAIN_BOARD_TIMING
+from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 from ge_core.process_logging import configure_process_logging
 from ge_worker.settings import WorkerSettings
@@ -28,7 +47,9 @@ from ge_worker.settings import WorkerSettings
 DRAIN_LINE = re.compile(
     r"score drain families=(\d+) jobs=(\d+) statements=(\d+) skip_ms=\d+"
     r" projection_ms=\d+ run_lock_ms=\d+ marks_ms=\d+ campaign_ms=\d+"
-    r" comparisons_ms=\d+ total_ms=\d+"
+    r" comparisons_ms=\d+ total_ms=\d+ turn_lock_ms=\d+ owner_lock_ms=\d+"
+    r" holdings_ms=\d+ mark_select_ms=\d+ mark_write_ms=\d+ owners=\d+"
+    r" setup_rows=\d+ db_ms=\d+ projection_to_commit_ms=\d+"
 )
 
 #: Each process's root level: `ge_api/main.py` sets WARNING, the worker its settings'
@@ -66,6 +87,18 @@ def _drain_lines(caplog) -> list[str]:
 def _fields(line: str) -> dict[str, int]:
     """The line's named numbers."""
     return {k: int(v) for k, v in (part.split("=") for part in line.split()[2:])}
+
+
+async def _benchmark_with_a_model_setup(session):
+    """A committed benchmark run and setup that a later score drain marks."""
+    session.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
+    await session.flush()
+    benchmark, tasks = await _score_benchmark(session, count=1)
+    group = await _score_group(session, benchmark, tasks)
+    await session.commit()
+    await _model_settings(session, benchmark, tasks)
+    await session.commit()
+    return group, tasks[0]
 
 
 @pytest.mark.parametrize("process", sorted(PROCESS_ROOT_LEVELS))
@@ -174,9 +207,10 @@ async def test_a_drain_that_raises_still_logs_what_it_counted(
         await _end_a_job(session, jobs[0], caplog)
     await session.rollback()
 
-    assert [(f["families"], f["jobs"]) for f in map(_fields, _drain_lines(caplog))] == [
-        (1, 1)
-    ]
+    [line] = _drain_lines(caplog)
+    fields = _fields(line)
+    assert (fields["families"], fields["jobs"]) == (1, 1)
+    assert fields["projection_to_commit_ms"] == 0
 
 
 async def test_a_failure_escaping_the_family_loop_still_logs_its_marks(
@@ -228,3 +262,191 @@ async def test_a_drain_whose_rows_are_all_unscored_logs_no_families(
     lines = await _end_a_job(session, jobs[0], caplog)
 
     assert [(f["families"], f["jobs"]) for f in map(_fields, lines)] == [(0, 0)]
+
+
+async def test_real_mark_phases_and_commit_window_are_measured(
+    isolated_engine, caplog, monkeypatch
+) -> None:
+    """Measure the lock, selection, write and commit laps on a real owner."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        group, task = await _benchmark_with_a_model_setup(session)
+        caplog.clear()
+        offset = [0.0]
+        projected = [False]
+        after_projection = [0.0]
+        injected = {
+            "turn_lock": 0.0,
+            "owner_lock": 0.0,
+            "holdings": 0.0,
+            "mark_select": 0.0,
+            "mark_write": 0.0,
+        }
+        real_monotonic = clock.monotonic
+        monkeypatch.setattr(
+            score_projection,
+            "time",
+            SimpleNamespace(monotonic=lambda: real_monotonic() + offset[0]),
+        )
+
+        def spend(phase: str, seconds: float) -> None:
+            """Add a controlled delay while retaining real cursor elapsed time."""
+            offset[0] += seconds
+            injected[phase] += seconds
+            if projected[0]:
+                after_projection[0] += seconds
+
+        project = score_projection.project_changes
+        failed_cursor_states: list[str | None] = []
+
+        async def projected_changes(session, changes):
+            """Exercise one rolled-back database error, then run the real projection."""
+            if not failed_cursor_states:
+                connection = (await session.connection()).sync_connection
+                statement = "SELECT 1 / 0"
+
+                def delay_failed_cursor(_conn, _cursor, sql, *_args) -> None:
+                    """Add four seconds inside this statement's cursor interval."""
+                    if sql == statement:
+                        offset[0] += 4.0
+
+                sa.event.listen(
+                    connection, "before_cursor_execute", delay_failed_cursor
+                )
+                try:
+                    async with session.begin_nested():
+                        await session.execute(sa.text(statement))
+                except DBAPIError as exc:
+                    failed_cursor_states.append(getattr(exc.orig, "sqlstate", None))
+                finally:
+                    sa.event.remove(
+                        connection, "before_cursor_execute", delay_failed_cursor
+                    )
+            rows = await project(session, changes)
+            projected[0] = True
+            return rows
+
+        monkeypatch.setattr(score_projection, "project_changes", projected_changes)
+
+        def spend_in(module, name: str, phase: str, seconds: float) -> None:
+            """Add time around *module.name* while its real database work still runs."""
+            real = getattr(module, name)
+
+            async def timed(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+                """Spend this phase's controlled time, then call the real operation."""
+                if DRAIN_BOARD_TIMING.get() is not None:
+                    spend(phase, seconds)
+                return await real(*args, **kwargs)
+
+            monkeypatch.setattr(module, name, timed)
+
+        spend_in(score_projection, "lock_runs", "turn_lock", 1.0)
+        spend_in(analyze_stats, "lock_owners", "owner_lock", 1.25)
+        spend_in(analyze_stats, "family_owners", "holdings", 1.5)
+        spend_in(analyze_stats, "_storing", "mark_select", 2.0)
+        spend_in(leaderboard_model_refresh, "mark_setups", "mark_write", 2.5)
+
+        _job, trial = await _score_trial(session, group, task, reward=0.5)
+        await session.commit()
+
+        assert failed_cursor_states == ["22012"]
+        assert all(injected.values())
+        [line] = _drain_lines(caplog)
+        fields = _fields(line)
+        assert fields["turn_lock_ms"] >= round(injected["turn_lock"] * 1000)
+        assert fields["owner_lock_ms"] >= round(injected["owner_lock"] * 1000)
+        assert fields["holdings_ms"] >= round(injected["holdings"] * 1000)
+        assert fields["mark_select_ms"] >= round(injected["mark_select"] * 1000)
+        assert fields["mark_write_ms"] >= round(injected["mark_write"] * 1000)
+        assert fields["owners"] == 1
+        assert fields["setup_rows"] == 1
+        assert fields["db_ms"] >= 4000
+        assert fields["projection_to_commit_ms"] >= round(after_projection[0] * 1000)
+        assert fields["projection_to_commit_ms"] > 0
+
+        assert (
+            await session.scalar(
+                sa.select(TrialOutcome.trial_id).where(
+                    TrialOutcome.trial_id == trial.trial_id
+                )
+            )
+            == trial.trial_id
+        )
+        assert (
+            await session.scalar(
+                sa.select(ScoreRefreshQueue.queue_id).where(
+                    ScoreRefreshQueue.task_org == task.org,
+                    ScoreRefreshQueue.task_name == task.name,
+                )
+            )
+            is None
+        )
+
+
+async def test_a_drain_without_a_successful_projection_has_no_commit_window(
+    isolated_engine, caplog, monkeypatch
+) -> None:
+    """Failed projection attempts keep their queue rows and log a zero commit lap."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        group, task = await _benchmark_with_a_model_setup(session)
+        caplog.clear()
+        attempts = [0]
+
+        async def fail_projection(*_args, **_kwargs):  # noqa: ANN002, ANN003
+            """Fail each isolated projection with the transient database state."""
+            attempts[0] += 1
+            raise DBAPIError("SELECT 1", {}, _SerializationFailure())
+
+        monkeypatch.setattr(score_projection, "project_changes", fail_projection)
+        _job, trial = await _score_trial(session, group, task, reward=0.5)
+        await session.commit()
+
+        [line] = _drain_lines(caplog)
+        fields = _fields(line)
+        assert attempts[0] == score_projection.TRANSIENT_ATTEMPTS
+        assert fields["projection_to_commit_ms"] == 0
+        assert (
+            await session.scalar(
+                sa.select(TrialOutcome.trial_id).where(
+                    TrialOutcome.trial_id == trial.trial_id
+                )
+            )
+            is None
+        )
+        queued = (
+            await session.scalars(
+                sa.select(ScoreRefreshQueue).where(
+                    ScoreRefreshQueue.task_org == task.org,
+                    ScoreRefreshQueue.task_name == task.name,
+                )
+            )
+        ).all()
+        assert any(row.job_id == trial.job_id for row in queued)
+        assert all(row.failed_at is not None for row in queued)
+
+
+async def test_a_successful_drain_does_not_report_a_commit_on_outer_rollback(
+    isolated_engine, caplog
+) -> None:
+    """A successful projection waits for the enclosing transaction's outcome."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session:
+        group, task = await _benchmark_with_a_model_setup(session)
+        caplog.clear()
+        await _score_trial(session, group, task, reward=0.5)
+        await score_projection.project_pending(session)
+        assert not _drain_lines(caplog)
+
+        await session.rollback()
+
+    [line] = _drain_lines(caplog)
+    fields = _fields(line)
+    assert fields["jobs"] == 1
+    assert fields["projection_to_commit_ms"] == 0

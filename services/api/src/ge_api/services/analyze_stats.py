@@ -143,7 +143,12 @@ from ge_api.services.metric_registry import (
 )
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
-from ge_api.services.pass_timing import pass_count, pass_lap
+from ge_api.services.pass_timing import (
+    DRAIN_BOARD_TIMING,
+    drain_board_lap,
+    pass_count,
+    pass_lap,
+)
 
 # Review (this import closes a cycle through the retry scheduler) does not hold: the
 # scheduler loads the score projection, which loads neither this module nor it.
@@ -2727,15 +2732,18 @@ async def family_owners(
 async def lock_family_owners(session: AsyncSession, families: Iterable[Family]) -> None:
     """Take the owner locks of every owner holding these families or a returned fork's
     parent, which is the set `mark_family_boards` marks, before any mark."""
-    changed = await _with_returned_parents(session, families)
-    held = {owner for _, owner in await family_owners(session, changed)}
+    with drain_board_lap("holdings"):
+        changed = await _with_returned_parents(session, families)
+        held = {owner for _, owner in await family_owners(session, changed)}
     # Review (Codex P2, #2492) does not hold: a pass repeats only when a benchmark
     # committed between its lock and re-read, and `held` only grows, so a bound on
     # passes would be a cap with no incident behind it (CLAUDE.md Code rule 12).
     while True:
         async with session.begin_nested() as attempt:
-            await lock_owners(session, held)
-            found = {owner for _, owner in await family_owners(session, changed)}
+            with drain_board_lap("owner_lock"):
+                await lock_owners(session, held)
+            with drain_board_lap("holdings"):
+                found = {owner for _, owner in await family_owners(session, changed)}
             if found <= held:
                 return
             # A holder committed while a lock was awaited may sort below a held one,
@@ -2817,39 +2825,46 @@ async def mark_family_boards(
 ) -> list[tuple[str, UUID]]:
     """Mark the boards of these families or a returned fork's parent (a score mark with
     *changes*) that may count *jobs*, only held ones if *held_only*; returns owners."""
-    changed = await _with_returned_parents(session, families)
+    with drain_board_lap("holdings"):
+        changed = await _with_returned_parents(session, families)
     # A board cannot count a run its builder may not read, and a mark replicates to
     # every reader, so such a run would show another account's activity (issue 1830).
     # The projection rewrites each job's whole lineage, so its retries count too.
     from ge_api.services.score_projection import lineage_jobs
 
-    change = None if jobs is None else CountedBy(await lineage_jobs(session, [*jobs]))
-    # Review (#1830, batch these per-owner reads) kept: the loop already read per owner,
-    # this adds a few reads on each owner's own rows, and Evidence rule 4 asks for a
-    # measured slow drain before an optimization; none is recorded.
+    with drain_board_lap("mark_select"):
+        change = (
+            None if jobs is None else CountedBy(await lineage_jobs(session, [*jobs]))
+        )
+    # Nov 23: stored overlap took under 1 ms median in the one-owner reproduction.
     owners: list[tuple[str, UUID]] = []
-    holdings = [
-        (kind, await kind.holdings(session, changed, None)) for kind in BOARD_OWNERS
-    ]
+    with drain_board_lap("holdings"):
+        holdings = [
+            (kind, await kind.holdings(session, changed, None)) for kind in BOARD_OWNERS
+        ]
     # Every owner's lock comes before the first mark; a drain holds them already.
-    await lock_owners(session, {owner for _, held in holdings for owner in held})
+    with drain_board_lap("owner_lock"):
+        await lock_owners(session, {owner for _, held in holdings for owner in held})
     # Review (#1830, a stored trial on a family no longer held) does not hold: a save
     # that stops comparing a family marks the group's boards (`DEFINITION`), and
     # their rebuild stops storing its trials, so no board keeps serving one unmarked.
+    timing = DRAIN_BOARD_TIMING.get()
     for kind, holders in holdings:
         for owner_id, held in holders.items():
-            counted = None if change is None else change.on(held)
-            boards = await kind.affected(session, owner_id, changed, counted)
-            if counted is not None:
-                # Review (#1830, family-filter these) does not hold: a board storing a
-                # trial of the change counts that trial, whatever family it was asked
-                # about, so the trial's change is the board's to recalculate.
-                stored = await _storing(session, kind, owner_id, counted)
-                boards = list(dict.fromkeys([*boards, *stored]))
-            if held_only and boards:
-                # A pause builds only what a score mark holds (`release_paused`).
-                marks = await marks_of(session, boards)
-                boards = [b for b in boards if b in marks and marks[b][1] == SCORE]
+            if timing is not None:
+                timing.owners.add((kind.kind, owner_id))
+            with drain_board_lap("mark_select"):
+                counted = None if change is None else change.on(held)
+                boards = await kind.affected(session, owner_id, changed, counted)
+                if counted is not None:
+                    # Review (#1830): a stored trial counts even if its family was not
+                    # asked about, so the board must see the trial's change.
+                    stored = await _storing(session, kind, owner_id, counted)
+                    boards = list(dict.fromkeys([*boards, *stored]))
+                if held_only and boards:
+                    # A pause builds only what a score mark holds (`release_paused`).
+                    marks = await marks_of(session, boards)
+                    boards = [b for b in boards if b in marks and marks[b][1] == SCORE]
             # A score mark reaches only the setups that saved a changed family.
             models = await mark_model_group_settings(
                 session,
@@ -2862,13 +2877,15 @@ async def mark_family_boards(
                 held_only=held_only,
             )
             if boards:
-                await mark_boards(session, boards, why, changes)
-            rounds = (
-                kind.kind == "benchmark"
-                and not boards
-                and not models
-                and await _rounds_owner(session, owner_id, held, counted, held_only)
-            )
+                with drain_board_lap("mark_write"):
+                    await mark_boards(session, boards, why, changes)
+            with drain_board_lap("mark_select"):
+                rounds = (
+                    kind.kind == "benchmark"
+                    and not boards
+                    and not models
+                    and await _rounds_owner(session, owner_id, held, counted, held_only)
+                )
             if boards or models or rounds:
                 owners.append((kind.kind, owner_id))
     return owners
