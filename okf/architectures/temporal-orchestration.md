@@ -519,8 +519,10 @@ leave the loop to finish the range it started with. A `configure` signal
 sets the bound from its next tick, so a run already open at 180 ends at the new 40 on its next
 iteration. The patch id is `reconcile-bound-from-configure/<tick>`, one per consumed configure:
 Temporal memoizes a replayed answer per id for the whole run, so a single id would replay a
-pre-patch configure's `False` onto a later live one. Histories recorded before the patch keep the
-start bound. Startup signal-with-starts it with
+pre-patch configure's `False` onto a later live one. Histories recorded before
+`reconcile-bound-from-configure/<tick>` keep that start bound until
+`reconcile-adopt-iteration-bound` ends the run at the new count, and a run still
+under that count continues until it reaches it. Startup signal-with-starts it with
 id conflict policy use-existing: the first start creates it, a later one only delivers a
 `configure` signal with the current registry and tick, so a deploy that adds a row reaches the
 running loop without restarting it and a second start is a no-op. A worker restart changes
