@@ -16,8 +16,25 @@ from test_preparation_awaiter import DIGEST, _jobs, _rows, _SignalClient
 from ge_api.db.tables import JobSubmission
 from ge_core.config import TemporalSettings
 from ge_worker.activities import JobActivities
+from ge_worker.service import _held_image_group_of
 
 pytest_plugins = ["test_preparation_awaiter"]
+
+
+def _hold_pinned_on_probe_failure(lane) -> None:
+    """Make the fake registry's outage apply to exact digest reads too."""
+    inspect = lane.runner.inspect_runner_image
+
+    async def inspect_pinned(reference=None):
+        """Fail pinned reads only while the configured registry outage remains."""
+        if reference is not None and any(
+            reason.startswith("gcpbatch_probe_failed") for reason in lane.runner.reasons
+        ):
+            lane.runner.inspections.append(reference)
+            return list(lane.runner.reasons), None
+        return await inspect(reference)
+
+    lane.runner.inspect_runner_image = inspect_pinned
 
 
 async def test_two_image_holds_arm_only_the_oldest_head(lane, sessions) -> None:
@@ -73,7 +90,9 @@ async def test_late_commit_cannot_displace_a_registered_head(lane, sessions) -> 
         [before] = await _rows(sessions, [fast])
         assert before.due_at is not None
         await slow_session.commit()
-    await lane.service._held_preparation_token(slow, "run-1", lane.identity)
+    await lane.service._held_preparation_token(
+        slow, "run-1", _held_image_group_of(before)
+    )
     rows = {row.job_id: row for row in await _rows(sessions, [slow, fast])}
     assert rows[fast].runner_image_held_at < rows[slow].runner_image_held_at
     assert rows[fast].due_at == before.due_at
@@ -183,7 +202,10 @@ async def test_release_waits_for_group_without_holding_head_row(lane, sessions) 
     try:
         await asyncio.wait_for(entered.wait(), timeout=10)
         async with sessions() as holder:
-            await lane.service._lock_held_preparation_group(holder, lane.identity)
+            [held] = await _rows(sessions, [head])
+            await lane.service._lock_held_preparation_group(
+                holder, _held_image_group_of(held)
+            )
             proceed.set()
             await asyncio.wait_for(waiting_for_group.wait(), timeout=10)
             locked = await holder.scalar(
@@ -201,10 +223,13 @@ async def test_release_waits_for_group_without_holding_head_row(lane, sessions) 
             await asyncio.gather(task, return_exceptions=True)
 
 
+@pytest.mark.parametrize(
+    "proof_changed", [False, True], ids=["same-proof", "new-proof"]
+)
 async def test_repeated_prepare_during_release_still_wakes_followers(
-    lane, sessions
+    lane, sessions, proof_changed
 ) -> None:
-    """A second look cannot clear the head before its group is released."""
+    """A repeated look releases only the group whose completed proof still matches."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     head, follower = await _jobs(sessions, 2)
     for job_id in (head, follower):
@@ -243,6 +268,16 @@ async def test_repeated_prepare_during_release_still_wakes_followers(
     try:
         await asyncio.wait_for(releasing.wait(), timeout=10)
         assert await lane.service.prepare_wait(head, "run-1") is False
+        if proof_changed:
+            async with sessions() as session:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == head)
+                    .values(
+                        runner_image_digest=DIGEST.rsplit(":", 1)[0] + ":" + "2" * 64
+                    )
+                )
+                await session.commit()
         proceed.set()
         assert await asyncio.wait_for(first, timeout=10) is False
     finally:
@@ -250,8 +285,11 @@ async def test_repeated_prepare_during_release_still_wakes_followers(
             first.cancel()
             await asyncio.gather(first, return_exceptions=True)
     [row] = await _rows(sessions, [follower])
-    assert row.runner_image_held_at is None
-    assert row.look_at is not None
+    if proof_changed:
+        assert row.runner_image_held_at is not None
+    else:
+        assert row.runner_image_held_at is None
+        assert row.look_at is not None
 
 
 async def test_an_early_follower_wake_does_not_probe(lane, sessions) -> None:
@@ -437,6 +475,289 @@ async def test_a_settled_build_authorizes_the_held_head_now(lane, sessions) -> N
     assert await lane.service.prepare_wait(job_id, "run-1") is False
 
 
+async def test_settled_replacement_releases_unpinned_follower(lane, sessions) -> None:
+    """A follower can use a settled build while an exact-digest head stays held."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    head, follower = await _jobs(sessions, 2)
+    _hold_pinned_on_probe_failure(lane)
+    old_digest = DIGEST.rsplit(":", 1)[0] + ":" + "1" * 64
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head)
+            .values(
+                runner_image_workflow_id=lane.identity,
+                runner_image_digest=old_digest,
+                runner_image_run_id="old-build",
+                runner_image_started_at=sa.func.clock_timestamp(),
+            )
+        )
+        await session.commit()
+    for job_id in (head, follower):
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    lane.runner.reasons = ["runner_image_behind_contract: old"]
+    await lane.service.prepare_runner_images()
+    assert sorted(
+        await lane.service.settle_preparation(lane.request.workflow_id, "ready", DIGEST)
+    ) == sorted([head, follower])
+    probes = len(lane.runner.inspections)
+    assert await lane.service.prepare_wait(follower, "run-1") is False
+    assert len(lane.runner.inspections) == probes
+    rows = {row.job_id: row for row in await _rows(sessions, [head, follower])}
+    assert rows[follower].runner_image_digest == DIGEST
+    assert rows[head].runner_image_digest == old_digest
+
+
+@pytest.mark.parametrize("target_is_head", [True, False], ids=["head", "follower"])
+@pytest.mark.parametrize("pinned", [True, False], ids=["pinned", "unpinned"])
+async def test_settled_ready_verdict_parity(
+    lane, sessions, target_is_head, pinned
+) -> None:
+    """A settled ready build lets every matching job leave its preparation hold."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    head, follower = await _jobs(sessions, 2)
+    target = head if target_is_head else follower
+    if pinned:
+        _hold_pinned_on_probe_failure(lane)
+        async with sessions() as session:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id.in_([head, follower]))
+                .values(
+                    runner_image_workflow_id=lane.identity,
+                    runner_image_digest=DIGEST,
+                    runner_image_run_id="retained-run",
+                    runner_image_started_at=sa.func.clock_timestamp(),
+                )
+            )
+            await session.commit()
+    for job_id in (head, follower):
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    lane.runner.reasons = ["runner_image_behind_contract: old"]
+    await lane.service.prepare_runner_images()
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_([head, follower]))
+            .values(look_at=None)
+        )
+        await session.commit()
+    woken = await lane.service.settle_preparation(
+        lane.request.workflow_id, "ready", DIGEST
+    )
+    assert sorted(woken) == sorted([head, follower])
+    rows = await _rows(sessions, [head, follower])
+    assert all(row.look_at is not None for row in rows)
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    assert await activities._wake(woken) == 2
+    assert sorted(client.woken) == sorted([f"job-{head}", f"job-{follower}"])
+    assert await lane.service.prepare_wait(target, "run-1") is False
+    [row] = await _rows(sessions, [target])
+    assert row.runner_image_digest == DIGEST and row.wait_reason is None
+    if pinned:
+        assert row.runner_image_run_id == "retained-run"
+
+
+async def test_mismatched_pinned_row_checks_its_own_digest(lane, sessions) -> None:
+    """A different pinned digest is never replaced by a shared ready verdict."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    head, follower = await _jobs(sessions, 2)
+    _hold_pinned_on_probe_failure(lane)
+    old_digest = DIGEST.rsplit(":", 1)[0] + ":" + "1" * 64
+    async with sessions() as session:
+        for job_id, digest in ((head, DIGEST), (follower, old_digest)):
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(
+                    runner_image_workflow_id=lane.identity,
+                    runner_image_digest=digest,
+                    runner_image_run_id="retained-run",
+                    runner_image_started_at=sa.func.clock_timestamp(),
+                )
+            )
+        await session.commit()
+    for job_id in (head, follower):
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    lane.runner.reasons = ["runner_image_behind_contract: old"]
+    await lane.service.prepare_runner_images()
+    await lane.service.settle_preparation(lane.request.workflow_id, "ready", DIGEST)
+    probes = len(lane.runner.inspections)
+    assert await lane.service.prepare_wait(follower, "run-1") is False
+    assert len(lane.runner.inspections) == probes + 1
+    [row] = await _rows(sessions, [follower])
+    assert row.runner_image_digest == old_digest
+    assert row.runner_image_run_id == "retained-run"
+
+
+async def test_distinct_pinned_digest_does_not_wait_for_missing_head(
+    lane, sessions
+) -> None:
+    """A present pinned digest proceeds after one missing-digest head pass."""
+    head, follower = await _jobs(sessions, 2)
+    missing_digest = DIGEST.rsplit(":", 1)[0] + ":" + "1" * 64
+    present_digest = DIGEST.rsplit(":", 1)[0] + ":" + "2" * 64
+    unavailable = True
+    inspections = []
+
+    async def inspect(reference=None):
+        """Start both rows held, then return one missing and one present digest."""
+        inspections.append(reference)
+        if unavailable:
+            return ["gcpbatch_probe_failed: ImageResolveError: unavailable"], None
+        if reference == missing_digest:
+            return [f"runner_image_missing: {missing_digest}"], None
+        return [], reference
+
+    lane.runner.inspect_runner_image = inspect
+    async with sessions() as session:
+        for job_id, digest in ((head, missing_digest), (follower, present_digest)):
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(
+                    runner_image_workflow_id=lane.identity,
+                    runner_image_digest=digest,
+                    runner_image_run_id="retained-run",
+                    runner_image_started_at=sa.func.clock_timestamp(),
+                )
+            )
+        await session.commit()
+    for job_id in (head, follower):
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    unavailable = False
+    if hasattr(JobSubmission, "runner_image_retry_at"):
+        held = await _rows(sessions, [head, follower])
+        assert all(row.due_at == row.runner_image_retry_at for row in held)
+        assert all(row.due_at is not None for row in held)
+        async with sessions() as session:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id.in_([head, follower]))
+                .values(
+                    runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+                    due_at=sa.func.now() - timedelta(seconds=1),
+                )
+            )
+            await session.commit()
+        lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+        client = _SignalClient()
+        activities = JobActivities(
+            lane.service, client, TemporalSettings(), host_queue=None
+        )
+        assert await activities.retry_held_preparation() == 2
+        assert sorted(client.woken) == sorted([f"job-{head}", f"job-{follower}"])
+    assert await lane.service.prepare_wait(head, "run-1") is True
+    assert await lane.service.prepare_wait(follower, "run-1") is False
+    [row] = await _rows(sessions, [follower])
+    assert row.runner_image_digest == present_digest
+    assert row.runner_image_run_id == "retained-run"
+    assert missing_digest in inspections and present_digest in inspections
+
+
+async def test_same_pinned_digest_shares_one_retry_head(lane, sessions) -> None:
+    """Rows with one pinned digest still elect only one retry head."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+
+    async def unavailable(reference=None):
+        """Hold the exact digest without substituting a shared verdict."""
+        return ["gcpbatch_probe_failed: ImageResolveError: unavailable"], None
+
+    lane.runner.inspect_runner_image = unavailable
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_(ids))
+            .values(
+                runner_image_workflow_id=lane.identity,
+                runner_image_digest=DIGEST,
+                runner_image_run_id="retained-run",
+                runner_image_started_at=sa.func.clock_timestamp(),
+            )
+        )
+        await session.commit()
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    [head] = await lane.service.held_preparation_heads()
+    if hasattr(JobSubmission, "runner_image_retry_at"):
+        async with sessions() as session:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == head)
+                .values(
+                    runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+                    due_at=sa.func.now() - timedelta(seconds=1),
+                )
+            )
+            await session.commit()
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    assert await activities.retry_held_preparation() == 1
+    assert client.woken == [f"job-{head}"]
+
+
+async def test_ready_follower_waits_for_build_before_locking_job(
+    lane, sessions
+) -> None:
+    """A build writer can take the group and follower while a ready read waits."""
+    from ge_api.db.tables import PreparationBuild
+
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    head, follower = await _jobs(sessions, 2)
+    for job_id in (head, follower):
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    lane.runner.reasons = ["runner_image_behind_contract: old"]
+    await lane.service.prepare_runner_images()
+    await lane.service.settle_preparation(lane.request.workflow_id, "ready", DIGEST)
+    waiting = asyncio.Event()
+
+    def watch_build(_conn, _cursor, statement, _parameters, _context, _many):
+        """Observe the ready verdict's shared-lock attempt."""
+        if "preparation_builds" in statement and "FOR SHARE" in statement:
+            waiting.set()
+
+    engine = sessions.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", watch_build)
+    task = None
+    try:
+        async with sessions() as holder:
+            await holder.execute(
+                sa.select(PreparationBuild.workflow_id)
+                .where(
+                    PreparationBuild.deployment == lane.service.deployment,
+                    PreparationBuild.workflow_id == lane.request.workflow_id,
+                )
+                .with_for_update()
+            )
+            task = asyncio.create_task(lane.service.prepare_wait(follower, "run-1"))
+            await asyncio.wait_for(waiting.wait(), timeout=10)
+            [held] = await _rows(sessions, [follower])
+            await lane.service._lock_held_preparation_group(
+                holder, _held_image_group_of(held)
+            )
+            locked = await holder.scalar(
+                sa.select(JobSubmission.job_id)
+                .where(JobSubmission.job_id == follower)
+                .with_for_update(nowait=True)
+            )
+            assert locked == follower
+            await holder.commit()
+        assert await asyncio.wait_for(task, timeout=10) is False
+    finally:
+        event.remove(engine, "before_cursor_execute", watch_build)
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_failed_held_wake_is_rearmed_in_the_future(lane, sessions) -> None:
     """A transport error keeps the head's wake on a future retry deadline."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
@@ -501,6 +822,58 @@ async def test_delivered_deadline_authorizes_one_probe(lane, sessions) -> None:
     assert (
         retried.due_at is not None and retried.runner_image_retry_at == retried.due_at
     )
+
+
+async def test_a_locked_held_ack_does_not_block_an_unrelated_wake(
+    lane, sessions
+) -> None:
+    """A busy held job cannot hold up another job's dispatcher signal."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    head, other = await _jobs(sessions, 2)
+    assert await lane.service.prepare_wait(head, "run-1") is True
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_([head, other]))
+            .values(look_at=sa.func.clock_timestamp())
+        )
+        await session.commit()
+    seen = []
+    other_woken = asyncio.Event()
+
+    def get_handle(workflow_id):
+        """Record each signal and notify when the other job is reached."""
+
+        async def signal(_name):
+            seen.append(workflow_id)
+            if workflow_id == f"job-{other}":
+                other_woken.set()
+
+        return SimpleNamespace(signal=signal)
+
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    activities = JobActivities(
+        lane.service,
+        SimpleNamespace(get_workflow_handle=get_handle),
+        TemporalSettings(),
+        host_queue=None,
+    )
+    async with sessions() as holder:
+        await holder.execute(
+            sa.select(JobSubmission.job_id)
+            .where(JobSubmission.job_id == head)
+            .with_for_update(key_share=True)
+        )
+        task = asyncio.create_task(activities.wake_due())
+        try:
+            await asyncio.wait_for(other_woken.wait(), timeout=2)
+            await asyncio.wait_for(asyncio.shield(task), timeout=2)
+            [still_pending] = await _rows(sessions, [head])
+            assert still_pending.look_at is not None
+        finally:
+            await holder.commit()
+            await asyncio.wait_for(task, timeout=10)
+    assert f"job-{head}" in seen
 
 
 async def test_early_head_check_restores_an_uncleared_future_authorization(
@@ -741,6 +1114,60 @@ async def test_deadline_and_release_wakes_are_logged(lane, sessions, caplog) -> 
     assert f"held runner image group released head={head} followers=1" in caplog.text
     await activities.wake([follower])
     assert f"runner image wake delivered job-{follower}" in caplog.text
+
+
+async def test_deadline_log_distinguishes_dispatcher_from_old_sweep(
+    lane, sessions, caplog
+) -> None:
+    """Only a due pass labels a held wake as deadline delivery."""
+    import logging
+
+    caplog.set_level(logging.INFO, logger="ge_worker.activities")
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+
+    async def make_due():
+        """Make the committed retry eligible without a look wake."""
+        async with sessions() as session:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(
+                    look_at=None,
+                    due_at=sa.func.now() - timedelta(seconds=1),
+                    runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+                )
+            )
+            await session.commit()
+
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    activities = JobActivities(
+        lane.service, _SignalClient(), TemporalSettings(), host_queue=None
+    )
+    await make_due()
+    assert await activities.retry_held_preparation() == 1
+    assert "source=deadline" not in caplog.text
+    assert "source=compatibility_sweep" in caplog.text
+    caplog.clear()
+    await make_due()
+    await activities.wake_due()
+    assert (
+        f"held runner image wake delivered job-{job_id} source=deadline" in caplog.text
+    )
+    caplog.clear()
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(
+                look_at=sa.func.clock_timestamp(),
+                due_at=sa.func.clock_timestamp() + timedelta(seconds=30),
+            )
+        )
+        await session.commit()
+    await activities.wake_due()
+    assert "source=look" in caplog.text
 
 
 async def test_legacy_prepare_cannot_probe_a_failed_head_early(lane, sessions) -> None:

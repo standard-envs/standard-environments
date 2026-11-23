@@ -857,8 +857,11 @@ authorization and durable evidence rules.
 6. `services/worker/src/ge_worker/service.py` no longer returns a numeric look delay for
    pending runner-image state. A look that only a retry can end returns `HOLD_RETRY` and
    holds its row; image publication waits for its build's release (`AWAIT_RELEASE`).
-   The oldest held row of each deployment and image identity gets a stored 30 s
-   deadline, and a changed runner policy or settled build makes it due at once.
+   The oldest held row of each deployment, image identity and exact pinned digest
+   (or unpinned group) gets a stored 30 s deadline; a changed runner policy or
+   settled build makes it due at once.
+   Any held row can consume a matching stored ready verdict without a probe; under
+   the same selected identity a pinned row keeps its exact run and digest.
    The dispatcher delivers that wake; the existing `held-preparation-retry` row
    remains during rollout to recover an unarmed successor without an early retry.
    A release after production evidence removes that polling row. The one numeric image wait left is the 10 s

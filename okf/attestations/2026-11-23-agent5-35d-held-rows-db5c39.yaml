@@ -103,3 +103,45 @@
   status: unknown
   method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
   details: "The linked note describes a held-head retry deadline, with no changed claim here."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:13:50.360249Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ready-verdict and wake-source passages against the held adoption and dispatcher code; the rest of each note was not re-read."
+  details: "Record held ready-verdict parity and distinguish deadline, look, and sweep delivery logs."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:13:50.360249Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ready-verdict and wake-source passages against the held adoption and dispatcher code; the rest of each note was not re-read."
+  details: "Record held ready-verdict parity and distinguish deadline, look, and sweep delivery logs."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:13:50.360249Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ready-verdict and wake-source passages against the held adoption and dispatcher code; the rest of each note was not re-read."
+  details: "Record held ready-verdict parity and distinguish deadline, look, and sweep delivery logs."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:23:14.487099Z"
+  kind: reread
+  status: pass
+  method: "Read the updated held-group, ready-verdict and wake-source passages against the worker paths and digest-specific tests; the remaining note bodies were not re-read."
+  details: "Group retry heads by identity and exact digest, and identify deadline versus look and sweep wakes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:23:14.487099Z"
+  kind: reread
+  status: pass
+  method: "Read the updated held-group, ready-verdict and wake-source passages against the worker paths and digest-specific tests; the remaining note bodies were not re-read."
+  details: "Group retry heads by identity and exact digest, and identify deadline versus look and sweep wakes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:23:14.487099Z"
+  kind: reread
+  status: pass
+  method: "Read the updated held-group, ready-verdict and wake-source passages against the worker paths and digest-specific tests; the remaining note bodies were not re-read."
+  details: "Group retry heads by identity and exact digest, and identify deadline versus look and sweep wakes."

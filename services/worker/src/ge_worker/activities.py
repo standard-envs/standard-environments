@@ -517,7 +517,7 @@ class JobActivities:
                             page.order_by(table.keys[0]).limit(_PASS_LIMIT)
                         )
                     ).all()
-                await self._wake_rows(rows, table)
+                await self._wake_rows(rows, table, source="due_pass")
                 if len(rows) < _PASS_LIMIT:
                     break
                 after = rows[-1][0]
@@ -561,7 +561,9 @@ class JobActivities:
             sa.func.now(),
         ).where(*table.owned(self._service.deployment))
 
-    async def wake(self, ids: list[Any], table: WakeTable = JOBS) -> int:
+    async def wake(
+        self, ids: list[Any], table: WakeTable = JOBS, *, source: str = "event"
+    ) -> int:
         """Wake rows another writer or this pass just changed, clearing the look
         their change set."""
         if not ids:
@@ -570,18 +572,22 @@ class JobActivities:
             rows = (
                 await session.execute(self._looks(table).where(table.keys[0].in_(ids)))
             ).all()
-        return await self._wake_rows(rows, table)
+        return await self._wake_rows(rows, table, source=source)
 
-    async def _wake(self, job_ids: list[UUID]) -> int:
+    async def _wake(self, job_ids: list[UUID], *, source: str = "event") -> int:
         """Wake job rows this pass just changed."""
-        return await self.wake(job_ids)
+        return await self.wake(job_ids, source=source)
 
     async def wake_task_qa(self, session_ids: list[UUID]) -> int:
         """Wake Task QA sessions a start pass just marked."""
         return await self.wake(session_ids, TASK_QA)
 
     async def _wake_rows(
-        self, rows: Sequence[sa.Row[Any]], table: WakeTable = JOBS
+        self,
+        rows: Sequence[sa.Row[Any]],
+        table: WakeTable = JOBS,
+        *,
+        source: str = "event",
     ) -> int:
         """Signal each row's workflow, then clear each delivered look or due time unless
         a newer one landed meanwhile; how many workflows were woken."""
@@ -599,7 +605,9 @@ class JobActivities:
                 if row.runner_image_held_at is None
                 and row.runner_image_retry_at is None
             ]
-            held_woken = await _fan_out(held, self._wake_held_preparation)
+            held_woken = await _fan_out(
+                held, functools.partial(self._wake_held_preparation, source=source)
+            )
         delivered, woken = await self._signal(
             [(table.key(row), row) for row in rows], table.workflow_id
         )
@@ -632,7 +640,9 @@ class JobActivities:
                 await session.commit()
         return woken + held_woken
 
-    async def _wake_held_preparation(self, row: sa.Row[Any]) -> bool:
+    async def _wake_held_preparation(
+        self, row: sa.Row[Any], *, source: str = "event"
+    ) -> bool:
         """Deliver one held wake and fence its acknowledgment or failure retry."""
         job_id = row.job_id
         run_id = row.workflow_run_id
@@ -652,8 +662,22 @@ class JobActivities:
                 )
         else:
             failed = missing = False
-            logger.info("held runner image wake delivered %s", job_workflow_id(job_id))
+            if source == "due_pass":
+                source = "deadline" if due is not None and due <= seen_at else "look"
+            logger.info(
+                "held runner image wake delivered %s source=%s due=%s",
+                job_workflow_id(job_id),
+                source,
+                due,
+            )
         async with self._service.sessionmaker() as session:
+            free = await session.scalar(
+                sa.select(JobSubmission.job_id)
+                .where(JobSubmission.job_id == job_id)
+                .with_for_update(key_share=True, skip_locked=True)
+            )
+            if free is None:
+                return not failed and not missing
             values: dict[str, Any] = {
                 "look_at": _cleared(JobSubmission.look_at, look, seen_at),
                 "due_at": (
@@ -729,11 +753,12 @@ class JobActivities:
         )
 
     async def retry_held_preparation(self) -> int:
-        """Wake the oldest held row of each runner-image identity to try its registry
-        or Temporal again; a policy change wakes them sooner."""
+        """Wake the oldest hold per image and pinned digest for a retry; a policy
+        change can wake it sooner."""
         await self._service.recover_unarmed_held_heads()
         return await self._wake(
-            await self._service.held_preparation_heads(due_only=True)
+            await self._service.held_preparation_heads(due_only=True),
+            source="compatibility_sweep",
         )
 
     async def reconcile_orphans(self) -> int:

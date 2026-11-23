@@ -1300,9 +1300,12 @@ Group sizing reads the job's `gpus` kwarg through `placement.phase_placement`: a
 
 ## Durable runner preparation (stack layer 6)
 
-Held runner-image heads carry `runner_image_retry_at`, a database-clock one-shot
-deadline. The dispatcher logs `held runner image wake delivered job-<id>` when it
-signals a held head. A successful head logs `held runner image group released
+Held runner-image heads, grouped by deployment, identity and exact pinned digest
+(or unpinned), carry `runner_image_retry_at`, a database-clock one-shot deadline.
+The dispatcher logs `held runner image wake delivered job-<id>
+source=deadline due=<time>` when its due pass signals a held head at that deadline;
+look-triggered wakes, including recovery looks, log `source=look` and the old sweep logs
+`source=compatibility_sweep`. A successful head logs `held runner image group released
 head=<id> followers=<count>` after commit; each signalled follower still waiting on
 an image logs `runner image wake delivered job-<id>`. Use those lines to verify the
 deadline and release paths before the separate removal of `held-preparation-retry`;
