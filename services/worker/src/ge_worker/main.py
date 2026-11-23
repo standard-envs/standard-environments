@@ -203,7 +203,25 @@ async def _drain_automatic_retries(
     held_sources: set[UUID] = set()
     deferred_sources: set[UUID] = set()
     waiting = False
+    backoff_kind: str | None = None
+    delay = 0
     while True:
+        if backoff_kind is not None:
+            await sleep(delay)
+            failed_wait += delay
+            failed_attempt += 1
+            if backoff_kind == "batch" and waiting:
+                # After a failed waiting call the next batch decides sources whose
+                # locks freed, and deferred sources return with them.
+                held_sources.clear()
+                deferred_sources.clear()
+                waiting = False
+            elif backoff_kind == "deferred":
+                # Review: after a re-deferral the next batch excludes that source and
+                # decides other due sources before sleeping, so it is not extra work;
+                # it costs one batch read per failure-only backoff wait.
+                deferred_sources.clear()
+            backoff_kind = None
         try:
             if waiting:
                 # Review: unnamed batches already pass this set as their exclusion, and
@@ -226,15 +244,7 @@ async def _drain_automatic_retries(
                 delay,
                 exc_info=level == logging.ERROR,
             )
-            await sleep(delay)
-            failed_wait += delay
-            failed_attempt += 1
-            if waiting:
-                # After a failed waiting call the next batch decides sources whose
-                # locks freed, and deferred sources return with them.
-                held_sources.clear()
-                deferred_sources.clear()
-                waiting = False
+            backoff_kind = "batch"
             continue
         batches += 1
         decided += len(result.sources)
@@ -281,13 +291,7 @@ async def _drain_automatic_retries(
                 len(deferred_sources),
                 delay,
             )
-            await sleep(delay)
-            failed_wait += delay
-            failed_attempt += 1
-            # Review finding shown invalid: the batch after a re-deferral excludes that
-            # source again and decides any other due source before the next sleep, so it
-            # is not extra work; it costs one batch read per failure-only backoff wait.
-            deferred_sources.clear()
+            backoff_kind = "deferred"
             continue
         logger.info(
             "automatic retry startup drain complete decided=%s held_retried=%s "
