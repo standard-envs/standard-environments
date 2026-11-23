@@ -143,14 +143,21 @@ class ControlLease:
         async with self._session_lock:
             await self._require_runner_policy_lease(deployment)
             await self.connection.execute(
-                "UPDATE runner_contract_checks AS c SET digest = NULL, reason = $4, "
-                "checked_at = clock_timestamp(), probe_id = $5 "
+                "INSERT INTO runner_contract_checks AS c "
+                "(deployment, environment, preparation_identity, policy_updated_at, "
+                "probe_id, checked_at, digest, reason) "
+                "SELECT p.deployment, p.environment, p.preparation_identity, "
+                "p.updated_at, $5, clock_timestamp(), NULL, $4 "
                 "FROM runner_preparation_policies AS p "
-                "WHERE c.deployment = $1 AND c.environment = $2 "
-                "AND p.deployment = c.deployment AND p.environment = c.environment "
+                "WHERE p.deployment = $1 AND p.environment = $2 "
                 "AND p.configured_reference = $3 "
-                "AND p.preparation_identity = c.preparation_identity "
-                "AND p.updated_at = c.policy_updated_at",
+                "FOR KEY SHARE OF p "
+                "ON CONFLICT (deployment, environment) DO UPDATE SET "
+                "preparation_identity = EXCLUDED.preparation_identity, "
+                "policy_updated_at = EXCLUDED.policy_updated_at, "
+                "probe_id = EXCLUDED.probe_id, checked_at = EXCLUDED.checked_at, "
+                "digest = EXCLUDED.digest, reason = EXCLUDED.reason "
+                "WHERE c.policy_updated_at <= EXCLUDED.policy_updated_at",
                 deployment,
                 environment,
                 reference,

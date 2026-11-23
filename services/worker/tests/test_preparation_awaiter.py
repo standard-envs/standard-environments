@@ -549,6 +549,61 @@ async def test_startup_configuration_refusal_records_under_the_live_lease(
         await lease.release()
 
 
+async def test_startup_configuration_refusal_creates_a_missing_check(
+    lane, sessions, monkeypatch
+) -> None:
+    """The selected policy gets a durable refusal even before its first probe."""
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+    from ge_worker.control_lease import acquire_control_lease
+
+    policy = await _select_policy(lane, sessions)
+    async with sessions() as session:
+        assert await session.get(RunnerContractCheck, (DEPLOYMENT, "gcpbatch")) is None
+    database_url = sessions.kw["bind"].url.render_as_string(hide_password=False)
+    lease = await acquire_control_lease(
+        database_url, DEPLOYMENT, on_lost=lambda _: None, watch_seconds=60
+    )
+    lane.service._control_lease = lease
+    try:
+        await lease.publish_runner_policy(
+            DEPLOYMENT,
+            {
+                "gcpbatch": (
+                    lane.request.workflow_id,
+                    lane.runner.runner_image_reference,
+                )
+            },
+        )
+
+        def missing_configuration(provider: str) -> RunnerImageRequest:
+            """Fail request construction after the selected policy is persisted."""
+            raise RunnerPublicationConfigurationError("signing key is unavailable")
+
+        monkeypatch.setattr(lane.runner, "runner_image_request", missing_configuration)
+        assert await lane.service.prepare_runner_images() is False
+
+        refused = await _contract_check(sessions)
+        assert (refused.preparation_identity, refused.policy_updated_at) == (
+            lane.identity,
+            policy.updated_at,
+        )
+        assert refused.digest is None
+        assert refused.reason == (
+            "runner image configuration unavailable: signing key is unavailable"
+        )
+        assert refused.checked_at is not None
+        assert lane.builds.started == []
+        async with sessions() as session:
+            assert (
+                await session.get(
+                    PreparationBuild, (DEPLOYMENT, lane.request.workflow_id)
+                )
+                is None
+            )
+    finally:
+        await lease.release()
+
+
 async def test_startup_recovers_after_a_transient_registry_probe_failure(
     lane, sessions
 ) -> None:
@@ -573,6 +628,79 @@ async def test_startup_recovers_after_a_transient_registry_probe_failure(
     assert (check.digest, check.reason) == (DIGEST, None)
     assert check.checked_at is not None
     assert lane.runner.inspections == [None, None]
+    assert lane.builds.started == []
+
+
+async def test_startup_retries_when_a_job_supersedes_its_probe(
+    lane, sessions, monkeypatch
+) -> None:
+    """A stale successful startup probe retries after a job claims the lane."""
+    policy = await _select_policy(lane, sessions)
+    [job_id] = await _jobs(sessions, 1)
+    startup_inspecting = asyncio.Event()
+    release_startup = asyncio.Event()
+    inspections = 0
+
+    async def inspect_runner_image(reference: str | None = None):
+        """Pause startup after its claim while a job records a transient failure."""
+        nonlocal inspections
+        inspections += 1
+        lane.runner.inspections.append(reference)
+        if inspections == 1:
+            startup_inspecting.set()
+            await asyncio.wait_for(release_startup.wait(), timeout=5)
+            return [], DIGEST
+        if inspections == 2:
+            return ["gcpbatch_probe_failed: registry unavailable"], None
+        return [], DIGEST
+
+    monkeypatch.setattr(lane.runner, "inspect_runner_image", inspect_runner_image)
+    startup = asyncio.create_task(lane.service.prepare_runner_images())
+    try:
+        await asyncio.wait_for(startup_inspecting.wait(), timeout=5)
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+        [waiting] = await _rows(sessions, [job_id])
+        assert waiting.wait_reason == "runner_image"
+        async with sessions.begin() as session:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(status=RunStatus.CANCELLED)
+            )
+        assert await lane.service.held_preparation_heads() == []
+    finally:
+        release_startup.set()
+        startup_retry = await asyncio.wait_for(startup, timeout=5)
+
+    assert startup_retry is True
+    async with sessions() as session:
+        assert (
+            await session.get(PreparationBuild, (DEPLOYMENT, lane.request.workflow_id))
+            is None
+        )
+    claimed = await _contract_check(sessions)
+    assert (claimed.preparation_identity, claimed.policy_updated_at) == (
+        lane.identity,
+        policy.updated_at,
+    )
+    assert (claimed.checked_at, claimed.digest, claimed.reason) == (None, None, None)
+
+    assert await lane.service.prepare_runner_images() is False
+
+    ready = await _verdict(sessions, lane.request.workflow_id)
+    assert (ready.state, ready.digest, ready.exemplar_job_id) == (
+        "ready",
+        DIGEST,
+        None,
+    )
+    verified = await _contract_check(sessions)
+    assert (verified.preparation_identity, verified.policy_updated_at) == (
+        lane.identity,
+        policy.updated_at,
+    )
+    assert (verified.digest, verified.reason) == (DIGEST, None)
+    assert verified.checked_at is not None
+    assert lane.runner.inspections == [None, None, None]
     assert lane.builds.started == []
 
 

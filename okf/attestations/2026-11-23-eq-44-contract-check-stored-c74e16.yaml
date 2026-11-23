@@ -155,3 +155,10 @@
   kind: reread
   status: pass
   method: "Read the control-process capacity paragraph against ControlLease.publish_runner_policy and its session advisory lock check. The new readiness writer requires the same lease. Scoped reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T16:58:16.271206Z"
+  kind: reread
+  status: pass
+  method: "Read the startup retry and publication-key refusal passages against the service completion fence and the control lease writer. Scoped reread."
+  details: "Startup retries a fenced-out completion. The live lease records a refusal for the current selected policy even before the first check."

@@ -3531,7 +3531,7 @@ class JobService:
             if digest is None and reason is None:
                 reason = "not ready: no verified runner image"
             async with self._sessionmaker.begin() as session:
-                await finish_check(
+                completed = await finish_check(
                     session,
                     self.deployment,
                     environment,
@@ -3539,6 +3539,8 @@ class JobService:
                     digest=digest if not reasons else None,
                     reason=reason,
                 )
+            if startup and completed is None:
+                raise ConnectionError("runner contract startup probe lost its claim")
         return reasons, digest
 
     async def _await_shared_runner_image(

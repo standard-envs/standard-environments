@@ -1125,7 +1125,8 @@ VM trial was run. This acceptance predates signed v2 receipts.
 
 The API attaches runner publication verification when it builds its services.
 At startup the control worker checks the current policy even if its build is already
-ready. A transient startup probe retries while the worker holds the control lease.
+ready. A transient startup probe or a startup probe whose claim was replaced retries
+while the worker holds the control lease.
 Fresh shared preparation records completed checks and leaves the previous check
 in place on a transient job probe. Exact build verification writes the lane verdict
 only for the build's own current contract. A claim and the selected policy generation
@@ -1319,7 +1320,12 @@ an image logs `runner image wake delivered job-<id>`. Use those lines to verify 
 deadline and release paths before the separate removal of `held-preparation-retry`;
 the existing 30-second row remains during rollout and recovers unarmed successors.
 
-A missing or invalid runner publication key is isolated to its image lane during control startup and admission. The controller retains the last selected SQL policy. Its live lease replaces a matching readiness check with a configuration refusal and fences pending probes, while other queues continue. A policy-aware worker with a local publication-key fault preserves the selected proof and original 45-minute deadline while waiting for a healthy worker.
+A missing or invalid runner publication key is isolated to its image lane during
+control startup and admission. The controller retains the last selected SQL policy.
+Its live lease records a configuration refusal for that policy even before the
+first check and fences pending probes. Other queues continue. A policy-aware worker
+with a local publication-key fault preserves the selected proof and original
+45-minute deadline while waiting for a healthy worker.
 
 Unavailable source or toolchain metadata uses the same bounded configuration hold
 instead of permanently failing an unlaunched trial. Failed local dependency
