@@ -409,11 +409,19 @@ async def test_regrade_prefetch_keeps_the_later_source_the_reason_filter_matches
     assert reads == [later.job_id]
 
 
+@pytest.mark.parametrize("refused_count", [1, 2])
 async def test_a_refused_batch_source_leaves_its_slot_to_the_next_batch_tree(
-    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+    client,
+    session,
+    users,
+    monkeypatch,
+    tmp_path,
+    bundle_storage,
+    source_bundle,
+    refused_count,
 ) -> None:
-    """A Batch source whose read shows its agent failed spends no slot, so the same
-    press reads and regrades the next one; later presses refuse only the first."""
+    """Batch sources whose read shows their agent failed spend no slot, so the same
+    press reads and regrades the next one; later presses refuse only those."""
     from ge_api.services import run_group_retries
 
     group_id, _, sources = await _failed_batch_sources(
@@ -423,28 +431,30 @@ async def test_a_refused_batch_source_leaves_its_slot_to_the_next_batch_tree(
         tmp_path,
         bundle_storage,
         source_bundle,
-        count=2,
-        key="budget-refused-batch",
+        count=refused_count + 1,
+        key=f"budget-refused-batch-{refused_count}",
     )
-    first = min(sources, key=lambda source: source.task_id)
-    later = max(sources, key=lambda source: source.task_id)
+    *refused, later = sorted(sources, key=lambda source: source.task_id)
+    refused_ids = [source.job_id for source in refused]
     original = run_group_retries.retained_agent_provenance
     reads = []
 
-    async def fail_the_first(job_id, *args):
-        """The first source's evidence reports an agent failure; others stay real."""
+    async def fail_the_refused(job_id, *args):
+        """The refused sources' evidence reports an agent failure; others stay real."""
         reads.append(job_id)
-        if job_id == first.job_id:
+        if job_id in refused_ids:
             return {"outcome": "failed", "trial_id": str(uuid4())}
         return await original(job_id, *args)
 
-    monkeypatch.setattr(run_group_retries, "retained_agent_provenance", fail_the_first)
+    monkeypatch.setattr(
+        run_group_retries, "retained_agent_provenance", fail_the_refused
+    )
     presses = []
     for press in range(3):
         response = await client.post(
             f"/run-groups/{group_id}/retry",
             json={
-                "idempotency_key": f"budget-refused-batch-{press}",
+                "idempotency_key": f"budget-refused-batch-{refused_count}-{press}",
                 "max_replacements": 1,
                 "action": "regrade",
             },
@@ -454,17 +464,17 @@ async def test_a_refused_batch_source_leaves_its_slot_to_the_next_batch_tree(
         presses.append((list(reads), response.json()))
         reads.clear()
     (first_reads, first_body), *later_presses = presses
-    assert first_reads == [first.job_id, later.job_id]
+    assert first_reads == [*refused_ids, later.job_id]
     assert first_body["created_count"] == 1, first_body
-    assert first_body["skipped_reasons"] == {"refused": 1}, first_body
+    assert first_body["skipped_reasons"] == {"refused": refused_count}, first_body
     replacement = await session.get(
         JobSubmission, UUID(first_body["replacement_job_ids"][0])
     )
     assert replacement.source_agent_job_id == later.job_id
     for press_reads, body in later_presses:
-        assert press_reads == [first.job_id]
+        assert press_reads == refused_ids
         assert body["created_count"] == 0, body
-        assert body["skipped_reasons"] == {"refused": 1}, body
+        assert body["skipped_reasons"] == {"refused": refused_count}, body
 
 
 async def test_a_storage_outage_on_a_batch_source_does_not_widen_the_read(
