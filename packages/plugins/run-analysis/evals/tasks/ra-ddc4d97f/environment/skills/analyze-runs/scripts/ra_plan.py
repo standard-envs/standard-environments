@@ -148,6 +148,9 @@ def execution_facts(
 ) -> dict[str, Any]:
     """What a script can state about one execution before any agent reads its files; *observed* is
     its record from the extractor that writes metrics.json."""
+    # Review finding shown invalid: this record holds the grade beside the file list on
+    # purpose. The attempt list omits the grade, and the brief says to score before using
+    # those fields. A second index was declined, so this file stays the one index.
     facts: dict[str, Any] = {name: execution[name] for name in FACT_FIELDS}
     signals = {part.split("=", 1)[1] for part in execution["platform_signal"].split("; ") if "=" in part}
     folder = out / execution["files"]["dir"]
