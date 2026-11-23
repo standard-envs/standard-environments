@@ -14,9 +14,17 @@ from test_attempt_outcome_backfill_replacements import _batch_job, _scored_in
 
 from ge_api.db.tables import Job, Trial, User
 from ge_api.services.cli_run_import import _set_one_trial_stats
-from ge_api.services.evaluation_config import RETAINED_REASONING_EFFORTS_KEY
+from ge_api.services.evaluation_config import (
+    PROVIDER_DEFAULT,
+    RETAINED_REASONING_EFFORTS_KEY,
+    round_identity_digest,
+)
 from ge_api.services.payload_patch import patch_payload
-from ge_api.services.reasoning_effort_backfill import _store
+from ge_api.services.reasoning_effort_backfill import (
+    _default_trials,
+    _store,
+    logging_harnesses,
+)
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
@@ -148,6 +156,14 @@ async def test_the_effort_backfill_writes_the_digest_row_before_the_trial_row(
     the backfill writes in that order too and the two never lock the rows oppositely."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     trial = _trial(412)
+    config = {
+        "harness": "claude-code",
+        "model_name": "claude-haiku-5-5",
+        "reasoning_effort": PROVIDER_DEFAULT,
+    }
+    trial.agent_name = "claude-code"
+    trial.evaluation_config = config
+    trial.evaluation_config_digest = round_identity_digest(config)
     async with factory() as seed:
         seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
         await seed.flush()
@@ -166,9 +182,14 @@ async def test_the_effort_backfill_writes_the_digest_row_before_the_trial_row(
     sa.event.listen(sync_engine, "before_cursor_execute", record)
     try:
         async with factory() as session:
-            row = SimpleNamespace(
-                trial_id=trial.trial_id, evaluation_config_digest=f"sha256:{'a' * 64}"
-            )
+            row = (
+                await session.execute(
+                    sa.select(Trial.trial_id, Trial.evaluation_config_digest).where(
+                        *_default_trials(logging_harnesses())
+                    )
+                )
+            ).one()
+            assert row.trial_id == trial.trial_id
             await _store(session, row, ["high"])
             await session.commit()
     finally:
