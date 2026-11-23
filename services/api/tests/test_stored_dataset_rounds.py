@@ -3,6 +3,7 @@ names every trial the rows depend on."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -10,8 +11,9 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_dataset_reads_api import (
+    CURATOR,
     READER,
     _member,
     _publication,
@@ -20,8 +22,10 @@ from test_dataset_reads_api import (
     two_publications,  # noqa: F401  (fixture)
 )
 from test_leaderboard_versions import _complete_round, _first_alpha_tasks, _republish
+from test_owned_run_deletion_feedback import blocked_by, stop_tasks
 from test_round_lineage_root import _lineages
 
+from ge_api.db.session import SESSION_AUTOFLUSH
 from ge_api.db.tables import (
     AnalyzeBoardPart,
     CanonicalDatasetTask,
@@ -30,7 +34,9 @@ from ge_api.db.tables import (
     StoredDatasetRounds,
     Task,
     Trial,
+    User,
 )
+from ge_api.services import stored_dataset_rounds
 from ge_api.services.analyze_parts import CountedBy
 from ge_api.services.dataset_leaderboard import (
     DatasetLeaderboard,
@@ -52,6 +58,7 @@ from ge_api.services.stored_dataset_rounds import (
 )
 from ge_api.services.task_access import visible_to
 from ge_api.testing import drain_score_queue
+from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -486,6 +493,7 @@ async def test_observed_effort_is_read_live(session, users) -> None:
     await session.flush()
     await drain_score_queue(session)
     await build_dataset_rounds(session, dataset)
+    assert digest is not None
 
     async def effort() -> str:
         """The effort the stored row shows now."""
@@ -548,9 +556,9 @@ async def test_the_header_and_rows_come_from_one_snapshot(session, users) -> Non
     connection = await session.connection()
     fired: list[bool] = []
 
-    def drop_a_member(conn, _cursor, _text, _parameters, _context, _many) -> None:
-        """After the first statement, remove the last member in the same transaction."""
-        if fired:
+    def drop_a_member(conn, _cursor, text, _parameters, _context, _many) -> None:
+        """After the scoring statement, drop the last member in the same transaction."""
+        if fired or "numbered_stored_trials" not in text:
             return
         fired.append(True)
         conn.execute(
@@ -581,3 +589,131 @@ async def test_the_header_and_rows_come_from_one_snapshot(session, users) -> Non
     assert {row.covered_tasks + len(row.missing_ordinals or []) for row in rows} == {
         header.task_count
     }
+
+
+async def test_a_second_build_scores_after_the_first_commits(
+    isolated_engine, monkeypatch
+) -> None:
+    """A build that scored before another one committed does not overwrite it: the
+    second waits for the header lock, then scores what the first wrote."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )
+    async with factory() as seeding:
+        seeding.add_all(
+            User(user_id=user_id, role=Role.CONTRIBUTOR)
+            for user_id in (READER, REVIEWER, CURATOR)
+        )
+        await seeding.flush()
+        fixture = await _ranked(seeding)
+        # A deferred check wants each app identity bound to a component at commit.
+        await seeding.execute(
+            sa.update(CanonicalDatasetTask)
+            .where(CanonicalDatasetTask.dataset_id == fixture.dataset)
+            .values(app_identities=[])
+        )
+        await seeding.commit()
+    entered, release = asyncio.Event(), asyncio.Event()
+    calls: list[UUID] = []
+    stale: list[int] = []
+    original = stored_dataset_rounds.dataset_rounds_for_store
+
+    async def paused_after_scoring(session, dataset_id):
+        """Hold the first build between its scoring and its writes."""
+        first = not calls
+        calls.append(dataset_id)
+        built = await original(session, dataset_id)
+        if first:
+            stale.append(len(built.rounds))
+            entered.set()
+            await release.wait()
+        return built
+
+    async def build(session) -> None:
+        """One build, committed."""
+        await build_dataset_rounds(session, fixture.dataset)
+        await session.commit()
+
+    monkeypatch.setattr(
+        stored_dataset_rounds, "dataset_rounds_for_store", paused_after_scoring
+    )
+    async with factory() as first, factory() as second, factory() as writer:
+        holder = await first.scalar(sa.text("SELECT pg_backend_pid()"))
+        waiter = await second.scalar(sa.text("SELECT pg_backend_pid()"))
+        tasks = [asyncio.create_task(build(first))]
+        try:
+            await asyncio.wait_for(entered.wait(), 10)
+            job = await _run(writer, fixture.tasks[0], status=RunStatus.SUCCEEDED)
+            await _score(
+                writer,
+                job,
+                fixture.tasks[0],
+                seed="stored-race",
+                config_version="4.0.0",
+                finished_at=STARTED + timedelta(hours=2),
+            )
+            await drain_score_queue(writer)
+            await writer.commit()
+            tasks.append(asyncio.create_task(build(second)))
+            waited = await blocked_by(SimpleNamespace(factory=factory), waiter, holder)
+            release.set()
+            await asyncio.wait_for(asyncio.gather(*tasks), 10)
+        finally:
+            release.set()
+            await stop_tasks(tasks)
+    async with factory() as reading:
+        rows = await reading.scalar(
+            sa.select(sa.func.count()).where(
+                StoredDatasetRoundRow.dataset_id == fixture.dataset
+            )
+        )
+        fresh = await original(reading, fixture.dataset)
+
+    assert len(fresh.rounds) == stale[0] + 1
+    assert rows == len(fresh.rounds)
+    assert waited, "the second build did not wait for the first"
+
+
+async def test_a_listed_gap_is_where_a_visitor_differs(session, users) -> None:
+    """A round missing a listed, accepted task matches the live board for a signed-in
+    reader; a visitor's live board drops it, and the stored rows still offer it."""
+    dataset = await _publication(session, name="listed", seed="listed", task_count=3)
+    tasks = [
+        await _member(session, dataset, ordinal=ordinal, seed="listed")
+        for ordinal in range(2)
+    ]
+    listed = await _member(
+        session,
+        dataset,
+        ordinal=2,
+        seed="listed",
+        contributor_id=READER,
+        visibility=TaskVisibility.LISTED,
+        provenance=TaskProvenance.CONTRIBUTED,
+    )
+    listed.state = ReviewState.ACCEPTED
+    await session.flush()
+    for task in tasks:
+        job = await _run(session, task, status=RunStatus.SUCCEEDED)
+        await _score(
+            session, job, task, seed=f"listed-{task.name}", config_version="1.0.0"
+        )
+    await drain_score_queue(session)
+    reader = Principal(user_id=READER, role=Role.CONTRIBUTOR)
+
+    await build_dataset_rounds(session, dataset)
+    live = await _live_board(session, reader, dataset)
+    stored = await _stored_board(session, reader, dataset)
+    visitor_live = await _live_board(session, None, dataset)
+    visitor_stored = await _stored_board(session, None, dataset)
+
+    assert live.nearest_incomplete_round is not None
+    assert [gap.task_id for gap in live.nearest_incomplete_round.missing_tasks] == [
+        listed.task_id
+    ]
+    assert _shown(stored) == _shown(live)
+    assert visitor_live.nearest_incomplete_round is None
+    assert visitor_live.incomplete_round_total == 0
+    assert visitor_stored.incomplete_round_total == 1
+    assert visitor_stored.nearest_incomplete_round is not None
+    assert visitor_stored.nearest_incomplete_round.missing_tasks == []

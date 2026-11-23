@@ -213,21 +213,27 @@ async def build_dataset_rounds(
     session: AsyncSession, dataset_id: UUID
 ) -> StoredDatasetBuild:
     """Replace the dataset's stored rows with a fresh build, keeping its board id."""
-    built = await dataset_rounds_for_store(session, dataset_id)
-    now = sa.func.now()
-    values = {
-        "task_ids": built.task_ids,
-        "trial_ids": built.trial_ids,
-        "task_count": len(built.task_ids),
-        "computed_at": now,
-        "stored_at": now,
-    }
-    # Review: the header upsert locks the header row, so a second build of this dataset
-    # waits here for the first to commit and then replaces its rows; no other lock.
+    # Lock the header first: a later build waits here, then scores what the earlier
+    # one committed, so it never overwrites newer rows with older ones.
     await session.execute(
         insert(StoredDatasetRounds)
-        .values(dataset_id=dataset_id, **values)
-        .on_conflict_do_update(index_elements=["dataset_id"], set_=values)
+        .values(dataset_id=dataset_id, task_ids=[], trial_ids=[])
+        .on_conflict_do_update(
+            index_elements=["dataset_id"], set_={"computed_at": sa.func.now()}
+        )
+    )
+    built = await dataset_rounds_for_store(session, dataset_id)
+    now = sa.func.now()
+    await session.execute(
+        sa.update(StoredDatasetRounds)
+        .where(StoredDatasetRounds.dataset_id == dataset_id)
+        .values(
+            task_ids=built.task_ids,
+            trial_ids=built.trial_ids,
+            task_count=len(built.task_ids),
+            computed_at=now,
+            stored_at=now,
+        )
     )
     await session.execute(
         sa.delete(StoredDatasetRoundRow).where(

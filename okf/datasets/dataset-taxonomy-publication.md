@@ -955,7 +955,8 @@ header drops its board parts. A row stores the round's scores and shares and, fo
 incomplete one, the ordinals of the public tasks it lacks; contributor names, observed
 effort, round ids and latest analysis ids are read when a row is read. Hidden pinned members still count toward
 the member count, and the build uses the signed-in view of which gaps block a round.
-Nothing reads or marks these rows yet: the dataset leaderboard still answers from the
+A build takes the header's row lock before it scores, so two builds of one dataset run in
+turn and the later one scores what the earlier committed. Nothing reads or marks these rows yet: the dataset leaderboard still answers from the
 live relation. `compute_round_trials` still carries its own copy of the representative
 rule.
 
