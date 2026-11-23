@@ -569,6 +569,32 @@ async def test_removing_a_task_spares_a_grader_the_durable_handle_shows_running(
     assert await _stamped(session, {job_id}) == set()
 
 
+async def test_removing_a_task_stops_an_agent_batch_is_cancelling(
+    client, session, users, fake_catalogs
+) -> None:
+    """Batch cancels a stalled placement and places another, so a durable handle that is
+    stopping is not a started run; the edit stops the replacement before it launches."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    job_id = (await _cells(session, started["campaign_id"]))[0].job_id
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status, job.environment = RunStatus.RUNNING, "gcpbatch"
+    job.external_ref = _batch_handle("SCHEDULED")
+    session.add(
+        RunnerHandle(
+            job_id=job_id,
+            provider="gcpbatch",
+            handle=_batch_handle("CANCELLATION_IN_PROGRESS"),
+        )
+    )
+    await session.commit()
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, {job_id}) == {job_id}
+
+
 async def test_removing_a_task_cancels_a_retry_an_earlier_group_queued(
     client, session, users, fake_catalogs
 ) -> None:

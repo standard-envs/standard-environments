@@ -772,7 +772,10 @@ describe("the finish", () => {
     const first = finished(0, 0.5, { taskId: "aaaaaaaa-4444-4444-8444-444444444444" });
     const second = finished(1, 0.25, { taskId: "bbbbbbbb-4444-4444-8444-444444444444" });
     const { rerender, client } = renderBoard(
-      campaign({ customBenchmarkId: "33333333-3333-4333-8333-333333333333" }),
+      campaign({
+        customBenchmarkId: "33333333-3333-4333-8333-333333333333",
+        datasetId: null,
+      }),
       [first, second],
       [run("other", 2, 0.5)],
     );

@@ -146,11 +146,29 @@ def run_group_phase_stage(
     return "grader", SandboxStage.GRADING if stage is SandboxStage.RUNNING else stage
 
 
+#: Batch states that stopped or are stopping a phase: no container of it runs, and a
+#: stalled placement's cancellation is followed by another placement.
+_HALTING_STATES = frozenset({"CANCELLATION_IN_PROGRESS", "DELETION_IN_PROGRESS"})
+
+
+def _halting(handle: GcpBatchHandle) -> bool:
+    """Whether the handle's live phase is stopping, so none of it runs now."""
+    record = handle.grader if handle.phase is BatchPhase.GRADER else handle.agent
+    return record is not None and (record.state or "") in _HALTING_STATES
+
+
 def job_started(environment: str, status: RunStatus, external_ref: str | None) -> bool:
     """Its agent container runs, or it has moved on to grading; a Batch trial still
-    placing, waiting on quota or booting its agent VM has not."""
+    placing, waiting on quota or booting its agent VM has not, nor one stopping."""
     if external_ref is None:
         return False
+    if environment == RunnerEnvironment.GCPBATCH.value:
+        try:
+            handle = GcpBatchHandle.model_validate_json(external_ref)
+        except ValidationError:
+            handle = None
+        if handle is not None and _halting(handle):
+            return False
     placed = run_group_phase_stage(environment, status, external_ref)
     if placed is None:
         return False

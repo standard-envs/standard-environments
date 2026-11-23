@@ -145,3 +145,10 @@
   status: pass
   method: "Reread the Returning a fork's runs paragraph against return_removed_forks' refusal branch: it now calls revalidate_returns, which deletes a row whose fork and parent bind different images, so a refused drop clears a stale credit."
   details: "Named the stale row a refused return drops."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-23T22:43:04.256431Z"
+  kind: reread
+  status: pass
+  method: "Reread the Pinned tasks on Community bullet against cancel_unpaired_jobs' started_jobs and sandbox_stage.job_started: the durable Batch handle decides while it is ahead of the reference, and a handle Batch is stopping (CANCELLATION_IN_PROGRESS, DELETION_IN_PROGRESS) is not started, so a stalled placement's replacement is stopped."
+  details: "Named the durable-handle decision and the halting state."
