@@ -19,3 +19,10 @@
   status: pass
   method: "Read the startup drain sentences against the lock-timeout path in ge_worker/main.py. A timed-out lock wait now returns deferred sources to the next batch. The rest of the runbook was not re-read."
   details: "A stuck lock's backoff no longer keeps a recovered source excluded."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "lane4/2501-automatic-retry-isolation"
+  at: "2026-11-23T04:50:47.264585Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/runbooks/worker-poll-order-test.md for automatic retry, deferred, storage and drain after the rebase moved test_durability.py's commit time past the earlier stamp. It documents the poll-order fixture, which the added finish test does not change. The rest of that runbook was not read."
+  details: "Dependency-only: no change to poll-order tests."
