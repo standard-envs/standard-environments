@@ -44,6 +44,8 @@ ALL_ROWS = housekeeping(
 STARTED: list[str] = []
 #: Parent run id of each fake child, so a count is per run and not a snapshot.
 PARENT_RUNS: list[str] = []
+#: Parent run id of each noticed start, in the same order as that method's queue.
+NOTICED: list[str] = []
 #: Workflow threads deliver row starts through each queue's owning test loop.
 START_NOTICES: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Queue[None]]] = {}
 
@@ -66,10 +68,13 @@ class _FakeHousekeeping:
     async def run(self, request: HousekeepingInput) -> None:
         """Record the method; a `slow` sweep stays running, a `deadline` sweep fails."""
         STARTED.append(request.method)
-        if (parent := workflow.info().parent) is not None:
+        parent = workflow.info().parent
+        if parent is not None:
             PARENT_RUNS.append(parent.run_id)
         if notice := START_NOTICES.get(request.method):
             owner_loop, queue = notice
+            if parent is not None:
+                NOTICED.append(parent.run_id)
             owner_loop.call_soon_threadsafe(queue.put_nowait, None)
         if request.method == "slow":
             await workflow.wait_condition(lambda: False)
@@ -109,6 +114,7 @@ async def temporal() -> AsyncIterator[WorkflowEnvironment]:
         pytest.skip("the temporal CLI (mise.toml) is not installed")
     STARTED.clear()
     PARENT_RUNS.clear()
+    NOTICED.clear()
     START_NOTICES.clear()
     DISPATCHER_EVENTS.clear()
     env = await WorkflowEnvironment.start_local(
@@ -454,13 +460,20 @@ async def test_a_run_continues_as_new_without_losing_a_tick(temporal) -> None:
     assert 5 <= STARTED.count("every") <= 8
 
 
+async def _one(notice: asyncio.Queue[None]) -> str:
+    """The parent run of the next noticed child."""
+    await asyncio.wait_for(notice.get(), timeout=30)
+    return NOTICED.pop(0)
+
+
 async def _until_next_run(notice: asyncio.Queue[None], current: str) -> str:
     """The parent run of the next child that is not *current*.
-    The child signals the queue."""
-    while True:
-        await asyncio.wait_for(notice.get(), timeout=30)
-        if PARENT_RUNS[-1] != current:
-            return PARENT_RUNS[-1]
+    Each notice is paired with the parent recorded when that child started."""
+    # 2026-11-23: a hand-off that never came left this wait running.
+    for _ in range(12):
+        if (run := await _one(notice)) != current:
+            return run
+    raise AssertionError(NOTICED)
 
 
 # Review (PR 2469), shown invalid: one process runs one version of this loop.
@@ -472,6 +485,7 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
     continues as new keeps that 2 instead of the range it started with."""
     STARTED.clear()
     PARENT_RUNS.clear()
+    NOTICED.clear()
     START_NOTICES.clear()
     notice: asyncio.Queue[None] = asyncio.Queue()
     START_NOTICES["kept"] = (asyncio.get_running_loop(), notice)
@@ -490,7 +504,7 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
             id=f"reconcile.{uuid4()}",
             task_queue=QUEUE,
         )
-        await asyncio.wait_for(notice.get(), timeout=30)
+        await _one(notice)
         await handle.signal(
             ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
         )
@@ -515,6 +529,7 @@ async def test_a_late_configure_ends_a_run_past_the_new_count() -> None:
     next tick, and the run continued as new keeps that count."""
     STARTED.clear()
     PARENT_RUNS.clear()
+    NOTICED.clear()
     START_NOTICES.clear()
     notice: asyncio.Queue[None] = asyncio.Queue()
     START_NOTICES["kept"] = (asyncio.get_running_loop(), notice)
@@ -534,7 +549,7 @@ async def test_a_late_configure_ends_a_run_past_the_new_count() -> None:
             task_queue=QUEUE,
         )
         for _ in range(4):
-            await asyncio.wait_for(notice.get(), timeout=30)
+            await _one(notice)
         await handle.signal(
             ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
         )
