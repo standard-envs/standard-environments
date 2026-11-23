@@ -200,8 +200,12 @@ async def source_agent_provenance(
         # Review: platform Docker cannot write host-attestation files (#2472);
         # its trials use the unknown path. Batch in-place tests cover this branch.
         if payload.get("_ge_evidence_authority") in {"host_attested", "batch_attested"}:
+            counts = await source_job_trial_counts(session, [source.job_id])
             failure = source_agent_trial_failure(
-                [payload], gateway_requests=job_gateway_requests([payload])
+                [payload],
+                gateway_requests=source_agent_requests(
+                    payload, counts.get(source.job_id)
+                ),
             )
             outcome = (
                 "succeeded"
@@ -332,17 +336,22 @@ async def source_job_trial_counts(
     shared = {
         job_id
         for job_id, judge_model in routes
-        if isinstance(judge_model, str)
-        and (
-            is_self_hosted_judge_route(judge_model)
-            or is_cheaperinference_judge_route(judge_model)
-        )
+        if isinstance(judge_model, str) and _judge_shares_the_agent_gateway(judge_model)
     }
     return {
         job_id: count
         for job_id, count in counts.items()
         if job_id not in shared and planned.get(job_id) in (None, 1)
     }
+
+
+def _judge_shares_the_agent_gateway(judge_model: str) -> bool:
+    """A stored judge alias on the agent's own gateway; the stored shape drops litellm's
+    `openai/` wrapper, so both are matched."""
+    return any(
+        is_self_hosted_judge_route(value) or is_cheaperinference_judge_route(value)
+        for value in (judge_model, f"openai/{judge_model}")
+    )
 
 
 def source_agent_requests(
@@ -353,24 +362,13 @@ def source_agent_requests(
     return source_gateway_requests(payload) if trial_count == 1 else None
 
 
-def source_agent_trial_refusal(payloads: Sequence[Mapping[str, Any]]) -> str | None:
-    """Refuse an unknown, ambiguous or failed source agent before regrading; *payloads*
-    is the source job's whole set, so one of them is a one-trial job's own usage."""
+def source_agent_trial_refusal(
+    payloads: Sequence[Mapping[str, Any]], gateway_requests: int | None = None
+) -> str | None:
+    """Refuse an unknown, ambiguous or failed source agent before regrading; the caller
+    supplies *gateway_requests* only from a validated one-trial count."""
     return source_agent_failure_refusal(
-        source_agent_trial_failure(
-            payloads, gateway_requests=job_gateway_requests(payloads)
-        )
-    )
-
-
-def job_gateway_requests(
-    payloads: Sequence[Mapping[str, Any]],
-) -> int | None:
-    """The job's answered calls when *payloads* is all of a one-trial job's trials."""
-    return (
-        source_agent_requests(payloads[0], len(payloads))
-        if len(payloads) == 1
-        else None
+        source_agent_trial_failure(payloads, gateway_requests=gateway_requests)
     )
 
 
@@ -520,9 +518,11 @@ async def resolve_regrade_roots(
         root_counts = await source_job_trial_counts(
             session,
             {
-                root.trial.job_id
+                job_id
                 for root in resolved.values()
-                if not root.cyclic and root.trial.job_id is not None
+                if not root.cyclic
+                for job_id in (root.trial.job_id, root.source_agent_job_id)
+                if job_id is not None
             },
         )
         for start_id, root in resolved.items():
@@ -567,7 +567,12 @@ async def resolve_regrade_roots(
                 source_payloads = payloads.get(root.source_agent_job_id, [])
                 failure = source_agent_trial_failure(
                     source_payloads,
-                    gateway_requests=job_gateway_requests(source_payloads),
+                    gateway_requests=source_agent_requests(
+                        source_payloads[0],
+                        root_counts.get(root.source_agent_job_id),
+                    )
+                    if len(source_payloads) == 1
+                    else None,
                     agent_record=record,
                 )
                 # This runs only after the source passes, so it can add a failure

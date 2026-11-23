@@ -1071,7 +1071,10 @@ since in production they were mostly quotas that reset hours later.
   A zero-counter source is verified only by its job's answered gateway calls on a job
   that ran exactly one trial, with every agent output recorded and every execution
   finished; a grader exception then counts as grading only, and a multi-trial job's
-  shared calls prove nothing.
+  shared calls prove nothing. Nor do the calls of a job whose judge rides the agent's
+  own gateway (`JobGatewayRoute.judge_model` matching a self-hosted or CheaperInference
+  judge route, with or without litellm's `openai/` wrapper): its usage mixes the judge's
+  traffic, so the job is left out of the count.
   An unknown provenance record and a legacy row with no record both use the existing
   source-evidence path. Unattested source trials on that path are tracked in #2472.
   On that path a GCP Batch source-only grade that scores is stored errored unless its

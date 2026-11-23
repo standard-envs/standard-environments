@@ -39,6 +39,7 @@ from ge_core.ports.runner import RunStatus
 
 MIGRATIONS = Path(__file__).parents[1] / "migrations/versions"
 RETRY_MIGRATION = MIGRATIONS / "20261115_retry_state_missed_wakes.py"
+RETRY_WATCH_MIGRATION = MIGRATIONS / "20261122_retry_watch_source_proof.py"
 #: The retry triggers as first released, which the current migration replaces.
 PREVIOUS_MIGRATION = MIGRATIONS / "20261114_live_run_group_retry.py"
 PREVIOUS_REVISION = "f0d2dd002eee"
@@ -57,8 +58,12 @@ RETRY_READ: dict[str, dict[str, str]] = {
         "retained_output_ref": "a Regrade's agent output; a remote lane's run tree",
         "purged_at": "a purged run recovers no result and fills no void rerun",
     },
-    "jobs": {},  # Harbor's row: its presence ends a recoverable result
-    "job_gateway_routes": {},  # a route stops a Regrade
+    "jobs": {
+        "n_total_trials": "a source's planned trials decide if its calls prove one",
+    },  # Harbor's row itself ends a recoverable result
+    "job_gateway_routes": {
+        "judge_model": "a judge on the agent's gateway withholds the job's calls",
+    },  # a route stops a Regrade
     "job_provider_phases": {
         "output_digest": "a local lane's shipped run tree lets a void trial regrade",
     },
@@ -340,7 +345,10 @@ async def test_every_retry_table_names_real_columns_and_has_its_triggers(
             ),
             {"t": table},
         )
-        events = ("insert", "delete", "update")[: 2 + bool(columns)]
+        later = table in {
+            watched for watched, _columns in _registry(RETRY_WATCH_MIGRATION, "WATCHED")
+        }
+        events = ("insert", "delete", "update")[: 2 + bool(columns or later)]
         assert set(names) == {f"live_run_group_retry_{e}" for e in events}, table
         # An entry is a column or an expression led by one (`state = 'open'`).
         new = ", ".join(f"n.{column}" for column in columns)
@@ -424,8 +432,15 @@ def test_the_head_leaves_exactly_its_registrys_retry_triggers(database_url) -> N
         assert _retry_objects(url) == restored
         command.upgrade(config, "head")
         triggers, functions = _retry_objects(url)
-    assert ({(t, n) for t, n, _ in triggers}, {n for n, _ in functions}) == _named(
-        _registry(RETRY_MIGRATION, "RETRY_TABLES"), ("insert", "delete")
+    # `4b8e2c1d9a70` watches the planned trial count and the route's judge, so those
+    # two tables gain the update trigger the registry left out.
+    assert ({(t, n) for t, n, _ in triggers}, {n for n, _ in functions}) == (
+        _named(_registry(RETRY_MIGRATION, "RETRY_TABLES"), ("insert", "delete"))[0]
+        | {
+            (table, "live_run_group_retry_update")
+            for table in ("jobs", "job_gateway_routes")
+        },
+        _named(_registry(RETRY_MIGRATION, "RETRY_TABLES"), ("insert", "delete"))[1],
     )
     sources = dict(functions)
     for table, subjects, *_ in _registry(RETRY_MIGRATION, "RETRY_TABLES"):
@@ -681,6 +696,8 @@ def test_the_retry_registry_watches_every_fact_the_retry_read_uses() -> None:
         table: set(columns)
         for table, *_, columns in _registry(RETRY_MIGRATION, "RETRY_TABLES")
     }
+    for table, columns in _registry(RETRY_WATCH_MIGRATION, "WATCHED"):
+        watched[table] |= set(columns)
     assert watched == {table: set(facts) for table, facts in RETRY_READ.items()}
 
 

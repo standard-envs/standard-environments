@@ -22,7 +22,7 @@ from ge_core.harbor.attempt_outcome import (
     recorded_agent_failure,
     scored_agent_error,
 )
-from ge_core.harbor.step_agents import steps_with_agent
+from ge_core.harbor.step_agents import agent_skipped, steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
 from ge_core.task_tree import TaskPath
 
@@ -140,6 +140,10 @@ def source_agent_refusal(
         # ran; its agent exception yields only to a grade the trial actually earned.
         step_blocks = False
         for step in steps if isinstance(steps, list) else []:
+            # A skipped step started no agent (its setup declared none), so its own
+            # exception cannot be an agent-phase failure: the trial is grading-only.
+            if agent_skipped(step):
+                continue
             info = step.get("exception_info") if isinstance(step, Mapping) else None
             if not _unclassified_exception(info):
                 continue

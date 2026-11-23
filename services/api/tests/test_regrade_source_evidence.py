@@ -376,3 +376,174 @@ async def test_a_judge_on_the_agents_gateway_withholds_the_source_proof(
     counts = await source_job_trial_counts(session, [source.job_id])
 
     assert source.job_id not in counts
+
+
+async def test_a_judge_stored_without_its_wrapper_withholds_the_source_proof(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """`_gateway_judge_intent` strips the `openai/` wrapper before storing the model,
+    so the stored alias must be recognized as the shared judge too."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.db.tables.gateway_routes import JobGatewayRoute
+    from ge_api.services.regrade import source_job_trial_counts
+
+    _, source, task, _, _, _ = batch_source_case
+    await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    await session.flush()
+    session.add(
+        JobGatewayRoute(
+            job_id=source.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=str(source.job_id),
+            model="openai/gpt-5",
+            secret_ref=f"secret://gateway/{source.job_id}",
+            judge_model="sh-0a1b2c3d-ownjudge",
+        )
+    )
+    await session.flush()
+
+    counts = await source_job_trial_counts(session, [source.job_id])
+
+    assert source.job_id not in counts
+
+
+async def test_a_cheaperinference_judge_withholds_the_source_proof(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """A CheaperInference judge alias is stored without `openai/` too; the shared
+    gateway still withholds the job's calls."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.db.tables.gateway_routes import JobGatewayRoute
+    from ge_api.services.regrade import source_job_trial_counts
+
+    _, source, task, _, _, _ = batch_source_case
+    await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    await session.flush()
+    session.add(
+        JobGatewayRoute(
+            job_id=source.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=str(source.job_id),
+            model="openai/gpt-5",
+            secret_ref=f"secret://gateway/{source.job_id}",
+            judge_model="cheaperinference/harbor-judge",
+        )
+    )
+    await session.flush()
+
+    counts = await source_job_trial_counts(session, [source.job_id])
+
+    assert source.job_id not in counts
+
+
+async def test_a_planned_two_trial_job_withholds_the_source_provenance(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """A one-row payload list does not make a one-trial job: the planned count is what
+    decides, so a surviving trial cannot borrow a sibling's call."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.db.tables.harbor import Job
+    from ge_api.services.regrade import source_agent_provenance
+
+    _, source, task, _, _, _ = batch_source_case
+    trial = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    trial.harbor_payload = {
+        "agent_result": {"completed": True},
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_evidence_authority": "batch_attested",
+        "_ge_gateway_usage": {"requests": 3, "failed_requests": 1, "scope": "job"},
+        "exception_info": {"exception_type": "VerifierTransportError"},
+    }
+    await session.flush()
+    job = await session.get(Job, source.job_id)
+    if job is None:
+        job = Job(job_id=source.job_id)
+        session.add(job)
+    job.n_total_trials = 2
+    await session.flush()
+
+    record = await source_agent_provenance(session, source, bundle_storage)
+
+    assert record is None or record.get("outcome") != "succeeded"
+
+
+async def test_a_shared_judge_withholds_the_source_provenance(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """A judge on the agent's gateway mixes its calls into the job usage, so the
+    provenance cannot be recorded as succeeded."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.db.tables.gateway_routes import JobGatewayRoute
+    from ge_api.services.regrade import source_agent_provenance
+
+    _, source, task, _, _, _ = batch_source_case
+    trial = await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    trial.harbor_payload = {
+        "agent_result": {"completed": True},
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_evidence_authority": "batch_attested",
+        "_ge_gateway_usage": {"requests": 3, "failed_requests": 1, "scope": "job"},
+        "exception_info": {"exception_type": "VerifierTransportError"},
+    }
+    await session.flush()
+    session.add(
+        JobGatewayRoute(
+            job_id=source.job_id,
+            gateway_id="https://gateway.example",
+            key_alias=str(source.job_id),
+            model="openai/gpt-5",
+            secret_ref=f"secret://gateway/{source.job_id}",
+            judge_model="sh-0a1b2c3d-ownjudge",
+        )
+    )
+    await session.flush()
+
+    record = await source_agent_provenance(session, source, bundle_storage)
+
+    assert record is None or record.get("outcome") != "succeeded"
+
+
+async def test_a_job_that_planned_two_trials_withholds_its_call(
+    session,
+    tmp_path,
+    bundle_storage,
+    batch_source_case,  # noqa: F811
+) -> None:
+    """A quarantined sibling leaves one trial row, but the job planned two, so its
+    gateway calls are shared and prove nothing."""
+    from test_run_groups_api_regrade import _keep_trial
+
+    from ge_api.db.tables.harbor import Job
+    from ge_api.services.regrade import source_job_trial_counts
+
+    _, source, task, _, _, _ = batch_source_case
+    await _keep_trial(session, source, task, tmp_path, bundle_storage)
+    await session.flush()
+    assert source.job_id in await source_job_trial_counts(session, [source.job_id])
+
+    job = await session.get(Job, source.job_id)
+    if job is None:
+        job = Job(job_id=source.job_id)
+        session.add(job)
+    job.n_total_trials = 2
+    await session.flush()
+
+    counts = await source_job_trial_counts(session, [source.job_id])
+
+    assert source.job_id not in counts
