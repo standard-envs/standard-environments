@@ -302,11 +302,30 @@ the commit (see "Marks and the rebuild"). The writers:
   The workflow also continues as new once its own history passes `HISTORY_BOUND` (1,000 events, added 2026-11-23 after the 2026-11-20 incident), whatever the server suggests, so an ask cannot grow one run without end; its rule and tests are in `temporal-orchestration.md`.
 
 `rebuild_benchmark` builds each marked group with `_refresh_group`, which reads the group's
-leaderboard as the benchmark owner and selects the trials it counts (`_selection`). Under
-the group's advisory lock (taken only in the rebuild) it reads the
-benchmark's saved groups (its `leaderboard_groups` rows, through `group_owners`) and
-leaderboard settings again and rebuilds the group as saved, so a refresh that loaded the benchmark before a group or settings save does not
-store the old definition. Deleting a task version needs no rebuild of its own: both
+leaderboard as the benchmark owner and selects the trials it counts (`_selection`). It reads
+the benchmark's saved groups (its `leaderboard_groups` rows, through `group_owners`) and
+leaderboard settings again and rebuilds the group as saved, and calculates the configurations'
+cells (`read_cells`) before any write. Every read is its own statement outside a transaction
+(`reading`, an autocommit session over READ COMMITTED, which gave each statement its own
+snapshot already), and the statistics and sectors threads hold no session. Only the write is a
+transaction (`_rebuild_step`): it takes the group's advisory lock (taken only in the rebuild),
+rereads the marks (`_moved`) and stores nothing only if a mark the pass read is gone (another
+pass stored a newer board) or a definition mark is new or has another digest. A group or
+settings save that committed during the compute writes a definition mark, so the pass stores
+nothing and leaves the mark, `RebuildPass.again` is set, and the next pass builds what was
+saved; so a refresh that loaded the benchmark before a save does not store the old definition.
+A data mark that arrived meanwhile (a run's end, a removal, a score) does not refuse: the pass
+stores what it computed, as it did before the split, and the mark stays, because clearing needs
+the digest the pass read, so the next pass builds what the compute missed. A data mark over a
+definition mark keeps its `why` and moves the digest, so it refuses too. A score that lands on a
+held mark is not owed and does not refuse. A board that takes data marks faster than
+its build runs is stored each pass, and one that takes definition marks that fast is not. Until 2026-11-23 the lock came first and the reads, the
+compute and the write shared one transaction, 90 to 175 s a step on production, so its
+ACCESS SHARE locks on `trial_outcomes` kept a Migrate's `ALTER TABLE` (2 s lock timeout,
+migration `5e7a1c9d2b4f`) from ever getting its lock. The judge pairing, the stored rounds
+(`_read_stored_rounds`, then `_write_stored_rounds`; one workflow runs an owner's passes
+one at a time, so they need no lock or mark check) and a model setup split the same way.
+Deleting a task version needs no rebuild of its own: both
 delete paths remove its runs first in their own commit, which marks the boards while
 the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
@@ -362,9 +381,11 @@ The pool has no run of its own, so each attempt's run group on the board is the 
 (`leaderboard_row(round_group=)`), a group has one partition (`""`), and the document stores
 no run per trial. `mark_dataset_boards` marks the groups a save or publish changed, under a
 per-dataset advisory lock, and `mark_family_boards` marks the groups comparing a changed family
-(`task_families` in the saved definition). `rebuild_dataset` takes that lock for each board in
-its own commit and reads the group and publication after it, since a save holding the lock has
-committed by then. It deletes the boards of groups no longer saved, re-pairs the judge, and stores each
+(`task_families` in the saved definition). `rebuild_dataset` reads the group and publication
+outside a transaction and takes that lock only for the write of each board, in its own commit,
+which stores nothing when a save marked the group meanwhile (a save writes its definition and
+its definition mark in one transaction, so the mark is how the rebuild learns of it; "Marks and
+the rebuild", below), and stores over a data mark that arrived. It deletes the boards of groups no longer saved, re-pairs the judge, and stores each
 board in `analyze_dataset_stats` keyed by dataset, group and partition, with the publication's
 version as `revision`. A group the scorer finds unavailable keeps no board. The judge pairing in
 `analyze_dataset_judge_stats` reads the public groups' boards only, so a creator's runs never
@@ -588,7 +609,9 @@ branch's split adds back to every stored round's retries-in total (92 rounds on 
 three boards). On production (read-only, 2026-11-01) the scan finds 15 boards (14 group, 1
 dataset; the one judge board is left alone) among 1,854 parts, in about 11 ms warm.
 `analyze_judge_stats` holds one row per benchmark, rewritten under a per-benchmark
-advisory lock so two groups' commits take turns. Under that lock the refresh reads the
+advisory lock so two groups' commits take turns. The pairing is calculated before the lock,
+outside a transaction, and its write is the same short store as a group's (above). Under
+that lock the store reads the
 benchmark's saved groups again and deletes the rows of any group no longer saved, so a
 refresh that loaded the benchmark before a save removed a group keeps no board for it.
 It compares every two graders on tasks that share a
@@ -1211,8 +1234,9 @@ whole build. `clear_mark` deletes first, and only a mark with no gathered change
 `score` mark), then turns what is left into the `score` mark: a score that commits between
 the two statements fails the delete's test and the update takes it. A model setup's pass
 stores only dirty setups (`rebuild_model_group_settings` in `leaderboard_model_refresh.py`).
-Its builds compute `model_group_page`, `_document` and `_trial_tasks` without holding the
-setup's advisory lock, then take `lock_setup` (`analyze-setup:<id>`, via
+Its builds read and compute `model_group_page`, `_document` and `_trial_tasks` outside a
+transaction (each read its own statement, `reading`) and without holding the setup's
+advisory lock, then one short transaction takes `lock_setup` (`analyze-setup:<id>`, via
 `lock_and_verify_setup`) only to store and never hold the setup's row. Under `lock_setup`,
 `store_model_setup` checks that `setup_definition_digest` and the pre-compute snapshot
 (`read_setup_build_snapshot`: the setup and board `computed_at` stamps and stored page md5

@@ -1031,11 +1031,11 @@ def _once(monkeypatch, name, change):
     monkeypatch.setattr(analyze_stats, name, wrapped)
 
 
-async def test_a_dataset_rebuild_builds_the_edit_it_waited_for(
+async def test_a_dataset_rebuild_stores_nothing_a_save_overtook(
     session, users, monkeypatch
 ):
-    """A save holding the dataset lock commits before the step gets it, so the step
-    builds what that save stored, and clearing its mark is then true."""
+    """A save that commits before the step's write marks the board, so the step stores
+    nothing from its older read and keeps the mark; the next pass builds the edit."""
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members)
     await _round(session, members)
@@ -1050,9 +1050,14 @@ async def test_a_dataset_rebuild_builds_the_edit_it_waited_for(
             sa.select(LeaderboardGroup).where(LeaderboardGroup.group_id == group)
         )
         row.definition = {**row.definition, "harness_versions": {"codex": ["9.9.9"]}}
+        await analyze_stats.mark_dataset_boards(session, dataset, {group})
         await session.flush()
 
     _once(monkeypatch, "_lock_dataset", edit_group)
+    first = await analyze_stats.rebuild_dataset(worker_sessions(session), dataset)
+    held = await _board(session, dataset, group)
+    assert first.again and held.trial_ids == before.trial_ids
+    assert await analyze_parts.marks_of(session, [held.board_id])
     await analyze_stats.rebuild_dataset(worker_sessions(session), dataset)
     after = await _board(session, dataset, group)
     assert after is None or not after.trial_ids

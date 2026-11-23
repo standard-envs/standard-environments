@@ -854,12 +854,17 @@ async def test_a_job_marks_a_setup_without_waiting_for_its_build(
         await seed.commit()
     started, release = asyncio.Event(), asyncio.Event()
 
+    async def stored(_writer) -> bool:
+        """Stand in for the store the build hands back."""
+        return True
+
     async def a_long_build(_session, _settings):
         """Stand in for the build: say it began, then run until released."""
         started.set()
         await release.wait()
+        return stored
 
-    monkeypatch.setattr(refresh, "store_model_group_settings", a_long_build)
+    monkeypatch.setattr(refresh, "build_model_group_settings", a_long_build)
     owner = benchmark.benchmark_id
     building = asyncio.create_task(
         rebuild_model_group_settings(factory, "benchmark", owner)
@@ -888,27 +893,34 @@ async def test_a_setup_changed_while_its_build_runs_stays_dirty(
     setup, owner = context.row.id, context.row.custom_benchmark_id
     task = await session.get(Task, stored.task_ids[0])
     await mark_setups(session, "benchmark", [setup])
-    store = refresh.store_model_group_settings
+    build = refresh.build_model_group_settings
 
-    async def changed_meanwhile(inner, settings):
-        """The other commit, landing once the build has stored its page."""
-        await store(inner, settings)
-        if moved == "a score":
-            scored = [(task.org, task.name, [])]
-            await mark_setups(session, "benchmark", [setup], "score", scored)
-        else:
-            await session.execute(
-                sa.update(LeaderboardModelSettings)
-                .where(LeaderboardModelSettings.id == setup)
-                .values(updated_at=sa.func.clock_timestamp())
-            )
+    async def changed_meanwhile(read, settings):
+        """The build, whose store is followed by the other commit landing."""
+        store = await build(read, settings)
 
-    monkeypatch.setattr(refresh, "store_model_group_settings", changed_meanwhile)
+        async def stored_then_changed(writer):
+            """Store the page, then let the other commit land."""
+            stored = await store(writer)
+            if moved == "a score":
+                scored = [(task.org, task.name, [])]
+                await mark_setups(session, "benchmark", [setup], "score", scored)
+            else:
+                await session.execute(
+                    sa.update(LeaderboardModelSettings)
+                    .where(LeaderboardModelSettings.id == setup)
+                    .values(updated_at=sa.func.clock_timestamp())
+                )
+            return stored
+
+        return stored_then_changed
+
+    monkeypatch.setattr(refresh, "build_model_group_settings", changed_meanwhile)
     sessions = worker_sessions(session)
     assert (await rebuild_model_group_settings(sessions, "benchmark", owner)).again
     await session.refresh(context.row)
     assert context.row.dirty and context.row.computed_at is not None
-    monkeypatch.setattr(refresh, "store_model_group_settings", store)
+    monkeypatch.setattr(refresh, "build_model_group_settings", build)
     assert (
         await rebuild_model_group_settings(sessions, "benchmark", owner)
         == RebuildPass()

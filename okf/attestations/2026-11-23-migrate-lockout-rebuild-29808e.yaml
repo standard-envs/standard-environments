@@ -1,0 +1,20 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-23T20:59:11.529245Z"
+  kind: reread
+  status: pass
+  method: "Re-read the four passages this diff rewrites (the benchmark and dataset group rebuild, the judge pairing, the stored rounds, the model setup build) against _rebuild_step, _moved, Computed, _read_stored_rounds, _write_stored_rounds, build_model_setup and rebuild_model_group_settings, and searched the whole note for transaction, session, STORED, lock, lap and read_cells. The lap labels and timing sections need no change (the group, judge and setup laps are unchanged; the dataset lock lap moved into _lock_dataset_group). Did not re-read the rest of the note."
+  details: "The note says every rebuild read is its own statement outside a transaction, only the write is a transaction under the group lock, and the write stores only if no owed mark moved; the judge pairing, rounds and setup build split the same way."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-23T20:59:13.132132Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md changed. Searched the note for rebuild, transaction, lock and mark and found that it reaches a rebuild only through the boards a publish marks; this diff changes no marking. Did not read the rest of the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-23T21:13:09.086089Z"
+  kind: reread
+  status: pass
+  method: "Re-read the paragraphs this diff rewrites (group rebuild, dataset rebuild, judge pairing, rounds, setup build) against _rebuild_step, _moved (a cleared mark or a definition mark that is new or moved refuses; a moved data mark stores and stays), Computed, _read_stored_rounds, _write_stored_rounds and rebuild_model_group_settings, and searched the note for transaction, session, STORED, lock and read_cells. Did not re-read the rest of the note."
+  details: "The note says every rebuild read is its own statement outside a transaction, only the write is a transaction under the group lock, and it skips the store when a seen mark is gone or a definition mark moved but stores over a moved data mark."

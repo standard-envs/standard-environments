@@ -641,14 +641,17 @@ async def test_a_failed_step_marks_its_boards_that_held_no_mark(isolated_engine)
         await session.commit()
         marks = await analyze_parts.marks_of(session, [marked])
 
-    async def broken(_session) -> None:
+    async def broken(_session) -> analyze_stats.Computed:
         """Fail as the pairing's statistics would."""
         raise RuntimeError("pairing failed")
 
     owner = ("benchmark", uuid4())
     held = [marked, unmarked]
+    current = sa.select(AnalyzeBoardPart.board_id).where(
+        AnalyzeBoardPart.board_id.in_(held)
+    )
     failed = await analyze_stats._rebuild_step(
-        factory, owner, "judge", broken, held, marks
+        factory, owner, "judge", broken, held, marks, current
     )
     async with factory() as session:
         after = await analyze_parts.marks_of(session, held)

@@ -130,7 +130,7 @@ async def test_failed_model_refresh_keeps_mark_without_workflow_spin(
         """Represent a transient aggregate read failure."""
         raise RuntimeError("read failed")
 
-    monkeypatch.setattr(leaderboard_model_refresh, "store_model_group_settings", fail)
+    monkeypatch.setattr(leaderboard_model_refresh, "build_model_group_settings", fail)
     assert await leaderboard_model_refresh.rebuild_model_group_settings(
         worker_sessions(session), "benchmark", benchmark.benchmark_id
     ) == RebuildPass(failed=True)

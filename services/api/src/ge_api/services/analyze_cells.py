@@ -26,8 +26,8 @@ from ge_core.harbor.reward_errors import JUDGE_KINDS
 
 logger = logging.getLogger(__name__)
 
-#: Cells of a board's configurations over its stored trials, before the grader rule.
-STORED = q._filled(q.RAW, q.MEMBERS_FROM_TABLE) + q.STORED_CELLS
+#: Cells of a board's configurations over the trials it counts, before the grader rule.
+STORED = q._filled(q.RAW, q.MEMBERS_FROM_ARRAYS) + q.STORED_CELLS
 
 
 @dataclass
@@ -73,6 +73,8 @@ class BoardInputs:
     members: list[tuple[str, str, str | None, str | None, bool]] = field(
         default_factory=list
     )
+    #: Each configuration's cells, calculated by `read_cells` before the write.
+    cells: dict[str, list[Any]] = field(default_factory=dict)
 
 
 def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardInputs:
@@ -110,16 +112,25 @@ def board_inputs(chosen: Mapping[str, Any], samples: int, runs: bool) -> BoardIn
     return BoardInputs(configs, members)
 
 
-def stored_params(board: UUID, keys: Collection[str]) -> dict:
-    """The binds of `STORED`: which board and configurations."""
+def stored_params(members: Sequence[tuple[str, str, Any, Any, bool]]) -> dict:
+    """The binds of `STORED`: the counted trials, each with its configuration."""
     return {
-        "board": board,
-        "config_keys": sorted(keys),
+        "configs": [m[0] for m in members],
+        "trials": [m[1] for m in members],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "primary": PREFERRED_REWARD_DIMENSION,
         "judge_kinds": sorted(JUDGE_KINDS),
         "graders": list(GRADER_PREFIXES),
     }
+
+
+async def read_cells(session: AsyncSession, inputs: BoardInputs) -> None:
+    """Calculate every configuration's cells from the trials the build counts, so the
+    write that stores them reads nothing."""
+    rows = (await session.execute(sa.text(STORED), stored_params(inputs.members))).all()
+    inputs.cells = {config.key: [] for config in inputs.configs}
+    for row in rows:
+        inputs.cells[row.config].append(row)
 
 
 _MEMBERS = """
@@ -188,10 +199,11 @@ async def _store_members(
         )
 
 
-async def write_cells(session: AsyncSession, board: UUID, key: str) -> int:
-    """Recalculate one configuration's cells from its stored trials: changed cells
-    updated, gone ones deleted; returns the cells calculated."""
-    rows = (await session.execute(sa.text(STORED), stored_params(board, [key]))).all()
+async def write_cells(
+    session: AsyncSession, board: UUID, key: str, rows: Sequence[Any]
+) -> int:
+    """Store one configuration's calculated cells: changed cells updated, gone ones
+    deleted; returns the cells stored."""
     scope = {"board": board, "key": key}
     held = await session.execute(sa.text(_HELD_CELLS), scope)
     gone = sorted({tuple(cell) for cell in held} - {(r.task, r.key) for r in rows})
@@ -284,10 +296,10 @@ async def _store_config(
 
 
 async def store_inputs(session: AsyncSession, board: UUID, inputs: BoardInputs) -> None:
-    """Store a whole build's *inputs* and recalculate every configuration's cells."""
+    """Store a whole build's *inputs* and every configuration's calculated cells."""
     await prune_inputs(session, board, {c.key for c in inputs.configs})
     for config in inputs.configs:
         members = [m for m in inputs.members if m[0] == config.key]
         await _store_members(session, board, config.key, members)
         await _store_config(session, board, config)
-        await write_cells(session, board, config.key)
+        await write_cells(session, board, config.key, inputs.cells[config.key])
