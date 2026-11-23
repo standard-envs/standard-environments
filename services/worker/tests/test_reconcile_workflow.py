@@ -455,6 +455,8 @@ async def test_a_run_continues_as_new_without_losing_a_tick(temporal) -> None:
 
 async def _one(notice: asyncio.Queue[str]) -> str:
     """The parent run carried on the next child's notice."""
+    # Review (PR 2693), shown invalid: an empty queue raises on this first wait.
+    # The 12 counts notices that arrived, so it is not twelve 30s timeouts.
     return await asyncio.wait_for(notice.get(), timeout=30)
 
 
@@ -519,7 +521,12 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
             notice, handle.first_execution_run_id
         )
         _, second_more = await _until_next_run(notice, second)
-        assert 1 + first_more <= 3, first_more
+        # The opening iteration shares the start slot, so it starts no child.
+        # i is already 2 when configure is adopted, and >= ends the run there.
+        # Review (PR 2715), shown invalid: time skips only inside handle.result,
+        # which this test does not await before the signal, so the run is still
+        # in workflow.sleep and the loop has not moved on.
+        assert 1 + first_more == 1, first_more
         assert 1 + second_more == 2, second_more
         first = await env.client.get_workflow_handle(
             handle.id, run_id=handle.first_execution_run_id
