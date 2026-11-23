@@ -5393,6 +5393,23 @@ describe("stored CLI lists (main VM)", () => {
     expect(within(select).getByRole("option", { name: /gpt-6\.1-sol/ })).toHaveProperty("disabled", true);
   });
 
+  it("shows a kept model another release's list lacks without calling it not offered (PR 2700 follow-up)", async () => {
+    const target = { ...card, harnessVersion: "0.158.0" };
+    const row = codex(
+      { freshness: "fresh", models: [listed("gpt-5.4")], choices: ["gpt-5.4"], listedRelease: "0.159.3" },
+      { listedVersion: "0.158.0" },
+    );
+    renderCard(row, target);
+
+    await act(async () => new Promise((settle) => setTimeout(settle, 20)));
+    // Another release's list proves nothing at 0.158.0, so Run does not refuse the pick.
+    expect(runTargetRefusal([row], [target])).toBeNull();
+    const select = screen.getByLabelText("codex model") as HTMLSelectElement;
+    const kept = within(select).getByRole("option", { name: /gpt-6\.1-sol/ });
+    expect(kept).toHaveProperty("disabled", true);
+    expect(kept.textContent).not.toMatch(/not offered/);
+  });
+
   it("keeps a model the picked release also lists", async () => {
     const target = { ...card, harnessVersion: "0.158.0" };
     const { onTargetsChange } = renderCard(

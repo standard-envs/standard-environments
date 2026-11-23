@@ -117,17 +117,11 @@ function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
   };
 }
 
-/** Why a gateway target cannot run its pick: its key is gone or its catalog unreadable, or the key
- *  (by label) or the platform gateway does not offer the model (T14b). */
-function routeLacksModelRefusal(
-  agent: AgentRosterEntry,
-  target: RunTargetSelection,
-  vault?: readonly Credential[],
-): string {
+/** Why a gateway target cannot run its pick: its key's catalog is unreadable, or the key (by label)
+ *  or the platform gateway does not offer the model; runTargetRefusal names a removed or unrouted key first (T14b). */
+function routeLacksModelRefusal(agent: AgentRosterEntry, target: RunTargetSelection): string {
   if (!target.providerModelId) return "The selected model is no longer offered on this route.";
   const route = ownKeyRoute(agent, target);
-  if (credentialRemoved(agent, target, vault)) return "The selected credential is no longer available.";
-  if (!route && keySaved(target, vault)) return KEY_UNROUTED_REFUSAL;
   const lacks = `does not offer ${target.providerModelId}; pick a model it lists or another key.`;
   if (!route) return `The platform gateway ${lacks}`;
   const label = route.credentialLabel ?? "This key";
@@ -154,6 +148,9 @@ function credentialRemoved(
 ): boolean {
   // The vault decides, as on the native path: a saved key is only unrouted here, by a gateway
   // that is off or a fresh list that is empty (PR 2700 r1, r4).
+  // Review finding declined (PR 2700 follow-up): before the vault loads no list tells a removed key
+  // from a saved one and either leaves this route unrunnable, so the roster's answer stands until
+  // the vault arrives; the native path stays silent only because it has no roster answer.
   const id = target.credentialId;
   if (id === undefined || ownKeyRoute(agent, target) || keySaved(target, vault)) return false;
   return id !== agent.satisfyingCredentialId && !agent.credentialChoices?.some((choice) => choice.credentialId === id);
@@ -171,7 +168,7 @@ function gatewayCredentialRefusal(
   if (!ownKeyRoute(agent, target)) {
     return keySaved(target, vault) ? KEY_UNROUTED_REFUSAL : "The selected credential is no longer available.";
   }
-  return routeLacksModelRefusal(agent, target, vault);
+  return routeLacksModelRefusal(agent, target);
 }
 
 /** The own-key route a gateway target's credential names, or undefined on the platform gateway. */
@@ -500,7 +497,7 @@ export function runTargetRefusal(
       target.credentialId,
     );
     if (target.gateway === "litellm" && !gatewayRouted) {
-      return routeLacksModelRefusal(agent, target, vaultCredentials);
+      return routeLacksModelRefusal(agent, target);
     }
     if (gatewayRouted && gatewayPickDelisted(agent, target, confirmedDelisted)) {
       return NO_LONGER_OFFERED_REFUSAL;

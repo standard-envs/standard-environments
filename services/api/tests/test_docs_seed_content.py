@@ -571,6 +571,13 @@ def test_run_setup_names_the_unrouted_saved_key_refusal():
     )
 
 
+def test_run_setup_says_another_releases_list_marks_nothing_not_offered():
+    """The run-setup guide says a model missing from another release's list is not
+    marked "not offered", as the model list shows it (PR 2700 follow-up)."""
+    text = _inline(_block("run-setup", "run-setup-agent-p")["content"])
+    assert "a missing model never disables Run and is not marked “not offered”" in text
+
+
 def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
     """The table skips `disable web search`, so the sentence above it says most pinned
     harnesses offer it and gives its values; a pin that changes either fails here."""

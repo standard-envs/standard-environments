@@ -15,6 +15,7 @@ import type {
   UnreadableAgent,
 } from "@/contracts";
 import {
+  nativeListIsWhole,
   ownKeyRouteLacksModel,
   agentOffersGatewayModel,
   agentOffersModel,
@@ -1471,9 +1472,15 @@ export function AgentSelector({
                 ? []
                 : (agent.selfHostedModels?.models ?? []).map((model) => model.providerModelId)),
             ].includes(target.providerModelId);
+          // Only a list that proves absence says "not offered": the key's read list or a whole
+          // native list; another release's or a partial list proves nothing (PR 2700 follow-up).
+          const provenAbsent =
+            ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
+            (showNativeRows && nativeListIsWhole(agent));
           const unlistedPick = pickIsAnOption ? null : (
             <option value={target.providerModelId} disabled>
-              {target.providerModelId} — not offered
+              {target.providerModelId}
+              {provenAbsent ? " — not offered" : ""}
             </option>
           );
           const sourceCount =
