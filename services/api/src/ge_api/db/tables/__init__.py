@@ -583,6 +583,8 @@ __all__ = [
     "UserCredential",
     "StoredBenchmarkRoundRow",
     "StoredBenchmarkRounds",
+    "StoredDatasetRoundRow",
+    "StoredDatasetRounds",
     "StoredCredentialUsage",
     "StudioLoadJob",
     "UserPluginPick",
@@ -637,6 +639,8 @@ from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.stored_rounds import (
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
+    StoredDatasetRoundRow,
+    StoredDatasetRounds,
 )
 from ge_api.db.tables.task_metadata import TaskMetadataDocument
 from ge_api.db.tables.task_qa import (

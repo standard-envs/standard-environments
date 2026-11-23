@@ -139,6 +139,8 @@ covers:
   # Deleted with docs/ (2026-10-03); kept so a change at this path still maps here.
   - "docs/runbooks/controlled-taxonomy-rollout.md"
   - "services/api/src/ge_api/services/dataset_leaderboard.py"
+  - "services/api/src/ge_api/services/stored_dataset_rounds.py"
+  - "services/api/src/ge_api/db/tables/stored_rounds.py"
 implements:
   - "okf/adrs/adr-0001-conversion-import-boundary.md"
 ---
@@ -941,6 +943,22 @@ they are not a persistent cache. Retry authority, exact task versions, communal
 round numbering, complete-grade eligibility and visibility remain unchanged.
 The one-per-principal and four-per-process admission limits still apply; their
 wait time is now recorded separately from SQL execution.
+
+**Stored dataset rounds (2026-11-23).** `build_dataset_rounds`
+(`services/stored_dataset_rounds.py`) scores a dataset's rounds in one statement and writes
+them to `stored_dataset_rounds`, one header per dataset (its member task ids, a stable
+`board_id` and `trial_ids`, every trial a stored round's numbering depends on, older
+versions and regrade roots included), and `stored_dataset_round_rows`, one row per offered
+round, complete or not, under dataset, configuration digest, round pool and round number.
+The header's `trial_ids` is what the generic stored-trial lookup reads, and deleting a
+header drops its board parts. A row stores the round's scores and shares and, for an
+incomplete one, the ordinals of the public tasks it lacks; contributor names, observed
+effort, round ids and latest analysis ids are read when a row is read. Hidden pinned members still count toward
+the member count, and the build uses the signed-in view of which gaps block a round.
+A build takes the header's row lock before it scores, so two builds of one dataset run in
+turn and the later one scores what the earlier committed. Nothing reads or marks these rows yet: the dataset leaderboard still answers from the
+live relation. `compute_round_trials` still carries its own copy of the representative
+rule.
 
 ## Round analyses on the benchmark page (2026-10-11)
 

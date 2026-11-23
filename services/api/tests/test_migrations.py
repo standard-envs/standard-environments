@@ -6724,3 +6724,41 @@ def test_stored_benchmark_rounds_round_trip(database_url: str) -> None:
             ]
         finally:
             engine.dispose()
+
+
+def test_stored_dataset_rounds_round_trip(database_url: str) -> None:
+    """The dataset rounds tables keep their keys and the header its delete trigger
+    after a downgrade to the parent revision and an upgrade to head."""
+    trigger = sa.text(
+        "SELECT count(*) FROM pg_trigger WHERE tgname = 'analyze_board_parts_drop' "
+        "AND tgrelid = 'stored_dataset_rounds'::regclass"
+    )
+    with temporary_migrated_database(database_url, purpose="dataset-rounds") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+
+        def assert_built() -> None:
+            """Both tables carry their keys and the header its trigger."""
+            inspector = sa.inspect(engine)
+            header = inspector.get_pk_constraint("stored_dataset_rounds")
+            rows = inspector.get_pk_constraint("stored_dataset_round_rows")
+            assert header["constrained_columns"] == ["dataset_id"]
+            assert rows["constrained_columns"] == [
+                "dataset_id",
+                "config_digest",
+                "round_pool",
+                "round_number",
+            ]
+            with engine.connect() as connection:
+                assert connection.execute(trigger).scalar_one() == 1
+
+        try:
+            assert_built()
+            command.downgrade(config, "d1a7c3e59b24")
+            inspector = sa.inspect(engine)
+            assert not inspector.has_table("stored_dataset_rounds")
+            assert not inspector.has_table("stored_dataset_round_rows")
+            command.upgrade(config, "head")
+            assert_built()
+        finally:
+            engine.dispose()
