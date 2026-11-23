@@ -215,7 +215,7 @@ function list(items) {
 }
 
 /** The inventory as JSON text with one row per line, so a diff names the rows that changed. */
-export function renderInventory({ rows, unresolved, unusedMarks }) {
+function renderInventory({ rows, unresolved, unusedMarks }) {
   return `{\n  "rows": ${list(rows)},\n  "unresolved": ${list(unresolved)},\n  "unusedMarks": ${list(unusedMarks)}\n}\n`;
 }
 

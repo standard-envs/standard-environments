@@ -166,6 +166,23 @@ describe("buildInventory", () => {
     expect(inventory.rows.map((row) => row.files)).toEqual([["src/data/flip.ts"]]);
   });
 
+  it("keeps a GET whose only JSON success has an empty schema as a file or stream", () => {
+    const empty = { content: { "application/json": { schema: {} } } };
+    const document = {
+      paths: {
+        "/a/stream": { get: operation("Stream", { responses: { 200: empty } }) },
+        "/a/typed": { get: operation("Typed") },
+      },
+    };
+
+    const inventory = buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources: [] });
+
+    expect(Object.fromEntries(inventory.rows.map((row) => [row.path, row.kind]))).toEqual({
+      "/a/stream": "file-or-stream",
+      "/a/typed": "api-read",
+    });
+  });
+
   it("reads a GET with a typed JSON success as a read even beside a bodyless success", () => {
     const document = { paths: { "/mixed": { get: operation("Mixed", { responses: { 200: JSON_BODY, 202: {} } }) } } };
 
@@ -238,10 +255,12 @@ describe("run", () => {
     expect(first.split("\n").filter((line) => line.includes('"method"'))).toHaveLength(8);
   });
 
-  it("leaves out fixture and test-support files that name a route", () => {
+  it("leaves out test, fixture and test-support files that name a route", () => {
     const sample = {
       "web/src/data/sample.fixture.ts": 'export const route = "/other";',
       "web/src/data/test-support.ts": 'export const route = "/other";',
+      "web/src/data/sample.test.ts": 'export const route = "/other";',
+      "web/src/data/sample.test.tsx": 'export const route = "/other";',
     };
     const paths = tree(fixtureDocument(), FIXTURE_MARKS, sample);
 
