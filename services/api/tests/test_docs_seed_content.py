@@ -559,6 +559,18 @@ def test_run_setup_describes_the_free_text_model_field():
     assert "refuses a name containing sk-" in text
 
 
+def test_run_setup_names_the_unrouted_saved_key_refusal():
+    """The run-setup guide names Run's refusal for a saved key no route reaches, and
+    when it applies, beside the removed-key refusal (PR 2700 r4)."""
+    text = _inline(_block("run-setup", "run-setup-agent-p")["content"])
+    assert "still saved" in text
+    assert "the platform gateway is off, or the key's fresh model list is empty" in text
+    assert (
+        "The platform gateway has no route for the selected key on this harness."
+        in text
+    )
+
+
 def test_run_setup_web_search_sentence_follows_the_pinned_harnesses():
     """The table skips `disable web search`, so the sentence above it says most pinned
     harnesses offer it and gives its values; a pin that changes either fails here."""
