@@ -76,6 +76,10 @@ async def race_sessions(database_url: str) -> AsyncIterator[async_sessionmaker]:
     finally:
         await engine.dispose()
         async with admin.connect() as connection:
+            # Reviewed 2026-11-23: a wait for backends still listed after close was
+            # not added. Both engines are disposed before this plain DROP, the race
+            # file passed and dropped the databases it created, and a live session
+            # still makes ordinary DROP fail on purpose. FORCE stays out.
             await connection.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}"')
         await admin.dispose()
 
