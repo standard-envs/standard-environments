@@ -49,6 +49,11 @@
     "pad_token",
     "start_token",
     "stop_token",
+    "token_endpoint",
+    "token_expiry",
+    "token_type",
+    "token_uri",
+    "token_url",
     "unk_token"
   ],
   "shapes": [

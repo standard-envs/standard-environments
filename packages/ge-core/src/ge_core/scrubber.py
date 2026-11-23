@@ -696,6 +696,8 @@ def _forms_in(text: str, forms: list[str]) -> set[str]:
 def _mask_exact_forms(text: str, forms: list[tuple[str, str, bool]]) -> str:
     """*text* with each (form, marker, is JSON text) masked, longest form first; with
     many forms, only the forms whose first characters occur in it are tried."""
+    # Review finding shown invalid: `scrub` and `Scrubber` both call this; the one form
+    # the prefilter skips (a secret holding `[redacted:`) is named in run-submission.md.
     if len(forms) * len(text) > (
         _GRAM_FORM_CHARS * len(forms) + _GRAM_TEXT_CHARS * len(text)
     ):
@@ -813,8 +815,8 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
 
 
 def nested_secrets(material: str) -> list[str]:
-    """The credential-shaped strings under a sensitive or token-named key in JSON
-    *material*, so one a task prints bare is masked; none for unreadable JSON."""
+    """The credential-shaped strings held directly as the value, or a list item, of a
+    sensitive or token-named key in JSON *material*; none for unreadable JSON."""
     try:
         parsed = json.loads(material)
     except (ValueError, RecursionError):
@@ -830,7 +832,10 @@ def nested_secrets(material: str) -> list[str]:
         elif (
             isinstance(value, str)
             and key
-            and (is_sensitive_key(key) or "token" in key.lower())
+            and (
+                is_sensitive_key(key)
+                or ("token" in key.lower() and _normalized_key(key) not in _SAFE_KEYS)
+            )
             and has_credential_shape(value)
         ):
             found.append(value)

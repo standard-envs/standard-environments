@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the new Scrubber mechanics sentence against _forms_in and _mask_exact_forms in ge_core/scrubber.py: the 16-character key (_GRAM_CHARS), one pass over the window, the 600-text and 1,350-form gate (about 600 forms on a 256 KiB window), unchanged longest-first masking of the forms the text holds, and the one gap (a form found only in text an earlier mask wrote). Did not re-read the rest of the note."
   details: "The note says a window under many forms is read once for the first 16 characters of each form and only forms whose first characters it holds are masked, and names the one case no longer tried."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2453-scrub"
+  at: "2026-11-23T18:13:38.257820Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 sentence on nested_secrets against nested_secrets in ge_core/scrubber.py (value or list item of a sensitive or token-named key, credential shape, the _SAFE_KEYS gate) and the five token_* rows added to safe_exact in sensitive-key-policy.json, and ran test_nested_secrets_skips_a_token_named_key_that_holds_no_secret. Did not re-read the rest of the note."
+  details: "TM-05 says nested_secrets reads credential-shaped values held directly under a sensitive or token-named key, and that token_uri, token_url, token_endpoint, token_expiry and token_type values are not read."

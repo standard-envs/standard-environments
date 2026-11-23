@@ -1097,6 +1097,8 @@ def env_for(
         case (CredentialProvider.META, CredentialKind.OAUTH_SUBSCRIPTION):
             # The runner writes the blob and sets the path; with no key, Harbor seeds
             # the run's muse/auth.json just before the CLI runs and removes it after.
+            # Review finding shown invalid: the agent env comes from `spec.credential`,
+            # the judge's from `spec.judge_credential` (local_runner.py); never merged.
             return CredentialMaterial(
                 env={"MUSE_AUTH_JSON": secret},
                 unset=frozenset(

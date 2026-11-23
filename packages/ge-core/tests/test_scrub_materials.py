@@ -140,6 +140,31 @@ def test_nested_secrets_reads_every_token_named_key_of_a_sign_in_file(key: str) 
     assert nested_secrets(blob) == [token]
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("token_uri", "https://oauth2.googleapis.com/token"),
+        ("tokenUrl", "https://example.com/oauth/token/exchange"),
+        ("token_endpoint", "https://auth.example.com/oauth2/v1/token"),
+        ("token_expiry", "2026-11-23T10:00:00.123456Z"),
+    ],
+)
+def test_nested_secrets_skips_a_token_named_key_that_holds_no_secret(
+    key: str, value: str
+) -> None:
+    """A URL or timestamp under a `token_*` key is no credential, so a log that prints
+    it stays whole while the sign-in's own token beside it is still masked."""
+    token = "opaque-meta-token-0123456789abcdefghijklmnop"
+    blob = json.dumps({"providers": {"meta": {key: value, "access_token": token}}})
+
+    secrets = nested_secrets(blob)
+
+    assert secrets == [token]
+    assert Scrubber(secrets)(f"POST {value} with {token}") == (
+        f"POST {value} with {_mark(token)}"
+    )
+
+
 def test_scrub_materials_collects_every_credential_shaped_value() -> None:
     payload = SecretPayload(
         credential=CredentialMaterial(
