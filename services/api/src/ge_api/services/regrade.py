@@ -419,6 +419,24 @@ class RegradeRoot:
     # Review finding shown invalid: this holds failure fields (a few short strings),
     # never a row or payload, and claims no measured memory saving.
     between: tuple[AttemptFailure, ...] = ()
+    #: `source_failure` was read from the root's own trial, because its source passed.
+    own_failure: bool = False
+
+    @property
+    def whole(self) -> AttemptFailure | None:
+        """The failure the lineage stores: its source agent's, else the root's own."""
+        return self.source_failure or recorded_agent_failure(
+            self.trial.harbor_payload or {}
+        )
+
+    @property
+    def whole_is_own(self) -> bool:
+        """The root's own run made `whole`: it ran the agent or its source passed."""
+        return (
+            self.source_agent_job_id is None
+            or self.own_failure
+            or self.source_failure is None
+        )
 
 
 async def resolve_regrade_roots(
@@ -596,13 +614,16 @@ async def resolve_regrade_roots(
                 )
                 # This runs only after the source passes, so it can add a failure
                 # from the retained trial but cannot clear a source failure.
-                if failure is None:
+                from_root = failure is None
+                if from_root:
                     failure = source_agent_trial_failure(
                         [root.trial.harbor_payload],
                         gateway_requests=root_requests,
                         require_output=False,
                     )
-                resolved[start_id] = replace(root, source_failure=failure)
+                resolved[start_id] = replace(
+                    root, source_failure=failure, own_failure=from_root
+                )
         # Each root keeps the count read above, so a caller reads no count of its own.
         resolved = {
             start_id: replace(
