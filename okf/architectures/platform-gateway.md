@@ -300,7 +300,9 @@ longer refuse a catalog for its size: the 2 MiB, 200-model and 8192-row limits w
 on 2026-10-31. The job has no success after 2026-09-22. Its logs, kept 30 days, show
 the pinned image failing on prices past 18 fractional digits until 2026-10-24, because
 that image predates `bound_price` (0977a72d8), then on the 2 MiB cap. A parser fix
-reaches this job only when `catalog_sync_image` moves. The API reads those tagged rows for
+reaches this job only when `catalog_sync_image` moves. Both sync CLIs allow each gateway call
+120 seconds (`SYNC_GATEWAY_TIMEOUT_SECONDS`), since a pass on 2026-11-23 failed its first call
+against a gateway instance still starting. The API reads those tagged rows for
 the gateway-proven roster; a provider-qualified model remains unambiguous at
 job admission and is forwarded through the same per-job virtual key. A catalog
 with no usable models fails before gateway writes so a transient empty response

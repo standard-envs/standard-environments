@@ -464,6 +464,56 @@ async def test_the_sync_cli_mints_its_identity_token_from_the_credentials_file(
     ]
 
 
+@pytest.mark.parametrize(
+    ("module", "sync_name", "env"),
+    [
+        (
+            "cheaperinference_sync_cli",
+            "sync_cheaperinference_catalog",
+            {"CI_API_KEY": "[redacted:keyed]"},
+        ),
+        (
+            "provider_sync_cli",
+            "sync_provider_catalog",
+            {"GE_PROVIDER_SYNC_ID": "openrouter"},
+        ),
+    ],
+)
+async def test_the_sync_clis_wait_out_a_starting_gateway_instance(
+    monkeypatch, module: str, sync_name: str, env: dict[str, str]
+) -> None:
+    """The job's first call can reach a cold gateway instance, so both sync CLIs give
+    the gateway a call timeout that covers its start (2026-11-23 failed pass)."""
+    from importlib import import_module
+
+    from ge_core.adapters.cheaperinference_sync import SYNC_GATEWAY_TIMEOUT_SECONDS
+
+    cli = import_module(f"ge_core.adapters.{module}")
+    seen: list[float] = []
+
+    class Proxy:
+        def __init__(self, **kwargs):
+            seen.append(kwargs["timeout_seconds"])
+
+    async def fake_sync(*args, **kwargs):
+        return SimpleNamespace()
+
+    monkeypatch.setattr(cli, "LiteLlmProxyClient", Proxy)
+    monkeypatch.setattr(cli, sync_name, fake_sync)
+    monkeypatch.setattr(cli, "asdict", lambda _result: {})
+    for name, value in {
+        "GE_METER__LITELLM_BASE_URL": "https://management.example",
+        "GE_METER__LITELLM_MASTER_KEY": "[redacted:openai-api-key]",
+        **env,
+    }.items():
+        monkeypatch.setenv(name, value)
+
+    await cli._main()  # noqa: SLF001
+
+    assert seen == [SYNC_GATEWAY_TIMEOUT_SECONDS]
+    assert SYNC_GATEWAY_TIMEOUT_SECONDS >= 90.0
+
+
 async def test_a_claude_model_registers_with_cache_markers() -> None:
     """U1 probe 2026-10-18: CheaperInference Claude wrote the cache on every call
     and read it only when the request carried markers."""
