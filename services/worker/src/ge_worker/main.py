@@ -334,6 +334,24 @@ async def _supervise_automatic_retry_drain(
             attempt += 1
 
 
+# polling-allowed: retry _prepare_runner_images_at_start failure-only backoff
+async def _prepare_runner_images_at_start(
+    service: JobService, stop: asyncio.Event
+) -> None:
+    """Retry transient readiness failures only while this control worker serves."""
+    delay = 0.0
+    while not stop.is_set():
+        if not await service.prepare_runner_images():
+            return
+        delay += STEP_RETRY.initial_interval.total_seconds()
+        try:
+            async with asyncio.timeout(delay):
+                await stop.wait()
+        except TimeoutError:
+            continue
+        return
+
+
 async def serve(settings: WorkerSettings) -> None:
     """Start the worker: take the queue locks, check the schema and serve its queues; a
     control worker also asks, once per start, each listing pass a part or shape owes."""
@@ -654,7 +672,7 @@ async def serve(settings: WorkerSettings) -> None:
             # One pass per start: a deploy that moved the runner contract starts its
             # image build now, before any job asks for it.
             runner_images = (
-                asyncio.create_task(service.prepare_runner_images())
+                asyncio.create_task(_prepare_runner_images_at_start(service, stop))
                 if "control" in queues
                 else None
             )

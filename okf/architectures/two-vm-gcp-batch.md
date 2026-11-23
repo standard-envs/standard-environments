@@ -1018,7 +1018,19 @@ When Compute reports a reservation in use before Batch reports RUNNING, the runn
 
 Runner preparation saves its provisional phase hold in the shared HandleStore before a probe or build wait. It saves the cleared hold and resumed placement clock there before publishing the optional checkpoint, then allocates capacity. A replacement host reads the same row without its predecessor's disk; a stale external_ref cannot replace that row. The checkpoint is task-local and optional; stack layer 6 binds it to the owning SQL job row, alongside production preparation, publication verification and permanent-failure settlement. Layer 4 alone does not activate those worker policies.
 
-Readiness caches publish only the result of the most recently started probe; earlier completions retain their own verdict and task-local launch digest. The same generation fences image selection and provenance writes, so earlier probes cannot clear or replace a newer selection or overwrite its metadata. Adopting a verified replacement or changing the publication verifier advances that generation before clearing readiness. Deletion during either resolution or metadata reads enters authenticated compatible-publication recovery; ordinary sidecar-pin refusals remain unchanged. Fresh phase checks refuse an unknown worker contract.
+GCP Batch readiness reads the last completed check for the active deployment and
+runner policy. If that policy has no completed check, the lane reports
+`not ready: no check recorded`. The control worker records a check at startup and
+when runner preparation settles. Only the latest probe for the current policy can
+record a verdict. The startup pass backs off after a failed check and stops on
+control-lease loss. After an out-of-band `make build-batch-runner` push, restart the
+control worker to record the new check. Launch and preparation keep their fresh
+registry and signature checks, so the stored verdict affects lane readiness only.
+
+The adapter still uses a generation to fence image selection and provenance during
+preparation. Earlier probes retain their own verdict and task-local launch digest.
+Deleting an image during resolution or metadata reads enters authenticated
+compatible-publication recovery. Fresh phase checks refuse an unknown worker contract.
 
 Intended-job recovery resumes a candidate handle before provider reads, without clearing the durable preparation pause. A failed read leaves that pause intact; successful adoption or renewed placement saves the resumed clock.
 

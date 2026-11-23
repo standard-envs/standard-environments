@@ -24,6 +24,37 @@ class RunnerPreparationPolicy(Base):
     )
 
 
+class RunnerContractCheck(Base):
+    """The probe claim and stored runner contract verdict for a deployment lane."""
+
+    __tablename__ = "runner_contract_checks"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ["deployment", "environment"],
+            [
+                "runner_preparation_policies.deployment",
+                "runner_preparation_policies.environment",
+            ],
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint(
+            "(checked_at IS NOT NULL) = (digest IS NOT NULL OR reason IS NOT NULL)",
+            name="verdict_matches_completion",
+        ),
+    )
+
+    deployment: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    environment: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    preparation_identity: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    policy_updated_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False
+    )
+    probe_id: Mapped[UUID] = mapped_column(sa.Uuid, nullable=False)
+    checked_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    digest: Mapped[str | None] = mapped_column(sa.Text)
+    reason: Mapped[str | None] = mapped_column(sa.Text)
+
+
 class PreparationBuild(Base):
     """The shared verdict on one image build a deployment's queued jobs wait on: a
     runner image keyed by its build workflow, or a dataset's image publish."""

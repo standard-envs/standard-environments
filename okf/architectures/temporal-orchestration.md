@@ -472,6 +472,9 @@ connection drains the worker through `fail_fast`, and it restarts with the schem
 faults' backoff, waiting out a lease its old session still holds.
 
 The control holder publishes `runner_preparation_policies` before serving activities and before admission. Publication uses that same lease connection, checks that its backend still holds the lock, and serializes writes with heartbeat and release. Shared workers read the selection and cannot publish their local configuration over it.
+Lane readiness reads `runner_contract_checks` for that selected policy. The
+policy generation and latest probe claim fence the worker's readiness writes.
+Startup retries only a failed probe and ends when the control worker stops.
 
 ## Deployment scope on job rows
 

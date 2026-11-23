@@ -22,10 +22,16 @@ from temporalio.service import RPCError, RPCStatusCode
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
 
-from ge_api.db.tables import JobSubmission, PreparationBuild
+from ge_api.db.tables import (
+    JobSubmission,
+    PreparationBuild,
+    RunnerContractCheck,
+    RunnerPreparationPolicy,
+)
 from ge_api.services.temporal_control import StartedImages
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import RunnerImageRequest
+from ge_worker.runner_contract_checks import claim_check, finish_check
 from ge_worker.runner_policy import preparation_identity
 from ge_worker.service import JobService
 from ge_worker.workflows.payloads import AwaiterInput, AwaiterOutcome
@@ -47,6 +53,7 @@ class FakeRunner:
     def __init__(self, request: RunnerImageRequest) -> None:
         """A runner behind the contract, answering with *request*."""
         self.request = request
+        self.configured_reference = REPOSITORY + ":main"
         self.reasons = ["runner_image_behind_contract: old"]
         self.inspections: list[str | None] = []
         self.selected: str | None = None
@@ -54,7 +61,7 @@ class FakeRunner:
     @property
     def runner_image_reference(self) -> str:
         """The shared tag the fake lane resolves."""
-        return REPOSITORY + ":main"
+        return self.configured_reference
 
     def runner_image_request(self, provider: str) -> RunnerImageRequest:
         """The build request for this contract."""
@@ -205,6 +212,41 @@ async def _verdict(sessions: async_sessionmaker, workflow_id: str) -> Preparatio
         return row
 
 
+async def _select_policy(
+    lane,
+    sessions: async_sessionmaker,
+    *,
+    workflow_id: str | None = None,
+    reference: str | None = None,
+    updated_at: datetime | None = None,
+) -> RunnerPreparationPolicy:
+    """Persist the controller's selected policy for the runner contract tests."""
+    workflow_id = workflow_id or lane.request.workflow_id
+    reference = reference or lane.runner.runner_image_reference
+    values: dict[str, Any] = {
+        "deployment": DEPLOYMENT,
+        "environment": "gcpbatch",
+        "preparation_identity": preparation_identity(workflow_id, reference),
+        "request_workflow_id": workflow_id,
+        "configured_reference": reference,
+    }
+    if updated_at is not None:
+        values["updated_at"] = updated_at
+    row = RunnerPreparationPolicy(**values)
+    async with sessions() as session:
+        session.add(row)
+        await session.commit()
+    return row
+
+
+async def _contract_check(sessions: async_sessionmaker) -> RunnerContractCheck:
+    """Read the current lane's persisted runner contract check."""
+    async with sessions() as session:
+        row = await session.get(RunnerContractCheck, (DEPLOYMENT, "gcpbatch"))
+        assert row is not None
+        return row
+
+
 def test_fixture_build_ids_follow_the_production_shape(lane) -> None:
     """`runner-image/v2/<authority>/<repo hash>/<provider>/<contract>`."""
     parts = lane.request.workflow_id.split("/")
@@ -222,6 +264,71 @@ async def test_worker_start_builds_once_and_a_second_start_starts_none(
     assert lane.builds.started == ["run-1"]
     verdict = await _verdict(sessions, lane.request.workflow_id)
     assert (verdict.state, verdict.run_id) == ("building", "run-1")
+
+
+@pytest.mark.parametrize("build_state", ["ready", "building"])
+async def test_startup_records_readiness_when_the_build_already_exists(
+    lane, sessions, build_state
+) -> None:
+    """A restarted worker checks a changed reference even with a shared build."""
+    lane.runner.reasons = []
+    lane.runner.configured_reference = REPOSITORY + ":candidate"
+    identity = preparation_identity(
+        lane.request.workflow_id, lane.runner.runner_image_reference
+    )
+    await _select_policy(lane, sessions)
+    async with sessions() as session:
+        session.add(
+            PreparationBuild(
+                deployment=DEPLOYMENT,
+                workflow_id=lane.request.workflow_id,
+                kind="runner_image",
+                environment="gcpbatch",
+                state=build_state,
+                digest=DIGEST if build_state == "ready" else None,
+                run_id="run-1" if build_state == "building" else None,
+            )
+        )
+        await session.commit()
+
+    assert await lane.service.prepare_runner_images() is False
+
+    check = await _contract_check(sessions)
+    assert (check.preparation_identity, check.digest, check.reason) == (
+        identity,
+        DIGEST,
+        None,
+    )
+    assert check.checked_at is not None
+    assert lane.runner.inspections == [None]
+    assert lane.builds.started == []
+
+
+async def test_startup_recovers_after_a_transient_registry_probe_failure(
+    lane, sessions
+) -> None:
+    """A failed cold-start probe is recorded and retried by the next startup pass."""
+    await _select_policy(lane, sessions)
+    lane.runner.reasons = ["gcpbatch_probe_failed: registry unavailable"]
+
+    assert await lane.service.prepare_runner_images() is True
+    check = await _contract_check(sessions)
+    assert check.digest is None
+    assert check.reason == "gcpbatch_probe_failed: registry unavailable"
+    async with sessions() as session:
+        assert (
+            await session.get(PreparationBuild, (DEPLOYMENT, lane.request.workflow_id))
+            is None
+        )
+
+    lane.runner.reasons = []
+    assert await lane.service.prepare_runner_images() is False
+
+    check = await _contract_check(sessions)
+    assert (check.digest, check.reason) == (DIGEST, None)
+    assert check.checked_at is not None
+    assert lane.runner.inspections == [None, None]
+    assert lane.builds.started == []
 
 
 async def test_a_job_admitted_after_the_build_reads_the_row_and_never_waits(
@@ -250,6 +357,7 @@ async def test_four_hundred_waiting_rows_are_released_by_one_update(
     lane, sessions
 ) -> None:
     """Covers R9: one build, one verification probe, one release; no row probes."""
+    await _select_policy(lane, sessions)
     await lane.service.prepare_runner_images()
     ids = await _jobs(sessions, 400)
     for job_id in ids:
@@ -265,6 +373,9 @@ async def test_four_hundred_waiting_rows_are_released_by_one_update(
     assert sorted(woken) == sorted(ids)
     assert lane.runner.inspections[probes:] == [DIGEST]
     assert all(row.look_at is not None for row in await _rows(sessions, ids))
+    check = await _contract_check(sessions)
+    assert (check.digest, check.reason) == (DIGEST, None)
+    assert check.checked_at is not None
 
     for job_id in ids:
         assert await lane.service.prepare_wait(job_id, "run-1") is False
@@ -272,6 +383,132 @@ async def test_four_hundred_waiting_rows_are_released_by_one_update(
     assert {(r.wait_reason, r.runner_image_digest) for r in rows} == {(None, DIGEST)}
     assert lane.runner.inspections[probes:] == [DIGEST]
     assert lane.builds.started == ["run-1"]
+
+
+async def test_stale_runner_contract_probes_cannot_finish_after_rotation(
+    lane, sessions
+) -> None:
+    """The latest claim and A-to-B-to-A policy generation fence older results."""
+    reference = lane.runner.runner_image_reference
+    workflow_a = lane.request.workflow_id
+    workflow_b = replace(lane.request, contract="d" * 16).workflow_id
+    identity_a = preparation_identity(workflow_a, reference)
+    identity_b = preparation_identity(workflow_b, reference)
+    a0 = datetime.now(UTC) - timedelta(seconds=3)
+    b1 = a0 + timedelta(seconds=1)
+    a2 = a0 + timedelta(seconds=2)
+    await _select_policy(
+        lane, sessions, workflow_id=workflow_a, reference=reference, updated_at=a0
+    )
+
+    async with sessions.begin() as session:
+        first_a = await claim_check(
+            session, DEPLOYMENT, "gcpbatch", workflow_a, reference
+        )
+    async with sessions.begin() as session:
+        latest_a = await claim_check(
+            session, DEPLOYMENT, "gcpbatch", workflow_a, reference
+        )
+    assert first_a is not None and latest_a is not None and first_a != latest_a
+
+    async with sessions.begin() as session:
+        finished = await finish_check(
+            session,
+            DEPLOYMENT,
+            "gcpbatch",
+            first_a,
+            digest=DIGEST,
+            reason=None,
+        )
+    assert finished is None
+
+    async with sessions.begin() as session:
+        await session.execute(
+            sa.update(RunnerPreparationPolicy)
+            .where(
+                RunnerPreparationPolicy.deployment == DEPLOYMENT,
+                RunnerPreparationPolicy.environment == "gcpbatch",
+            )
+            .values(
+                preparation_identity=identity_b,
+                request_workflow_id=workflow_b,
+                updated_at=b1,
+            )
+        )
+    async with sessions.begin() as session:
+        await session.execute(
+            sa.update(RunnerPreparationPolicy)
+            .where(
+                RunnerPreparationPolicy.deployment == DEPLOYMENT,
+                RunnerPreparationPolicy.environment == "gcpbatch",
+            )
+            .values(
+                preparation_identity=identity_a,
+                request_workflow_id=workflow_a,
+                updated_at=a2,
+            )
+        )
+
+    async with sessions.begin() as session:
+        stale_after_return = await finish_check(
+            session,
+            DEPLOYMENT,
+            "gcpbatch",
+            latest_a,
+            digest=DIGEST,
+            reason=None,
+        )
+    assert stale_after_return is None
+    check = await _contract_check(sessions)
+    assert check.probe_id == latest_a
+    assert check.policy_updated_at == a0
+    assert check.checked_at is None and check.digest is None and check.reason is None
+
+    async with sessions.begin() as session:
+        current_a = await claim_check(
+            session, DEPLOYMENT, "gcpbatch", workflow_a, reference
+        )
+    assert current_a is not None
+    async with sessions.begin() as session:
+        finished = await finish_check(
+            session,
+            DEPLOYMENT,
+            "gcpbatch",
+            current_a,
+            digest=DIGEST,
+            reason=None,
+        )
+    assert finished is not None
+    check = await _contract_check(sessions)
+    assert (check.preparation_identity, check.policy_updated_at, check.digest) == (
+        identity_a,
+        a2,
+        DIGEST,
+    )
+
+
+async def test_a_probe_claim_skips_a_policy_being_removed(lane, sessions) -> None:
+    """A claim never waits on the control worker's decision to remove its lane."""
+    await _select_policy(lane, sessions)
+    async with sessions.begin() as deleting:
+        await deleting.execute(
+            sa.delete(RunnerPreparationPolicy).where(
+                RunnerPreparationPolicy.deployment == DEPLOYMENT,
+                RunnerPreparationPolicy.environment == "gcpbatch",
+            )
+        )
+        async with sessions.begin() as session:
+            claim = await asyncio.wait_for(
+                claim_check(
+                    session,
+                    DEPLOYMENT,
+                    "gcpbatch",
+                    lane.request.workflow_id,
+                    lane.runner.runner_image_reference,
+                ),
+                timeout=1,
+            )
+        assert claim is None
 
 
 async def test_a_build_settled_before_a_job_registers_lets_it_proceed(

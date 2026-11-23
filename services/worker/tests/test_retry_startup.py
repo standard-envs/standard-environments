@@ -1,5 +1,8 @@
-"""Startup retry drain supervision."""
+"""Worker startup retry supervision."""
 
+import asyncio
+from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -45,6 +48,38 @@ async def test_failure_backoff_precedes_the_next_batch(failure_kind: str) -> Non
         if failure_kind == "batch"
         else ["batch", "batch", "sleep", "batch"]
     )
+
+
+async def test_runner_start_retries_a_transient_failure_then_quits(monkeypatch) -> None:
+    """One failed check retries and a successful check ends the startup pass."""
+    retry = SimpleNamespace(initial_interval=timedelta(0))
+    monkeypatch.setattr(main, "STEP_RETRY", retry)
+    prepare = AsyncMock(side_effect=[True, False])
+    service = SimpleNamespace(prepare_runner_images=prepare)
+
+    await main._prepare_runner_images_at_start(service, asyncio.Event())
+
+    assert prepare.await_count == 2
+
+
+async def test_runner_start_stops_after_losing_control() -> None:
+    """The control-worker stop event ends the failure backoff immediately."""
+    stop = asyncio.Event()
+    failed = asyncio.Event()
+
+    async def prepare() -> bool:
+        """Signal one failed check that would otherwise retry."""
+        failed.set()
+        return True
+
+    check = AsyncMock(side_effect=prepare)
+    service = SimpleNamespace(prepare_runner_images=check)
+    startup = asyncio.create_task(main._prepare_runner_images_at_start(service, stop))
+    await failed.wait()
+    stop.set()
+    await asyncio.wait_for(startup, timeout=1)
+
+    check.assert_awaited_once()
 
 
 async def test_a_failed_drain_is_restarted_after_a_failure_wait(monkeypatch) -> None:

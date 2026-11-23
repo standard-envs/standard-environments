@@ -396,6 +396,7 @@ from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
     run_group_concurrency_for_tick,
 )
+from ge_worker.runner_contract_checks import claim_check, finish_check
 from ge_worker.runner_policy import RUNNER_IMAGE_POLICY_KEY, preparation_identity
 from ge_worker.schedules import HELD_PREPARATION_RETRY
 from ge_worker.schema_gate import (
@@ -3456,7 +3457,9 @@ class JobService:
     ) -> PreparationBuild | None:
         """Record a contract's verdict: ready when the registry already holds its image,
         else a build started now; None while the registry cannot be read."""
-        reasons, verified = await runner.inspect_runner_image(None)
+        reasons, verified = await self._probe_runner_contract(
+            runner, request, environment
+        )
         state, digest, run_id = "building", None, None
         if not reasons and verified is not None:
             self._check_runner_digest(verified, request)
@@ -3490,6 +3493,51 @@ class JobService:
         if state == "building":
             wake_dispatcher_on_commit(session.sync_session)
         return await self._preparation_row(session, request.workflow_id)
+
+    async def _claim_runner_contract(
+        self,
+        runner: RunnerImagePreparation,
+        request: RunnerImageRequest,
+        environment: str,
+    ) -> UUID | None:
+        """Claim the current policy's verdict before the external inspection."""
+        async with self._sessionmaker.begin() as session:
+            return await claim_check(
+                session,
+                self.deployment,
+                environment,
+                request.workflow_id,
+                runner.runner_image_reference,
+            )
+
+    async def _probe_runner_contract(
+        self,
+        runner: RunnerImagePreparation,
+        request: RunnerImageRequest,
+        environment: str,
+    ) -> tuple[list[str], str | None]:
+        """Record the configured image's verdict from a fresh preparation probe."""
+        claim = await self._claim_runner_contract(runner, request, environment)
+        reasons, digest = await runner.inspect_runner_image(None)
+        if not reasons and digest is not None:
+            try:
+                self._check_runner_digest(digest, request)
+            except RunnerPreparationFailed as exc:
+                reasons = [str(exc)]
+        if claim is not None:
+            reason = shape_scrub("; ".join(reasons)) if reasons else None
+            if digest is None and reason is None:
+                reason = "not ready: no verified runner image"
+            async with self._sessionmaker.begin() as session:
+                await finish_check(
+                    session,
+                    self.deployment,
+                    environment,
+                    claim,
+                    digest=digest if not reasons else None,
+                    reason=reason,
+                )
+        return reasons, digest
 
     async def _await_shared_runner_image(
         self,
@@ -3675,6 +3723,8 @@ class JobService:
             self._check_runner_digest(digest, request)
         except RunnerPreparationFailed as exc:
             return "failed", str(exc)
+        environment = row.environment or ""
+        claim = await self._claim_runner_contract(runner, request, environment)
         reasons, verified = await runner.inspect_runner_image(digest)
         if reasons and all(
             reason.startswith(f"runner_image_missing: {digest}")
@@ -3682,13 +3732,21 @@ class JobService:
             for reason in reasons
         ):
             raise ConnectionError("prepared runner image is not readable yet")
+        reason = None
         if reasons:
-            return "failed", "prepared runner image is incompatible: " + "; ".join(
-                reasons
+            reason = "prepared runner image is incompatible: " + "; ".join(reasons)
+        elif verified != digest:
+            reason = "prepared runner inspection returned a different image"
+        if claim is not None:
+            await finish_check(
+                session,
+                self.deployment,
+                environment,
+                claim,
+                digest=digest if reason is None else None,
+                reason=shape_scrub(reason) if reason is not None else None,
             )
-        if verified != digest:
-            return "failed", "prepared runner inspection returned a different image"
-        return "ready", digest
+        return ("ready", digest) if reason is None else ("failed", reason)
 
     async def restart_preparation(self, workflow_id: str, error: str) -> str | None:
         """Start a new attempt of a build that failed because of us; its run id, or
@@ -3731,10 +3789,11 @@ class JobService:
             await session.commit()
             return started.run_id
 
-    async def prepare_runner_images(self) -> None:
-        """At worker start, record each runner lane's verdict for the deployed contract:
-        ready, or a build started before any job asks. A failed verdict is retried."""
+    async def prepare_runner_images(self) -> bool:
+        """Check each runner at startup and start needed builds before any job asks.
+        Return whether a transient failure needs another attempt."""
         await self.recover_held_preparations()
+        retry = False
         for environment in sorted(RUNNER_IMAGE_LANES & set(self._services.runners)):
             runner = self._services.runner_for(environment)
             if isinstance(runner, RunnerImageProfiles):
@@ -3754,20 +3813,34 @@ class JobService:
                         await session.flush()
                         row = None
                     if row is None:
-                        await self._start_shared_runner_image(
+                        row = await self._start_shared_runner_image(
                             session,
                             runner,
                             request,
                             environment=environment,
                             exemplar=None,
                         )
+                        retry |= row is None
+                    else:
+                        reasons, _ = await self._probe_runner_contract(
+                            runner, request, environment
+                        )
+                        retry |= probe_failed(reasons)
                     await session.commit()
-            except Exception as exc:  # noqa: BLE001 -- a job's own look starts it later
+            except (RunnerPublicationConfigurationError, ValueError) as exc:
+                logger.warning(
+                    "runner image for %s refused at start: %s",
+                    environment,
+                    shape_scrub(f"{type(exc).__name__}: {exc}"),
+                )
+            except Exception as exc:  # noqa: BLE001 -- retry the failed startup check
+                retry = True
                 logger.warning(
                     "runner image for %s not prepared at start: %s",
                     environment,
                     shape_scrub(f"{type(exc).__name__}: {exc}"),
                 )
+        return retry
 
     async def _bound_bundle_cache(self, session: AsyncSession) -> None:
         """Keep the local bundle cache under its cap; a bundle an unfinished job
