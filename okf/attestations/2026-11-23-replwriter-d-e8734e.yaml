@@ -12,3 +12,10 @@
   status: pass
   method: "Reread the new sentence about a replacement already failed with the carried failure cut against replacement_failure._walk_replacements (the not-rewritable branch compares the stored failure with inherited_by(carried, None, None) and keeps carried and its origin), held by test_a_walk_from_the_root_past_a_failed_cut_copy_keeps_the_owners_text (red before, 8 cases). The rest of the note was read at the earlier stamp and not re-read."
   details: "Review of #2649's follow-up: a walk from the root past a failed cut copy no longer cuts the owner's scored retry below it."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-d"
+  at: "2026-11-23T03:05:15.111175Z"
+  kind: reread
+  status: pass
+  method: "Read the lineage-root paragraph (the _walk_origin, uncut, RegradeRoot.between and migration sentences) against RegradeRoot.whole and whole_is_own in regrade.py, _walk_origin and _agent_submitter in replacement_failure.py, and the two new tests in test_replacement_writer.py, both red before the change. The rest of the note was not re-read."
+  details: "The lineage paragraph says a source-only root whose source passed holds its own failure text, which the walk and ingest give to the root's submitter."

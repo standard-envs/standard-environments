@@ -965,3 +965,59 @@ async def test_a_failing_background_start_logs_its_error_class_and_no_bound_valu
 
     assert "a start failed: ValueError" in caplog.text
     assert "trial-payload-marker" not in caplog.text
+
+
+ROOT_OWN = AttemptFailure("agent", SOURCE_FAILURE.code, PRIVATE, False)
+WHO_READS = [("dev-admin", False), (OTHER, True)]
+
+
+@pytest.mark.parametrize(("who", "kept"), WHO_READS)
+async def test_a_walk_below_a_source_only_roots_own_failure_keeps_it_with_the_root(
+    isolated_engine, held, who, kept
+) -> None:
+    """B's source-only grading of A's passing source failed on a text of its own and its
+    replacement holds it cut; a retry below reads it only if B submitted that retry."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, _, (root_id, middle_id, last_id) = await _world(
+        factory, "source-job", retries=3, owner=OTHER
+    )
+    async with factory() as seed:
+        last_job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert last_job is not None
+        await _hand_to(seed, who, last_job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, root_id, ROOT_OWN)
+    async with factory() as session:
+        middle = await session.get(Trial, middle_id)
+        assert middle is not None
+        cut = inherited_by(ROOT_OWN, "dev-c", OTHER)
+        await fail_stored_attempt(session, middle, cut)
+        await session.commit()
+
+    shown = await _shown_to(factory, last_id, who)
+
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == (PRIVATE if kept else None)
+
+
+@pytest.mark.parametrize(("who", "kept"), WHO_READS)
+async def test_a_retry_of_a_source_only_roots_own_failure_ingests_it_with_the_root(
+    isolated_engine, held, who, kept
+) -> None:
+    """B's source-only grading of A's passing source failed on a text of its own; its
+    retry ingests that failure with the text only if B submitted the retry."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, _, (root_id,) = await _world(factory, "source-job", owner=OTHER)
+    await _store_its_own_failure(factory, root_id, ROOT_OWN)
+    async with factory() as seed:
+        job = await _batch_job(seed, retry_of_trial_id=root_id)
+        await _hand_to(seed, who, job, None)
+        await seed.commit()
+
+    retry_id, _ = await _ingest_replacement(factory, job, held, who)
+
+    shown = await _shown_to(factory, retry_id, who)
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == (PRIVATE if kept else None)

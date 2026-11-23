@@ -1402,7 +1402,10 @@ own (its retry's copy is that failure's; a verifier failure does not count, as i
 `uncut`). A retry below a source-only regrade is not restored: its text sits on its
 source job's agent trial, which the runtime finds through the provenance
 decision or, for an older row with none, the source job's trial payloads
-(`resolve_regrade_roots`), and the migration reads neither. `_walk_origin` resolves a
+(`resolve_regrade_roots`), and the migration reads neither. A source-only root whose source
+passed holds a failure of its own (`RegradeRoot.own_failure`, read through `whole_is_own`):
+that text is the root submitter's, so the walk and ingest's origin (`_agent_submitter`) take the
+root's submitter, and the source job's submitter reads none of it. `_walk_origin` resolves a
 lineage root only for a trial whose job regrades or retries another, and a walk takes the
 root's submitter as origin only for the root's failure as a replacement cut it; a failure
 the start trial stored itself stays with that trial's submitter. A walk that passes a

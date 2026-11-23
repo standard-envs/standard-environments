@@ -1754,7 +1754,7 @@ async def _regrade_source_failure(
         )[source_trial.trial_id]
         if root.cyclic:
             return unknown_source_agent_failure()
-        whole = root.source_failure or recorded_agent_failure(root.trial.harbor_payload)
+        whole = root.whole
         if failure is not None:
             failure = uncut(failure, whole, root.between)
         if failure is None:

@@ -352,6 +352,7 @@ async def inherited_from_source(
         return failure
     origin = await _agent_submitter(
         session,
+        failure,
         retry_of_trial_id=retry_of_trial_id,
         source_agent_job_id=source_agent_job_id,
     )
@@ -360,22 +361,24 @@ async def inherited_from_source(
 
 async def _agent_submitter(
     session: AsyncSession,
+    failure: AttemptFailure,
     *,
     retry_of_trial_id: UUID | None,
     source_agent_job_id: UUID | None,
 ) -> str | None:
-    """Who submitted the agent run a grading-only job grades: the root of its retry
-    chain, else its source job; None when neither resolves."""
+    """Who submitted the agent run *failure* came from: the root of the retry chain when
+    the text is its own, else its source job; None when neither resolves."""
     if retry_of_trial_id is not None:
         source = await session.get(Trial, retry_of_trial_id)
         if source is None:
             return None
-        root = (await resolve_regrade_roots(session, [source], check_source=False))[
-            source.trial_id
-        ]
+        root = (await resolve_regrade_roots(session, [source]))[source.trial_id]
         if root.cyclic:
             return None
-        if root.source_agent_job_id is None:
+        whole = root.whole
+        if root.source_agent_job_id is None or (
+            root.whole_is_own and whole is not None and failure.message == whole.message
+        ):
             return root.trial.submitted_by
         source_agent_job_id = root.source_agent_job_id
     if source_agent_job_id is None:
@@ -400,13 +403,11 @@ async def _walk_origin(
     root = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
     if root.cyclic:
         return None, None, ()
-    # Review finding shown invalid: a source-only root ran no agent, so its stored
-    # failure copies its source agent's; `whole` is that agent's failure, which the
-    # submitter of that run reads, whatever text the copy was cut from.
-    whole = root.source_failure or recorded_agent_failure(
-        root.trial.harbor_payload or {}
-    )
-    if root.source_agent_job_id is None:
+    # Review finding shown invalid: a source-only root whose source failed stores a copy
+    # of that agent's failure, so `whole` is what the submitter of that run reads,
+    # whatever text the copy was cut from; a root whose source passed owns its text.
+    whole = root.whole
+    if root.whole_is_own:
         return root.trial.submitted_by, whole, root.between
     submitter = await session.scalar(
         sa.select(JobSubmission.submitted_by).where(
