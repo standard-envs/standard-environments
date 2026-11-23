@@ -4,7 +4,6 @@ names every trial the rows depend on."""
 from __future__ import annotations
 
 import asyncio
-from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -12,6 +11,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_dataset_reads_api import (
     CURATOR,
@@ -597,7 +597,7 @@ async def test_a_second_build_scores_after_the_first_commits(
     isolated_engine, monkeypatch, seeded: bool
 ) -> None:
     """A build that scored before another committed does not overwrite it: the second
-    scores only after the first commits and reads what it wrote, new header or old."""
+    is refused while the first holds the header, then reads what the first wrote."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
     )
@@ -617,17 +617,15 @@ async def test_a_second_build_scores_after_the_first_commits(
         if seeded:
             await build_dataset_rounds(seeding, fixture.dataset)
         await seeding.commit()
-    entered, release, second_scoring = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    entered, release = asyncio.Event(), asyncio.Event()
     calls: list[UUID] = []
     stale: list[int] = []
     original = stored_dataset_rounds.dataset_rounds_for_store
 
     async def paused_after_scoring(session, dataset_id):
-        """Hold the first build between its scoring and its writes; flag the second."""
+        """Hold the first build between its scoring and its writes."""
         first = not calls
         calls.append(dataset_id)
-        if not first:
-            second_scoring.set()
         built = await original(session, dataset_id)
         if first:
             stale.append(len(built.rounds))
@@ -658,14 +656,16 @@ async def test_a_second_build_scores_after_the_first_commits(
             )
             await drain_score_queue(writer)
             await writer.commit()
-            tasks.append(asyncio.create_task(build(second)))
-            # One deadline, no repeated read: a second build that scores while the
-            # first holds the header reaches its scoring within milliseconds.
-            with suppress(TimeoutError):
-                await asyncio.wait_for(second_scoring.wait(), 1)
-            scored_while_held = second_scoring.is_set()
+            # The database's one-shot deadline proves the wait: a build that needs the
+            # header while the first holds it is refused (55P03), none that skips it.
+            await second.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
+            with pytest.raises(DBAPIError) as refused:
+                await asyncio.wait_for(build(second), 10)
+            assert getattr(refused.value.orig, "sqlstate", None) == "55P03"
+            await second.rollback()
             release.set()
             await asyncio.wait_for(asyncio.gather(*tasks), 10)
+            await asyncio.wait_for(build(second), 10)
         finally:
             release.set()
             await stop_tasks(tasks)
@@ -679,9 +679,6 @@ async def test_a_second_build_scores_after_the_first_commits(
 
     assert len(fresh.rounds) == stale[0] + 1
     assert rows == len(fresh.rounds)
-    assert not scored_while_held, (
-        "the second build scored while the first held the header"
-    )
 
 
 async def test_an_unattributed_run_is_stored_as_imported(session, users) -> None:
