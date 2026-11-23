@@ -3565,11 +3565,12 @@ choice) is refused as on main, never frozen onto the gateway. A key never takes 
 provider's row: OpenRouter lists `openai/`, `anthropic/` and `deepseek/` ids too, so such an
 id with an OpenRouter key and no gateway stays on the direct OpenRouter route. The nine CLIs on the direct OpenRouter route are the one exception (#1610): `submit_task_job`
 receives `gateway_lifecycle` from the routers (the jobs router, and run groups per child)
-when the VM can dial the gateway, and an order of exact targets that are all of those CLIs
+unless a cloud VM cannot dial it (local Docker is not checked), and an order of exact targets that are all of those CLIs
 on the submitter's own OpenRouter key, one model, one registry plan, no `model_effort` and
 only launch options every CLI carries and the gateway catalog lists for the model, takes the
 own-key route with no `gateway` field. Anything else stays on the direct route, and so does
-an order `_litellm_byok_intent` refuses: the redirect never adds a refusal. On a gateway
+an order `_litellm_byok_intent` refuses or whose own-key budget fails the spend ceiling
+(checked before the redirect is kept): the redirect never adds a refusal. On a gateway
 pick an OpenRouter key names OpenRouter's bare id, the roster's selection id
 (`gateway_selection_id`, now in `ge_core/models/model_shapes.py`), and `own_key_model` maps
 it to `openrouter/<id>` for the route's model and upstream; it may do so only for a provider

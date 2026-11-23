@@ -1361,9 +1361,14 @@ as before and with no new refusal, when own-key routing is off, the order names 
 models or the CLIs' registry plans differ, no smoke-proven registry plan fits, a named
 launch option is not carried by every CLI of the order or not listed for the model in the
 gateway catalog, the key is not the submitter's OpenRouter key, the launch names no
-`credential_id`, the VM cannot dial the gateway (`gateway_when_reachable`), or
-`_litellm_byok_intent` refuses it (no fresh price, a platform-billed judge, an unrunnable
-key): `submit_task_job` then drops the redirect and runs the order direct.
+`credential_id`, a cloud VM cannot dial the gateway (`gateway_when_reachable` checks
+gcpbatch only, as admission does, so local Docker is never held back), the own-key budget
+(`_launch_estimate_usd`, whose blended floor can exceed the direct quote) fails the spend
+ceiling, or `_litellm_byok_intent` refuses it (no fresh price, a platform-billed judge, an
+unrunnable key): `submit_task_job` then drops the redirect and runs the order direct. A run
+group's aggregate ceiling check still sums each job's stored estimate, so several redirected
+jobs can pass one by one and fail together where direct jobs would pass; that case is left
+open.
 junie has no base-URL seam, so it has no plan and stays direct; the `ge-ingest` job-submit
 command has no gateway lifecycle and stays direct. A multi-model web order is one job, so it
 stays direct too.

@@ -88,10 +88,11 @@ async def _own_key(
     switch: bool = True,
     efforts=("low", "high"),
     priced=True,
+    max_job_usd: float = 10.0,
 ):
     """An OpenRouter key, the own-key gateway wired (goose carries the smoke proof),
     and the direct route's double beside it, so either route can answer a launch."""
-    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    _with_meter(api_app, tmp_path, max_job_usd=max_job_usd)
     api_app.state.services = replace(
         api_app.state.services,
         settings=api_app.state.services.settings.model_copy(
@@ -289,11 +290,42 @@ def test_a_gateway_a_vm_cannot_dial_is_not_taken_unasked() -> None:
     assert gateway_when_reachable(lifecycle, public, "gcpbatch") is lifecycle
 
 
+def test_local_docker_dials_the_gateway_at_its_own_host_address() -> None:
+    """host.docker.internal is how a local container reaches the gateway."""
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    docker_only = MeterSettings(
+        litellm_runtime_base_url="http://host.docker.internal:4000"
+    )
+
+    assert gateway_when_reachable(lifecycle, docker_only, "docker") is lifecycle
+    assert gateway_when_reachable(lifecycle, docker_only, "gcpbatch") is None
+
+
 async def test_a_price_the_own_key_route_lacks_runs_direct_as_before(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """The own-key route refuses a model with no price; direct never needed one."""
+    """The own-key route's price refusal is not the answer; the direct route decides."""
     credential = await _own_key(api_app, session, tmp_path, priced=False)
+
+    response = await _submit(
+        client,
+        task,
+        credential,
+        [("goose", MODEL)],
+        agent_options={"reasoning_effort": "high"},
+    )
+
+    assert response.status_code == 202, response.text
+    gateway, direct = await _routes(session, response)
+    assert gateway is None
+    assert direct is not None
+
+
+async def test_a_launch_only_the_direct_quote_fits_runs_direct(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The own-key budget is the higher quote, so it never refuses what direct fits."""
+    credential = await _own_key(api_app, session, tmp_path, max_job_usd=0.5)
 
     response = await _submit(
         client,

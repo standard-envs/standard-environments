@@ -671,6 +671,49 @@ def _with_user_gateway_budget(
     )
 
 
+def _launch_estimate_usd(
+    intent: PlatformGatewayIntent | None,
+    *,
+    agents: list[str],
+    models: list[str] | None,
+    caller_estimated_usd: float | None,
+    n_attempts: int,
+    tokens_per_trial: int,
+    blended_usd_per_million_tokens: float,
+    trial_count: int,
+    judge_selector: str | None,
+) -> tuple[float, float, float]:
+    """The base, budgeted total and judge share the spend check prices a launch at."""
+    server_estimate = estimate_task_job_usd(
+        agents=agents,
+        models=[intent.plan.gateway_model] if intent is not None else models,
+        n_attempts=n_attempts,
+        tokens_per_trial=tokens_per_trial,
+        usd_per_million_tokens=blended_usd_per_million_tokens,
+    )
+    # A caller may know that a particular task costs more. It may never claim
+    # less than the platform can derive from the requested fan-out, whatever
+    # API/CLI/service entrypoint reached this function.
+    base = max(server_estimate, caller_estimated_usd or 0.0)
+    total = _with_user_gateway_budget(
+        base,
+        intent,
+        estimated_tokens_per_trial=tokens_per_trial,
+        trial_count=trial_count,
+    )
+    judge = 0.0
+    if intent is not None and _billed_gateway_judge(judge_selector):
+        # The judge spends on the same key: budget one more trial's worth each.
+        judge = estimate_task_job_usd(
+            agents=["judge"],
+            models=None,
+            n_attempts=trial_count,
+            tokens_per_trial=tokens_per_trial,
+            usd_per_million_tokens=blended_usd_per_million_tokens,
+        )
+    return base, total + judge, judge
+
+
 def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
     """The gateway-routed judge row the platform pays for, if `selector` names one."""
     provider = _judge_rides_platform_gateway(selector)
@@ -4534,6 +4577,24 @@ async def submit_task_job(
         except JobSubmissionRefused:
             if not redirected:
                 raise
+    if redirected and gateway_intent is not None and submitted_by is not None:
+        redirect_agents = list(dict.fromkeys(t.harness for t in normalized_targets))
+        redirect_usd = _launch_estimate_usd(
+            gateway_intent,
+            agents=redirect_agents,
+            models=models,
+            caller_estimated_usd=estimated_usd,
+            n_attempts=n_attempts,
+            tokens_per_trial=estimated_tokens_per_trial,
+            blended_usd_per_million_tokens=blended_usd_per_million_tokens,
+            trial_count=n_attempts * len(normalized_targets),
+            judge_selector=judge_selector,
+        )[1]
+        if not (
+            await meter.check_ceiling(user_id=submitted_by, estimated_usd=redirect_usd)
+        ).allowed:
+            # The own-key budget is the higher quote; the direct route may still fit.
+            gateway_intent = None
     if redirected and gateway_intent is None:
         # The redirect adds no refusal: what the own-key route would refuse runs direct.
         platform_gateway = None
@@ -4592,35 +4653,18 @@ async def submit_task_job(
             f"task {task.task_id} has no archive_digest; there is no bundle to run"
         )
 
-    server_estimate = estimate_task_job_usd(
+    trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
+    base_estimated_usd, estimated_usd, additional_estimated_usd = _launch_estimate_usd(
+        gateway_intent,
         agents=effective_agents,
-        models=[gateway_model] if gateway_model is not None else models,
+        models=models,
+        caller_estimated_usd=estimated_usd,
         n_attempts=n_attempts,
         tokens_per_trial=estimated_tokens_per_trial,
-        usd_per_million_tokens=blended_usd_per_million_tokens,
-    )
-    # A caller may know that a particular task costs more. It may never claim
-    # less than the platform can derive from the requested fan-out, whatever
-    # API/CLI/service entrypoint reached this function.
-    base_estimated_usd = max(server_estimate, estimated_usd or 0.0)
-    trial_count = n_attempts * (len(normalized_targets) or len(effective_agents))
-    estimated_usd = _with_user_gateway_budget(
-        base_estimated_usd,
-        gateway_intent,
-        estimated_tokens_per_trial=estimated_tokens_per_trial,
+        blended_usd_per_million_tokens=blended_usd_per_million_tokens,
         trial_count=trial_count,
+        judge_selector=judge_selector,
     )
-    additional_estimated_usd = 0.0
-    if gateway_intent is not None and _billed_gateway_judge(judge_selector):
-        # The judge spends on the same key: budget one more trial's worth each.
-        additional_estimated_usd = estimate_task_job_usd(
-            agents=["judge"],
-            models=None,
-            n_attempts=trial_count,
-            tokens_per_trial=estimated_tokens_per_trial,
-            usd_per_million_tokens=blended_usd_per_million_tokens,
-        )
-        estimated_usd += additional_estimated_usd
     bindings: dict[CredentialRole, UUID] = {}
     selected: dict[CredentialRole, UserCredential] = {}
     if submitted_by is None and (credential_id or judge_credential_id):

@@ -367,9 +367,13 @@ def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
 def gateway_when_reachable(
     lifecycle: GatewayRouteLifecycle | None, meter: MeterSettings, environment: str
 ) -> GatewayRouteLifecycle | None:
-    """*lifecycle* when a container on `environment` can dial the gateway, else None,
-    which leaves an order that did not ask for the gateway on the direct route."""
-    return None if gateway_reach_reasons(meter, environment) else lifecycle
+    """*lifecycle* unless a cloud VM could not dial the gateway, else None, which
+    leaves an order that did not ask for it direct; local Docker is never checked."""
+    return (
+        None
+        if environment == GCPBATCH and gateway_reach_reasons(meter, GCPBATCH)
+        else lifecycle
+    )
 
 
 def _trusted_runtime(task: StoredRunSubject, trusted_ids: set[UUID]) -> bool:
