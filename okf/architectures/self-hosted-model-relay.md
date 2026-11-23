@@ -410,18 +410,26 @@ rows are never rewritten.
    `ServerKind.LLAMACPP` carry a lane ceiling at all; every other kind's
    `parallel_slots` stays null forever and is never gated. **PR 410 review
    round 1** (seven Codex findings, all fixed): before judging candidates
-   each admission pass, endpoints with a pending lane-bearing candidate get a live
+   on the first admission pass, endpoints with a pending lane-bearing candidate get a live
    `/v1/status` refresh (the stored `loaded`/`parallel_slots` facts are
    stale the moment the principal edits Studio's own UI), throttled to once
    per endpoint per `STUDIO_LANE_REFRESH_SECONDS` (30s) and best-effort
-   (unreachable keeps the stored facts, logs once). Every pass in one admission tick, the
-   settling passes and the pass that may start loads, shares one 30 s window for every due
-   endpoint's DNS lookup, key read and `/v1/status`, and a pass that starts after it ends refreshes nothing
+   (unreachable keeps the stored facts, logs once). The endpoint row stores when the
+   worker last reached a check, including a failed or cut check, so a restart keeps the
+   same window; a timestamp-only write sends no page change notice. A dispatched load
+   that fails, a successful API refresh, a certification change to facts the worker can
+   overwrite, or a route/source change advances `studio_loaded_facts_version` without
+   clearing the last-attempt timestamp. After Studio I/O, an unlocked endpoint records
+   the attempt; the worker applies its facts only if the version is unchanged. A locked endpoint
+   remains due. Neither housekeeping field wakes endpoint pages.
+   The first pass uses one 30 s window for every due endpoint's DNS lookup, key read
+   and `/v1/status`; later settling and load passes do not probe again in that tick
    (2026-11-21, PR 2499 parity: the refresh runs under the admission lock, and a
    server dripping bytes under the 10 s per-read bound held every tenant's tick); an
    endpoint the pass did not finish keeps its stored facts and, like every endpoint
-   checked, is stamped when its check ended, so the tick's later passes skip it; one it
-   never reached is due again next tick; the pass reaches the least recently refreshed endpoint first,
+   checked, is stamped when its check ended unless publication is skipped; one it
+   never reached is due again next tick. A throttle expiring mid-tick waits for the next tick.
+   The pass reaches the least recently refreshed endpoint first,
    so one that holds the window cannot keep the others from being reached. A RUNNING job with no
    `n_concurrent_trials` stamp (a legacy row) is charged `min(trial_count,
    ceiling)`, not zero. A RUNNING row holding no execution slot -- a stray

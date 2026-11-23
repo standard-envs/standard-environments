@@ -12,12 +12,15 @@ from pathlib import Path
 from uuid import uuid4
 
 import pytest
+import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     EndpointModel,
     JobGatewayRoute,
     JobSubmission,
     ModelEndpoint,
+    User,
 )
 from ge_api.services.studio_control import StudioLoadJob
 from ge_core.adapters.self_hosted_probe import HttpResponse
@@ -25,6 +28,7 @@ from ge_core.config import RunnerSettings, Settings
 from ge_core.lanes import VM_LANES
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
+from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 from ge_worker.studio_admission import studio_admission_for_tick
 from ge_worker.testing import drive, synthetic_preparation_identity
@@ -370,6 +374,203 @@ class _UnusedStore:
         raise AssertionError("store.get must not be called for a keyless endpoint")
 
 
+async def _locked_live_admission(session, transport):
+    """Refresh under the same transaction-scoped lock as the worker's claim pass."""
+    await session.execute(
+        sa.text(
+            "SELECT pg_advisory_xact_lock(hashtext(current_database()), :lock_key)"
+        ),
+        {"lock_key": 0x474521},
+    )
+    return await studio_admission_for_tick(
+        session,
+        store=_UnusedStore(),
+        settings=Settings(),
+        resolver=_FakeResolver(),
+        transport=transport,
+    )
+
+
+@pytest.fixture
+async def lane_refresh_sessions(isolated_engine):
+    """Independent worker transactions with a committed endpoint owner."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as seed:
+        seed.add(
+            User(user_id="dev-contributor", role=Role.CONTRIBUTOR, display_name="Owner")
+        )
+        await seed.commit()
+    return factory
+
+
+@pytest.mark.parametrize("kind", [ServerKind.UNSLOTH_STUDIO, ServerKind.LLAMACPP])
+async def test_lane_refresh_survives_worker_restart(
+    lane_refresh_sessions, kind
+) -> None:
+    """A fresh worker session honors the previous worker's committed refresh time."""
+    factory = lane_refresh_sessions
+    alias = "sh-00000450-restart"
+    async with factory() as seed:
+        _, model = await _endpoint(
+            seed,
+            {"contributor": "dev-contributor"},
+            label="studio-restart",
+            alias=alias,
+            parallel_slots=1,
+            kind=kind,
+        )
+        model_id = model.model_id
+        pending = _job(status=RunStatus.PENDING, alias=alias)
+        seed.add(pending)
+        await seed.commit()
+    transport = _FakeStudioTransport(active_model=model_id, parallel_slots=2)
+
+    async with factory() as first_worker:
+        first = await _locked_live_admission(first_worker, transport)
+        await first_worker.commit()
+    async with factory() as restarted_worker:
+        second = await _locked_live_admission(restarted_worker, transport)
+        await restarted_worker.commit()
+
+    assert pending.job_id in first.reservations
+    assert pending.job_id in second.reservations
+    assert transport.calls == 1
+
+
+async def test_lane_refresh_orders_oldest_and_skips_unreached(
+    lane_refresh_sessions, monkeypatch
+) -> None:
+    """Committed age orders fresh workers; cuts stamp only reached endpoints."""
+    from ge_worker import studio_admission
+
+    factory = lane_refresh_sessions
+    old = datetime.now(UTC) - timedelta(hours=1)
+    newer = old + timedelta(minutes=1)
+    endpoints = []
+    async with factory() as seed:
+        for index, stamp in enumerate((newer, old, None)):
+            alias = f"sh-0000046{index}-order"
+            endpoint, _ = await _endpoint(
+                seed,
+                {"contributor": "dev-contributor"},
+                label=f"studio-order-{index}",
+                alias=alias,
+                parallel_slots=1,
+            )
+            endpoint.studio_lane_refreshed_at = stamp
+            endpoint.public_url = f"https://studio-{index}.example.com"
+            endpoints.append(endpoint.endpoint_id)
+            seed.add(_job(status=RunStatus.PENDING, alias=alias))
+        await seed.commit()
+    monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
+
+    class _Reached(_DrippingStatus):
+        """Record which endpoint holds each pass before its one-shot deadline."""
+
+        def __init__(self):
+            """Keep only test observations of the live requests."""
+            super().__init__(active_model=None, parallel_slots=None)
+            self.urls = []
+
+        async def request(self, method, url, **kwargs):
+            """Record the target and hold the request until the pass cuts it."""
+            self.urls.append(url)
+            return await super().request(method, url, **kwargs)
+
+    transport = _Reached()
+    for expected in (2, 1):
+        async with factory() as worker:
+            before = datetime.now(UTC)
+            await asyncio.wait_for(_locked_live_admission(worker, transport), timeout=5)
+            await worker.commit()
+        async with factory() as reader:
+            reached = await reader.get(ModelEndpoint, endpoints[expected])
+            assert reached.studio_lane_refreshed_at >= before
+            untouched = await reader.get(ModelEndpoint, endpoints[0])
+            assert untouched.studio_lane_refreshed_at == newer
+            if expected == 2:
+                oldest = await reader.get(ModelEndpoint, endpoints[1])
+                assert oldest.studio_lane_refreshed_at == old
+    assert transport.urls == [
+        "https://studio-2.example.com/v1/status",
+        "https://studio-1.example.com/v1/status",
+    ]
+
+
+async def test_lane_refresh_records_failed_attempt(lane_refresh_sessions) -> None:
+    """An unreachable status keeps model facts and its committed retry window."""
+    factory = lane_refresh_sessions
+    async with factory() as seed:
+        endpoint, model = await _endpoint(
+            seed,
+            {"contributor": "dev-contributor"},
+            label="studio-failed",
+            alias="sh-00000470-failed",
+            parallel_slots=3,
+        )
+        endpoint_id, model_id = endpoint.endpoint_id, model.model_id
+        seed.add(_job(status=RunStatus.PENDING, alias=model.gateway_alias))
+        await seed.commit()
+
+    class _Failed(_FakeStudioTransport):
+        """A reached endpoint whose status cannot be read."""
+
+        async def request(self, method, url, **kwargs):
+            """Fail after reaching the endpoint."""
+            self.calls += 1
+            raise OSError("Studio disconnected")
+
+    transport = _Failed(active_model=None, parallel_slots=None)
+    before = datetime.now(UTC)
+    for _ in range(2):
+        async with factory() as worker:
+            await _locked_live_admission(worker, transport)
+            await worker.commit()
+    async with factory() as reader:
+        stored = await reader.get(ModelEndpoint, endpoint_id)
+        model = await reader.get(EndpointModel, (endpoint_id, model_id))
+        assert stored.studio_lane_refreshed_at >= before
+        assert model.loaded is True and model.parallel_slots == 3
+    assert transport.calls == 1
+
+
+async def test_lane_refresh_rollback_does_not_publish_stale_facts(
+    lane_refresh_sessions,
+) -> None:
+    """A rolled-back refresh persists neither its new facts nor its retry stamp."""
+    factory = lane_refresh_sessions
+    async with factory() as seed:
+        endpoint, model = await _endpoint(
+            seed,
+            {"contributor": "dev-contributor"},
+            label="studio-rollback",
+            alias="sh-00000471-rollback",
+            parallel_slots=1,
+        )
+        endpoint_id, model_id = endpoint.endpoint_id, model.model_id
+        seed.add(_job(status=RunStatus.PENDING, alias=model.gateway_alias))
+        await seed.commit()
+    transport = _FakeStudioTransport(active_model=model.model_id, parallel_slots=3)
+    async with factory() as failed_worker:
+        await _locked_live_admission(failed_worker, transport)
+        await failed_worker.rollback()
+    async with factory() as restarted_worker:
+        stored = await restarted_worker.get(ModelEndpoint, endpoint_id)
+        model = await restarted_worker.get(EndpointModel, (endpoint_id, model_id))
+        assert stored.studio_lane_refreshed_at is None
+        assert model.parallel_slots == 1
+        await _locked_live_admission(restarted_worker, transport)
+        await restarted_worker.commit()
+    async with factory() as reader:
+        stored = await reader.get(ModelEndpoint, endpoint_id)
+        model = await reader.get(EndpointModel, (endpoint_id, model_id))
+        assert stored.studio_lane_refreshed_at is not None
+        assert model.parallel_slots == 3
+    assert transport.calls == 2
+
+
 async def test_a_live_unload_blocks_admission_and_throttles_the_reprobe(
     session, users
 ) -> None:
@@ -387,7 +588,6 @@ async def test_a_live_unload_blocks_admission_and_throttles_the_reprobe(
 
     transport = _FakeStudioTransport(active_model=None, parallel_slots=None)
     settings = Settings()
-    cache: dict = {}
 
     first = await studio_admission_for_tick(
         session,
@@ -395,7 +595,6 @@ async def test_a_live_unload_blocks_admission_and_throttles_the_reprobe(
         settings=settings,
         resolver=_FakeResolver(),
         transport=transport,
-        refresh_cache=cache,
     )
 
     assert first.blocked_job_ids == [job.job_id]
@@ -408,7 +607,6 @@ async def test_a_live_unload_blocks_admission_and_throttles_the_reprobe(
         settings=settings,
         resolver=_FakeResolver(),
         transport=transport,
-        refresh_cache=cache,
     )
 
     assert transport.calls == 1
@@ -611,7 +809,6 @@ async def test_status_omitting_context_preserves_known_context_facts(
         settings=Settings(),
         resolver=_FakeResolver(),
         transport=_FakeStudioTransport(active_model=model.model_id, parallel_slots=2),
-        refresh_cache={},
     )
 
     assert pending.job_id in admission.reservations
@@ -653,7 +850,6 @@ async def test_a_dripping_studio_status_does_not_hold_the_admission_tick(
             settings=Settings(),
             resolver=_FakeResolver(),
             transport=transport,
-            refresh_cache={},
         ),
         timeout=5,
     )
@@ -691,7 +887,6 @@ async def test_dripping_studio_statuses_share_one_refresh_deadline(
             settings=Settings(),
             resolver=_FakeResolver(),
             transport=transport,
-            refresh_cache={},
         ),
         timeout=10,
     )
@@ -729,7 +924,6 @@ async def test_a_hanging_dns_lookup_does_not_hold_the_admission_tick(
             settings=Settings(),
             resolver=_HangingResolver(),
             transport=_DrippingStatus(active_model=None, parallel_slots=None),
-            refresh_cache={},
         ),
         timeout=5,
     )
@@ -758,8 +952,9 @@ async def test_an_endpoint_that_holds_the_pass_does_not_keep_the_others_behind_i
     )
     await session.flush()
     monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
-    old = datetime.now(UTC).timestamp() - 3600
-    cache = {first.endpoint_id: old}
+    old = datetime.now(UTC) - timedelta(hours=1)
+    first.studio_lane_refreshed_at = old
+    await session.flush()
 
     await asyncio.wait_for(
         studio_admission_for_tick(
@@ -768,13 +963,13 @@ async def test_an_endpoint_that_holds_the_pass_does_not_keep_the_others_behind_i
             settings=Settings(),
             resolver=_FakeResolver(),
             transport=_DrippingStatus(active_model=None, parallel_slots=None),
-            refresh_cache=cache,
         ),
         timeout=5,
     )
 
     # Only the endpoint reached first is stamped before the window runs out.
-    assert second.endpoint_id in cache and cache[first.endpoint_id] == old
+    assert second.studio_lane_refreshed_at is not None
+    assert first.studio_lane_refreshed_at == old
 
 
 async def test_a_check_cut_by_the_window_is_not_retried_in_the_same_tick(
@@ -792,7 +987,6 @@ async def test_a_check_cut_by_the_window_is_not_retried_in_the_same_tick(
     await session.flush()
     monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
     transport = _DrippingStatus(active_model=None, parallel_slots=None)
-    cache: dict = {}
 
     for _ in range(2):
         await asyncio.wait_for(
@@ -802,7 +996,6 @@ async def test_a_check_cut_by_the_window_is_not_retried_in_the_same_tick(
                 settings=Settings(),
                 resolver=_FakeResolver(),
                 transport=transport,
-                refresh_cache=cache,
             ),
             timeout=5,
         )
@@ -826,7 +1019,6 @@ async def test_every_pass_in_a_tick_shares_one_refresh_window(
     await session.flush()
     monkeypatch.setattr(studio_admission, "STUDIO_LANE_REFRESH_SECONDS", 0.5)
     transport = _DrippingStatus(active_model=None, parallel_slots=None)
-    cache: dict = {}
     started = asyncio.get_running_loop().time()
 
     for _ in range(2):
@@ -837,10 +1029,115 @@ async def test_every_pass_in_a_tick_shares_one_refresh_window(
                 settings=Settings(),
                 resolver=_FakeResolver(),
                 transport=transport,
-                refresh_cache=cache,
                 refresh_deadline=started + 0.5,
             ),
             timeout=5,
         )
 
     assert transport.calls == 1
+
+
+@pytest.mark.parametrize("changed_facts", [False, True], ids=["unchanged", "changed"])
+@pytest.mark.parametrize(
+    "lock_models", [False, True], ids=["endpoint-only", "api-both-rows"]
+)
+async def test_a_busy_endpoint_row_does_not_stall_an_unrelated_job_claim(
+    lane_refresh_sessions,
+    changed_facts,
+    lock_models,
+) -> None:
+    """A lane refresh skips an API-held row before writing facts or its timestamp."""
+    from ge_worker import store
+    from ge_worker.studio_admission import _refresh_lane_facts
+
+    factory = lane_refresh_sessions
+    async with factory() as seed:
+        endpoint, model = await _endpoint(
+            seed,
+            {"contributor": "dev-contributor"},
+            label="studio-busy",
+            alias="sh-00000480-busy",
+            parallel_slots=2,
+        )
+        await _endpoint(
+            seed,
+            {"contributor": "dev-contributor"},
+            label="studio-unrelated",
+            alias="sh-00000481-unrelated",
+            parallel_slots=1,
+        )
+        unrelated = _job(status=RunStatus.PENDING, alias="sh-00000481-unrelated")
+        seed.add(unrelated)
+        await seed.commit()
+        endpoint_id, model_id = endpoint.endpoint_id, model.model_id
+        unrelated_id = unrelated.job_id
+    slots = 3 if changed_facts else 2
+    transport = _FakeStudioTransport(active_model=model_id, parallel_slots=slots)
+    worker_pid = asyncio.get_running_loop().create_future()
+
+    async def refresh_and_claim():
+        """Keep the production admission lock until the unrelated claim commits."""
+        async with factory() as worker:
+            worker_pid.set_result(
+                await worker.scalar(sa.text("SELECT pg_backend_pid()"))
+            )
+            await worker.execute(
+                sa.text(
+                    "SELECT pg_advisory_xact_lock(hashtext(current_database()), :key)"
+                ),
+                {"key": 0x474521},
+            )
+            await _refresh_lane_facts(
+                worker,
+                {endpoint_id},
+                store=_UnusedStore(),
+                settings=Settings(),
+                resolver=_FakeResolver(),
+                transport=transport,
+                refresh_deadline=asyncio.get_running_loop().time() + 0.05,
+            )
+            claimed = await store.claim(worker, job_ids=[unrelated_id])
+            assert claimed is not None
+            await worker.commit()
+            return claimed.job_id
+
+    async with factory() as api_refresh:
+        holder_pid = await api_refresh.scalar(sa.text("SELECT pg_backend_pid()"))
+        # Refresh Models flushes probed_at before awaiting serial gateway registration.
+        await api_refresh.execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == endpoint_id)
+            .values(probed_at=datetime.now(UTC))
+        )
+        if lock_models:
+            await api_refresh.execute(
+                sa.update(EndpointModel)
+                .where(EndpointModel.endpoint_id == endpoint_id)
+                .values(seen_at=datetime.now(UTC))
+            )
+        task = asyncio.create_task(refresh_and_claim())
+        try:
+            try:
+                claimed_id = await asyncio.wait_for(asyncio.shield(task), timeout=0.5)
+            except TimeoutError:
+                blocked_by_refresh = await api_refresh.scalar(
+                    sa.text("SELECT :holder = ANY(pg_blocking_pids(:worker))"),
+                    {"holder": holder_pid, "worker": await worker_pid},
+                )
+                assert blocked_by_refresh is True
+                pytest.fail(
+                    "lane refresh waited for the API-held endpoint row beyond its "
+                    "deadline while retaining the shared admission lock"
+                )
+            assert claimed_id == unrelated_id
+            assert transport.calls == 0
+        finally:
+            await api_refresh.rollback()
+            await asyncio.wait_for(task, timeout=5)
+    async with factory() as reader:
+        endpoint = await reader.get(ModelEndpoint, endpoint_id)
+        model = await reader.get(EndpointModel, (endpoint_id, model_id))
+        unrelated = await reader.get(JobSubmission, unrelated_id)
+        assert endpoint is not None and endpoint.studio_lane_refreshed_at is None
+        assert model is not None and model.loaded is True and model.parallel_slots == 2
+        assert unrelated is not None and unrelated.status is RunStatus.RUNNING

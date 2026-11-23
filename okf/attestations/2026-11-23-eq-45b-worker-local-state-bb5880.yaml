@@ -1,0 +1,76 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T01:26:28.580274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched model_endpoints, endpoint_models and endpoints subjects after adding a notification-silence test; did not re-read the remainder of the note."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T03:28:37.736726Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane refresh and reservation passages against the worker fence, API invalidations and two-session tests; the rest of each note was not reread."
+  details: "Loaded-fact version fences delayed probes and busy endpoint rows are skipped."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T03:28:37.736726Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane refresh and reservation passages against the worker fence, API invalidations and two-session tests; the rest of each note was not reread."
+  details: "Loaded-fact version fences delayed probes and busy endpoint rows are skipped."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T04:09:06.859124Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane refresh passages against the updated API fact fence, due-only precheck and worker admission tests; did not reread unrelated sections."
+  details: "The API fences all facts the worker can overwrite; due busy rows skip the probe and main-parity admission remains unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T04:09:06.859124Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane refresh passages against the updated API fact fence, due-only precheck and worker admission tests; did not reread unrelated sections."
+  details: "The API fences all facts the worker can overwrite; due busy rows skip the probe and main-parity admission remains unchanged."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T04:15:24.068486Z"
+  kind: reread
+  status: pass
+  method: "Read Studio lane refresh passages against the current API invalidation and worker precheck; did not reread unrelated sections."
+  details: "A failed dispatched load invalidates the fence even when all flags were already false."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T04:15:24.068486Z"
+  kind: reread
+  status: pass
+  method: "Read Studio lane refresh passages against the current API invalidation and worker precheck; did not reread unrelated sections."
+  details: "A failed dispatched load invalidates the fence even when all flags were already false."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T04:47:37.001554Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane and worker refresh passages against the shared fact contract, writer invalidations and real transaction witnesses; unrelated sections not reread."
+  details: "Route, certification and relay-source changes advance the fence; precheck and publication locks are distinct."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T04:47:37.001554Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane and worker refresh passages against the shared fact contract, writer invalidations and real transaction witnesses; unrelated sections not reread."
+  details: "Route, certification and relay-source changes advance the fence; precheck and publication locks are distinct."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent5"
+  at: "2026-11-23T05:09:13.792384Z"
+  kind: reread
+  status: pass
+  method: "Read the lane admission and refresh paragraph against _invalidate_studio_lane_facts, _refresh_lane_facts and _publish_lane_observation and the route-edit witnesses; the rest of the note was not reread."
+  details: "Record the last-attempt cooldown across route edits and version-fenced probes."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent5"
+  at: "2026-11-23T05:14:50.344297Z"
+  kind: reread
+  status: pass
+  method: "Read lane admission and refresh paragraph against _invalidate_studio_lane_facts, refresh_endpoint, _refresh_lane_facts and _publish_lane_observation and the route-edit and no-op-refresh witnesses; the rest of the note was not reread."
+  details: "Record successful API refresh fencing and the last-attempt cooldown across edits and version-fenced probes."

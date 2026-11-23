@@ -9,7 +9,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -199,6 +199,29 @@ async def _candidate_endpoint_ids(
     return {row[0] for row in rows}
 
 
+async def _available_lane_endpoints(
+    session: AsyncSession, endpoint_ids: set[UUID]
+) -> set[UUID]:
+    """Test candidate rows without retaining locks or flushing session changes."""
+    connection = await session.connection()
+    # Session.begin_nested() flushes pending ORM state before creating its savepoint.
+    # Rollback releases this check's row lock; the outer admission lock remains held.
+    await connection.exec_driver_sql("SAVEPOINT studio_lane_availability")
+    try:
+        return set(
+            await connection.scalars(
+                sa.select(ModelEndpoint.endpoint_id)
+                .where(ModelEndpoint.endpoint_id.in_(endpoint_ids))
+                .with_for_update(of=ModelEndpoint, skip_locked=True)
+            )
+        )
+    finally:
+        await connection.exec_driver_sql(
+            "ROLLBACK TO SAVEPOINT studio_lane_availability"
+        )
+        await connection.exec_driver_sql("RELEASE SAVEPOINT studio_lane_availability")
+
+
 async def _refresh_lane_facts(
     session: AsyncSession,
     endpoint_ids: set[UUID],
@@ -207,7 +230,6 @@ async def _refresh_lane_facts(
     settings: Settings,
     resolver: Resolver | None,
     transport: EndpointTransport | None,
-    refresh_cache: dict[UUID, float],
     refresh_deadline: float | None = None,
 ) -> None:
     """Best-effort live `/v1/status` refresh before judging candidates, so a
@@ -215,47 +237,57 @@ async def _refresh_lane_facts(
     stale `endpoint_models` facts (415 finding 1). Throttled per endpoint;
     an unreachable server keeps the stored facts and logs once.
     """
-    now = datetime.now(UTC).timestamp()
-    due = {
-        endpoint_id
-        for endpoint_id in endpoint_ids
-        if now - refresh_cache.get(endpoint_id, -STUDIO_LANE_REFRESH_SECONDS)
-        >= STUDIO_LANE_REFRESH_SECONDS
-    }
     loop = asyncio.get_running_loop()
     # One window per tick: every pass under the admission lock shares the first's end.
     when = refresh_deadline or loop.time() + STUDIO_LANE_REFRESH_SECONDS
-    if not due or when <= loop.time():
+    if not endpoint_ids or when <= loop.time():
         return
-    endpoints = (
-        await session.scalars(
-            sa.select(ModelEndpoint)
-            .where(ModelEndpoint.endpoint_id.in_(due))
-            .options(
-                selectinload(ModelEndpoint.models), selectinload(ModelEndpoint.slot)
+    due_before = datetime.now(UTC) - timedelta(seconds=STUDIO_LANE_REFRESH_SECONDS)
+    endpoint_rows = (
+        await session.execute(
+            sa.select(ModelEndpoint, ModelEndpoint.studio_loaded_facts_version)
+            .where(
+                ModelEndpoint.endpoint_id.in_(endpoint_ids),
+                sa.or_(
+                    ModelEndpoint.studio_lane_refreshed_at.is_(None),
+                    ModelEndpoint.studio_lane_refreshed_at <= due_before,
+                ),
             )
+            .order_by(ModelEndpoint.studio_lane_refreshed_at.asc().nulls_first())
+            .options(selectinload(ModelEndpoint.slot))
         )
     ).all()
+    if not endpoint_rows:
+        return
+    due_ids = {endpoint.endpoint_id for endpoint, _version in endpoint_rows}
+    # Busy due rows skip HTTP and are judged on committed facts, as main judges
+    # a throttled endpoint. They stay due; the publication fence covers later locks.
+    available = await _available_lane_endpoints(session, due_ids)
+    if not available:
+        return
     # 2026-11-21, PR 2499 parity (reproduced): a server dripping bytes under the 10 s
     # per-read bound held this pass, and the admission lock, without end.
     # Review (PR 2529): the date stays, as Code rule 12 asks of a bound beside it.
+    observations: list[tuple[ModelEndpoint, int, datetime, StudioStatus | None]] = []
     deadline = asyncio.timeout_at(when)
     try:
         async with deadline:
             # Least recently refreshed first, so one endpoint that holds the pass
             # cannot keep the others behind it from ever being reached.
-            ordered = sorted(
-                endpoints, key=lambda e: refresh_cache.get(e.endpoint_id, float("-inf"))
-            )
-            for endpoint in ordered:
-                await _refresh_one(
-                    endpoint,
-                    store=store,
-                    settings=settings,
-                    resolver=resolver,
-                    transport=transport,
-                    refresh_cache=refresh_cache,
-                )
+            for endpoint, version in endpoint_rows:
+                if endpoint.endpoint_id not in available:
+                    continue
+                live = None
+                try:
+                    live = await _refresh_one(
+                        endpoint,
+                        store=store,
+                        settings=settings,
+                        resolver=resolver,
+                        transport=transport,
+                    )
+                finally:
+                    observations.append((endpoint, version, datetime.now(UTC), live))
     except TimeoutError:
         if not deadline.expired():
             raise
@@ -264,6 +296,8 @@ async def _refresh_lane_facts(
             "Studio lane refresh did not finish within %s seconds",
             STUDIO_LANE_REFRESH_SECONDS,
         )
+    for endpoint, version, refreshed_at, live in observations:
+        await _publish_lane_observation(session, endpoint, version, refreshed_at, live)
     await session.flush()
 
 
@@ -274,10 +308,8 @@ async def _refresh_one(
     settings: Settings,
     resolver: Resolver | None,
     transport: EndpointTransport | None,
-    refresh_cache: dict[UUID, float],
-) -> None:
-    """Apply one endpoint's live `/v1/status` to its stored model facts; an
-    unreachable server keeps them and logs once."""
+) -> StudioStatus | None:
+    """Read one live status without staging facts or holding database row locks."""
     try:
         target = await _probe_target(endpoint, store, settings, resolver or Resolver())
         if isinstance(target, CatalogUnavailableReason):
@@ -286,59 +318,72 @@ async def _refresh_one(
                 endpoint.endpoint_id,
                 target.value,
             )
-            return
-        try:
-            live = await fetch_status(transport or HttpxEndpointTransport(), target)
-        except Exception as exc:  # noqa: BLE001 -- best-effort, stored facts stand
-            logger.warning(
-                "Studio lane refresh failed for endpoint %s: %s",
-                endpoint.endpoint_id,
-                exc,
+            return None
+        return await fetch_status(transport or HttpxEndpointTransport(), target)
+    except Exception as exc:  # noqa: BLE001 -- best-effort, stored facts stand
+        logger.warning(
+            "Studio lane refresh failed for endpoint %s: %s",
+            endpoint.endpoint_id,
+            type(exc).__name__,
+        )
+        return None
+
+
+async def _publish_lane_observation(
+    session: AsyncSession,
+    endpoint: ModelEndpoint,
+    version: int,
+    refreshed_at: datetime,
+    live: StudioStatus | None,
+) -> None:
+    """Stamp reached attempts without stale facts, retaining any newer attempt time."""
+    owned = (
+        await session.execute(
+            sa.select(
+                ModelEndpoint.studio_loaded_facts_version,
+                ModelEndpoint.studio_lane_refreshed_at,
             )
-            return
-        for model in endpoint.models:
-            model.loaded = model.model_id == live.active_model
-            if model.loaded:
-                served_before = _served_facts(model)
-                model.parallel_slots = live.parallel_slots
-                if live.context_length is not None:
-                    model.context_length = live.context_length
-                if live.native_context_length is not None:
-                    model.training_context_length = live.native_context_length
-                # Review (admitting on settings an unusable report left stale): a
-                # report is unusable only with a control character in an argument or
-                # over 32,768 characters of them, which takes a hand-built command line.
-                # The stored values stand, as when the server cannot be reached at all.
-                if live.load_settings is not None:
-                    model.load_settings = live.load_settings
-                # The active build too, so a reload from Studio's own UI to
-                # another variant is visible to the frozen-route check (PR 479).
-                if live.gguf_variant and live.gguf_variant != model.quantization:
-                    model.quantization = live.gguf_variant
-                # As the full refresh does: a changed context or build voids the cert.
-                if (
-                    model.judge_certified_at is not None
-                    and _served_facts(model) != served_before
-                ):
-                    model.judge_certified_at = None
-                    model.judge_certification_reason = (
-                        "the served model changed; certify again"
-                    )
-    finally:
-        # Review (retry a cut read next tick): a cut is a failed read, stamped like any
-        # failure and retried when due, and the stamp keeps a later pass in this tick
-        # off it; an endpoint the pass never reached keeps its older stamp.
-        refresh_cache[endpoint.endpoint_id] = datetime.now(UTC).timestamp()
-
-
-def _served_facts(model: EndpointModel) -> tuple[object, ...]:
-    """The live-refreshed facts whose change voids a judge certification; lanes are
-    left out, since more or fewer slots do not change how the judge grades."""
-    return (
-        model.context_length,
-        model.training_context_length,
-        model.effective_quantization,
+            .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+            # API refresh holds this row across Studio and gateway I/O; skip
+            # rather than hold global admission on its network round trips.
+            .with_for_update(of=ModelEndpoint, skip_locked=True)
+        )
+    ).one_or_none()
+    if owned is None:
+        return
+    current_version, current_stamp = owned
+    # Both scalars came from the locked row; keep a later attempt's cooldown.
+    latest_stamp = (
+        refreshed_at if current_stamp is None else max(current_stamp, refreshed_at)
     )
+    write = (
+        sa.update(ModelEndpoint)
+        .where(
+            ModelEndpoint.endpoint_id == endpoint.endpoint_id,
+            ModelEndpoint.studio_loaded_facts_version == current_version,
+        )
+        .values(studio_lane_refreshed_at=latest_stamp)
+    )
+    if current_version == version:
+        models = (
+            await session.scalars(
+                sa.select(EndpointModel)
+                .where(EndpointModel.endpoint_id == endpoint.endpoint_id)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+        changed = _apply_lane_status(models, live) if live is not None else False
+        write = write.values(studio_loaded_facts_version=version + int(changed))
+    await session.execute(write.execution_options(synchronize_session="fetch"))
+
+
+def _apply_lane_status(models: Collection[EndpointModel], live: StudioStatus) -> bool:
+    """Merge a fenced status and report whether its loaded flags changed."""
+    changed = False
+    for model in models:
+        loaded_changed = model.apply_studio_lane_status(live)
+        changed = changed or loaded_changed
+    return changed
 
 
 def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:
@@ -590,9 +635,9 @@ async def studio_admission_for_tick(
     settings: Settings | None = None,
     resolver: Resolver | None = None,
     transport: EndpointTransport | None = None,
-    refresh_cache: dict[UUID, float] | None = None,
     # Loop time ending the live refresh, so a tick's passes share one window.
     refresh_deadline: float | None = None,
+    refresh_lane_facts: bool = True,
     proxy: LiteLlmProxyClient | None = None,
     sessionmaker: async_sessionmaker[AsyncSession] | None = None,
     load_jobs: dict[UUID, StudioLoadJob] | None = None,
@@ -619,7 +664,7 @@ async def studio_admission_for_tick(
     `skip_job_ids` leaves a job out entirely, charging no lane for it, so a
     caller that blocks it for another reason frees its capacity (433).
     """
-    if store is not None and settings is not None:
+    if refresh_lane_facts and store is not None and settings is not None:
         await _refresh_lane_facts(
             session,
             await _candidate_endpoint_ids(session, deployment),
@@ -627,7 +672,6 @@ async def studio_admission_for_tick(
             settings=settings,
             resolver=resolver,
             transport=transport,
-            refresh_cache=refresh_cache if refresh_cache is not None else {},
             refresh_deadline=refresh_deadline,
         )
     load_triggering = (

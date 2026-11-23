@@ -871,9 +871,6 @@ class JobService:
         #: 415: last logged Studio wait reason per job, so INFO logs once per
         #: state change rather than every tick.
         self._studio_wait_logged: dict[UUID, str] = {}
-        #: 415 finding 1: last live Studio status refresh per endpoint
-        #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
-        self._studio_lane_refresh_at: dict[UUID, float] = {}
         #: 423: this process's Studio loads, one per endpoint; the API
         #: process keeps its own registry.
         self._studio_load_jobs: dict[UUID, StudioLoadJob] = {}
@@ -5947,6 +5944,7 @@ class JobService:
         skipped: set[UUID],
         *,
         loads: bool,
+        refresh: bool = True,
         candidate_job_ids: set[UUID] | None = None,
         refresh_deadline: float | None = None,
     ) -> StudioTickAdmission:
@@ -5956,8 +5954,8 @@ class JobService:
             session,
             store=self._services.secrets,
             settings=self._services.settings,
-            refresh_cache=self._studio_lane_refresh_at,
             refresh_deadline=refresh_deadline,
+            refresh_lane_facts=refresh,
             proxy=self._services.litellm_proxy,
             sessionmaker=self._sessionmaker if loads else None,
             load_jobs=self._studio_load_jobs,
@@ -5983,7 +5981,8 @@ class JobService:
         # A cap RUNNING trials already fill blocks a job whatever else happens,
         # so skip those up front instead of one per pass (433 Codex P1).
         skipped: set[UUID] = set(cap_alone.cap_full_job_ids)
-        # Every pass below shares one live-refresh window, however many it takes.
+        # The first pass reads every pending endpoint before publication takes locks.
+        # An endpoint whose throttle expires mid-tick is read on the next tick.
         refresh_deadline = (
             asyncio.get_running_loop().time() + STUDIO_LANE_REFRESH_SECONDS
         )
@@ -5994,6 +5993,7 @@ class JobService:
                 session,
                 skipped,
                 loads=False,
+                refresh=_passes == 0,
                 candidate_job_ids=candidate_job_ids,
                 refresh_deadline=refresh_deadline,
             )
@@ -6019,6 +6019,7 @@ class JobService:
             session,
             skipped | withheld,
             loads=True,
+            refresh=False,
             candidate_job_ids=candidate_job_ids,
             refresh_deadline=refresh_deadline,
         )

@@ -168,7 +168,6 @@ async def _tick(
         settings=settings or Settings(),
         resolver=_FakeResolver(),
         transport=transport,
-        refresh_cache={},
         proxy=None,
         sessionmaker=sessionmaker,
         load_jobs=load_jobs,
@@ -278,6 +277,12 @@ async def test_a_model_unloaded_again_after_loading_gets_a_fresh_load(
     # Studio unloads it on its own -- idle TTL, a restart, whatever the
     # cause; the worker never called `/v1/unload`.
     server.active_model = None
+    # This later candidate arrives after the existing status-refresh window.
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+        .values(studio_lane_refreshed_at=datetime.now(UTC) - timedelta(minutes=1))
+    )
     second_job = _job(status=RunStatus.PENDING, alias=alias)
     session.add(second_job)
     await session.flush()

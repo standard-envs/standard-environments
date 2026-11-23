@@ -1357,6 +1357,12 @@ Missing live context fields preserve previously observed values. The 15-minute
 load backstop runs before the loaded-model wait branch, so a hung verification
 cannot keep a reached candidate queued indefinitely. Entry and judge context
 snapshots are both compared with the refreshed facts before admission.
+The endpoint row records each reached Studio lane status attempt, including a
+failed or cut read, so a worker restart keeps its existing refresh window; a
+dispatched load that fails, an API change to facts the worker can overwrite, or a
+route/source change clears the timestamp and advances its version in the same transaction.
+The worker briefly checks due rows with a nonblocking lock and releases it before
+probing; a separate publication lock skips busy or changed endpoints.
 
 A conversion with a supplied project fetches its exact public GitHub commits inside the trusted authoring container before planning. Both creation backends use the same engine. The original checkout is retained with the task provenance through the existing object-storage CAS; the worker does not run repository setup on its host. Acquisition failure terminates creation without substituting a synthetic project.
 

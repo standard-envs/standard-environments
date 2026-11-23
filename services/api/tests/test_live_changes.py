@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     AnalyzeGroupStats,
     CustomBenchmark,
     JobSubmission,
+    ModelEndpoint,
     RunGroup,
     RunListRow,
     User,
@@ -45,6 +46,7 @@ from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.run_list_rows import RUN_LIST_SUBJECT, store_runs
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
@@ -212,6 +214,34 @@ async def test_credentials_subject_is_private_even_for_admins(session, users, wh
         viewer,
         [own, f"credentials:{users['reviewer']}", "credentials", "credentials:"],
     ) == {own}
+
+
+async def test_a_lane_refresh_stamp_does_not_wake_endpoint_pages(
+    isolated_engine,
+) -> None:
+    """The retry timestamp is housekeeping; endpoint facts still wake their owner."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        endpoint = ModelEndpoint(
+            user_id="owner",
+            label="studio-refresh",
+            access=EndpointAccess.PUBLIC_URL,
+            public_url="https://studio.example.com",
+            status=EndpointStatus.CONNECTED,
+            server_kind=ServerKind.UNSLOTH_STUDIO,
+        )
+        seed.add(endpoint)
+        await seed.commit()
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        update = sa.update(ModelEndpoint).where(
+            ModelEndpoint.endpoint_id == endpoint.endpoint_id
+        )
+        await writer.execute(update.values(studio_lane_refreshed_at=datetime.now(UTC)))
+        assert await _sent(writer, heard) == []
+        await writer.execute(update.values(label="studio-renamed"))
+        assert await _sent(writer, heard) == ["endpoints:owner"]
 
 
 def _job(owner: str) -> JobSubmission:
