@@ -224,19 +224,17 @@ async def _walk_replacements(
     names = _source_names(trial)
     # A worklist, since a retry chain has no depth limit (#2524); each entry names who
     # submitted the agent run its failure came from.
-    origin, whole, between, agent = await _walk_origin(session, trial)
+    # Review finding shown invalid: the walk assumes a flat chain, each retry stored
+    # against its lineage root since #397 (2026-09-15); production held no retry below
+    # a retry (count 0, 2026-11-23), so a nested row gets no special rule.
+    origin, whole, between = await _walk_origin(session, trial)
     carried = uncut(inherited, whole, between)
-    if carried == inherited:
-        # Review finding shown invalid (cross-tenant text): the trial's stored failure
-        # goes only to replacements by its submitter, who holds it already; another
-        # user's gets the cut copy.
+    if carried == inherited and origin is not None:
+        # Not the root's cut copy: the trial's own failure stays with its submitter.
         origin = trial.submitted_by
-    # Each entry also names the verified agent whose failure it carries: the start's
-    # own source agent when it carries that failure whole, else None.
-    pending: list[tuple[Trial, AttemptFailure, str | None, tuple[UUID, UUID] | None]]
-    pending = [(trial, carried, origin, agent if carried == whole else None)]
+    pending = [(trial, carried, origin)]
     while pending:
-        source, carried, origin, holder = pending.pop()
+        source, carried, origin = pending.pop()
         if source.trial_id in skipped:
             # The writer skipped it: its own failure's walk owns the replacements
             # below it.
@@ -259,21 +257,14 @@ async def _walk_replacements(
             # rewards.
             rewritable = scored or ATTEMPT_OUTCOME_KEY not in payload
             passed: AttemptFailure | None = carried
-            whose, held = origin, holder
-            elsewhere = (
-                decided
-                and agent is not None
-                and not (agent[0] == trial.job_id and str(agent[1]) in names)
-            )
-            # The agent verified is not the one whose failure this walk carries.
-            foreign = elsewhere and agent != holder
+            whose = origin
             if decided:
                 # Ingest reads a retry whose provenance verified an agent through that
                 # agent's trial (`recorded_source_failures`), not the trial it retried.
                 if agent is None:
                     passed = None
-                elif not elsewhere:
-                    passed, whose, held = inherited, trial.submitted_by, None
+                elif agent[0] == trial.job_id and str(agent[1]) in names:
+                    passed, whose = inherited, trial.submitted_by
                 elif rewritable:
                     # A walk started below that agent (a rewalk scoped to a later job)
                     # passes the failure stored on the agent, as ingest reads it.
@@ -286,7 +277,6 @@ async def _walk_replacements(
                     # test covers it (`..._fails_its_verified_retry_before_a_rewalk`).
                     passed = recorded.get(agent)
                     if passed is not None:
-                        held = agent
                         # The agent's job names its submitter, which a Batch grader
                         # trial that only links the agent's id cannot.
                         whose = await session.scalar(
@@ -297,22 +287,20 @@ async def _walk_replacements(
             if passed is not None and rewritable:
                 # The text stays with the submitter of the agent run, down the chain:
                 # the worklist keeps the whole failure and only the stored copy is cut.
-                pending.append((replacement, passed, whose, held))
+                pending.append((replacement, passed, whose))
                 yield replacement, inherited_by(passed, replacement.submitted_by, whose)
             else:
                 # One already failed keeps its failure, and ingest of its own retries
                 # reads that stored agent failure before the root's (#2563).
                 own = recorded_agent_failure(payload)
-                if not foreign and own == inherited_by(carried, None, None):
-                    # The failure carried, cut: it stays that failure for its retries,
-                    # unless the replacement verified another agent, whose copy it is.
+                if own == inherited_by(carried, None, None):
+                    # The failure carried, cut: it stays that failure for its retries.
                     own = None
                 pending.append(
                     (
                         replacement,
                         own or carried,
                         replacement.submitted_by if own else origin,
-                        None if own else holder,
                     )
                 )
 
@@ -408,23 +396,6 @@ async def _agent_submitter(
             # Not the root's copy: the retried trial's own failure stays with its
             # submitter, as `_walk_origin` keeps it.
             return source.submitted_by
-        # Review finding shown invalid: `uncut` restores only the root's whole failure,
-        # to its submitter; an intermediate trial's text stays on that trial, and a
-        # retry of its replacement copies a stored copy that holds none.
-        own = recorded_agent_failure(root.trial.harbor_payload or {})
-        from_source = (
-            not root.whole_is_own
-            and whole is not None
-            and failure.message == whole.message
-        )
-        if (
-            own is not None
-            and own.message
-            and failure.message == own.message
-            and not from_source
-        ):
-            # The text the root stored itself, unless its failed source has it too.
-            return root.trial.submitted_by
         if root.source_agent_job_id is None or (
             root.whole_is_own and whole is not None and failure.message == whole.message
         ):
@@ -443,14 +414,9 @@ async def _agent_submitter(
 
 async def _walk_origin(
     session: AsyncSession, trial: Trial
-) -> tuple[
-    str | None,
-    AttemptFailure | None,
-    tuple[AttemptFailure, ...],
-    tuple[UUID, UUID] | None,
-]:
-    """Who submitted the agent run *trial*'s lineage grades, its root's stored failure,
-    those between, and the agent verified; *trial*'s own submitter if it grades none."""
+) -> tuple[str | None, AttemptFailure | None, tuple[AttemptFailure, ...]]:
+    """Who submitted the agent run *trial*'s lineage grades, the failure its root stores
+    and those recorded between; *trial*'s own submitter when it grades none."""
     # Review finding shown invalid: one primary-key read per trial, while the walk's
     # `_graded_replacements` already issues two queries for each trial it walks; no
     # measured regression, which Evidence rules 4 to 6 ask for before a change.
@@ -458,36 +424,25 @@ async def _walk_origin(
     if job is None or (
         job.retry_of_trial_id is None and job.source_agent_job_id is None
     ):
-        return trial.submitted_by, None, (), None
+        return trial.submitted_by, None, ()
     # Review finding shown invalid: a walk holds no retained agent record, so a source
     # with no stored trial reads as unknown and its text goes to the source job's
     # submitter, as the OKF note states; only ingest holds the proof of a pass.
     root = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
     if root.cyclic:
-        return None, None, (), None
+        return None, None, ()
     # Review finding shown invalid: a source-only root whose source failed stores a copy
     # of that agent's failure, so `whole` is what the submitter of that run reads,
     # whatever text the copy was cut from; a root whose source passed owns its text.
     whole = root.whole
     if root.whole_is_own:
-        return root.trial.submitted_by, whole, root.between, None
+        return root.trial.submitted_by, whole, root.between
     submitter = await session.scalar(
         sa.select(JobSubmission.submitted_by).where(
             JobSubmission.job_id == root.source_agent_job_id
         )
     )
-    root_job = (
-        await session.get(JobSubmission, root.trial.job_id)
-        if root.trial.job_id is not None
-        else None
-    )
-    provenance = root_job.source_agent_provenance if root_job is not None else None
-    agent = (
-        proven_source_identity(root.source_agent_job_id, provenance)
-        if has_provenance_decision(provenance)
-        else None
-    )
-    return submitter, whole, root.between, agent
+    return submitter, whole, root.between
 
 
 def _source_names(trial: Trial) -> set[str]:

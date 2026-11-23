@@ -1416,24 +1416,15 @@ trial passes only by the retained agent record, so ingest and its recheck hand
 source's outcome unknown and gives the text to the source job's submitter. When the
 retried trial stored an agent failure of its own that is not the root's whole failure,
 `_agent_submitter` takes that trial's submitter, as the walk does, so a retry by anyone else stores
-its code and phase and no text. A failure whose text is the one the root stored itself goes to
-the root's submitter even when the root's source has failed since the failure was read, so the
-owner does not move between ingest and its recheck; when that failed source holds the same
-text, the text is read as the source's and stays with the source job's submitter. `_walk_origin` resolves a
+its code and phase and no text. `_walk_origin` resolves a
 lineage root only for a trial whose job regrades or retries another, and a walk takes the
 root's submitter as origin only for the root's failure as a replacement cut it; a failure
-the start trial stored itself stays with that trial's submitter, as it does when the
-lineage loops and has no root (only hand-edited rows loop). A walk that passes a
+the start trial stored itself stays with that trial's submitter. A walk that passes a
 replacement already failed on the failure it carries, cut, treats that copy as the carried
 failure, so a scored retry below it by the agent run's submitter still gets the text; a
-stored failure of any other text stays with the replacement's submitter, and so does one
-from a replacement whose provenance verified another agent, whose copy it is even when it
-reads like the carried failure cut. "Another" means an agent other than the one whose
-failure the walk carries: after it passes a replacement that verified agent C, a later
-replacement that also verified C holds C's cut copy, which counts as the carried failure.
-A walk that starts on a replacement holding its verified agent C's failure, restored whole,
-carries C the same way, so a failed retry of that start which verified C passes the whole
-failure on to C's owner.
+stored failure of any other text stays with the replacement's submitter. The walk reads a
+flat chain: admission stores each retry against its lineage root (since #397, 2026-09-15),
+and production held no retry below a retry on 2026-11-23.
 
 Every other writer of a stored trial or job `harbor_payload` patches it by key the same
 way, in one UPDATE (`patch_payload`, which takes a `Trial` or a `Job`; `patched` for an
