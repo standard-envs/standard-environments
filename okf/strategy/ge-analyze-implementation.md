@@ -15,7 +15,6 @@ sources:
   - resource: "packages/plugins/run-analysis/src/scripts/ra_metrics.py"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_compare.py"
   - resource: "packages/plugins/run-analysis/src/scripts/ra_check.py"
-  - resource: "packages/plugins/run-analysis/src/config/miss-causes.toml"
   - resource: "services/api/src/ge_api/services/comparison_verdicts.py"
   - resource: "services/api/src/ge_api/services/comparison_verdict_reads.py"
 related:

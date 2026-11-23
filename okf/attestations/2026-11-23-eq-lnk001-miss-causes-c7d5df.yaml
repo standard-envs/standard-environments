@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "sonnet/eq-lnk001-miss-causes"
+  at: "2026-11-23T15:01:37.825456Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched analyze-board.md for miss-cause, miss_cause, misscause and ge-analyze-implementation; the only hits are the sources row at line 11 and the link at line 161, both naming the changed note and neither its sources list. I did not read the rest of the note against the code."
+  details: "The Analyze implementation note drops one dead sources row, miss-causes.toml, which #2598 deleted; nothing this note describes changes."
