@@ -1019,9 +1019,9 @@ describe("AgentSelector", () => {
         },
       ],
     };
+    // A card with no model takes the default; a pick is kept across keys (T14b).
     const ownerKeysTarget: RunTargetSelection = {
       harness: "goose",
-      providerModelId: rosterModel,
       gateway: "litellm",
     };
     const loadCredentialModels = vi.fn().mockResolvedValue({
@@ -5069,6 +5069,16 @@ describe("stored CLI lists (main VM)", () => {
     expect(onTargetsChange).toHaveBeenLastCalledWith([{ ...bare, providerModelId: "gpt-6.1-sol" }]);
   });
 
+  it("keeps a pick the fresh stored list lacks instead of swapping in its first model (T14b)", () => {
+    const { onTargetsChange } = renderCard(
+      codex({ freshness: "fresh", models: [listed("gpt-5.4")], choices: ["gpt-5.4"] }),
+    );
+    const picks = onTargetsChange.mock.calls.flatMap(([targets]) =>
+      (targets as RunTargetSelection[]).map((target) => target.providerModelId),
+    );
+    expect(picks).not.toContain("gpt-5.4");
+  });
+
   it("shows a list being produced as listing, with no refresh until the deadline passes", () => {
     renderCard(
       codex(
@@ -5336,20 +5346,18 @@ describe("stored CLI lists (main VM)", () => {
     expect(screen.queryByRole("button", { name: /Refresh .* models/ })).toBeNull();
   });
 
-  it("swaps a model the picked release does not list for that release's default", async () => {
+  it("keeps a model the picked release does not list, and Run names it (T14b)", async () => {
     const target = { ...card, harnessVersion: "0.158.0" };
-    const { onTargetsChange } = renderCard(
-      codex(
-        { freshness: "fresh", models: [listed("gpt-5.4"), listed("gpt-5.4-mini")], choices: ["gpt-5.4", "gpt-5.4-mini"] },
-        { listedVersion: "0.158.0" },
-      ),
-      target,
+    const row = codex(
+      { freshness: "fresh", models: [listed("gpt-5.4"), listed("gpt-5.4-mini")], choices: ["gpt-5.4", "gpt-5.4-mini"] },
+      { listedVersion: "0.158.0" },
     );
+    const { onTargetsChange } = renderCard(row, target);
 
-    await waitFor(() =>
-      expect(onTargetsChange).toHaveBeenLastCalledWith([
-        { ...target, providerModelId: "gpt-5.4" },
-      ]),
+    await act(async () => new Promise((settle) => setTimeout(settle, 20)));
+    expect(onTargetsChange).not.toHaveBeenCalled();
+    expect(runTargetRefusal([row], [target])).toBe(
+      "codex 0.158.0 does not offer gpt-6.1-sol with this credential; pick a model it lists.",
     );
   });
 

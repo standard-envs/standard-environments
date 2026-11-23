@@ -95,7 +95,10 @@ export function rosterWithListings(
           freshness: "fresh" as const,
           choices: models.filter((model) => model.available).map((model) => model.providerModelId),
           models,
-          ...(listing.observedAt ? { observedAt: listing.observedAt } : {}),
+          // Keep the route's observedAt when the roster saw it later, so rosterObservedAt still sees that read (T14b).
+          ...(rosterReadAfter(route.catalog.observedAt, listing) || !listing.observedAt
+            ? {}
+            : { observedAt: listing.observedAt }),
           ...(listing.freshUntil ? { freshUntil: listing.freshUntil } : {}),
           ...(listing.staleUntil ? { staleUntil: listing.staleUntil } : {}),
         },
@@ -293,6 +296,12 @@ export function studioLoadNoticeText(notice: StudioLoadNotice): string {
   return notice.swapsOutLabel
     ? `Launching will load ${notice.modelLabel} on ${notice.endpointLabel}, swapping out ${notice.swapsOutLabel}.`
     : `Launching will load ${notice.modelLabel} on ${notice.endpointLabel}.`;
+}
+
+/** True when the agent's native list is a fresh stored list of the whole account, so a model
+ *  absent from it is not offered; a partial page proves no absence (ticket 169 §2, T14b). */
+export function nativeListIsWhole(agent: AgentRosterEntry): boolean {
+  return Boolean(agent.modelCatalog.userListed) && agent.modelCatalog.freshness === "fresh";
 }
 
 /** The first model the agent's native list offers, or undefined while a live list is not fresh. */

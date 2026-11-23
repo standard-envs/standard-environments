@@ -1,0 +1,57 @@
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-model-switch-roster"
+  at: "2026-11-23T13:59:37.864719Z"
+  kind: reread
+  status: pass
+  method: "T14b: read agent-roster.md lines 100-200 (picker refresh, own-key routes, launcher refusal), harbor-harness-matrix.md's credential-switch paragraph, and run-submission.md's launch-gate freshness section against credential-switch.ts, harness-routing.ts (overlay, nativeListIsWhole), run-setup.tsx (routeLacksModelRefusal, ownKeyRoute, native whole-list branch) and agent-selector.tsx targetsOnListedModels; the rest of each note was not re-read."
+  details: "Key switches keep the card's model; own-key and gateway refusals name the key or gateway and the model; a fresh whole stored native list refuses a pick it lacks, partial or stale pages keep ticket 169 section 2; the listing overlay keeps the route's later observedAt."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/T14b-model-switch-roster"
+  at: "2026-11-23T13:59:37.864719Z"
+  kind: reread
+  status: pass
+  method: "T14b: read agent-roster.md lines 100-200 (picker refresh, own-key routes, launcher refusal), harbor-harness-matrix.md's credential-switch paragraph, and run-submission.md's launch-gate freshness section against credential-switch.ts, harness-routing.ts (overlay, nativeListIsWhole), run-setup.tsx (routeLacksModelRefusal, ownKeyRoute, native whole-list branch) and agent-selector.tsx targetsOnListedModels; the rest of each note was not re-read."
+  details: "Key switches keep the card's model; own-key and gateway refusals name the key or gateway and the model; a fresh whole stored native list refuses a pick it lacks, partial or stale pages keep ticket 169 section 2; the listing overlay keeps the route's later observedAt."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-model-switch-roster"
+  at: "2026-11-23T13:59:37.864719Z"
+  kind: reread
+  status: pass
+  method: "T14b: read agent-roster.md lines 100-200 (picker refresh, own-key routes, launcher refusal), harbor-harness-matrix.md's credential-switch paragraph, and run-submission.md's launch-gate freshness section against credential-switch.ts, harness-routing.ts (overlay, nativeListIsWhole), run-setup.tsx (routeLacksModelRefusal, ownKeyRoute, native whole-list branch) and agent-selector.tsx targetsOnListedModels; the rest of each note was not re-read."
+  details: "Key switches keep the card's model; own-key and gateway refusals name the key or gateway and the model; a fresh whole stored native list refuses a pick it lacks, partial or stale pages keep ticket 169 section 2; the listing overlay keeps the route's later observedAt."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/T14b-model-switch-roster"
+  at: "2026-11-23T13:59:38.839807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: T14b: named for run-submission.md or docs_seed/run-setup.json only. Searched each body for runTargetRefusal, no longer offered, does not offer, key switch, credential-switch, targetForCredential, nativeListIsWhole, run-setup.json and agent-p; the only hits were agent-phase and credential-check text unrelated to this diff. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/T14b-model-switch-roster"
+  at: "2026-11-23T13:59:38.839807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: T14b: named for run-submission.md or docs_seed/run-setup.json only. Searched each body for runTargetRefusal, no longer offered, does not offer, key switch, credential-switch, targetForCredential, nativeListIsWhole, run-setup.json and agent-p; the only hits were agent-phase and credential-check text unrelated to this diff. Not re-read otherwise."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/T14b-model-switch-roster"
+  at: "2026-11-23T13:59:38.839807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: T14b: named for run-submission.md or docs_seed/run-setup.json only. Searched each body for runTargetRefusal, no longer offered, does not offer, key switch, credential-switch, targetForCredential, nativeListIsWhole, run-setup.json and agent-p; the only hits were agent-phase and credential-check text unrelated to this diff. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/T14b-model-switch-roster"
+  at: "2026-11-23T13:59:38.839807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: T14b: named for run-submission.md or docs_seed/run-setup.json only. Searched each body for runTargetRefusal, no longer offered, does not offer, key switch, credential-switch, targetForCredential, nativeListIsWhole, run-setup.json and agent-p; the only hits were agent-phase and credential-check text unrelated to this diff. Not re-read otherwise."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/T14b-model-switch-roster"
+  at: "2026-11-23T13:59:38.839807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: T14b: named for run-submission.md or docs_seed/run-setup.json only. Searched each body for runTargetRefusal, no longer offered, does not offer, key switch, credential-switch, targetForCredential, nativeListIsWhole, run-setup.json and agent-p; the only hits were agent-phase and credential-check text unrelated to this diff. Not re-read otherwise."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/T14b-model-switch-roster"
+  at: "2026-11-23T13:59:38.839807Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: T14b: named for run-submission.md or docs_seed/run-setup.json only. Searched each body for runTargetRefusal, no longer offered, does not offer, key switch, credential-switch, targetForCredential, nativeListIsWhole, run-setup.json and agent-p; the only hits were agent-phase and credential-check text unrelated to this diff. Not re-read otherwise."

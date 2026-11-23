@@ -1,11 +1,17 @@
-import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type { CredentialModelListing } from "@/data/client";
+import { nextPickerReadSequence } from "@/data/client";
+import { verdictOf } from "@/data/roster.test-support";
+import { rosterWithListings } from "@/lib/harness-routing";
 import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { AgentSelector } from "./agent-selector";
-import { OTHER_CREDENTIAL_ID, model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
+import { CREDENTIAL_ID, OTHER_CREDENTIAL_ID, model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
 
 afterEach(() => {
   cleanup();
@@ -201,5 +207,111 @@ describe("AgentSelector credential listings in flight", () => {
       stale.settle(listing("stale", { observedAt: "2026-11-21T10:00:00Z" }));
     });
     expect(shownName(onListings)).toBe("refreshed");
+  });
+});
+
+describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
+  const BOTH = ["vendor/a", "vendor/b"];
+
+  /** An own-key route on `credentialId` whose roster read listed `choices` at `observedAt`. */
+  function keyRoute(credentialId: string, label: string, choices: string[], observedAt = "2026-08-24T12:00:00Z") {
+    return {
+      provider: "openrouter" as const,
+      credentialId,
+      credentialLabel: label,
+      gateway: "litellm" as const,
+      catalog: { state: "gateway_proven" as const, choices, freshness: "fresh" as const, observedAt },
+    };
+  }
+
+  /** A goose row with two own keys; the second offers `secondChoices`. */
+  function twoKeys(secondChoices = BOTH, observedAt?: string): AgentRosterEntry {
+    return {
+      ...openRouterAgent("goose", []),
+      credentialProvider: undefined,
+      satisfyingCredentialId: undefined,
+      satisfyingCredentialSource: undefined,
+      modelCatalog: { state: "gateway_proven", choices: [] },
+      modelRoutes: [
+        keyRoute(CREDENTIAL_ID, "First", BOTH, observedAt),
+        keyRoute(OTHER_CREDENTIAL_ID, "Second", secondChoices, observedAt),
+      ],
+    };
+  }
+
+  const picked: RunTargetSelection = {
+    harness: "goose",
+    gateway: "litellm",
+    providerModelId: "vendor/b",
+    credentialId: CREDENTIAL_ID,
+    credentialSource: "byo_api_key",
+  };
+
+  /** A fresh listing per key: the second key lists only `secondIds`. */
+  function listings(secondIds: string[]) {
+    return vi.fn(async (credentialId: string) => {
+      const ids = credentialId === OTHER_CREDENTIAL_ID ? secondIds : BOTH;
+      return { items: ids.map((id) => model(id)), total: ids.length, freshness: "fresh" as const, liveAccountCatalog: true };
+    });
+  }
+
+  it("keeps a bare model id the second key lists under its harbor name", async () => {
+    const load = listings(BOTH);
+    const onChange = vi.fn();
+    render(<AgentSelector {...selectorRoster([twoKeys()])} targets={[picked]} onTargetsChange={onChange} loadCredentialModels={load} />);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "goose route" }), `byok:${OTHER_CREDENTIAL_ID}`);
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    expect(onChange.mock.lastCall?.[0]).toEqual([
+      expect.objectContaining({ credentialId: OTHER_CREDENTIAL_ID, providerModelId: "vendor/b" }),
+    ]);
+  });
+
+  it("keeps a model the second key does not list instead of swapping in its first model", async () => {
+    const load = listings(["vendor/a"]);
+    const onChange = vi.fn();
+    render(<AgentSelector {...selectorRoster([twoKeys(["vendor/a"])])} targets={[picked]} onTargetsChange={onChange} loadCredentialModels={load} />);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "goose route" }), `byok:${OTHER_CREDENTIAL_ID}`);
+    await waitFor(() => expect(onChange).toHaveBeenCalled());
+    expect(onChange.mock.lastCall?.[0]).toEqual([
+      expect.objectContaining({ credentialId: OTHER_CREDENTIAL_ID, providerModelId: "vendor/b" }),
+    ]);
+  });
+
+  it("asks each key again when a later roster row lands", async () => {
+    const load = vi.fn(async () => ({
+      items: BOTH.map((id) => model(id)),
+      total: 2,
+      freshness: "fresh" as const,
+      liveAccountCatalog: true,
+      observedAt: "2026-08-24T12:00:01Z",
+    }));
+    /** The page: a raw roster row overlaid with the selector's own listings. */
+    function Page() {
+      const [raw, setRaw] = useState(twoKeys());
+      const [shown, setShown] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
+      const rows = rosterWithListings([raw], shown);
+      return (
+        <>
+          <button onClick={() => setRaw({ ...twoKeys(BOTH, "2026-08-24T12:00:02Z"), clientReadSequence: nextPickerReadSequence() })}>
+            new row
+          </button>
+          <AgentSelector
+            agents={[verdictOf(raw)]}
+            rows={new Map(rows.map((row) => [row.name, row]))}
+            targets={[picked]}
+            onTargetsChange={() => {}}
+            onLoadAgentModels={async () => raw}
+            loadCredentialModels={load}
+            onCredentialListingsChange={setShown}
+          />
+        </>
+      );
+    }
+    render(<Page />);
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+    await userEvent.click(screen.getByRole("button", { name: "new row" }));
+    await waitFor(() => expect(load).toHaveBeenCalledTimes(4));
   });
 });

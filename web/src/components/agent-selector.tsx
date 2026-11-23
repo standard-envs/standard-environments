@@ -25,7 +25,6 @@ import {
   harnessOptionLabel,
   nativeRouteLabel,
   selfHostedCatalogFresh,
-  agentOffersNativeModel,
   agentForCredential,
   credentialChoicesCap,
   firstSelectableNativeModel,
@@ -33,6 +32,7 @@ import {
   freeTextSlug,
   byokRouteLabel,
   isByokRoute,
+  nativeListIsWhole,
   OWNER_KEYS_PROVIDER,
   ownerKeysProviderLabel,
   ownerKeysRouteLabel,
@@ -133,8 +133,8 @@ function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   return firstSelectableRoute(agent)?.providerModelId;
 }
 
-/** A card with no model, or one its release's stored list lacks, takes that list's
- *  default once the list is fresh. A switch made mid-listing leaves a card with no model. */
+/** A card with no model takes its release's stored list default once the list is fresh;
+ *  a pick the list lacks is kept for runTargetRefusal to name (T14b). */
 function targetsOnListedModels(
   targets: readonly RunTargetSelection[],
   rows: ReadonlyMap<string, AgentRosterEntry>,
@@ -142,11 +142,9 @@ function targetsOnListedModels(
   let changed = false;
   const next = targets.map((target) => {
     const row = rows.get(cardRowKey(target));
-    if (!row || target.gateway) return target;
+    if (!row || target.gateway || target.providerModelId) return target;
     const agent = agentForCredential(row, target.credentialId);
-    const catalog = agent.modelCatalog;
-    if (!catalog.userListed || catalog.freshness !== "fresh") return target;
-    if (agentOffersNativeModel(agent, target.providerModelId)) return target;
+    if (!nativeListIsWhole(agent)) return target;
     const fallback = firstSelectableNativeModel(agent);
     if (!fallback) return target;
     changed = true;

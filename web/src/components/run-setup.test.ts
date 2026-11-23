@@ -85,6 +85,28 @@ describe("launch gate on stored CLI lists", () => {
   it("launches once the card's release lists its model", () => {
     expect(resolveRunTargetRefusal([codexAt({})], [switched])).toBeNull();
   });
+
+  // T14b: a whole fresh list that lacks the pick keeps Run disabled; a partial page never does (169 §2).
+  const [acmeOne] = agent().modelCatalog.models ?? [];
+  const acmeTwo = { ...acmeOne, providerModelId: "acme/two", harborModelName: "openrouter/acme/two", displayName: "acme/two" };
+  const onlyTwo = { choices: ["acme/two"], models: [acmeTwo] };
+
+  it("names the model a fresh whole list lacks", () => {
+    expect(runTargetRefusal([codexAt(onlyTwo)], [switched])).toBe(
+      "codex 0.158.0 does not offer acme/one with this credential; pick a model it lists.",
+    );
+  });
+
+  it("stays silent when only a partial page lacks the pick", () => {
+    const paged = agent({ name: "codex", listedVersion: "0.158.0", modelCatalog: { ...agent().modelCatalog, ...onlyTwo } });
+    expect(runTargetRefusal([paged], [{ ...switched, modelFreshness: undefined }])).toBeNull();
+  });
+
+  it("keeps a stale whole list's own refusal", () => {
+    const refusal = runTargetRefusal([codexAt({ ...onlyTwo, freshness: "stale" })], [switched]);
+    expect(refusal).not.toBeNull();
+    expect(refusal).not.toContain("does not offer");
+  });
 });
 
 describe("resolveRunTargets", () => {
@@ -1027,6 +1049,47 @@ describe("runTargetRefusal for an own-key OpenRouter pick the gateway page does 
   });
 });
 
+describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", () => {
+  /** goose with two own OpenRouter keys; only the first lists vendor/b. */
+  const goose = agent({
+    name: "goose",
+    modelRoutes: [
+      {
+        provider: "openrouter",
+        credentialId: "cred-first",
+        credentialLabel: "First",
+        gateway: "litellm",
+        catalog: { state: "gateway_proven", choices: ["vendor/a", "vendor/b"], freshness: "fresh" },
+      },
+      {
+        provider: "openrouter",
+        credentialId: "cred-second",
+        credentialLabel: "Second",
+        gateway: "litellm",
+        catalog: { state: "gateway_proven", choices: ["vendor/a"], freshness: "fresh" },
+      },
+    ],
+  });
+  /** The card's pick of vendor/b on `credentialId`. */
+  const pick = (credentialId: string): RunTargetSelection => ({
+    harness: "goose",
+    providerModelId: "vendor/b",
+    gateway: "litellm",
+    credentialId,
+    credentialSource: "byo_api_key",
+  });
+
+  it("launches on the key that lists the model", () => {
+    expect(runTargetRefusal([goose], [pick("cred-first")])).toBeNull();
+  });
+
+  it("names the key and the model when the key does not list it", () => {
+    expect(runTargetRefusal([goose], [pick("cred-second")])).toBe(
+      "Second does not offer vendor/b; pick a model it lists or another key.",
+    );
+  });
+});
+
 describe("runTargetRefusal for a gateway pick past the roster's embedded page", () => {
   /** claude-code as production lists it: a subscription plus a cut-short gateway page. */
   const claudeCode = (truncated: boolean) =>
@@ -1058,7 +1121,7 @@ describe("runTargetRefusal for a gateway pick past the roster's embedded page", 
   it("drops the pick when the whole list is embedded and the model is not in it", () => {
     expect(resolveRunTargets([claudeCode(false)], [picked])).toEqual([]);
     expect(runTargetRefusal([claudeCode(false)], [picked])).toBe(
-      "The selected model is no longer offered on this route.",
+      "The platform gateway does not offer mistralai/mistral-large-4-0; pick a model it lists or another key.",
     );
   });
 

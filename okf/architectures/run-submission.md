@@ -566,6 +566,10 @@ catalog is stale and the pick itself was never proven fresh. A model's mere
 absence from the embedded snapshot is not staleness and is not grounds for
 refusal, because the OpenRouter roster is now a bounded page, not the full
 catalog — a pick can be real and simply outside the page that was embedded.
+The one exception (T14b) is a fresh stored user list of the whole account
+(`nativeListIsWhole`): it proves absence, so a pick it lacks is refused as "<harness>
+<release> does not offer <model> with this credential; pick a model it lists." on Run setup
+and the benchmark launcher ([agent roster](../schemas/agent-roster.md)).
 A pick carrying its own live-fresh source freshness (`modelFreshness`,
 populated by the combobox search in `openrouter-model-combobox.tsx`)
 overrides a stale embedded snapshot: the pick's own proof outranks the
@@ -593,8 +597,10 @@ native credential (claude-code with an Anthropic subscription), was given that
 credential and sent as a native run, which the server refused with `models not
 allowed for credential`. A pick marked `gateway` that is not a gateway route (the
 whole list is embedded and lacks it, or its row is unavailable) is dropped by
-`targetIsCurrent` and refused by `runTargetRefusal` as "The selected model is no
-longer offered on this route."; it is never sent as a native run.
+`targetIsCurrent` and refused by `runTargetRefusal` as "The platform gateway does not
+offer <model>; pick a model it lists or another key." (on an own key, that key's label in
+place of the gateway; "The selected model is no longer offered on this route." with no
+model); it is never sent as a native run.
 `useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
 native pick gets (the route's retained smoke model excepted), and one the lookup finds
 gone is refused with `"no longer offered"`. The rule is in the form, before a lane is

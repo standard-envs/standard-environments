@@ -53,6 +53,8 @@ import {
   catalogUnavailableReasonLabel,
   credentialChoicesCap,
   credentialListingRefusal,
+  isByokRoute,
+  nativeListIsWhole,
   rosterWithListings,
   studioLoadNoticeText,
   studioLoadNotices,
@@ -114,6 +116,23 @@ function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
   };
 }
 
+/** Why a gateway target cannot run: its key, by label, or the platform gateway does not
+ *  offer the picked model (T14b). */
+function routeLacksModelRefusal(agent: AgentRosterEntry, target: RunTargetSelection): string {
+  if (!target.providerModelId) return "The selected model is no longer offered on this route.";
+  const route = ownKeyRoute(agent, target);
+  const name = route ? (route.credentialLabel ?? "This key") : "The platform gateway";
+  return `${name} does not offer ${target.providerModelId}; pick a model it lists or another key.`;
+}
+
+/** The own-key route a gateway target's credential names, or undefined on the platform gateway. */
+function ownKeyRoute(agent: AgentRosterEntry, target: RunTargetSelection) {
+  if (target.gateway !== "litellm" || !target.credentialId) return undefined;
+  return agent.modelRoutes?.find(
+    (route) => isByokRoute(route) && route.credentialId === target.credentialId,
+  );
+}
+
 /** The provider whose key this target's model needs and lacks, or undefined; a native
  * pick its own catalog lists is not one (OpenRouter shares `openai/` and `anthropic/` ids). */
 function missingOwnKeyProvider(
@@ -128,6 +147,8 @@ function missingOwnKeyProvider(
   if (agentOffersGatewayModel(agent, target.providerModelId, target.gateway)) {
     return undefined;
   }
+  // A key chosen on a gateway route is not a missing credential; routeLacksModelRefusal names the model it lacks (T14b).
+  if (ownKeyRoute(agent, target)) return undefined;
   return agentOffersByokModel(agent, target.providerModelId, target.credentialId)
     ? undefined
     : provider;
@@ -420,7 +441,7 @@ export function runTargetRefusal(
       target.credentialId,
     );
     if (target.gateway === "litellm" && !gatewayRouted) {
-      return "The selected model is no longer offered on this route.";
+      return routeLacksModelRefusal(agent, target);
     }
     if (gatewayRouted && gatewayPickDelisted(agent, target, confirmedDelisted)) {
       return NO_LONGER_OFFERED_REFUSAL;
@@ -488,6 +509,9 @@ export function runTargetRefusal(
         // A live lookup confirmed this id no longer exists upstream (Codex
         // thread PRRT_kwDOT8sw5c6fmk6r) -- page-absence alone stayed silent.
         return NO_LONGER_OFFERED_REFUSAL;
+      } else if (nativeListIsWhole(agent)) {
+        const release = target.harnessVersion ? ` ${target.harnessVersion}` : "";
+        return `${agent.name}${release} does not offer ${target.providerModelId} with this credential; pick a model it lists.`;
       }
     } else if (!target.providerModelId) {
       if (agent.modelCatalog.choices.length > 0) {

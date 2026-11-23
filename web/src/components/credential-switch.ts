@@ -9,12 +9,12 @@ import type {
 import type { CredentialModelListing } from "@/data/client";
 import {
   agentForCredential,
-  agentOffersByokModel,
   agentOffersNativeModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
   firstSelectableNativeModel,
   isByokRoute,
+  nativeListIsWhole,
 } from "@/lib/harness-routing";
 import { cardRow, cardRowKey } from "@/lib/harness-versions";
 import { carryLaunchOptions } from "@/lib/launch-options";
@@ -103,10 +103,17 @@ export function targetForCredential(
       (agent.credentialProvider === "openrouter" && !leavingGateway));
   // Review finding declined: this ternary and targetForByokRoute's moved here unchanged from
   // AgentSelector on main (#1784); nested ternaries are this code's idiom and no repo rule bars them.
+  // A same-provider pick the key's whole fresh list lacks is kept for runTargetRefusal to name (T14b).
+  const keepForRefusal =
+    Boolean(target.providerModelId) &&
+    fromProvider === agent.credentialProvider &&
+    nativeListIsWhole(agent);
   const providerModelId = keepCurrentModel
     ? target.providerModelId
     : catalogMatchesCredential
-      ? firstSelectableNativeModel(agent)
+      ? keepForRefusal
+        ? target.providerModelId
+        : firstSelectableNativeModel(agent)
       : undefined;
   return carryLaunchOptions(agent, target, {
     harness: agent.name,
@@ -127,22 +134,16 @@ function targetForByokRoute(
   route: AgentModelRoute,
   listing?: CredentialModelListing,
 ): RunTargetSelection {
-  // A fresh listing is the account's own catalog (Codex r4): the pick must be
-  // in it, and the default comes from it, not from the roster snapshot.
+  // A picked model is kept, and runTargetRefusal names it when this key lacks it (T14b);
+  // a card with none takes the default from the key's fresh listing (Codex r4), else the roster.
   const fresh = listing?.freshness === "fresh" ? listing.items : undefined;
-  const listed = (id: string | undefined) =>
-    Boolean(id) && fresh?.some((model) => model.harborModelName === id && model.available);
-  const offered = (id: string | undefined) =>
-    fresh
-      ? listed(id)
-      : Boolean(id) && agentOffersByokModel(agent, id, route.credentialId);
-  const providerModelId = offered(target.providerModelId)
-    ? target.providerModelId
-    : fresh
+  const providerModelId =
+    target.providerModelId ??
+    (fresh
       ? fresh.find((model) => model.available)?.harborModelName
       : route.catalog.models
         ? route.catalog.models.find((model) => model.available)?.providerModelId
-        : route.catalog.choices[0];
+        : route.catalog.choices[0]);
   return {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),

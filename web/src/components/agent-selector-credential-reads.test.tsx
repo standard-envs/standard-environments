@@ -94,10 +94,10 @@ describe("AgentSelector own-key route picks", () => {
       <AgentSelector
         {...selectorRoster([routed([])])}
         onLoadAgentModels={load}
+        // A card with no model takes the read row's default, which shows the read was used (T14b).
         targets={[
           {
             harness: "goose",
-            providerModelId: listedModel,
             gateway: "litellm",
             credentialId: CREDENTIAL_ID,
             credentialSource: "byo_api_key",
@@ -225,7 +225,14 @@ describe("AgentSelector own-key route picks", () => {
     );
     const release = () => act(async () => waiting.splice(0).forEach((answer) => answer()));
     const onChange = vi.fn();
-    const onNewest = { ...gooseCard, harnessVersion: "1.4.0" };
+    // No model, so the model the card takes shows which release's read it used (T14b).
+    const onNewest: RunTargetSelection = {
+      harness: "goose",
+      gateway: "litellm",
+      credentialId: CREDENTIAL_ID,
+      credentialSource: "byo_api_key",
+      harnessVersion: "1.4.0",
+    };
     /** The selector holding its own cards, so a release pick lands before the read answers. */
     function Picking() {
       const [targets, setTargets] = useState<readonly RunTargetSelection[]>([onNewest]);
