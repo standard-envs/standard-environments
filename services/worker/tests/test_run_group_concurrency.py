@@ -33,8 +33,11 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services import campaign_cells
+from ge_api.services.bundles import harbor_content_digest
 from ge_api.services.credentials import register_credential, replace_credential_secret
-from ge_api.services.jobs import OWN_KEY_BUDGET_CONFIG_KEY
+from ge_api.services.jobs import OWN_KEY_BUDGET_CONFIG_KEY, task_job_config
+from ge_api.testing import write_bundle
+from ge_core.adapters.cheaperinference_catalog import PRICE_MAX_AGE
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
 from ge_core.lanes import VM_LANES
@@ -76,6 +79,7 @@ async def _seed_capped_group(
     count: int,
     environment: str = "gcpbatch",
     n_attempts: int = 1,
+    task_artifacts: list[tuple[str, str, str]] | None = None,
 ) -> tuple[UUID, list[JobSubmission]]:
     """A run group of `count` PENDING siblings under one `max_concurrency`
     cap, each the current execution of its own slot -- the same lineage
@@ -145,12 +149,21 @@ async def _seed_capped_group(
     await session.flush()
     jobs: list[JobSubmission] = []
     for ordinal in range(count):
+        task_name, task_digest, archive_digest = (
+            task_artifacts[ordinal]
+            if task_artifacts is not None
+            else (
+                f"task-{tag}-{ordinal}",
+                _digest(f"task-{tag}-{ordinal}"),
+                _digest(f"archive-{tag}-{ordinal}"),
+            )
+        )
         task = Task(
             org="ticket-429",
-            name=f"task-{tag}-{ordinal}",
+            name=task_name,
             version=1,
-            digest=_digest(f"task-{tag}-{ordinal}"),
-            archive_digest=_digest(f"archive-{tag}-{ordinal}"),
+            digest=task_digest,
+            archive_digest=archive_digest,
             contributor_id=submitted_by,
             title=f"Task {ordinal}",
             domain="testing",
@@ -169,7 +182,11 @@ async def _seed_capped_group(
                 bundle_path=f"tasks/task-{ordinal}",
                 task_id=task.task_id,
                 task_digest=task.digest,
-                bundle_manifest_digest=_digest(f"bundle-{tag}-{ordinal}"),
+                bundle_manifest_digest=(
+                    task.archive_digest
+                    if task_artifacts is not None
+                    else _digest(f"bundle-{tag}-{ordinal}")
+                ),
                 step_count=1,
                 verifier_environment_mode="separate",
                 environment_type="docker",
@@ -358,6 +375,9 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
         "borrowed",
         "legacy-lower",
         "legacy-higher",
+        "stale-at-pledge",
+        "legacy-cache-read-higher",
+        "legacy-cache-write-higher",
         "multi-higher",
         "multi-within",
     ],
@@ -368,12 +388,28 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     """Refresh only an unminted quote that expired while its campaign filled."""
     user_id = users["contributor"]
     multiple_children = case in {"multi-higher", "multi-within"}
+    task_count = 2 if multiple_children else 1
+    task_artifacts = []
+    for ordinal in range(task_count):
+        task_name = f"pledge-{case}-{uuid4().hex[:8]}-{ordinal}"
+        task_bundle = write_bundle(
+            tmp_path / f"pledge-task-{ordinal}",
+            name=f"ticket-429/{task_name}",
+        )
+        task_artifacts.append(
+            (
+                task_name,
+                harbor_content_digest(task_bundle),
+                (await bundle_storage.put_dir_layered(task_bundle)).digest,
+            )
+        )
     group_id, jobs = await _seed_capped_group(
         session,
         submitted_by=user_id,
         max_concurrency=None,
-        count=2 if multiple_children else 1,
+        count=task_count,
         environment="docker",
+        task_artifacts=task_artifacts,
     )
     post_fire_join = case == "post-fire"
     campaign_id = await _share_campaign(
@@ -424,14 +460,21 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     upstream = model if case == "borrowed" else f"openai/{model_id}"
     endpoint = f"https://api.{provider.value}.com/v1/models"
     original_estimate = 0.5 if multiple_children else 1.5
+    original_cache_rates = (0.2e-6, 0.4e-6)
+    initial_observed_at = (
+        pledged_at - PRICE_MAX_AGE - timedelta(seconds=1)
+        if case == "stale-at-pledge"
+        else pledged_at
+    )
     routes = []
     for job in jobs:
         job.estimated_usd = original_estimate
         job.submitted_at = pledged_at
-        job.harbor_job_config = {
-            "n_attempts": 1,
-            "agents": [{"name": "goose", "model_name": f"openai/{model}"}],
-        }
+        task = await session.get(Task, job.task_id)
+        assert task is not None
+        job.harbor_job_config = task_job_config(
+            task, agents=["goose"], models=[f"openai/{model}"]
+        )
         legacy = case.startswith("legacy-")
         if not legacy:
             job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] = {
@@ -454,8 +497,10 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
             deployment_alias=login_deployment_alias(credential.credential_id, upstream),
             input_cost_per_token=1e-6,
             output_cost_per_token=3e-6,
+            cache_read_input_token_cost=original_cache_rates[0],
+            cache_creation_input_token_cost=original_cache_rates[1],
             catalog_endpoint=endpoint,
-            catalog_observed_at=pledged_at,
+            catalog_observed_at=initial_observed_at,
         )
         session.add(route)
         routes.append(route)
@@ -480,6 +525,7 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     account_calls: list[tuple[UUID, bool]] = []
     public_calls: list[tuple[object, FreshnessRequirement, bool]] = []
     refreshed_rates = (2e-6, 16e-6)
+    refreshed_cache_rates: tuple[float | None, float | None] = (None, None)
     if case == "over-ceiling":
         refreshed_rates = (10e-6, 20e-6)
         assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.5)).allowed
@@ -502,6 +548,12 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     elif case == "legacy-higher":
         # The output rate rose even though the sum of the two rates fell.
         refreshed_rates = (0.5e-6, 3.2e-6)
+    elif case == "legacy-cache-read-higher":
+        refreshed_rates = (0.5e-6, 2.5e-6)
+        refreshed_cache_rates = (0.3e-6, 0.2e-6)
+    elif case == "legacy-cache-write-higher":
+        refreshed_rates = (0.5e-6, 2.5e-6)
+        refreshed_cache_rates = (0.1e-6, 0.5e-6)
 
     class AccountListing:
         """Return the current price when the worker asks the saved account."""
@@ -529,6 +581,16 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
                         else ModelPrice(
                             input_usd_per_token=Decimal(str(refreshed_rates[0])),
                             output_usd_per_token=Decimal(str(refreshed_rates[1])),
+                            input_cache_read_usd_per_token=(
+                                Decimal(str(refreshed_cache_rates[0]))
+                                if refreshed_cache_rates[0] is not None
+                                else None
+                            ),
+                            input_cache_write_usd_per_token=(
+                                Decimal(str(refreshed_cache_rates[1]))
+                                if refreshed_cache_rates[1] is not None
+                                else None
+                            ),
                             observed_at=now,
                         ),
                     ),
@@ -645,9 +707,16 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
                 "CheaperInference price expired before gateway launch"
             )
             assert job.failure_reason == "credential_unusable"
-        assert route.catalog_observed_at == (now if repriced else pledged_at)
-        assert (route.input_cost_per_token, route.output_cost_per_token) == (
-            refreshed_rates if repriced else (1e-6, 3e-6)
+        assert route.catalog_observed_at == (now if repriced else initial_observed_at)
+        assert (
+            route.input_cost_per_token,
+            route.output_cost_per_token,
+            route.cache_read_input_token_cost,
+            route.cache_creation_input_token_cost,
+        ) == (
+            (*refreshed_rates, *refreshed_cache_rates)
+            if repriced
+            else (1e-6, 3e-6, *original_cache_rates)
         )
         assert job.estimated_usd == pytest.approx(
             1.8

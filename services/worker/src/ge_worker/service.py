@@ -947,6 +947,8 @@ class JobService:
         self, session: AsyncSession, job: JobSubmission
     ) -> _PledgeQuote | None:
         """Fetch a fresh quote for an unminted own-key route that expired while held."""
+        # Keep this policy beside the launch path it gates. claim_and_launch
+        # is its only caller.
         route = job.gateway_route
         budget = own_key_budget(job.harbor_job_config)
         legacy = OWN_KEY_BUDGET_CONFIG_KEY not in job.harbor_job_config
@@ -987,8 +989,7 @@ class JobService:
             or not cheaperinference_price_is_fresh(
                 route.catalog_observed_at, now=job.submitted_at
             )
-            # Review finding shown invalid: a cutoff after fire means the quote
-            # was still fresh when the campaign fired. Launch tests cover both cases.
+            # A quote that was still fresh at fire is ineligible for refresh.
             or route.catalog_observed_at + PRICE_MAX_AGE > fired_at
         ):
             return None

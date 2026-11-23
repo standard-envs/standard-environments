@@ -54,3 +54,10 @@
   status: pass
   method: "Read the Campaigns guide paragraph and its OKF index sentence against the held-price eligibility, expiry refusal and campaign task return."
   details: "The guide describes the saved-key refresh, spend bounds for new and older pledges, and when the task returns to the board."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T03:17:14.936916Z"
+  kind: reread
+  status: pass
+  method: "Read the held-pledge paragraph against worker quote preparation, admit_own_key_price and ModelCatalogService.own_key_catalog."
+  details: "Documented the existing public OpenRouter fallback for an eligible account listing missing a fresh price."
