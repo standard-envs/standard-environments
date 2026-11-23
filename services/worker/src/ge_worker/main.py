@@ -343,6 +343,7 @@ async def _prepare_runner_images_at_start(
     while not stop.is_set():
         if not await service.prepare_runner_images():
             return
+        # Ticket 44 keeps this wait uncapped until a measured incident needs a limit.
         delay += STEP_RETRY.initial_interval.total_seconds()
         try:
             async with asyncio.timeout(delay):
