@@ -5,3 +5,10 @@
   status: pass
   method: "Re-read the GE failed jobs bullet against infra/control-plane/dev/alerting.tf (local.user_caused_failure_reasons and the job_failures filter) and services/worker/src/ge_worker/service.py (task_secret_missing set on a refused launch), and against okf/architectures/run-outcome-classification.md (failed launch row). Ran ge-okf impact against origin/main, which passed with no unmapped paths. Not run: terraform test (terraform not installed here), and the rest of main-vm.md was not re-read."
   details: "The GE failed jobs bullet now lists task_secret_missing among the user-caused reasons, says job lines still reach logs and the job-failures chart, and records the 2026-11-21 firing."
+- note: "okf/runbooks/main-vm.md"
+  by: "lane5/2477-failed-jobs-alert"
+  at: "2026-11-23T17:15:22.523508Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GE failed jobs bullet and the agent_environment_error paragraph against resolve_task_secrets (no saved token, more than one with no default, selected token unusable) and user_caused_failure_reasons in alerting.tf. The rest of main-vm.md was not re-read. Terraform test was not run."
+  details: "The bullet names each task_secret_missing cause, and the agent_environment_error paragraph counts five excluded reasons."
