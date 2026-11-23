@@ -2029,6 +2029,8 @@ async def test_run_again_and_use_latest_version_at_once_run_the_newer_task_once(
 async def _loser_selects_first(monkeypatch, loser: str, press_loser, press_winner):
     """Hold *loser*'s first selection, which a cold catalog makes before the rerun lock,
     until *press_winner* has answered; return the winner's and the loser's responses."""
+    # Not `_overlapping`: it frees the held press when the other one selects or waits on
+    # the lock, which here would let both presses race; this one frees it on the answer.
     from ge_api.services import run_group_reruns
 
     selected, winner_answered = asyncio.Event(), asyncio.Event()
@@ -2038,10 +2040,13 @@ async def _loser_selects_first(monkeypatch, loser: str, press_loser, press_winne
     async def recorded(*args):
         """The first call waits for the winner's answer, the call under the lock not."""
         nonlocal held
-        found = await original(*args)
-        if not held:
-            held = True
-            selected.set()
+        first, held = not held, True
+        try:
+            found = await original(*args)
+        finally:
+            if first:
+                selected.set()
+        if first:
             await asyncio.wait_for(winner_answered.wait(), 30)
         return found
 
@@ -2061,6 +2066,7 @@ async def _loser_selects_first(monkeypatch, loser: str, press_loser, press_winne
     finally:
         winner_answered.set()
         pressed.cancel()
+        await asyncio.gather(pressed, return_exceptions=True)
 
 
 @pytest.mark.parametrize("winner", ["run_again", "use_latest"])
