@@ -2482,15 +2482,17 @@ async def _ingest_stored_regrade(
         )
     )
     await session.flush()
+    # The job's gateway usage reaches every trial, as the job-level ingest passes it on.
+    job_usage = GatewayUsage(
+        requests=3, prompt_tokens=0, completion_tokens=0, spend_usd=0.0
+    )
     await ingest_trial_result(
         session,
         _trial_result(parent_trial_id, usage=0, rewards={"reward": 1.0}),
         job_id=parent_job_id,
         submitted_by=users["contributor"],
         credential_source=CredentialSource.BYO_OAUTH,
-        _gateway_usage=GatewayUsage(
-            requests=3, prompt_tokens=0, completion_tokens=0, spend_usd=0.0
-        ),
+        _gateway_usage=job_usage,
     )
     for _ in range(sibling_trials):
         await ingest_trial_result(
@@ -2499,6 +2501,7 @@ async def _ingest_stored_regrade(
             job_id=parent_job_id,
             submitted_by=users["contributor"],
             credential_source=CredentialSource.BYO_OAUTH,
+            _gateway_usage=job_usage,
         )
 
     session.add(
