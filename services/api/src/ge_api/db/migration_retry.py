@@ -80,7 +80,7 @@ def lost_to_live_traffic(exc: OperationalError) -> bool:
 
 
 @contextmanager
-def replay_only_if_nothing_committed(
+def guard_replay_after_partial_commit(
     connection: Connection,
 ) -> Iterator[Callable[..., None]]:
     """Refuse replay after a partial revision commit; yield Alembic's stamp callback."""

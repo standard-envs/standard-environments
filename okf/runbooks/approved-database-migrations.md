@@ -91,8 +91,8 @@ operator and workflow invocations cannot migrate the database concurrently.
 After taking that lock, Alembic snapshots Zero's publication table/column names and
 compares them before each real transaction commit. A changed fingerprint advances
 `zero_publication_revisions` and queues `pg_notify('ge_zero_publication_changed', 'ge_zero_display')` with the DDL, including
-the commit before an autocommit block; its callback runs before the replay guard
-marks COMMIT started. Converge and first-time bootstrap also notify with their
+the commit before an autocommit block; its callback runs before
+`guard_replay_after_partial_commit` marks COMMIT started. Converge and first-time bootstrap also notify with their
 publication DDL. Publication-affecting DDL must use a transaction under this hook;
 out-of-band DDL must increment the matching `zero_publication_revisions.generation`
 and notify in the same transaction. The Zero login can read the table's name and generation columns;
@@ -140,9 +140,9 @@ The release runner targets `head`, so each completed revision commits with its A
 stamp. A retry reads the stored head and resumes with the first unapplied revision.
 Older and relative targets keep one outer transaction, so a refused downgrade rolls
 back its earlier steps. Standalone version-table setup commits in its outer transaction.
-If an autocommit block already committed part of the failed revision, a lock loss fails
-with `LockLossAfterCommit`. For older and relative targets, that replay guard covers the
-whole attempt. Any other error still fails the run.
+If an autocommit block already committed part of the failed revision,
+`guard_replay_after_partial_commit` fails a lock loss with `LockLossAfterCommit`. For
+older and relative targets, it covers the whole attempt. Any other error still fails the run.
 
 A migration that changes many trials in one statement queues one `score_refresh_queue` row
 per job, and the flush that follows fires the stored page flag trigger once per queued row.
