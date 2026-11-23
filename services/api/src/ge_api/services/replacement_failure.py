@@ -400,6 +400,9 @@ async def _walk_origin(
     root = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
     if root.cyclic:
         return None, None, ()
+    # Review finding shown invalid: a source-only root ran no agent, so its stored
+    # failure copies its source agent's; `whole` is that agent's failure, which the
+    # submitter of that run reads, whatever text the copy was cut from.
     whole = root.source_failure or recorded_agent_failure(
         root.trial.harbor_payload or {}
     )
