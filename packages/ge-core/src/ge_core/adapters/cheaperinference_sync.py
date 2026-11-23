@@ -19,6 +19,10 @@ from ge_core.models.platform_gateway_providers import (
 
 _PROVIDER = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
 
+# A sync call may land on a gateway instance that is still starting, about 60 s; the
+# 10 s default failed one pass on 2026-11-23.
+SYNC_GATEWAY_TIMEOUT_SECONDS = 120.0
+
 
 @dataclass(frozen=True, slots=True)
 class SyncResult:
