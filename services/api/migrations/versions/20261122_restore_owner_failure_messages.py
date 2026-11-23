@@ -59,7 +59,7 @@ WITH RECURSIVE batch AS (
     SELECT DISTINCT ON (r.start_id) r.start_id, r.cur_id AS root_id,
            r.owner AS submitter
     FROM chain r
-    -- A source-only regrade's text sits on an agent trial only its provenance names.
+    -- A source-only regrade's text sits on its source job's agent trial, not read here.
     WHERE r.parent IS NULL AND r.source_job IS NULL
     ORDER BY r.start_id, cardinality(r.seen) DESC
 ), changed AS (

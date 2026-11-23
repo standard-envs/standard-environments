@@ -19,3 +19,10 @@
   status: pass
   method: "Reread the promotion and nested-retry sentences against attempt_outcome_backfill._repeats_failure, replacement_failure._walk_origin and the restore migration's root filter."
   details: "A job error that is a counted type alone now promotes with an attempt whose message opens with it; the walk resolves a lineage root only for a replacement; source-only roots stay unrestored for the stated reason."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T00:07:39.930529Z"
+  kind: reread
+  status: pass
+  method: "Reread the two sentences changed in round 2 against the code: the source-only regrade reason against resolve_regrade_roots (regrade.py), which finds a source-only root's failure from the provenance decision or, with none, the source job's trial payloads, and the migration's root CTE, which reads neither; and the walk-origin sentence against _walk_replacements, which takes the root's submitter as origin only when uncut returned the root's whole failure and otherwise the start trial's own submitter, held by test_a_walk_at_a_replacements_own_failure_keeps_it_with_its_submitter. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 2: a source-only retry's text sits on its source job's agent trial (provenance decision or trial payloads), and a walk keeps a failure the start trial stored with that trial's submitter."

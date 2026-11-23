@@ -224,7 +224,11 @@ async def _walk_replacements(
     # A worklist, since a retry chain has no depth limit (#2524); each entry names who
     # submitted the agent run its failure came from.
     origin, whole = await _walk_origin(session, trial)
-    pending = [(trial, uncut(inherited, whole), origin)]
+    carried = uncut(inherited, whole)
+    if carried == inherited and origin is not None:
+        # Not the root's cut copy: the trial's own failure stays with its submitter.
+        origin = trial.submitted_by
+    pending = [(trial, carried, origin)]
     while pending:
         source, carried, origin = pending.pop()
         if source.trial_id in skipped:

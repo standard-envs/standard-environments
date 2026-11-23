@@ -45,9 +45,8 @@ def _migration():
 
 
 def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
-    """Store A's failed runs, B's cut replacements of them and retries of those, as the
-    owner rule left them, each marked; returns the ids by name and what each text must
-    end as."""
+    """Store A's runs, B's cut replacements of them and retries of those, each marked;
+    returns the ids by name and what each text must end as."""
     ids: dict[str, UUID] = {}
     with Session(engine) as session:
         for name in ("a", "b"):
@@ -85,6 +84,7 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
         )
         # A different code is another failure, so the root's text is not its text.
         other_code = _stored(session, _job(session, "a"), "a", code="agent_timeout")
+        ids["code_root"] = other_code
         ids["code"] = _stored(
             session,
             _job(session, "a", retry_of_trial_id=other_code),
@@ -126,6 +126,7 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
         "graded": CUT,
         "refusal": REFUSAL,
         "code": "<absent>",
+        "code_root": TEXT,
         "own": "ValueError: its own",
         "job_back": "<absent>",
     }
@@ -158,9 +159,8 @@ def _payloads(engine, ids: dict[str, UUID]) -> dict[str, dict]:
 
 
 def test_the_upgrade_restores_only_the_owners_cut_copies(database_url) -> None:
-    """A retry of the submitter's own failed run gets the root's text back, and nothing
-    else changes: another user's copy, a different code, a text of its own, and every
-    other key of every payload."""
+    """A retry of its submitter's failed run gets the root's text back; nothing else
+    changes: another user's copy, a text of its own, any other payload key."""
     with temporary_migrated_database(database_url, purpose="restore-owner") as url:
         config = _alembic_config(url)
         command.downgrade(config, BEFORE)

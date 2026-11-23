@@ -1390,9 +1390,12 @@ so the submitter of the agent run keeps the text on a nested retry. Migration `9
 that read: each retry of the root agent run whose submitter also submitted it, with the
 same failure code and a message absent or reduced to the counted type name, one UPDATE
 per key-ordered batch. A retry below a source-only regrade is not restored: its text sits
-on an agent trial only the source job's provenance record names, which the runtime
-resolves and the migration does not. `_walk_origin` resolves a lineage root only for a
-trial whose job regrades or retries another.
+on its source job's agent trial, which the runtime finds through the provenance decision
+or, for an older row with none, the source job's trial payloads (`resolve_regrade_roots`),
+and the migration reads neither. `_walk_origin` resolves a lineage root only for a trial
+whose job regrades or retries another, and a walk takes the root's submitter as origin
+only for the root's failure as a replacement cut it; a failure the start trial stored
+itself stays with that trial's submitter.
 
 Every other writer of a stored trial or job `harbor_payload` patches it by key the same
 way, in one UPDATE (`patch_payload`, which takes a `Trial` or a `Job`; `patched` for an
