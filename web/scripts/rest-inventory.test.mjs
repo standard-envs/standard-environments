@@ -153,6 +153,19 @@ describe("buildInventory", () => {
     expect(inventory.unresolved).toEqual([{ file: "src/data/loose.ts", text: "`/x/${id}/${tail}`" }]);
   });
 
+  it("lists a file named with backslashes under its slash name", () => {
+    const document = { paths: { "/x/{id}/publish": { post: operation("Publish") } } };
+    const text = 'export const publish = (id: string) => send(`/x/${id}/publish`, { method: "POST" });';
+
+    const inventory = buildInventory({
+      openapi: document,
+      marks: { tags: {}, routes: {} },
+      sources: [{ file: "src\\data\\flip.ts", text }],
+    });
+
+    expect(inventory.rows.map((row) => row.files)).toEqual([["src/data/flip.ts"]]);
+  });
+
   it("reads a GET with a typed JSON success as a read even beside a bodyless success", () => {
     const document = { paths: { "/mixed": { get: operation("Mixed", { responses: { 200: JSON_BODY, 202: {} } }) } } };
 

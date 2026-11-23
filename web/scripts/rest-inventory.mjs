@@ -170,8 +170,9 @@ function checkMarks(marks) {
   if (unknown !== undefined) throw new TypeError(`unknown mark kind: ${unknown}`);
 }
 
-/** The inventory of `openapi`, with `marks` applied and `sources` ({file, text}) scanned. */
-export function buildInventory({ openapi, marks, sources }) {
+/** The inventory of `openapi`, with `marks` applied and `sources` ({file, text}) scanned, file names read with `/`. */
+export function buildInventory({ openapi, marks, sources: named }) {
+  const sources = named.map(({ file, text }) => ({ file: file.replaceAll("\\", "/"), text }));
   checkMarks(marks);
   const rows = Object.entries(openapi.paths).flatMap(([path, item]) =>
     HTTP_METHODS.filter((method) => item[method]).map((method) => ({
