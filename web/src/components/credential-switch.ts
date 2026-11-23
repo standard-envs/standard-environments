@@ -15,6 +15,7 @@ import {
   agentUsesOrderedRoute,
   firstSelectableNativeModel,
   isByokRoute,
+  nativeListIsWhole,
 } from "@/lib/harness-routing";
 import { cardRow, cardRowKey } from "@/lib/harness-versions";
 import { carryLaunchOptions } from "@/lib/launch-options";
@@ -101,12 +102,21 @@ export function targetForCredential(
     fromProvider === agent.credentialProvider &&
     (agentOffersNativeModel(agent, target.providerModelId) ||
       (agent.credentialProvider === "openrouter" && !leavingGateway));
+  // A same-provider native pick the key's whole fresh list lacks is kept for runTargetRefusal
+  // to name (T14b); a gateway id is no native model, so it takes the list's first (PR 2688 r1).
+  const keepForRefusal =
+    Boolean(target.providerModelId) &&
+    !target.gateway &&
+    fromProvider === agent.credentialProvider &&
+    nativeListIsWhole(agent);
   // Review finding declined: this ternary and targetForByokRoute's moved here unchanged from
   // AgentSelector on main (#1784); nested ternaries are this code's idiom and no repo rule bars them.
   const providerModelId = keepCurrentModel
     ? target.providerModelId
     : catalogMatchesCredential
-      ? firstSelectableNativeModel(agent)
+      ? keepForRefusal
+        ? target.providerModelId
+        : firstSelectableNativeModel(agent)
       : undefined;
   return carryLaunchOptions(agent, target, {
     harness: agent.name,
@@ -121,28 +131,29 @@ export function targetForCredential(
 
 /** A BYO gateway route (CheaperInference and kin) picked as a route: the run
  *  goes through the platform gateway funded by that credential. */
-function targetForByokRoute(
+export function targetForByokRoute(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
   route: AgentModelRoute,
   listing?: CredentialModelListing,
 ): RunTargetSelection {
-  // A fresh listing is the account's own catalog (Codex r4): the pick must be
-  // in it, and the default comes from it, not from the roster snapshot.
+  // A gateway pick is kept for runTargetRefusal to name when this key lacks it (T14b); a native
+  // id crosses over only when the key's fresh listing (Codex r4), else the roster, offers it.
   const fresh = listing?.freshness === "fresh" ? listing.items : undefined;
-  const listed = (id: string | undefined) =>
-    Boolean(id) && fresh?.some((model) => model.harborModelName === id && model.available);
   const offered = (id: string | undefined) =>
-    fresh
-      ? listed(id)
-      : Boolean(id) && agentOffersByokModel(agent, id, route.credentialId);
+    id !== undefined &&
+    id !== "" &&
+    (target.gateway === "litellm" ||
+      (fresh
+        ? fresh.some((model) => model.harborModelName === id && model.available)
+        : agentOffersByokModel(agent, id, route.credentialId)));
   const providerModelId = offered(target.providerModelId)
     ? target.providerModelId
-    : fresh
+    : (fresh
       ? fresh.find((model) => model.available)?.harborModelName
       : route.catalog.models
         ? route.catalog.models.find((model) => model.available)?.providerModelId
-        : route.catalog.choices[0];
+        : route.catalog.choices[0]);
   return {
     harness: agent.name,
     ...(providerModelId ? { providerModelId } : {}),

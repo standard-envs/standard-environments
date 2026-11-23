@@ -15,6 +15,7 @@ import type {
   UnreadableAgent,
 } from "@/contracts";
 import {
+  agentOffersByokModel,
   agentOffersGatewayModel,
   agentOffersModel,
   agentOffersSelfHostedModel,
@@ -25,7 +26,6 @@ import {
   harnessOptionLabel,
   nativeRouteLabel,
   selfHostedCatalogFresh,
-  agentOffersNativeModel,
   agentForCredential,
   credentialChoicesCap,
   firstSelectableNativeModel,
@@ -33,6 +33,7 @@ import {
   freeTextSlug,
   byokRouteLabel,
   isByokRoute,
+  nativeListIsFresh,
   OWNER_KEYS_PROVIDER,
   ownerKeysProviderLabel,
   ownerKeysRouteLabel,
@@ -133,8 +134,8 @@ function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   return firstSelectableRoute(agent)?.providerModelId;
 }
 
-/** A card with no model, or one its release's stored list lacks, takes that list's
- *  default once the list is fresh. A switch made mid-listing leaves a card with no model. */
+/** A card with no model takes a fresh stored list's default, another release's included (PR 2688 r4);
+ *  a pick the list lacks is kept for runTargetRefusal to name (T14b). */
 function targetsOnListedModels(
   targets: readonly RunTargetSelection[],
   rows: ReadonlyMap<string, AgentRosterEntry>,
@@ -142,11 +143,9 @@ function targetsOnListedModels(
   let changed = false;
   const next = targets.map((target) => {
     const row = rows.get(cardRowKey(target));
-    if (!row || target.gateway) return target;
+    if (!row || target.gateway || target.providerModelId) return target;
     const agent = agentForCredential(row, target.credentialId);
-    const catalog = agent.modelCatalog;
-    if (!catalog.userListed || catalog.freshness !== "fresh") return target;
-    if (agentOffersNativeModel(agent, target.providerModelId)) return target;
+    if (!nativeListIsFresh(agent)) return target;
     const fallback = firstSelectableNativeModel(agent);
     if (!fallback) return target;
     changed = true;
@@ -1455,6 +1454,26 @@ export function AgentSelector({
             : pickerSource === null
               ? undefined
               : "";
+          // A kept pick no option lists shows disabled, so a select never displays a model the
+          // card does not hold (PR 2688 r1).
+          const pickIsAnOption =
+            !target.providerModelId ||
+            [
+              ...(showNativeRows
+                ? [...(models ?? []).map((model) => model.providerModelId), ...agent.modelCatalog.choices]
+                : []),
+              ...(showOwnerKeysRows
+                ? [...(gatewayModels ?? []).map((model) => model.providerModelId), ...(gatewayChoices ?? []), gatewayModel]
+                : []),
+              ...(selfHostedOnly === ""
+                ? []
+                : (agent.selfHostedModels?.models ?? []).map((model) => model.providerModelId)),
+            ].includes(target.providerModelId);
+          const unlistedPick = pickIsAnOption ? null : (
+            <option value={target.providerModelId} disabled>
+              {target.providerModelId} — not offered
+            </option>
+          );
           const sourceCount =
             (ownRoutesOnly ? 0 : ownerKeysProviders.length) +
             selfHostedSources.length +
@@ -1783,6 +1802,11 @@ export function AgentSelector({
                       source={pickerSource}
                       devUserId={devUserId}
                       credentialListings={credentialListings}
+                      notOffered={
+                        Boolean(target.providerModelId) &&
+                        byokRoutes.some((route) => route.credentialId === target.credentialId) &&
+                        !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
+                      }
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
                         // so catalog-bound controls still render (Devin, PR 388).
@@ -1856,6 +1880,7 @@ export function AgentSelector({
                           choose a model…
                         </option>
                       ) : null}
+                      {unlistedPick}
                       {showNativeRows
                         ? models?.map((model) => (
                             <option
@@ -1956,6 +1981,7 @@ export function AgentSelector({
                           choose a model…
                         </option>
                       ) : null}
+                      {unlistedPick}
                       {showNativeRows
                         ? agent.modelCatalog.choices.map((choice) => (
                             <option key={choice} value={choice}>

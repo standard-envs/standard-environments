@@ -167,6 +167,8 @@ export interface OpenRouterModelComboboxProps {
    *  (ticket 424, Codex r1): shared across every target's combobox. */
   readonly credentialListings?: ReadonlyMap<string, CredentialModelListing>;
   readonly debounceMs?: number;
+  /** The picked key does not list `value`, which the card keeps for Run to name (PR 2688 r3). */
+  readonly notOffered?: boolean;
 }
 
 function SelectedModelName({ value, currentName }: {
@@ -200,6 +202,7 @@ export function OpenRouterModelCombobox({
   searchModels,
   credentialListings,
   debounceMs = 250,
+  notOffered = false,
 }: OpenRouterModelComboboxProps) {
   const listboxId = `${id}-listbox`;
   const fetcher = useMemo<SearchOpenRouterModels | undefined>(
@@ -691,8 +694,8 @@ export function OpenRouterModelCombobox({
           value ? "border-accent bg-accent-dim" : "border-border text-faint",
         )}
       >
-        <span className="font-semibold text-accent">
-          {value ? "✓ Selected model" : "No model selected"}
+        <span className={cn("font-semibold", notOffered && value ? "text-warn" : "text-accent")}>
+          {value ? (notOffered ? "Selected model — not offered" : "✓ Selected model") : "No model selected"}
         </span>
         {value ? (
           <SelectedModelName

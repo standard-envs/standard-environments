@@ -53,6 +53,8 @@ import {
   catalogUnavailableReasonLabel,
   credentialChoicesCap,
   credentialListingRefusal,
+  isByokRoute,
+  nativeListIsWhole,
   rosterWithListings,
   studioLoadNoticeText,
   studioLoadNotices,
@@ -114,6 +116,23 @@ function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
   };
 }
 
+/** Why a gateway target cannot run: its key, by label, or the platform gateway does not
+ *  offer the picked model (T14b). */
+function routeLacksModelRefusal(agent: AgentRosterEntry, target: RunTargetSelection): string {
+  if (!target.providerModelId) return "The selected model is no longer offered on this route.";
+  const route = ownKeyRoute(agent, target);
+  const name = route ? (route.credentialLabel ?? "This key") : "The platform gateway";
+  return `${name} does not offer ${target.providerModelId}; pick a model it lists or another key.`;
+}
+
+/** The own-key route a gateway target's credential names, or undefined on the platform gateway. */
+function ownKeyRoute(agent: AgentRosterEntry, target: RunTargetSelection) {
+  if (target.gateway !== "litellm" || !target.credentialId) return undefined;
+  return agent.modelRoutes?.find(
+    (route) => isByokRoute(route) && route.credentialId === target.credentialId,
+  );
+}
+
 /** The provider whose key this target's model needs and lacks, or undefined; a native
  * pick its own catalog lists is not one (OpenRouter shares `openai/` and `anthropic/` ids). */
 function missingOwnKeyProvider(
@@ -128,6 +147,10 @@ function missingOwnKeyProvider(
   if (agentOffersGatewayModel(agent, target.providerModelId, target.gateway)) {
     return undefined;
   }
+  // Review finding shown invalid: a key chosen on a gateway route is not a missing credential.
+  // runTargetRefusal names the model it lacks (routeLacksModelRefusal), and targetIsCurrent's
+  // gateway checks below this call still return false for it, so neither caller lets it run (T14b).
+  if (ownKeyRoute(agent, target)) return undefined;
   return agentOffersByokModel(agent, target.providerModelId, target.credentialId)
     ? undefined
     : provider;
@@ -420,7 +443,7 @@ export function runTargetRefusal(
       target.credentialId,
     );
     if (target.gateway === "litellm" && !gatewayRouted) {
-      return "The selected model is no longer offered on this route.";
+      return routeLacksModelRefusal(agent, target);
     }
     if (gatewayRouted && gatewayPickDelisted(agent, target, confirmedDelisted)) {
       return NO_LONGER_OFFERED_REFUSAL;
@@ -433,7 +456,10 @@ export function runTargetRefusal(
             target.credentialId,
           )
           ? null
-          : "All ordered targets must use one credential."
+          : ownKeyRoute(agent, target)
+            ? routeLacksModelRefusal(agent, target)
+            : // withSatisfyingCredential skips gateway routes, so this id was a key now removed (PR 2688 r3).
+              "The selected credential is no longer available."
         : null
       : nativeCredentialRefusal(agent, target, vaultCredentials);
     if (credentialRefusal) {
@@ -488,6 +514,13 @@ export function runTargetRefusal(
         // A live lookup confirmed this id no longer exists upstream (Codex
         // thread PRRT_kwDOT8sw5c6fmk6r) -- page-absence alone stayed silent.
         return NO_LONGER_OFFERED_REFUSAL;
+      } else if (nativeListIsWhole(agent)) {
+        // Review findings shown invalid: a stored user list belongs to one credential, which
+        // withSatisfyingCredential has put on the target, and no release is named without a pin.
+        // targetIsCurrent keeps this pick on purpose so the card holds it; Run setup and plugins
+        // both refuse on pickRefusal first (PR 2688 r1).
+        const release = target.harnessVersion ? ` ${target.harnessVersion}` : "";
+        return `${agent.name}${release} does not offer ${target.providerModelId} with this credential; pick a model it lists.`;
       }
     } else if (!target.providerModelId) {
       if (agent.modelCatalog.choices.length > 0) {

@@ -446,7 +446,8 @@ function PickSelector({
           onCredentialListingsChange={setListings}
           onLoadAgentModels={pick.agents.loadAgentModels}
         />
-        {refusal && first ? (
+        {/* A chosen pick the refusal drops from the resolved targets still names why (PR 2688 r1). */}
+        {refusal && chosen?.length ? (
           <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
         ) : null}
       </fieldset>
