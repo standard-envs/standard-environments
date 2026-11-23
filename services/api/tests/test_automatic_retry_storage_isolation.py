@@ -281,15 +281,15 @@ async def test_automatic_retry_refuses_a_verified_failed_batch_agent(
         assert "source agent failed" in execution.automatic_retry_error
 
 
-async def test_a_source_that_changes_during_its_read_is_decided_on_the_next_pass(
-    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch, caplog
-) -> None:
-    """A source whose stored ref moves during its evidence read waits, not refused."""
+async def _source_that_moves_once(
+    api_app, factory, bundle_storage, tmp_path, monkeypatch, name: str
+):
+    """A retained Batch source whose stored ref moves once during its tree read; returns
+    its group, job, trial and a callable that restores the ref."""
     from ge_api.services import regrade
 
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     ((group_id, source_id),) = await _one_slot_sources(
-        api_app, factory, monkeypatch, ["moving-source"]
+        api_app, factory, monkeypatch, [name]
     )
     async with factory.begin() as seed:
         source = await seed.get(JobSubmission, source_id)
@@ -324,6 +324,17 @@ async def test_a_source_that_changes_during_its_read_is_decided_on_the_next_pass
         return tree
 
     monkeypatch.setattr(regrade, "load_phase_tree", load_then_move)
+    return group_id, source_id, trial_id, lambda: store_ref(stored_ref)
+
+
+async def test_a_source_that_changes_during_its_read_is_decided_on_the_next_pass(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch, caplog
+) -> None:
+    """A source whose stored ref moves during its evidence read waits, not refused."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    group_id, source_id, trial_id, restore_ref = await _source_that_moves_once(
+        api_app, factory, bundle_storage, tmp_path, monkeypatch, "moving-source"
+    )
     now = datetime.now(UTC)
     with caplog.at_level(logging.WARNING, logger=RETRIES_LOGGER):
         async with factory() as retry:
@@ -342,7 +353,7 @@ async def test_a_source_that_changes_during_its_read_is_decided_on_the_next_pass
         )
         assert execution is not None and execution.automatic_retry_decision is None
 
-    await store_ref(stored_ref)
+    await restore_ref()
     async with factory() as retry:
         second = await schedule_automatic_run_group_retries(
             retry, now=now, limit=10, storage=bundle_storage
@@ -357,3 +368,66 @@ async def test_a_source_that_changes_during_its_read_is_decided_on_the_next_pass
             "outcome": "succeeded",
             "trial_id": str(trial_id),
         }
+
+
+async def test_an_operator_regrade_skips_a_source_that_changes_during_its_read(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The press reports the skip with its reason and stores no decision."""
+    from run_groups_api_support import USER
+
+    from ge_api.services.run_group_retries import (
+        GradingRegrade,
+        retry_run_group_failures,
+    )
+    from ge_core.ports.identity import Principal, Role
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    group_id, source_id, _, _ = await _source_that_moves_once(
+        api_app, factory, bundle_storage, tmp_path, monkeypatch, "moving-operator"
+    )
+    async with factory.begin() as seed:
+        await seed.execute(
+            sa.update(RunGroupAttemptExecution)
+            .where(RunGroupAttemptExecution.job_id == source_id)
+            .values(
+                automatic_retry_decision="replacement_refused",
+                automatic_retry_error="capacity unavailable",
+                automatic_retry_evaluated_at=datetime.now(UTC),
+            )
+        )
+    regrade = GradingRegrade(
+        meter=api_app.state.services.meter,
+        storage=bundle_storage,
+        estimated_tokens_per_trial=1000,
+        blended_usd_per_million_tokens=1.0,
+        may_spend_owner_keys=True,
+        lane_refusal=lambda _: None,
+    )
+    async with factory() as retry:
+        result = await retry_run_group_failures(
+            retry,
+            group_id,
+            Principal(user_id=USER, role=Role.CONTRIBUTOR),
+            meter=api_app.state.services.meter,
+            idempotency_key="moving-operator",
+            reason_codes=None,
+            max_replacements=1,
+            now=datetime.now(UTC),
+            may_spend_owner_keys=True,
+            regrade=regrade,
+        )
+        await retry.commit()
+    assert (result.created_count, result.skipped_count) == (0, 1)
+    assert set(result.skipped_details) == {
+        "retained source agent outcome is unavailable"
+    }
+    async with factory() as check:
+        assert (await _current_jobs(check))[group_id] == source_id
+        execution = await check.scalar(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.job_id == source_id
+            )
+        )
+        assert execution is not None
+        assert execution.automatic_retry_error == "capacity unavailable"

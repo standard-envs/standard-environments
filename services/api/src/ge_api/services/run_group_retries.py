@@ -1857,6 +1857,9 @@ class _SourceProvenanceState(NamedTuple):
         return self._replace(handle=None), key
 
 
+# Review finding shown invalid: an operator Regrade skips this source with its reason
+# and stores no decision (`_retry_run_group_failures` logs it and goes on), so the next
+# press reads it afresh; only the automatic scheduler stores a refusal, so it defers.
 class SourceChangedDuringRead(RunGroupRefused):
     """A source's stored identity moved during its evidence read; retry afresh."""
 
