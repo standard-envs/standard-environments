@@ -249,8 +249,9 @@ def test_retirement_refuses_a_live_conversion_written_after_it(
                 sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user}
             )
             # The run_list_ask triggers ask for each job written or deleted here, so
-            # remove those asks. Review finding shown invalid: these asks made no test
-            # fail, so none can fail first; run alone, this file left 17 and now 0.
+            # remove those asks. Review finding shown invalid: an assert after either
+            # cleanup would test the cleanup, not the migration, and inside `finally`
+            # it would hide the test body's own failure.
             connection.execute(
                 sa.text("DELETE FROM run_list_asks WHERE job_id = ANY(:jobs)"),
                 {"jobs": [late, retired, ordinary]},

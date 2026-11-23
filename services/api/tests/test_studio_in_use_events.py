@@ -145,6 +145,8 @@ async def _sent(session, heard):
 
 async def test_stage_and_studio_notifications_remain_distinct(isolated_engine):
     """Status wakes Studio; stage-field changes retain their own job notice."""
+    # Review finding shown invalid: the alias leaves this body, written for `engine`,
+    # unchanged, as test_terminal_commit_racing_alias_refresh_cannot_lose_wake does.
     engine = isolated_engine
     factory = async_sessionmaker(engine, expire_on_commit=False)
     user, job_id = f"studio-stage-{uuid4()}", uuid4()
