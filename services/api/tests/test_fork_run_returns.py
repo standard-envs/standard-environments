@@ -287,7 +287,7 @@ async def test_returning_twice_keeps_the_first_record(
 
 
 async def test_deleting_a_returned_fork_refreshes_the_parents_boards(
-    client, session, library
+    client, session, library, monkeypatch
 ) -> None:
     """The source benchmark stops showing a deleted fork's runs at the next rebuild."""
     parent = await _member(session, library.dataset, ordinal=1, seed="second")
@@ -296,10 +296,14 @@ async def test_deleting_a_returned_fork_refreshes_the_parents_boards(
     await client.post(f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR))
     await drain_score_queue(session)
     assert await _queued(session, parent) == 0
+    marked = _family_marks(monkeypatch)
 
     await remove_version(session, fork)
 
-    assert await _queued(session, parent) == 1
+    # `remove_version` projects its queued family row itself, so the mark lands in
+    # the call and no row waits for the commit.
+    assert (parent.org, parent.name) in set().union(*marked)
+    assert await _queued(session, parent) == 0
     assert await session.get(TaskRunReturn, fork_id) is None
 
 
