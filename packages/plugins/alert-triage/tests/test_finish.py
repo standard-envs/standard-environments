@@ -233,6 +233,16 @@ def test_an_open_pr_keeps_a_marker_like_line_in_prose(repo, run_dir, target, sig
     assert edited[-1].rstrip().endswith("Error-Group: projects/p/groups/abc123")
 
 
+def test_an_open_pr_keeps_trailing_prose_that_is_not_a_group(repo, run_dir, target, signed_in, gh):
+    """Only a real group trailer is removed; trailing prose keeps its text."""
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = "## Existing\n\nError-Group: not assigned yet\n"
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "opened" and outcome.pr_url == URL
+    assert not [args for args, _ in gh.calls if args[:2] == ("pr", "edit")]
+
+
 def test_an_open_pr_with_no_new_marker_drops_only_the_trailing_trailer(repo, run_dir, target, signed_in, gh):
     """A run that names no group clears the old trailer, so deploy resolves nothing stale."""
     (repo / "a.txt").write_text("fixed\n")
@@ -245,6 +255,12 @@ def test_an_open_pr_with_no_new_marker_drops_only_the_trailing_trailer(repo, run
     edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
     assert edited
     assert "projects/p/groups/quoted" in edited[-1]
+    assert "projects/p/groups/old" not in edited[-1]
+    # A trailer with trailing spaces is still code-owned.
+    gh.open_body = "## Existing\n\nError-Group: projects/p/groups/old   \n"
+    (repo / "a.txt").write_text("fixed twice\n")
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
     assert "projects/p/groups/old" not in edited[-1]
 
 
