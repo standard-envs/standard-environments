@@ -1309,9 +1309,14 @@ async def test_a_restart_inside_the_refresh_window_never_admits_a_drifted_route(
     )
     await first_jobs[endpoint_id].task
     assert first_jobs[endpoint_id].state == "failed"
+    # A fresh process restarts inside the window a status check just began.
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == endpoint_id)
+        .values(studio_lane_refreshed_at=datetime.now(UTC))
+    )
     session.expire_all()
 
-    # Seconds later a fresh process shares the stamp the first tick's check wrote.
     restarted: dict[UUID, StudioLoadJob] = {}
     waiting = await _tick(
         session, sessionmaker=sessionmaker, load_jobs=restarted, transport=server
