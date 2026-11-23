@@ -2446,7 +2446,9 @@ async def test_a_split_runs_failed_agent_step_ingests_as_a_failed_attempt(
     )
 
 
-async def test_a_stored_regrade_reuses_its_parent_jobs_count(session, users) -> None:
+async def test_stored_regrade_of_a_zero_counter_parent_stays_scored(
+    session, users
+) -> None:
     """A stored regrade names only its retry parent, whose counters are zero.
     The parent job's answered calls prove the agent ran, so the grade stays scored."""
     from ge_api.services.results import _TrialEvidence
@@ -2479,6 +2481,8 @@ async def test_a_stored_regrade_reuses_its_parent_jobs_count(session, users) -> 
     parent = await session.get(Trial, parent_trial_id)
     assert parent is not None
     assert parent.harbor_payload[GATEWAY_USAGE_KEY]["requests"] == 3
+    assert parent.harbor_payload["agent_result"]["n_input_tokens"] == 0
+    assert parent.harbor_payload["agent_result"]["n_output_tokens"] == 0
 
     session.add(
         JobSubmission(
