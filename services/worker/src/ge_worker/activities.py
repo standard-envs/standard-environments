@@ -21,6 +21,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.db.batch_handle_sql import batch_handle_parked, current_batch_handle
+from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import Analysis, JobSubmission, PreparationBuild
 from ge_api.db.tables.task_qa import TaskQaSession
 from ge_api.services.gateway_cleanup import start_gateway_cleanup
@@ -34,6 +35,7 @@ from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.plugin_runs import plugin_run_workflow_id
+from ge_worker.schedules import HELD_PREPARATION_RETRY
 from ge_worker.schema_gate import WorkerFailFast
 from ge_worker.service import JobService
 from ge_worker.store import StaleRun, current_group_cancel_at, current_group_pause_at
@@ -540,8 +542,20 @@ class JobActivities:
 
     def _looks(self, table: WakeTable = JOBS) -> sa.Select[Any]:
         """Each owned row's keys, look and due time, beside the database clock."""
+        held = (
+            (
+                JobSubmission.workflow_run_id,
+                JobSubmission.runner_image_workflow_id,
+                JobSubmission.runner_image_held_at,
+                JobSubmission.runner_image_retry_at,
+                JobSubmission.wait_reason,
+            )
+            if table is JOBS
+            else ()
+        )
         return sa.select(
             *table.keys,
+            *held,
             table.model.look_at,
             table.model.due_at if table.due else sa.null(),
             sa.func.now(),
@@ -571,6 +585,21 @@ class JobActivities:
     ) -> int:
         """Signal each row's workflow, then clear each delivered look or due time unless
         a newer one landed meanwhile; how many workflows were woken."""
+        held_woken = 0
+        if table is JOBS:
+            held = [
+                row
+                for row in rows
+                if row.runner_image_held_at is not None
+                or row.runner_image_retry_at is not None
+            ]
+            rows = [
+                row
+                for row in rows
+                if row.runner_image_held_at is None
+                and row.runner_image_retry_at is None
+            ]
+            held_woken = await _fan_out(held, self._wake_held_preparation)
         delivered, woken = await self._signal(
             [(table.key(row), row) for row in rows], table.workflow_id
         )
@@ -601,7 +630,64 @@ class JobActivities:
                         .values(**cleared)
                     )
                 await session.commit()
-        return woken
+        return woken + held_woken
+
+    async def _wake_held_preparation(self, row: sa.Row[Any]) -> bool:
+        """Deliver one held wake and fence its acknowledgment or failure retry."""
+        job_id = row.job_id
+        run_id = row.workflow_run_id
+        held_at = row.runner_image_held_at
+        retry_at = row.runner_image_retry_at
+        look, due, seen_at = row[-3:]
+        try:
+            await self._client.get_workflow_handle(job_workflow_id(job_id)).signal(
+                "wake"
+            )
+        except RPCError as exc:
+            missing = exc.status is RPCStatusCode.NOT_FOUND
+            failed = not missing
+            if failed:
+                logger.warning(
+                    "wake %s failed: %s", job_workflow_id(job_id), scrub(exc.message)
+                )
+        else:
+            failed = missing = False
+            logger.info("held runner image wake delivered %s", job_workflow_id(job_id))
+        async with self._service.sessionmaker() as session:
+            values: dict[str, Any] = {
+                "look_at": _cleared(JobSubmission.look_at, look, seen_at),
+                "due_at": (
+                    sa.func.clock_timestamp() + HELD_PREPARATION_RETRY
+                    if failed
+                    else _cleared(JobSubmission.due_at, due, seen_at)
+                ),
+            }
+            result = cast(
+                sa.CursorResult[Any],
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(
+                        JobSubmission.job_id == job_id,
+                        JobSubmission.deployment == self._service.deployment,
+                        JobSubmission.workflow_run_id == run_id,
+                        JobSubmission.runner_image_workflow_id.is_not_distinct_from(
+                            row.runner_image_workflow_id
+                        ),
+                        JobSubmission.runner_image_held_at.is_not_distinct_from(
+                            held_at
+                        ),
+                        JobSubmission.runner_image_retry_at.is_not_distinct_from(
+                            retry_at
+                        ),
+                        JobSubmission.due_at.is_not_distinct_from(due),
+                    )
+                    .values(**values)
+                ),
+            )
+            if failed and result.rowcount:
+                wake_dispatcher_on_commit(session.sync_session)
+            await session.commit()
+        return not failed and not missing
 
     async def _signal(
         self,
@@ -626,6 +712,8 @@ class JobActivities:
                 delivered.append(row)
                 return False
             delivered.append(row)
+            if getattr(row[1], "wait_reason", None) == "runner_image":
+                logger.info("runner image wake delivered %s", target)
             return True
 
         woken = await _fan_out(rows, wake)
@@ -643,7 +731,10 @@ class JobActivities:
     async def retry_held_preparation(self) -> int:
         """Wake the oldest held row of each runner-image identity to try its registry
         or Temporal again; a policy change wakes them sooner."""
-        return await self._wake(await self._service.held_preparation_heads())
+        await self._service.recover_unarmed_held_heads()
+        return await self._wake(
+            await self._service.held_preparation_heads(due_only=True)
+        )
 
     async def reconcile_orphans(self) -> int:
         """Release this deployment's rows whose workflow is gone, a page at a time;

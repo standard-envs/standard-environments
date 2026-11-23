@@ -587,6 +587,8 @@ class JobSubmission(Base):
     #: Queued and waiting on a registry, Temporal or worker policy that sends no event:
     #: since when. The oldest such row of each image identity is the one retried.
     runner_image_held_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When this held head may next probe its runner image, even after wake delivery.
+    runner_image_retry_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     # --- metering (SPEC 5.5): refused before starting, not reconciled after -
     estimated_usd: Mapped[float | None] = mapped_column(sa.Float)

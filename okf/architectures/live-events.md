@@ -856,10 +856,12 @@ authorization and durable evidence rules.
    2026-11-17, PR 35a): the next request's own notice ends a long wait.
 6. `services/worker/src/ge_worker/service.py` no longer returns a numeric look delay for
    pending runner-image state. A look that only a retry can end returns `HOLD_RETRY` and
-   holds its row with no due time; image publication waits for its build's release
-   (`AWAIT_RELEASE`). The oldest held row of each image identity retries on the
-   `held-preparation-retry` registry row, and a runner policy that commits as changed marks
-   those heads due at once. The one numeric image wait left is the 10 s
+   holds its row; image publication waits for its build's release (`AWAIT_RELEASE`).
+   The oldest held row of each deployment and image identity gets a stored 30 s
+   deadline, and a changed runner policy or settled build makes it due at once.
+   The dispatcher delivers that wake; the existing `held-preparation-retry` row
+   remains during rollout to recover an unarmed successor without an early retry.
+   A release after production evidence removes that polling row. The one numeric image wait left is the 10 s
    `PREPARATION_RETRY_SECONDS` backoff of a launch that met a pending image, batched by the
    dispatcher's due pass. Job status and cancellation reads are also repeated by other
    worker activities. Image-build cancellation waits on subject events. CLI model listing

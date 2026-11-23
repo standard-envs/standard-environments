@@ -1300,6 +1300,14 @@ Group sizing reads the job's `gpus` kwarg through `placement.phase_placement`: a
 
 ## Durable runner preparation (stack layer 6)
 
+Held runner-image heads carry `runner_image_retry_at`, a database-clock one-shot
+deadline. The dispatcher logs `held runner image wake delivered job-<id>` when it
+signals a held head. A successful head logs `held runner image group released
+head=<id> followers=<count>` after commit; each signalled follower still waiting on
+an image logs `runner image wake delivered job-<id>`. Use those lines to verify the
+deadline and release paths before the separate removal of `held-preparation-retry`;
+the existing 30-second row remains during rollout and recovers unarmed successors.
+
 A missing or invalid runner publication key is isolated to its image lane during control startup and admission. The controller logs that configuration error and retains the lane’s last selected SQL policy, while other queues continue; unexpected request errors still refuse startup. A policy-aware worker with a local publication-key fault preserves the selected proof and original 45-minute deadline while waiting for a healthy worker.
 
 Unavailable source or toolchain metadata uses the same bounded configuration hold

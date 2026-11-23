@@ -28,6 +28,8 @@ _RETIRED_WORKFLOWS = ("AnalyzeBoardFollowWorkflow",)
 #: How often a tick signals the dispatcher, which holds no timer: a lost wake costs at
 #: most this long.
 DISPATCHER_NUDGE = timedelta(seconds=30)
+#: The existing retry interval for a runner-image hold or its failed wake.
+HELD_PREPARATION_RETRY = timedelta(seconds=30)
 
 
 class Kind(enum.Flag):
@@ -121,7 +123,7 @@ def housekeeping(
         # Failure-only retry for a held runner image: no event says a registry is back.
         Sweep(
             "held-preparation-retry",
-            timedelta(seconds=30),
+            HELD_PREPARATION_RETRY,
             "retry_held_preparation",
             Kind.OUTSIDE_SYSTEM,
             "A registry sends no message when it is back.",
