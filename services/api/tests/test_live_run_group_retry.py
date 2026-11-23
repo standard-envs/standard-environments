@@ -345,15 +345,14 @@ async def test_every_retry_table_names_real_columns_and_has_its_triggers(
             ),
             {"t": table},
         )
-        later = table in {
-            watched for watched, _columns in _registry(RETRY_WATCH_MIGRATION, "WATCHED")
-        }
+        later = dict(_registry(RETRY_WATCH_MIGRATION, "WATCHED")).get(table, ())
         events = ("insert", "delete", "update")[: 2 + bool(columns or later)]
         assert set(names) == {f"live_run_group_retry_{e}" for e in events}, table
-        # An entry is a column or an expression led by one (`state = 'open'`).
-        new = ", ".join(f"n.{column}" for column in columns)
+        # An entry is a column or an expression led by one (`state = 'open'`), and each
+        # new trigger's body compares exactly the columns this migration added.
+        new = ", ".join(f"n.{column}" for column in (*columns, *later))
         source = sources[f"live_run_group_retry_{table}"]
-        assert not columns or f"IS NOT DISTINCT FROM ({new})" in source, table
+        assert not new or f"IS NOT DISTINCT FROM ({new})" in source, table
 
 
 async def test_every_retry_trigger_fires_per_statement_with_its_transition_tables(

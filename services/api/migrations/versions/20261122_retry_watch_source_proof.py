@@ -1,5 +1,5 @@
 """A job's planned trials and a route's judge also wake its group's retry state.
-Revision ID: 4b8e2c1d9a70. Revises: 0fe4b2a49b67."""
+Revision ID: 4b8e2c1d9a70. Revises: 541e119e77a0."""
 
 import re
 
@@ -72,7 +72,7 @@ def _tables(
     )
 
 
-#: Each table's watched columns after this migration (its key, then the new fact).
+#: Each table's newly watched columns; `_function` pairs old and new rows by `job_id`.
 WATCHED = (
     ("jobs", ("n_total_trials",)),
     ("job_gateway_routes", ("judge_model",)),

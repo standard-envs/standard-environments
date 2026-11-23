@@ -2673,3 +2673,108 @@ async def test_a_slot_regrade_reads_a_trial_ingested_after_its_first_walk(
         "retained source agent outcome is unavailable": 1
     }, response.text
     assert response.json()["created_count"] == 1, response.text
+
+
+async def test_a_zero_counter_one_trial_regrade_is_offered(
+    client, session, users, tmp_path, bundle_storage
+) -> None:
+    """A stored-trial regrade's proof is its job's validated one-trial count: a
+    zero-counter trial with answered calls is offered, where the old length withheld."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="zero-counter-offered"
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    trial.harbor_payload = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {"requests": 2, "scope": "job"},
+        "exception_info": {"exception_type": "VerifierTransportError"},
+    }
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 1
+
+
+async def test_a_source_only_regrade_ingest_reads_its_source_count_once(
+    client, session, users, tmp_path, bundle_storage
+) -> None:
+    """Ingesting a source-only regrade counts its source's trials once for both
+    consumers: the failure check and the proof decision share the preloaded count."""
+    from ge_api.db.tables import TrialReward
+    from ge_api.services.results import _TrialEvidence, ingest_trial_result
+
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="source-count-once"
+    )
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+    pressed = await _regrade(client, group_id, "source-count-once-press")
+    assert pressed.status_code == 202 and pressed.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(pressed.json()["replacement_job_ids"][0])
+    )
+    assert replacement.source_agent_job_id == jobs[0].job_id
+    _fail(replacement, stage="grader", reason="grader_transport")
+    graded = await _keep_trial(session, replacement, tasks[0], tmp_path, bundle_storage)
+    source_trial = await _keep_trial(
+        session, jobs[0], tasks[0], tmp_path, bundle_storage
+    )
+    source_trial.harbor_payload = {
+        "agent_result": {"completed": True},
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {"requests": 2, "scope": "job"},
+        "exception_info": {"exception_type": "VerifierTransportError"},
+    }
+    await session.flush()
+    counts_sent: list[str] = []
+
+    def count(_conn: object, _cursor: object, sql: str, *_: object) -> None:
+        """Record each statement that counts a job's trials."""
+        if "count(*)" in sql and "GROUP BY trials.job_id" in sql:
+            counts_sent.append(sql)
+
+    connection = await session.connection()
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", count)
+    try:
+        await ingest_trial_result(
+            session,
+            {
+                "id": str(graded.trial_id),
+                "trial_name": graded.trial_name,
+                "task_name": graded.task_name,
+                "started_at": "2026-11-21T06:00:00Z",
+                "finished_at": "2026-11-21T06:01:00Z",
+                "agent_result": {"n_input_tokens": 10},
+                "verifier_result": {"rewards": {"reward": 1.0}},
+            },
+            job_id=replacement.job_id,
+            submitted_by=USER,
+            _evidence=_TrialEvidence(
+                authority="batch_attested",
+                agent_record={
+                    "agent_result": {
+                        "n_input_tokens": 0,
+                        "n_cache_tokens": 0,
+                        "n_output_tokens": 0,
+                    },
+                    "agent_execution": {"finished_at": "2026-11-21T06:01:00Z"},
+                },
+            ),
+        )
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", count)
+
+    assert len(counts_sent) == 1, counts_sent
+    # The proof saw the shared count: without it the zero-counter agent would be an
+    # unanswered one and the reward would be errored.
+    assert set(
+        await session.scalars(
+            sa.select(TrialReward.status).where(TrialReward.trial_id == graded.trial_id)
+        )
+    ) == {"scored"}

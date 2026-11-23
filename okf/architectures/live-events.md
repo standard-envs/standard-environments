@@ -415,7 +415,11 @@ shipped run tree, which lets a void trial regrade instead of rerun; when the wor
 fails, `docker-output-backfill` writes it after the job is terminal; a remote lane's other
 phase reports wake nothing, since the read checks the `grader` phase only); and an insert or
 delete in any of those tables or in `jobs` (Harbor's row, which ends a recoverable result)
-and `job_gateway_routes` (which stops a Regrade). Every retry trigger fires once per
+and `job_gateway_routes` (which stops a Regrade). `20261122_retry_watch_source_proof` adds
+an update trigger on those last two and watches the source-proof reads: a job's
+`n_total_trials` (a source's planned trials decide whether its answered calls prove one)
+and a route's `judge_model` (a judge on the agent's own gateway withholds that proof).
+Every retry trigger fires once per
 statement and reads its transition tables: an update pairs each new row with its old one by
 the table's primary key and wakes only for rows where a watched entry's value changed. A
 registry entry is a column or an expression led by its column (`state = 'open'`).
