@@ -101,6 +101,19 @@ async def _retained_batch_phase(
     return handle.model_dump_json(), trial_id
 
 
+async def _current_jobs(session) -> dict[UUID, UUID]:
+    """Each group's current execution's job, as the retry scheduler last left it."""
+    rows = await session.execute(
+        sa.select(
+            RunGroupAttemptSlot.group_id, RunGroupAttemptCurrentExecution.job_id
+        ).join(
+            RunGroupAttemptCurrentExecution,
+            RunGroupAttemptCurrentExecution.slot_id == RunGroupAttemptSlot.slot_id,
+        )
+    )
+    return dict(rows.tuples().all())
+
+
 @pytest.mark.parametrize("unavailable_first", [True, False])
 @pytest.mark.parametrize("healthy_is_batch", [False, True], ids=["mixed", "batch"])
 async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
@@ -179,22 +192,7 @@ async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
     assert first.held == ()
 
     async with factory() as check:
-        current = dict(
-            (
-                await check.execute(
-                    sa.select(
-                        RunGroupAttemptSlot.group_id,
-                        RunGroupAttemptCurrentExecution.job_id,
-                    ).join(
-                        RunGroupAttemptCurrentExecution,
-                        RunGroupAttemptCurrentExecution.slot_id
-                        == RunGroupAttemptSlot.slot_id,
-                    )
-                )
-            )
-            .tuples()
-            .all()
-        )
+        current = await _current_jobs(check)
         assert current[pairs[0][0]] == unavailable_id
         assert current[pairs[1][0]] != healthy_id
         failed = await check.scalar(
@@ -216,22 +214,7 @@ async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
         await retry.commit()
     assert second.sources == (unavailable_id,)
     async with factory() as check:
-        current = dict(
-            (
-                await check.execute(
-                    sa.select(
-                        RunGroupAttemptSlot.group_id,
-                        RunGroupAttemptCurrentExecution.job_id,
-                    ).join(
-                        RunGroupAttemptCurrentExecution,
-                        RunGroupAttemptCurrentExecution.slot_id
-                        == RunGroupAttemptSlot.slot_id,
-                    )
-                )
-            )
-            .tuples()
-            .all()
-        )
+        current = await _current_jobs(check)
         assert current[pairs[0][0]] != unavailable_id
         assert current[pairs[1][0]] == healthy_replacement
         replacement = await check.get(JobSubmission, current[pairs[0][0]])
