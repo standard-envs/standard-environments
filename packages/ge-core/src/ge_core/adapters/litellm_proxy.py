@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field, SecretStr
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
+from ge_core.gateway_urls import GatewayUrlUserinfoError, reject_gateway_url_userinfo
 from ge_core.models.platform_gateway_providers import (
     CACHE_CONTROL_INJECTION_POINTS,
     PlatformGatewayProvider,
@@ -220,6 +221,10 @@ class VirtualKeyGrant(BaseModel):
 
 def validated_runtime_base_url(base_url: str) -> str:
     """The container-facing gateway address: a bare http(s) origin, no path."""
+    try:
+        reject_gateway_url_userinfo(base_url)
+    except GatewayUrlUserinfoError as exc:
+        raise LiteLlmProxyContractError(str(exc)) from None
     parsed = urlsplit(base_url.strip())
     if (
         parsed.scheme not in {"http", "https"}
@@ -909,7 +914,10 @@ class LiteLlmProxyClient:
         sanitized_error = "LiteLLM proxy base URL must use HTTPS outside loopback"
         endpoint_error = "LiteLLM proxy base URL must not include a query or fragment"
         try:
+            reject_gateway_url_userinfo(base_url)
             parsed = httpx.URL(base_url)
+        except GatewayUrlUserinfoError as exc:
+            raise LiteLlmProxyContractError(str(exc)) from None
         except httpx.InvalidURL:
             raise LiteLlmProxyContractError(sanitized_error) from None
         host = parsed.host
