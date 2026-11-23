@@ -2529,16 +2529,17 @@ async def test_a_slot_regrade_walks_its_lineage_before_and_under_the_locks(
     _fail(jobs[0], stage="grader", reason="grader_transport")
     await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
-    walks: list[bool] = []
+    walks: list[tuple[bool, int]] = []
+    statements: list[str] = []
     real = job_service.resolve_regrade_roots
 
     async def walk(read_on, trials, *, check_source=True, **kwargs):
-        """Record whether each walk checks the source, then walk."""
-        walks.append(check_source)
+        """Record whether each walk checks the source and how many statements the
+        press had sent when it began, then walk."""
+        walks.append((check_source, len(statements)))
         return await real(read_on, trials, check_source=check_source, **kwargs)
 
     monkeypatch.setattr(job_service, "resolve_regrade_roots", walk)
-    statements: list[str] = []
     connection = (await session.connection()).sync_connection
 
     def capture(_conn, _cursor, statement, _params, _context, _many):
@@ -2553,19 +2554,15 @@ async def test_a_slot_regrade_walks_its_lineage_before_and_under_the_locks(
 
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1, response.text
-    assert walks == [True, True]
+    assert [checked for checked, _ in walks] == [True, True]
     job_locks = [
         index
         for index, statement in enumerate(statements)
         if "FROM job_submissions" in statement and "FOR SHARE" in statement
     ]
-    trial_counts = [
-        index
-        for index, statement in enumerate(statements)
-        if "GROUP BY trials.job_id" in statement
-    ]
-    # The second walk reads the root's trial count after the job locks are taken.
-    assert job_locks and trial_counts and trial_counts[-1] > job_locks[0]
+    # The first walk begins before the job locks are sent and the second after them.
+    assert len(job_locks) == 1
+    assert walks[0][1] <= job_locks[0] < walks[1][1]
 
 
 async def test_a_slot_regrade_reads_a_trial_ingested_after_its_first_walk(
