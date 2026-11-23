@@ -356,7 +356,7 @@ jobs:
           read_object() {
             local uri="$1" listing
             if ! listing="$(gcloud storage ls "$uri" 2>&1)"; then
-              if grep -Eqi 'matched no objects|not found|404 not found' <<<"$listing"; then
+              if grep -Eqi 'matched no objects' <<<"$listing"; then
                 return 0
               fi
               return 1

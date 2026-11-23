@@ -98,9 +98,16 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
             raise OpenPullRequestRefused(f"gh pr view body failed: {current.stderr.strip()}", found.stdout.strip())
         marker = re.search(r"(?m)^Error-Group:.*$", body)
         existing = current.stdout
-        # Only the trailing marker is ours; a body may quote `Error-Group:` in prose.
-        cleaned = re.sub(r"(?m)^[ \t]*Error-Group:[^\n]*[ \t]*\n?\Z", "", existing.rstrip("\n")).rstrip()
-        wanted = f"{cleaned}\n\n{marker.group(0)}\n" if marker else f"{cleaned}\n"
+        if marker is None:
+            # A run that names no group leaves the open PR's body as it stands.
+            return found.stdout.strip()
+        # Only a code-owned group marker is ours; a body may quote `Error-Group:` in prose.
+        cleaned = re.sub(
+            r"(?m)^[ \t]*Error-Group:[ \t]*projects/[^\n]*?/groups/[^\n]*[ \t]*\n?",
+            "",
+            existing,
+        ).rstrip()
+        wanted = f"{cleaned}\n\n{marker.group(0)}\n"
         if wanted.rstrip("\n") != existing.rstrip("\n"):
             edited = _gh(
                 repo, "pr", "edit", branch, "--repo", target.repo, "--body-file", "-",

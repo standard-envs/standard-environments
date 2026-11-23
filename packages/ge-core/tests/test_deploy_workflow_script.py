@@ -1342,6 +1342,15 @@ def test_resolver_read_object_treats_every_listing_error_as_unreadable(
     )
     assert named.returncode == 1
 
+    # Text that merely says "not found" (a missing command, credentials) is not absence.
+    missing_command = subprocess.run(
+        ["bash", "-c", f"{helper}\nread_object gs://bucket/object"],
+        env={**os.environ, "GCLOUD_LISTING": "gcloud: command not found"},
+        capture_output=True,
+        text=True,
+    )
+    assert missing_command.returncode == 1
+
 
 def test_the_retry_branch_copies_the_marked_checkpoint_to_the_fresh_object(
     tmp_path: Path,
