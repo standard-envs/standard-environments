@@ -29,7 +29,7 @@ _FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL |
 # The built-in review's array may follow a fence in any language; only it reads these.
 _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
 # Or it is a line of its own, maybe in inline code; an array mid-sentence is prose.
-_ARRAY_LINE = re.compile(r"^[ \t]*(`?)(\[.*\])\1[ \t]*$", re.M)
+_ARRAY_LINE = re.compile(r"^[ \t]*(`?)(\[.*\])\1[ \t\r]*$", re.M)
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -292,22 +292,31 @@ def _completed(report: dict) -> bool:
 
 
 def _findings_array(text: str) -> list | None:
-    """The built-in `/review` findings array in text, maybe empty: all of it, else its
-    last fence or array-only line. It has no scope, so the receipt's name binds it."""
+    """The built-in `/review` findings array in text, maybe empty: all of it, else the
+    newest fence or array-only line holding one. The receipt's name binds it."""
     try:
-        value = json.loads(text)
+        return _as_findings(json.loads(text))
     except ValueError:
-        spans = [(m.end(), m[1]) for m in _ANY_FENCE.finditer(text)]
-        spans += [(m.end(), m[2]) for m in _ARRAY_LINE.finditer(text)]
+        pass
+    spans = [(m.end(), m[1]) for m in _ANY_FENCE.finditer(text)]
+    spans += [(m.end(), m[2]) for m in _ARRAY_LINE.finditer(text)]
+    for _, span in sorted(spans, reverse=True):  # a later `[see above]` hides nothing
         try:
-            value = json.loads(max(spans)[1]) if spans else None
+            findings = _as_findings(json.loads(span))
         except ValueError:
-            return None
+            continue
+        if findings is not None:
+            return findings
+    return None
+
+
+def _as_findings(value: object) -> list | None:
+    """The value when it is a list of findings, each with a file, line and summary."""
     findings = isinstance(value, list) and all(
         isinstance(item, dict) and {"file", "line", "summary"} <= item.keys()
         for item in value
     )
-    return value if findings else None
+    return value if findings and isinstance(value, list) else None
 
 
 def _json(text: str) -> object:
@@ -378,12 +387,10 @@ def _report(final: dict, events: list, name: str) -> dict | None:
     ]
     for text in texts:  # newest first, so an earlier `[]` never hides later findings
         report = _json(text)
-        if isinstance(report, dict) and report:
+        if isinstance(report, dict) and report:  # a stray `{}` hides no older array
             return report
         if (findings := _findings_array(text)) is not None:
             return {"status": "complete", "findings": findings}
-        if isinstance(report, dict):
-            return report
     return _run_folder_report(events, name)
 
 

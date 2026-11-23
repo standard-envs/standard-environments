@@ -2543,8 +2543,8 @@ def test_review_receipt_accepts_pr_2325_findings_with_braces_in_prose(
 def test_review_receipt_accepts_pr_2711_arrays_on_a_line_of_their_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
 ) -> None:
-    """Replay PR 2711's d3a6629536 receipts: `[]` in inline code before or after the
-    prose, which Git rule 6 allows, was refused as not JSON."""
+    """PR 2711's d3a6629536 receipts, trimmed to the events the parser reads: `[]` in
+    inline code before or after the prose, which Git rule 6 allows, was refused."""
     fixture = Path(__file__).parent / "data" / f"review_receipt_d3a6629536_{shape}.json"
     main, reviewed = _two_commit_repo(tmp_path)
     review = tmp_path / ".review"
@@ -2591,6 +2591,37 @@ def test_review_receipt_takes_the_last_findings_array_the_session_wrote() -> Non
     report = _load_review_receipt()._report(events[-1], events, HEAD[:9])
 
     assert report == {"status": "complete", "findings": [finding]}
+
+
+_FINDING = {"file": "a.py", "line": 3, "summary": "The lock is taken late."}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"```json\n{json.dumps([_FINDING])}\n```\n\n[see above]",
+        f"`{json.dumps([_FINDING])}`\n\n```text\nnot json\n```",
+        f"`{json.dumps([_FINDING])}`\r\nDone.",
+    ],
+    ids=["later-bracket-line", "later-text-fence", "crlf"],
+)
+def test_review_receipt_finds_the_array_a_later_line_or_fence_follows(
+    text: str,
+) -> None:
+    """The newest span holding findings counts; a later bracket line, a later fence of
+    prose or a CRLF line end never hides it (PR 2711 follow-up review)."""
+    assert _load_review_receipt()._findings_array(text) == [_FINDING]
+
+
+def test_review_receipt_reads_past_a_stray_object_in_the_newest_message() -> None:
+    """A `{}` in the newest message's prose is no report; an older array counts."""
+    events = _session_receipt(
+        [(None, "`[]`\n\nClean."), (None, "Returned `{}` for the cache.")], "Done."
+    )
+
+    report = _load_review_receipt()._report(events[-1], events, HEAD[:9])
+
+    assert report == {"status": "complete", "findings": []}
 
 
 @pytest.mark.parametrize(
