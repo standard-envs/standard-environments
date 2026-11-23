@@ -152,3 +152,10 @@
   status: pass
   method: "Read the revised held-image passage against the token gate, stored verdict freshness check, pinned-image probe and actual-launch outage witness; the rest of the note was not re-read."
   details: "Clarify the authorized pinned-head probe and prevent an older ready verdict from resetting its inspection window."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T18:04:19.449978Z"
+  kind: reread
+  status: pass
+  method: "Read the revised held-image adoption paragraph against the identity-change branch and exact-run preservation in service.py; the rest of the note was not re-read."
+  details: "Clarify that a tokenless held row keeps its pinned run and digest only while the selected image identity stays the same."

@@ -1337,7 +1337,7 @@ async def test_missing_held_wake_is_recovered_by_orphan_reconcile(
     assert after.runner_image_retry_at == held.runner_image_retry_at
     assert after.look_at is None and after.due_at is None
     activities._workflow_running = AsyncMock(return_value=False)
-    assert await activities._release_orphan((job_id, "run-1")) is True
+    assert await activities.reconcile_orphans() == 1
     [released] = await _rows(sessions, [job_id])
     assert released.workflow_run_id is None
     assert await lane.service.bind(job_id, "run-2") is True
