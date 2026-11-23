@@ -553,7 +553,10 @@ async def test_asks_without_a_suggestion_still_hand_over_before_the_history_grow
             len((await _history(env.client, handle.id, run)).events) for run in runs
         ]
     assert len(runs) > 1, lengths
-    assert max(lengths) <= bound + 4 * asks_per_round, lengths
+    # One pass reads the bound, then this round's asks land before the next check.
+    # A batched ask is at most 3 events, so a higher bound cannot hide under 4.
+    assert bound == rebuild_workflow.HISTORY_BOUND
+    assert max(lengths) <= bound + 3 * asks_per_round, lengths
 
 
 @asynccontextmanager
