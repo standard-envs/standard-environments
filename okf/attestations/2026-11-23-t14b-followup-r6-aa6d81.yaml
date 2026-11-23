@@ -103,3 +103,17 @@
   status: pass
   method: "reread"
   details: "Reread the launch-gate paragraph against runTargetRefusal after selectedKeyRefusal moved ahead of withRosterCredentials (PR 2707 r1)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T19:47:32.607394Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread against gatewayPickNotOffered, gatewayListLoaded and routeLacksModelRefusal after PR 2707 r2: a smoke-only or unreadable gateway list proves no model absent."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T19:47:33.589023Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread against gatewayPickNotOffered, gatewayListLoaded and routeLacksModelRefusal after PR 2707 r2: a smoke-only or unreadable gateway list proves no model absent."

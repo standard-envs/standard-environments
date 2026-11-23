@@ -586,6 +586,20 @@ def test_run_setup_says_which_gateway_picks_the_model_search_marks_not_offered()
     )
 
 
+def test_run_setup_says_an_unloaded_gateway_list_marks_nothing_not_offered():
+    """The run-setup guide says a gateway list that has not loaded or cannot be read
+    marks no pick not offered, and names Run's refusal for each (PR 2707 r2)."""
+    text = _inline(_block("run-setup", "run-setup-agent-p")["content"])
+    assert (
+        "While the gateway's model list has not loaded or cannot be read, no pick is "
+        "marked “not offered”." in text
+    )
+    assert (
+        "Run says “The platform gateway's model list has not loaded; try again shortly "
+        "or pick another key.”, or names why the list cannot be read." in text
+    )
+
+
 def test_run_setup_says_another_releases_list_marks_nothing_not_offered():
     """The run-setup guide says a model missing from another release's list is not
     marked "not offered", as the model list shows it (PR 2700 follow-up)."""

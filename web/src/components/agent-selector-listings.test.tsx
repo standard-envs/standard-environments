@@ -7,7 +7,7 @@ import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import { nextPickerReadSequence } from "@/data/client";
 import { verdictOf } from "@/data/roster.test-support";
-import { rosterWithListings } from "@/lib/harness-routing";
+import { catalogUnavailableText, rosterWithListings } from "@/lib/harness-routing";
 import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { AgentSelector } from "./agent-selector";
@@ -311,6 +311,31 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     const cut = { ...whole, gatewayModels: { ...whole.gatewayModels!, truncated: true, providerTotal: 739 } };
     render(<AgentSelector {...selectorRoster([cut])} targets={[gone]} onTargetsChange={() => {}} />);
     expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+  });
+
+  it("says a gateway list that cannot prove absence has not loaded, never that it lacks the pick (PR 2707 r2)", () => {
+    const gone: RunTargetSelection = { harness: "goose", providerModelId: "vendor/gone", gateway: "litellm" };
+    const smokeOnly: AgentRosterEntry = {
+      ...routedAt(),
+      modelRoutes: [],
+      gatewayModels: { state: "gateway_proven", choices: ["vendor/smoke"] },
+    };
+    const unread: AgentRosterEntry = {
+      ...routedAt(),
+      modelRoutes: [],
+      gatewayModels: { state: "gateway_proven", choices: [], freshness: "unavailable", reason: "provider_error" },
+    };
+    expect(runTargetRefusal([smokeOnly], [gone])).toBe(
+      "The platform gateway's model list has not loaded; try again shortly or pick another key.",
+    );
+    expect(runTargetRefusal([unread], [gone])).toBe(
+      `The platform gateway: ${catalogUnavailableText("provider_error")}`,
+    );
+    for (const row of [smokeOnly, unread]) {
+      render(<AgentSelector {...selectorRoster([row])} targets={[gone]} onTargetsChange={() => {}} />);
+      expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+      cleanup();
+    }
   });
 
   it("does not mark a pick not offered when the key's catalog could not be read (PR 2688 r5)", () => {

@@ -452,7 +452,13 @@ export function gatewayPickNotOffered(
   if (!agent || !providerModelId || gateway !== "litellm" || credentialId || agent.state !== "available") {
     return false;
   }
-  return !agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId);
+  return gatewayListLoaded(agent) && !agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId);
+}
+
+/** True when the gateway list was read and has model rows; the smoke-only fallback or an
+ *  unreadable list proves no model absent (PR 2707 r2). */
+export function gatewayListLoaded(agent: AgentRosterEntry): boolean {
+  return agent.gatewayModels?.models !== undefined && agent.gatewayModels.freshness !== "unavailable";
 }
 
 /** True when the own-key route on `credentialId` read its catalog and lacks the model;
