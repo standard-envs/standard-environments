@@ -166,3 +166,10 @@
   status: pass
   method: "Read the held-image authorization paragraph against the grouped selection, group-then-row lock, and real Postgres follower and head-departure tests; the rest of the note was not re-read."
   details: "Describe one current head authorized per affected identity and digest group."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-23T18:57:13.096934Z"
+  kind: reread
+  status: pass
+  method: "Reread the runner-image wait section against the shared eligibility predicate, head selection, sweep and cancellation witnesses."
+  details: "A cancel-requested hold cannot be the retry head."
