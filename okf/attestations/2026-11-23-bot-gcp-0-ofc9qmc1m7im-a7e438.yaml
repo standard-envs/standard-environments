@@ -1,7 +1,0 @@
-- note: "okf/runbooks/main-vm.md"
-  by: "claude/bot-gcp-0.ofc9qmc1m7im"
-  at: "2026-11-23T00:52:50.484493Z"
-  kind: reread
-  status: pass
-  method: "Read the whole 'Billing pass failures' section and the paragraph I wrote, against billing_job.tf (max_retries, timeout, schedule, image ignore_changes), deploy.yml (the billing step and its SUPERSEDED gate, and the beast step after it), schema_gate.py (mismatch message) and the migration 20261121_endpoint_probed_at.py (down_revision). Did not re-read the rest of the note; did not read GCP logs or metrics, so the 2026-11-23 pass details are the triage run's and were not checked here."
-  details: "Schema-head mismatch paragraph for an early exit 1 between Migrate and Deploy; reworded the Deploy failure points and the no-billing-job rerun after review."
