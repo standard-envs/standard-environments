@@ -257,10 +257,12 @@ def test_an_open_pr_with_no_new_marker_drops_only_the_trailing_trailer(repo, run
     assert "projects/p/groups/quoted" in edited[-1]
     assert "projects/p/groups/old" not in edited[-1]
     # A trailer with trailing spaces is still code-owned.
+    before = len([args for args, _ in gh.calls if args[:2] == ("pr", "edit")])
     gh.open_body = "## Existing\n\nError-Group: projects/p/groups/old   \n \n"
     (repo / "a.txt").write_text("fixed twice\n")
     publish_in(repo, run_dir, target)
     edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert len(edited) == before + 1
     assert "projects/p/groups/old" not in edited[-1]
 
 
