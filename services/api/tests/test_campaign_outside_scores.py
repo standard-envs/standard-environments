@@ -138,6 +138,44 @@ async def test_a_member_added_back_finishes_on_its_outside_score(
     assert (await _fresh_campaign(session, started)).finished_count == 1
 
 
+async def test_a_relisted_version_stays_open_when_its_trial_finished_the_fix(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """A trial that finished a pushed version's tile cannot finish the older version an
+    admin lists again, so one score finishes one member."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run, first=1, last=1)
+    [job] = await _outside(
+        client, session, {"custom_benchmark_id": benchmark_id}, run, [tasks[0]]
+    )
+    pushed = await _push_fix(client, session, tmp_path, tasks[0])
+    scored = (await _land(session, job, reward=0.5)).trial_id
+    await reconcile_campaigns(session)
+    finished = [
+        cell
+        for cell in await _cells(session, started["campaign_id"])
+        if cell.state == "finished"
+    ]
+    assert [(cell.task_id, cell.trial_id) for cell in finished] == [(pushed, scored)]
+    older = await session.get(Task, tasks[0])
+    assert older is not None
+
+    appended = await client.post(
+        f"/custom-benchmarks/{benchmark_id}/tasks/append",
+        json={"tasks": [{"task_id": str(older.task_id), "digest": older.digest}]},
+        headers=as_user(ADMIN),
+    )
+
+    assert appended.status_code == 200, appended.text
+    added = [
+        cell
+        for cell in await _cells(session, started["campaign_id"])
+        if cell.task_id == tasks[0]
+    ]
+    assert [(cell.state, cell.trial_id) for cell in added] == [("open", None)]
+    assert (await _fresh_campaign(session, started)).finished_count == 1
+
+
 async def test_a_member_added_while_a_start_launches_waits_for_its_setup(
     client, api_app, isolated_engine, monkeypatch, fake_catalogs
 ) -> None:
@@ -169,7 +207,11 @@ async def test_a_member_added_while_a_start_launches_waits_for_its_setup(
         {arrived_task, start}, timeout=5, return_when=asyncio.FIRST_COMPLETED
     )
     if arrived_task not in done:
-        await start
+        arrived_task.cancel()
+        try:
+            await asyncio.wait_for(start, timeout=5)
+        except TimeoutError:
+            raise AssertionError("the start never reached the launch hook") from None
         raise AssertionError("the start finished before the launch hook was reached")
     await arrived_task
 

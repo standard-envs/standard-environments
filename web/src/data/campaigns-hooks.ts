@@ -50,10 +50,16 @@ export function useCampaignTasks(userId: string, campaignId: string, enabled: bo
   });
 }
 
-/** The run groups a ladder ranks against, read per status so a finish ranks on current rows. */
-export function useCampaignComparison(userId: string, campaignId: string, status: Campaign["status"] | undefined) {
+/** The run groups a ladder ranks against, read per status and tile order, so a finish
+ *  ranks on current rows and a member edit on current ordinals. */
+export function useCampaignComparison(
+  userId: string,
+  campaignId: string,
+  status: Campaign["status"] | undefined,
+  order: string,
+) {
   return useQuery({
-    queryKey: [...campaignKeys.comparison(userId, campaignId), status],
+    queryKey: [...campaignKeys.comparison(userId, campaignId), status, order],
     queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
     enabled: status !== undefined,
   });

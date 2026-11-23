@@ -161,9 +161,14 @@ export function CampaignBoard({
   useEffect(() => {
     if (storedStatus === "filling" && liveStatus === "open") void reread({ cancelRefetch: false });
   }, [liveStatus, storedStatus, reread]);
-  const comparison = useCampaignComparison(identity.userId, campaignId, liveStatus ?? stored.data?.status);
   const tiles = useMemo(() => (live ? liveTiles : (storedTiles.data ?? [])), [live, liveTiles, storedTiles.data]);
   const tilesLoaded = live || storedTiles.data !== undefined;
+  const comparison = useCampaignComparison(
+    identity.userId,
+    campaignId,
+    liveStatus ?? stored.data?.status,
+    tiles.map((tile) => `${tile.ordinal}:${tile.taskId}`).join(","),
+  );
   const rows = comparison.data?.rows;
   const standing = useMemo(() => campaignStanding(tiles, rows ?? []), [tiles, rows]);
   const [picked, setPicked] = useState<CampaignRange | null>(null);

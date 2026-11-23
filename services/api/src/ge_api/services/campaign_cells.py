@@ -31,7 +31,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.evaluation_config import same_judge
 from ge_api.services.lock_order import LockOrderError, lock_campaigns
-from ge_api.services.run_group_settlement import awaiting_automatic_retry
+from ge_api.services.run_group_settlement import (
+    awaiting_automatic_retry,
+    started_jobs,
+)
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
 
@@ -299,8 +302,8 @@ def emptied_campaigns(benchmark_ids: Collection[UUID]) -> sa.Select[tuple[Campai
 async def cancel_unpaired_jobs(
     session: AsyncSession, benchmark_ids: Collection[UUID]
 ) -> None:
-    """Stop each queued attempt of a tile no member pairs with any more, and each failed
-    one awaiting its automatic retry, before the marks, as a group cancel does."""
+    """Stop each queued attempt of a tile no member pairs with any more, including one
+    admitted but not started, and each failed one awaiting its automatic retry."""
     listing = list(
         await session.scalars(
             sa.select(Campaign.campaign_id).where(
@@ -313,40 +316,61 @@ async def cancel_unpaired_jobs(
     if not listing:
         return
     _, tiles, _, paired = _pairing(uuid_array(listing))
-    departing = sa.select(tiles.c.group_id, tiles.c.task_id).where(
-        ~sa.exists().where(paired)
-    )
+    unpaired = ~sa.exists().where(paired)
+    # A tile the campaign gave back holds no group, so a retry its group queued for the
+    # task is found through the campaign's groups that ran it, by exact task id.
+    departing = sa.union(
+        sa.select(tiles.c.group_id, tiles.c.task_id).where(
+            unpaired, tiles.c.group_id.is_not(None)
+        ),
+        sa.select(RunGroupAttemptExecution.group_id, tiles.c.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
+        .where(
+            unpaired,
+            tiles.c.group_id.is_(None),
+            RunGroup.campaign_id == tiles.c.campaign_id,
+        ),
+    ).subquery()
+    pairs = sa.select(departing.c.group_id, departing.c.task_id)
     # The retry scheduler locks a group before moving its slots to a replacement, so
     # this waits out a retry being queued, and the fresh read below then sees it.
     await session.execute(
         sa.select(RunGroup.group_id)
-        .where(RunGroup.group_id.in_(departing.with_only_columns(tiles.c.group_id)))
+        .where(RunGroup.group_id.in_(sa.select(departing.c.group_id)))
         .order_by(RunGroup.group_id)
         .with_for_update(read=True, key_share=True)
     )
     # A join binds its jobs under a key share on the benchmark row, which a member edit
     # holds FOR UPDATE, so no job binds to a dropped tile after this.
-    jobs = await session.scalars(
-        _current_jobs(JobSubmission)
-        .where(
-            sa.tuple_(RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.task_id).in_(
-                departing
-            ),
-            sa.or_(
-                sa.and_(
-                    JobSubmission.status == RunStatus.PENDING,
-                    JobSubmission.terminal_status.is_(None),
+    jobs = list(
+        await session.scalars(
+            _current_jobs(JobSubmission)
+            .where(
+                sa.tuple_(
+                    RunGroupAttemptSlot.group_id, RunGroupAttemptSlot.task_id
+                ).in_(pairs),
+                sa.or_(
+                    sa.and_(
+                        JobSubmission.terminal_status.is_(None),
+                        JobSubmission.status.in_(
+                            (RunStatus.PENDING, RunStatus.RUNNING)
+                        ),
+                    ),
+                    awaiting_automatic_retry(),
                 ),
-                awaiting_automatic_retry(),
-            ),
-            JobSubmission.cancel_requested_at.is_(None),
+                JobSubmission.cancel_requested_at.is_(None),
+            )
+            .order_by(JobSubmission.job_id)
+            .with_for_update(key_share=True, of=JobSubmission)
         )
-        .order_by(JobSubmission.job_id)
-        .with_for_update(key_share=True, of=JobSubmission)
     )
+    # A worker marks a job RUNNING when it admits it, before Batch starts its agent.
+    started = await started_jobs(session, jobs)
     now = datetime.now(UTC)
     settled = []
     for job in jobs:
+        if job.job_id in started:
+            continue
         job.cancel_requested_at = now
         if job.status is RunStatus.FAILED:
             settled.append(job.job_id)

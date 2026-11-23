@@ -159,20 +159,43 @@ async def return_removed_forks(
         except ForkRunReturnRefused as refused:
             await session.rollback()
             logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
-        except Exception:
+        except Exception as exc:
             # The edit has committed, so one fork's failure must not answer 500 for it.
             await session.rollback()
-            # `return_runs` commits its row before the image recheck, so it may stay.
-            if await session.get(TaskRunReturn, fork_task_id, populate_existing=True):
-                logger.exception(
-                    "dropped fork %s stays returned after an error; its next return "
-                    "or re-import rechecks its images",
-                    fork_task_id,
-                )
-            else:
-                logger.exception(
-                    "dropped fork %s kept its runs after an error", fork_task_id
-                )
+            await _log_failed_return(session, fork_task_id, exc)
+
+
+async def _log_failed_return(
+    session: AsyncSession, fork_task_id: UUID, error: Exception
+) -> None:
+    """Log a dropped fork whose return failed and whether its row stayed; the edit has
+    committed, so a status read that fails too is logged, never answered."""
+    try:
+        # `return_runs` commits its row before the image recheck, so it may stay.
+        stays = await session.get(TaskRunReturn, fork_task_id, populate_existing=True)
+    except Exception as lookup:
+        await session.rollback()
+        logger.error(
+            "dropped fork %s kept or regained its runs after an error; its status "
+            "read failed too: %s",
+            fork_task_id,
+            lookup,
+            exc_info=error,
+        )
+        return
+    if stays:
+        logger.error(
+            "dropped fork %s stays returned after an error; its next return or "
+            "re-import rechecks its images",
+            fork_task_id,
+            exc_info=error,
+        )
+    else:
+        logger.error(
+            "dropped fork %s kept its runs after an error",
+            fork_task_id,
+            exc_info=error,
+        )
 
 
 async def undo_return(session: AsyncSession, fork_task_id: UUID) -> None:

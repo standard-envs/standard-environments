@@ -146,6 +146,18 @@ def run_group_phase_stage(
     return "grader", SandboxStage.GRADING if stage is SandboxStage.RUNNING else stage
 
 
+def job_started(environment: str, status: RunStatus, external_ref: str | None) -> bool:
+    """Its agent container runs, or it has moved on to grading; a Batch trial still
+    placing, waiting on quota or booting its agent VM has not."""
+    if external_ref is None:
+        return False
+    placed = run_group_phase_stage(environment, status, external_ref)
+    if placed is None:
+        return False
+    phase, stage = placed
+    return phase == "grader" or stage is SandboxStage.RUNNING
+
+
 def earliest_stage(stages: list[SandboxStage | None]) -> SandboxStage | None:
     live = [stage for stage in stages if stage is not None]
     if not live:

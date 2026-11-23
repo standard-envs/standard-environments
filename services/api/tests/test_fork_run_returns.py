@@ -64,13 +64,14 @@ async def _fork(
     version: int = 1,
     digest: str | None = None,
     task_id: UUID | None = None,
+    name: str | None = None,
 ) -> Task:
     """A fork as `fork_task` writes it: the owner's private `<parent>-fork`, version 1,
     with the parent's digest as lineage and the parent's provenance."""
     fork = Task(
         task_id=task_id or uuid4(),
         org=CURATOR,
-        name=f"{parent.name}-fork",
+        name=name or f"{parent.name}-fork",
         version=version,
         digest=digest or _digest(seed),
         archive_digest=_digest(f"{seed}-archive"),
@@ -271,6 +272,57 @@ async def test_a_dropped_fork_whose_recheck_fails_is_logged_as_returned(
     assert logged == [
         f"dropped fork {library.fork.task_id} stays returned after an error; "
         "its next return or re-import rechecks its images"
+    ]
+
+
+async def test_a_dropped_fork_whose_status_read_fails_still_lets_the_others_return(
+    client, session, library, monkeypatch, caplog
+) -> None:
+    """A status read that fails too is logged as unknown, and the saved edit answers 200
+    with the forks after it returned."""
+    broken = await _fork(
+        session,
+        library.parent,
+        seed="broken",
+        task_id=UUID(int=2),
+        name=f"{library.parent.name}-broken-fork",
+    )
+    later = await _fork(
+        session,
+        library.parent,
+        seed="later",
+        task_id=UUID(int=3),
+        name=f"{library.parent.name}-later-fork",
+    )
+    broken_id, later_id = broken.task_id, later.task_id
+    real_revalidate, real_get = (
+        fork_run_returns.revalidate_returns,
+        AsyncSession.get,
+    )
+
+    async def failing(session, task_ids):
+        """The image recheck's database read timing out for the broken fork."""
+        if broken_id in set(task_ids):
+            raise TimeoutError("database read timed out")
+        return await real_revalidate(session, task_ids)
+
+    async def unreadable(self, entity, ident, **kwargs):
+        """The failed fork's status read timing out too."""
+        if entity is TaskRunReturn and ident == broken_id:
+            raise TimeoutError("database read timed out")
+        return await real_get(self, entity, ident, **kwargs)
+
+    monkeypatch.setattr(fork_run_returns, "revalidate_returns", failing)
+    monkeypatch.setattr(AsyncSession, "get", unreadable)
+    caplog.set_level("INFO", logger=fork_run_returns.logger.name)
+
+    assert later_id in await _drop_members(client, session, CURATOR, broken, later)
+    logged = [
+        r.getMessage() for r in caplog.records if r.name == fork_run_returns.logger.name
+    ]
+    assert logged == [
+        f"dropped fork {broken_id} kept or regained its runs after an error; "
+        "its status read failed too: database read timed out"
     ]
 
 

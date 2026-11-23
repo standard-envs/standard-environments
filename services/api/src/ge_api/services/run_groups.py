@@ -23,7 +23,6 @@ from sqlalchemy.dialects.postgresql import JSONB, aggregate_order_by, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import custom_benchmark_limits
-from ge_api.db.batch_handle_sql import durable_batch_handle
 from ge_api.db.session import (
     ask_at_commit,
     wake_dispatcher_on_commit,
@@ -109,7 +108,7 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
 )
-from ge_api.services.run_group_settlement import unsettled
+from ge_api.services.run_group_settlement import started_jobs, unsettled
 from ge_api.services.runs import (
     retained_trial_cost_totals,
     skill_overlay_read,
@@ -143,7 +142,6 @@ from ge_core.comparison_fingerprint import (
     build_comparison_fingerprint,
 )
 from ge_core.config import RunnerEnvironment
-from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS, UNKNOWN_METRIC
 from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
@@ -1765,18 +1763,6 @@ async def read_run_group_cohort(
     )
 
 
-def _has_started(job: JobSubmission) -> bool:
-    """Its agent container runs, or it has moved on to grading; a Batch trial still
-    placing, waiting on quota or booting its agent VM has not."""
-    if job.external_ref is None:
-        return False
-    placed = run_group_phase_stage(job.environment, job.status, job.external_ref)
-    if placed is None:
-        return False
-    phase, stage = placed
-    return phase == "grader" or stage is SandboxStage.RUNNING
-
-
 async def cancel_run_group(
     session: AsyncSession, group_id: UUID, principal: Principal
 ) -> RunGroupRead:
@@ -1873,27 +1859,10 @@ async def request_group_cancel(
     wake_grader = group.cancel_requested_at is None and cancel_unstarted_graders
     group_cancel_at = group.cancel_requested_at or requested_at
     group.cancel_requested_at = group_cancel_at
-    unstarted = {
-        job.job_id
-        for job in jobs
-        if job.status not in _TERMINAL and not _has_started(job)
-    }
-    batch_unstarted = {
-        job.job_id
-        for job in jobs
-        if job.job_id in unstarted
-        and job.environment == RunnerEnvironment.GCPBATCH.value
-    }
-    if not include_running and batch_unstarted:
-        # A worker can publish its grader to the durable handle before external_ref.
-        # The grader must still get the worker's started check, never a force stamp.
-        grading = await session.scalars(
-            sa.select(JobSubmission.job_id).where(
-                JobSubmission.job_id.in_(batch_unstarted),
-                durable_batch_handle()["phase"].astext == BatchPhase.GRADER.value,
-            )
-        )
-        unstarted.difference_update(grading)
+    live = [job for job in jobs if job.status not in _TERMINAL]
+    # A worker can publish its grader to the durable handle before external_ref, and
+    # `started_jobs` reads that, so a started grader never gets a force stamp.
+    unstarted = {job.job_id for job in live} - await started_jobs(session, live)
     for job in jobs:
         failed = (
             job.status is RunStatus.FAILED or job.terminal_status is RunStatus.FAILED

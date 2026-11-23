@@ -117,3 +117,17 @@
   status: pass
   method: "reread"
   details: "Reread the Returning a fork's runs paragraph against return_removed_forks: only a review note was added at its membership filter; behavior unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-23T21:21:48.552870Z"
+  kind: reread
+  status: pass
+  method: "Reread the Pinned tasks on Community bullet against _append_owned's require_unpublished (a repository import writes as the source's contributor, so a published benchmark refuses it), repoint_members' callers (a push, draft save or fork update, never an import), adopt_scored's _credited_trials and exact-version sort (a trial a finished tile holds finishes no other), cancel_unpaired_jobs' started_jobs check (a RUNNING job waiting for Batch capacity is cancelled, a started one is not), and the Comparison bullet against useCampaignComparison's tile-order key."
+  details: "Dropped the repository import from the member-edit paths and named the guard; added one-score-one-tile adoption and the admitted-not-started cancel; added the comparison's tile-order reread."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-23T21:31:05.403972Z"
+  kind: reread
+  status: pass
+  method: "Reread the Pinned tasks on Community bullet against cancel_unpaired_jobs' union: a tile with no group finds the campaign's groups that ran its task through RunGroupAttemptExecution before locking them FOR KEY SHARE; the started_jobs check spares a started job and stops an admitted one."
+  details: "Named the reopened tile's queued retry, found by exact task id through the campaign's groups."

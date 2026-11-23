@@ -1,8 +1,9 @@
-"""Whether a run group's current executions are settled. This module imports no
-service, so any service can import it without an import cycle."""
+"""Whether a run group's current executions are settled. This module imports only
+leaf modules, so any service can import it without an import cycle."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -10,7 +11,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
-from ge_api.db.batch_handle_sql import batch_handle_parked
+from ge_api.db.batch_handle_sql import batch_handle_parked, durable_batch_handle
 from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
@@ -18,7 +19,9 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
 )
+from ge_api.services.sandbox_stage import job_started
 from ge_core.config import RunnerEnvironment
+from ge_core.gcp_batch.handle import BatchPhase
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
 
@@ -125,3 +128,33 @@ async def unsettled(
     # One array bind: a task family's runs can outnumber asyncpg's binds.
     named = RunGroupAttemptSlot.group_id == sa.any_(uuid_array(group_ids))
     return bool(await session.scalar(_unsettled(named, paused=paused)))
+
+
+def started_job(job: JobSubmission) -> bool:
+    """Whether *job*'s agent container runs, or it moved on to grading."""
+    return job_started(job.environment, job.status, job.external_ref)
+
+
+async def started_jobs(
+    session: AsyncSession, jobs: Sequence[JobSubmission]
+) -> set[UUID]:
+    """The ids of *jobs* whose work has started, a Batch job whose durable handle
+    already names its grader counting as started before its projection does."""
+    started = {job.job_id for job in jobs if started_job(job)}
+    running_batch = [
+        job.job_id
+        for job in jobs
+        if job.job_id not in started
+        and job.status is RunStatus.RUNNING
+        and job.environment == RunnerEnvironment.GCPBATCH.value
+    ]
+    if running_batch:
+        started.update(
+            await session.scalars(
+                sa.select(JobSubmission.job_id).where(
+                    JobSubmission.job_id.in_(running_batch),
+                    durable_batch_handle()["phase"].astext == BatchPhase.GRADER.value,
+                )
+            )
+        )
+    return started

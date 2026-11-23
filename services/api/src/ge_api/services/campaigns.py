@@ -1029,15 +1029,16 @@ async def adopt_scored(
         TrialOutcome.contributor_user_id.is_not(None),
     )
 
-    def scored(version: Any) -> sa.Select[Any]:
+    def scored(version: Any, exact: Any) -> sa.Select[Any]:
         """Each open task with a column for the score read beside it, counted at
-        `version` of the task's family."""
+        `version` of the task's family, and whether it was scored at the tile's."""
         return (
             sa.select(
                 Campaign,
                 open_tasks.c.task_id,
                 TrialOutcome.trial_id,
                 version,
+                exact.label("exact"),
                 TrialOutcome.finished_at,
                 config["model_name"].astext,
                 config["agent_options"],
@@ -1049,7 +1050,7 @@ async def adopt_scored(
 
     # Whatever version it ran, up to the tile's: the leaderboard counts those.
     own = (
-        scored(TrialOutcome.task_version)
+        scored(TrialOutcome.task_version, TrialOutcome.task_version == tile.version)
         .join(
             TrialOutcome,
             sa.and_(
@@ -1069,7 +1070,10 @@ async def adopt_scored(
     # The Library leaderboard also counts a returned fork's run on its parent, at the
     # parent's version (`run_family`); a Community score runs in the benchmark's group.
     returned = (
-        scored(TaskRunReturn.parent_version)
+        scored(
+            TaskRunReturn.parent_version,
+            TaskRunReturn.parent_version == tile.version,
+        )
         .join(
             TaskRunReturn,
             sa.and_(
@@ -1110,30 +1114,45 @@ async def adopt_scored(
         for statement in (own, returned)
         for row in await session.execute(statement.where(*kept))
     ]
-    # A fix's own score comes before an earlier version's, then the earliest.
+    taken = await _credited_trials(session, {row[0].campaign_id for row in rows})
+    # A score at the tile's own version first, then a fix's before an earlier one.
     unfinished = datetime.max.replace(tzinfo=UTC)
     rows.sort(
         key=lambda row: (
             row[0].campaign_id,
+            not row[4],
             row[1],
             -row[3],
-            row[4] or unfinished,
+            row[5] or unfinished,
             row[2],
         )
     )
     found: dict[UUID, tuple[Campaign, dict[UUID, UUID]]] = {}
-    for campaign, task_id, trial_id, _, _, model_name, recorded, graded_by in rows:
+    for (
+        campaign,
+        task_id,
+        trial_id,
+        _,
+        _,
+        _,
+        model_name,
+        recorded,
+        graded_by,
+    ) in rows:
         options, judge, attempts = starting or _locked(campaign.setup)
         _, picked = found.setdefault(campaign.campaign_id, (campaign, {}))
+        used = taken[campaign.campaign_id]
         if (
             # A tile of several attempts is their mean, which one outside run is not.
             attempts == 1
             and task_id not in picked
+            and trial_id not in used
             and is_round_model(f"{campaign.provider}/{campaign.model}", model_name)
             and same_judge(judge, graded_by)
             and _fits(campaign.harness, options, recorded)
         ):
             picked[task_id] = trial_id
+            used.add(trial_id)
     filled: set[UUID] = set()
     for campaign, picked in found.values():
         options, judge, _ = starting or _locked(campaign.setup)
@@ -1154,6 +1173,24 @@ async def adopt_scored(
 def _locked(setup: Mapping[str, Any]) -> _Locked:
     """The options, judge and attempts per task a stored setup locks."""
     return _locked_options(setup), setup["judge"], setup["n_attempts"]
+
+
+async def _credited_trials(
+    session: AsyncSession, campaign_ids: Collection[UUID]
+) -> dict[UUID, set[UUID]]:
+    """The trials each campaign's finished tiles already hold, which finish no other."""
+    taken: dict[UUID, set[UUID]] = {campaign_id: set() for campaign_id in campaign_ids}
+    if not taken:
+        return taken
+    for campaign_id, trial_id in await session.execute(
+        sa.select(CampaignTask.campaign_id, CampaignTask.trial_id).where(
+            CampaignTask.campaign_id == sa.any_(uuid_array(list(taken))),
+            CampaignTask.state == "finished",
+            CampaignTask.trial_id.is_not(None),
+        )
+    ):
+        taken[campaign_id].add(trial_id)
+    return taken
 
 
 async def start_campaign(

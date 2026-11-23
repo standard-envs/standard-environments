@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
 from run_groups_api_support import USER
@@ -41,8 +41,10 @@ from ge_api.db.tables import (
 from ge_api.deps import get_session
 from ge_api.routers import campaigns as campaigns_router
 from ge_api.services import campaigns as campaigns_service
+from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.testing import as_user
+from ge_core.gcp_batch.handle import BatchPhase, GcpBatchHandle, PhaseRecord
 from ge_core.ports.runner import RunStatus
 
 
@@ -304,7 +306,8 @@ async def test_a_removed_claimed_tasks_run_lands_without_a_tile(
     job_id = (await _cells(session, started["campaign_id"]))[0].job_id
     job = await session.get(JobSubmission, job_id)
     assert job is not None
-    job.status = RunStatus.RUNNING
+    # A reference makes the RUNNING job a started one, which the edit must leave be.
+    job.status, job.external_ref = RunStatus.RUNNING, "started"
     await session.commit()
     await _order(client, benchmark_id, tasks[1:], tasks)
 
@@ -404,6 +407,44 @@ async def test_removing_a_claimed_task_cancels_every_attempt_it_queued(
     assert await _stamped(session, removed | kept) == removed
 
 
+def _batch_handle(state: str) -> str:
+    """A GCP Batch handle whose one agent VM is in *state*."""
+    return GcpBatchHandle(
+        job_id=uuid4(),
+        project="p",
+        region="us-east1",
+        bucket="b",
+        phase=BatchPhase.AGENT,
+        agent=PhaseRecord(job_name="ge-x-agent", state=state),
+    ).model_dump_json()
+
+
+async def test_removing_a_task_spares_a_started_run_and_stops_a_waiting_one(
+    client, session, users, fake_catalogs
+) -> None:
+    """Of two tasks dropped together, the job admitted but still waiting for Batch
+    capacity stops; the one whose agent runs keeps going and lands without a tile."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    waiting_id, running_id = [
+        cell.job_id for cell in await _cells(session, started["campaign_id"])
+    ][:2]
+    waiting = await session.get(JobSubmission, waiting_id)
+    running = await session.get(JobSubmission, running_id)
+    assert waiting is not None and running is not None
+    for job, state in ((waiting, "SCHEDULED"), (running, "RUNNING")):
+        job.status, job.environment = RunStatus.RUNNING, "gcpbatch"
+        job.external_ref = _batch_handle(state)
+    await session.commit()
+
+    await _order(client, benchmark_id, tasks[2:], tasks)
+
+    assert await _stamped(session, {waiting_id}) == {waiting_id}
+    assert await _stamped(session, {running_id}) == set()
+    await _land(session, await session.get(JobSubmission, running_id), reward=1.0)
+    assert (await _fresh_campaign(session, started)).finished_count == 0
+
+
 async def test_removing_a_task_whose_job_awaits_its_retry_cancels_the_retry(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
@@ -431,6 +472,42 @@ async def test_removing_a_task_whose_job_awaits_its_retry_cancels_the_retry(
 
     assert await _stamped(session, [failed]) == {failed}
     assert failed in asked
+
+
+async def test_removing_a_reopened_task_cancels_the_retry_its_group_queued(
+    client, session, users, fake_catalogs
+) -> None:
+    """A task its group's retry re-queued after the campaign gave it back has no tile
+    group, so the edit finds the retry through the campaign's group by task id."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    group_id = UUID(started["group_id"])
+    [failed] = await _task_jobs(session, started, tasks[0])
+    job = await session.get(JobSubmission, failed)
+    assert job is not None
+    await _finish(session, job, RunStatus.FAILED, **RETRYABLE)
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.job_id == failed)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    await reconcile_campaigns(session)
+    assert (await _cells(session, started["campaign_id"]))[0].state == "open"
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry",
+        headers=as_user(USER),
+        json={"idempotency_key": "reopened-retry", "max_replacements": 2},
+    )
+    assert retried.status_code == 202, retried.text
+    [replacement] = await _task_jobs(session, started, tasks[0])
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, {replacement}) == {replacement}
 
 
 async def test_removing_a_task_while_its_retry_is_queued_cancels_the_retry(
