@@ -69,6 +69,7 @@ def _update_retries(
     return pending
 
 
+# polling-allowed: retry GatewayCleanupWorkflow._run_versioned failure-only wait
 @workflow.defn(name="GatewayCleanupWorkflow")
 class GatewayCleanupWorkflow:
     """Clean new work on an ask and retry each refused version on its own deadline."""

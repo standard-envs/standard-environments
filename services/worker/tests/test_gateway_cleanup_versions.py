@@ -6,6 +6,7 @@ import hashlib
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_job_submission import (
@@ -332,6 +333,80 @@ async def test_asks_keep_old_versions_held_filter_to_due_and_clear_replacements(
     )
     await session.refresh(new_judge)
     assert new_judge.released_at is not None
+
+
+@pytest.mark.parametrize(
+    ("holder", "already_released"),
+    [("job", False), ("judge", False), ("job", True)],
+)
+async def test_a_due_key_release_cleans_only_the_entry_it_unblocks(
+    session, users, bundle_storage, tmp_path, monkeypatch, holder, already_released
+) -> None:
+    """After the last key releases, remove its stale entry in the same deadline pass."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, f"due-entry-{holder}"
+    )
+    job = _own_key_job(lifecycle, credential)
+    job.status = RunStatus.SUCCEEDED
+    job.deployment = service.deployment
+    job.gateway_route.token_id = "cleanup-held-key"
+    alias = "held-login-entry"
+    job.gateway_route.deployment_alias = alias
+    session.add(job)
+    await session.flush()
+    if holder == "judge":
+        job.gateway_route.released_at = datetime.now(UTC)
+        judge = _judge_route_row(lifecycle, job, credential)
+        judge.deployment_alias = alias
+        judge.token_id = "cleanup-held-judge-key"
+        judge.ended_at = datetime.now(UTC)
+        session.add(judge)
+
+    def stale_entry(name: str) -> GatewayLoginModel:
+        """Name an entry which still carries the login's replaced secret reference."""
+        return GatewayLoginModel(
+            deployment_alias=name,
+            gateway_id=lifecycle.gateway_id,
+            credential_id=credential.credential_id,
+            upstream_model="openai/gpt-4.1-nano",
+            api_base="https://api.cheaperinference.com/v1",
+            credential_secret_ref="old-credential-ref",
+            input_cost_per_token=1e-6,
+            output_cost_per_token=5e-6,
+            registered_at=datetime.now(UTC),
+        )
+
+    entry = stale_entry(alias)
+    session.add(entry)
+    await session.commit()
+
+    async def refuse(_route: GatewayRoute) -> None:
+        """Keep the last key live during the initial pass."""
+        raise OSError("the gateway refused the key release")
+
+    release = lifecycle.release
+    monkeypatch.setattr(lifecycle, "release", refuse)
+    initial = await service.run_gateway_cleanup(CleanupRequest())
+    assert len(initial.refused) == 1
+    assert lifecycle.forgotten == []
+
+    unrelated = stale_entry("unrelated-login-entry")
+    session.add(unrelated)
+    monkeypatch.setattr(lifecycle, "release", release)
+    if already_released:
+        assert await service._release_gateway_route(job)
+    await session.commit()
+    retry = await service.run_gateway_cleanup(
+        CleanupRequest(held=initial.refused, due=initial.refused, include_new=False)
+    )
+
+    assert lifecycle.forgotten == [alias]
+    assert retry.completed == (1 if already_released else 2)
+    assert retry.refused == retry.retained == []
+    await session.refresh(entry)
+    await session.refresh(unrelated)
+    assert entry.removed_at is not None
+    assert unrelated.removed_at is None
 
 
 async def test_a_due_locked_context_is_retained_without_deleting_its_secret(

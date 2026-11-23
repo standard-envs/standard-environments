@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched for gateway cleanup, retry, failure waits and Temporal. The relevant sizing and control queue passages do not model gateway cleanup. The full note was not reread."
   details: "Temporal orchestration now describes per-version waits on the existing control queue. Queue limits and capacity model inputs are unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/g1-gateway-cleanup-retry"
+  at: "2026-11-23T10:11:20.772659Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway cleanup passage and the login sweep query against the headless-review PostgreSQL regressions for job and judge route releases. Scoped reread."
+  details: "A due pass can clean a stale entry its key release made eligible while leaving unrelated work for an ask."

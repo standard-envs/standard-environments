@@ -155,11 +155,16 @@ def cleanup_selected(
     model: type[CleanupRow],
     request: CleanupRequest,
     attempted: Collection[CleanupVersion] = (),
+    *,
+    unblocked: sa.ColumnElement[bool] | None = None,
 ) -> sa.ColumnElement[bool]:
-    """Select due targets and optionally new ones, excluding this pass's attempts."""
+    """Select due and allowed new targets, excluding this pass's attempts."""
     allowed = cleanup_matches(model, request.due)
-    if request.include_new:
-        allowed = sa.or_(allowed, ~cleanup_matches(model, request.held))
+    allow_new = sa.true() if request.include_new else unblocked
+    if allow_new is not None:
+        allowed = sa.or_(
+            allowed, sa.and_(allow_new, ~cleanup_matches(model, request.held))
+        )
     return sa.and_(allowed, ~cleanup_matches(model, attempted))
 
 

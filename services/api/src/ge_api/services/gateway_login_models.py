@@ -18,7 +18,11 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
-from ge_api.services.gateway_cleanup_selection import cleanup_selected, cleanup_version
+from ge_api.services.gateway_cleanup_selection import (
+    cleanup_matches,
+    cleanup_selected,
+    cleanup_version,
+)
 from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.ports.gateway_cleanup import CleanupRequest, CleanupVersion
@@ -182,6 +186,21 @@ async def ensure_login_model(
     return True
 
 
+def _entry_routes(
+    model: type[JobGatewayRoute] | type[PluginRunGatewayRoute],
+) -> sa.Select[tuple[int]]:
+    """Find keys that name this entry on its own gateway."""
+    return (
+        sa.select(sa.literal(1))
+        .select_from(model)
+        .where(
+            model.deployment_alias == GatewayLoginModel.deployment_alias,
+            model.gateway_id == GatewayLoginModel.gateway_id,
+        )
+        .correlate(GatewayLoginModel)
+    )
+
+
 async def sweep_stale_login_models(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -195,26 +214,32 @@ async def sweep_stale_login_models(
     """Delete the entries of revoked logins and of replaced keys no run on their gateway
     still uses; a refused delete joins *refused*, which a paging caller passes back."""
     in_use = sa.or_(
-        sa.select(JobGatewayRoute.secret_ref)
-        .where(
-            JobGatewayRoute.deployment_alias == GatewayLoginModel.deployment_alias,
-            JobGatewayRoute.gateway_id == GatewayLoginModel.gateway_id,
-            JobGatewayRoute.released_at.is_(None),
-        )
+        _entry_routes(JobGatewayRoute)
+        .where(JobGatewayRoute.released_at.is_(None))
         .exists(),
         # A plugin route holds the entry while its current key lives: a revoke that
         # failed stops counting once that key lapses, and an unminted route holds none.
-        sa.select(PluginRunGatewayRoute.secret_ref)
+        _entry_routes(PluginRunGatewayRoute)
         .where(
-            PluginRunGatewayRoute.deployment_alias
-            == GatewayLoginModel.deployment_alias,
-            PluginRunGatewayRoute.gateway_id == GatewayLoginModel.gateway_id,
             PluginRunGatewayRoute.released_at.is_(None),
             PluginRunGatewayRoute.minted_at
             > sa.func.now() - timedelta(days=VIRTUAL_KEY_DAYS),
         )
         .exists(),
     )
+    unblocked = None
+    if request is not None and not request.include_new:
+        # An activity retry also sees releases committed by an earlier attempt.
+        unblocked = sa.or_(
+            *(
+                _entry_routes(model)
+                .where(
+                    model.released_at.is_not(None), cleanup_matches(model, request.due)
+                )
+                .exists()
+                for model in (JobGatewayRoute, PluginRunGatewayRoute)
+            )
+        )
     pending = await session.scalars(
         sa.select(GatewayLoginModel)
         .join(
@@ -236,7 +261,9 @@ async def sweep_stale_login_models(
             # removes `ge-own-*` entries there by hand (platform-gateway-cloud-run.md).
             GatewayLoginModel.gateway_id == lifecycle.gateway_id,
             (
-                cleanup_selected(GatewayLoginModel, request, attempted or ())
+                cleanup_selected(
+                    GatewayLoginModel, request, attempted or (), unblocked=unblocked
+                )
                 if request is not None
                 else sa.not_(
                     GatewayLoginModel.deployment_alias
