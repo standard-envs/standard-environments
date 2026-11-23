@@ -1422,9 +1422,10 @@ root's submitter as origin only for the root's failure as a replacement cut it; 
 the start trial stored itself stays with that trial's submitter. A walk that passes a
 replacement already failed on the failure it carries, cut, treats that copy as the carried
 failure, so a scored retry below it by the agent run's submitter still gets the text; a
-stored failure of any other text stays with the replacement's submitter. The walk reads a
-flat chain: admission stores each retry against its lineage root (since #397, 2026-09-15),
-and production held no retry below a retry on 2026-11-23.
+stored failure of any other text stays with the replacement's submitter. The walk goes
+from a source to a source-only regrade and on to its retries, and reads each retry as
+stored against its lineage root: admission has stored no retry that points at another
+retry since #397 (2026-09-15), and production held none on 2026-11-23.
 
 Every other writer of a stored trial or job `harbor_payload` patches it by key the same
 way, in one UPDATE (`patch_payload`, which takes a `Trial` or a `Job`; `patched` for an

@@ -224,9 +224,9 @@ async def _walk_replacements(
     names = _source_names(trial)
     # A worklist, since a retry chain has no depth limit (#2524); each entry names who
     # submitted the agent run its failure came from.
-    # Review finding shown invalid: the walk assumes a flat chain, each retry stored
-    # against its lineage root since #397 (2026-09-15); production held no retry below
-    # a retry (count 0, 2026-11-23), so a nested row gets no special rule.
+    # Review finding shown invalid: the walk assumes each retry is stored against its
+    # lineage root since #397 (2026-09-15); production held no retry below a retry
+    # (count 0, 2026-11-23), so a nested row gets no special rule.
     origin, whole, between = await _walk_origin(session, trial)
     carried = uncut(inherited, whole, between)
     if carried == inherited and origin is not None:

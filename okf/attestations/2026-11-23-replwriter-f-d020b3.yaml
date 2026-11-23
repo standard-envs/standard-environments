@@ -1,21 +1,21 @@
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/replwriter-f"
-  at: "2026-11-23T07:22:30.412905Z"
+  at: "2026-11-23T07:32:27.501615Z"
   kind: reread
   status: pass
-  method: "Read the migration paragraph (the exact match rule) and the walk paragraph (the flat-chain sentence) against the migration's SQL and _walk_origin and _walk_replacements in replacement_failure.py, which now match C's code apart from the review notes; the sentences for the looping lineage, the replacement that verified another agent, the carried agent, the root-stored text and the restored-whole start are gone with their code."
-  details: "States the migration's match rule exactly and that the walk reads a flat chain, as admission stores it since #397."
+  method: "Read the migration paragraph (the exact match rule) and the walk paragraph (the source, source-only regrade and retries sentence) against the migration's SQL and _walk_origin and _walk_replacements in replacement_failure.py, which match C's code apart from the review notes; the sentences for the looping lineage, the replacement that verified another agent, the carried agent, the root-stored text and the restored-whole start are gone with their code."
+  details: "States the migration's match rule exactly and that the walk reads each retry as stored against its lineage root, as admission stores it since #397."
 - note: "okf/architectures/dataset-loading-pipeline.md"
   by: "claude/replwriter-f"
-  at: "2026-11-23T07:22:31.971928Z"
+  at: "2026-11-23T07:32:29.079085Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because results.py gained a two-line review note above _regrade_source_failure. Searched the body for _regrade_source_failure, source_failure, has_provenance_decision, attempt_failure, failure text and retry_of_trial: no body hit. The note was not read otherwise."
   details: "Named through its dependent; nothing it states changed."
 - note: "okf/research/reward-scoring-survey-2026-11-11.md"
   by: "claude/replwriter-f"
-  at: "2026-11-23T07:22:33.549423Z"
+  at: "2026-11-23T07:32:30.626818Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named only because run-outcome-classification.md changed (the migration match rule and the walk's flat-chain sentence). Searched the survey for failure text, message, refusal, exception name, replacement, attempt_failure, harbor_payload, lineage and retryable: no hit. The note was not read otherwise."
+  method: "Dependency-only: named only because run-outcome-classification.md changed (the migration match rule and the walk's lineage-root sentence). Searched the survey for failure text, message, refusal, exception name, replacement, attempt_failure, harbor_payload, lineage and retryable: no hit. The note was not read otherwise."
   details: "Named through its dependent; nothing it states changed."
