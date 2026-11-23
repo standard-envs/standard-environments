@@ -6074,8 +6074,9 @@ class JobService:
     ) -> None:
         """423: fail a PENDING job whose Studio load failed or timed out."""
         for job_id, (error, retryable) in load_failures.items():
-            # key_share is held by test_row_lock_strength, which fails this site red if
-            # it goes back to FOR UPDATE; the runbook's lock rule already says so.
+            # test_row_lock_strength fails this site if it goes back to FOR UPDATE. FOR
+            # NO KEY UPDATE still makes a second writer wait (Postgres, 2026-11-23), so
+            # the PENDING check below stays serialized.
             job = await session.get(
                 JobSubmission,
                 job_id,
