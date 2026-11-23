@@ -70,9 +70,19 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _targets_head() -> bool:
+    """Use revision transactions for the release runner's fixed head target."""
+    try:
+        destination = context.get_revision_argument()
+    except KeyError:
+        return False
+    return isinstance(destination, str) and destination == context.get_head_revision()
+
+
 def run_migrations_online() -> None:
     section = config.get_section(config.config_ini_section, {})
     section["sqlalchemy.url"] = _sync_url()
+    per_revision = _targets_head()
 
     connectable = engine_from_config(
         section, prefix="sqlalchemy.", poolclass=pool.NullPool
@@ -88,12 +98,12 @@ def run_migrations_online() -> None:
             context.configure(
                 connection=connection,
                 target_metadata=target_metadata,
-                # Review (Devin #2698): releases change schema through upgrade head.
-                # Each revision commits its own stamp, including fresh version setup.
-                # Downgrade, relative targets and standalone ensure_version are
-                # outside the release path.
-                transaction_per_migration=True,
-                on_version_apply=revision_applied,
+                # Review (Devin #2698): upgrade head commits each revision's stamp.
+                # Older and relative targets keep the outer transaction, so a later
+                # downgrade refusal rolls back the earlier steps. Standalone version
+                # setup commits under that same outer transaction.
+                transaction_per_migration=per_revision,
+                on_version_apply=revision_applied if per_revision else None,
                 # Catches a Python-side type change that would otherwise pass
                 # autogenerate silently and diverge from the live schema.
                 compare_type=True,

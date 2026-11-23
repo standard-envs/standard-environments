@@ -5,3 +5,10 @@
   status: pass
   method: "Read the lock and retry paragraphs against online env.py, migration_retry.py and pinned Alembic transaction and version callbacks. Scoped reread."
   details: "Each completed online revision now commits its stamp. Lock loss resumes at the first unapplied revision unless it committed part of its work."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/eq-migrator-replay"
+  at: "2026-11-23T16:31:30.985418Z"
+  kind: reread
+  status: pass
+  method: "Read the changed lock and retry section against the online destination check in env.py, migration_retry.py, and Alembic 1.19.1. Scoped reread."
+  details: "The fixed head target uses a revision transaction and stamp callback. Other and missing destinations keep the prior outer transaction and attempt-wide replay guard."
