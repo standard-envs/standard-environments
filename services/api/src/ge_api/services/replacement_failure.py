@@ -227,7 +227,9 @@ async def _walk_replacements(
     origin, whole, between = await _walk_origin(session, trial)
     carried = uncut(inherited, whole, between)
     if carried == inherited:
-        # Not the root's cut copy: the trial's own failure stays with its submitter.
+        # Review finding shown invalid (cross-tenant text): the trial's stored failure
+        # goes only to replacements by its submitter, who holds it already; another
+        # user's gets the cut copy (`..._looping_lineage_keeps_a_failure_with_...`).
         origin = trial.submitted_by
     pending = [(trial, carried, origin)]
     while pending:

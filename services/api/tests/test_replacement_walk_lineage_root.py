@@ -206,14 +206,17 @@ async def test_a_walk_does_not_pass_its_failure_below_a_replacement_of_another_a
     assert shown.get("message") is None
 
 
+@pytest.mark.parametrize(("who", "kept"), [("dev-admin", True), (OTHER, False)])
 async def test_a_walk_in_a_looping_lineage_keeps_a_failure_with_its_own_submitter(
     isolated_engine,
     held,  # noqa: F811
+    who: str,
+    kept: bool,
 ) -> None:
-    """A lineage that loops has no root to read an owner from, so a trial's own failure
-    stays with its submitter's replacement, as it did before roots were read."""
+    """A lineage that loops has no root, so a trial's own failure goes only to its
+    submitter's replacement; another user's stores the cut copy."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    source_id, _, (retry_id,) = await _world(factory, "retry")
+    source_id, _, (retry_id,) = await _world(factory, "retry", owner=who)
     async with factory() as seed:
         job = await seed.scalar(
             sa.select(Trial.job_id).where(Trial.trial_id == source_id)
@@ -230,9 +233,9 @@ async def test_a_walk_in_a_looping_lineage_keeps_a_failure_with_its_own_submitte
         await fail_stored_attempt(session, source, ROOT_OWN)
         await session.commit()
 
-    shown = await _shown_to(factory, retry_id, "dev-admin")
+    shown = await _shown_to(factory, retry_id, who)
 
-    assert shown.get("message") == PRIVATE
+    assert shown.get("message") == (PRIVATE if kept else None)
 
 
 async def test_a_retry_below_a_trial_with_its_own_failure_keeps_it_with_its_submitter(
