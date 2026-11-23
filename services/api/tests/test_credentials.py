@@ -4437,6 +4437,48 @@ async def test_an_expired_meta_sign_in_fails_the_run_by_name(
         )
 
 
+@pytest.mark.parametrize(
+    ("replacement", "saved"),
+    [
+        (_MUSE_LOGIN, datetime(2100, 1, 1, tzinfo=UTC)),
+        (_MUSE_LOGIN_NO_EXPIRY, None),
+    ],
+)
+async def test_replacing_a_meta_sign_in_rederives_its_expiry(
+    session: AsyncSession,
+    secret_store: LocalFileSecretStore,
+    users: dict[str, str],
+    replacement: str,
+    saved: datetime | None,
+) -> None:
+    """A fresh file replaces an expired one's expiry at once; a file with no
+    `expires_at` clears it, so the old file's expiry never outlives it."""
+    from ge_api.services.credentials import replace_credential_secret
+
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.META,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="old_muse_sign_in",
+        secret=_MUSE_LOGIN.replace("4102444800", "946684800"),
+        salt=SALT,
+    )
+    assert credential.expires_at == datetime(2000, 1, 1, tzinfo=UTC)
+
+    await replace_credential_secret(
+        session,
+        secret_store,
+        credential_id=credential.credential_id,
+        user_id=users["contributor"],
+        secret=replacement,
+        salt=SALT,
+    )
+
+    assert credential.expires_at == saved
+
+
 async def test_a_muse_code_launch_admits_a_meta_sign_in(
     client: httpx.AsyncClient, session: AsyncSession, users: dict[str, str]
 ) -> None:
