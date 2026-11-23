@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/watch-takeover-2655-followup"
+  at: "2026-11-23T14:26:29.141484Z"
+  kind: reread
+  status: pass
+  method: "Reread the manual billing lookup in the Compute usage metering paragraph (line 1056) against infra/main-vm/last-release.sh lines 1-10, which require GITHUB_REPOSITORY (the :? expansion exits unless it is set). NOT reread: the rest of okf/runbooks/main-vm.md and the workflows, which this PR does not touch."
+  details: "The manual last-release.sh payload lookup now sets GITHUB_REPOSITORY=davidbzyk/general-environments, because the script exits unless that variable names the repository. No other sentence changed."
