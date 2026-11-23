@@ -172,3 +172,10 @@
   status: pass
   method: "Re-read the TM-05 row against scrub_materials and the new _sign_in_tokens in ge_core/scrubber.py, its caller gcp_batch/runner.py line 454 (Scrubber(scrub_materials(spec))), and test_scrub_materials.py (bare opaque token collected; nested-past-the-limit file read as one value). Did not re-read the rest of the note."
   details: "TM-05 now says the live scrubber is given the whole sign-in file and each string under a token-named key, so a bare token printed by a task is masked."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:43:46.882827Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against nested_secrets in ge_core/scrubber.py, its three collectors (scrub_materials via gcp_batch/runner.py, _live_preview_scrubber in ge_worker/service.py, scrubber_for_materials in ge_api/services/job_logs.py), and the tests: test_scrub_materials.py, the worker preview test in test_job_submission.py and the existing scrubber_for_materials tests. Did not re-read the rest of the note."
+  details: "TM-05 names nested_secrets as the one walk the Batch VM publication, the worker preview and the API retained-log and file reads share, so a bare token printed from a sign-in file is masked on each path."

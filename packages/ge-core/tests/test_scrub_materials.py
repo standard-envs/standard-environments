@@ -86,14 +86,36 @@ def test_scrub_materials_collects_the_tokens_inside_a_sign_in_file() -> None:
 
 def test_scrub_materials_reads_a_too_deeply_nested_sign_in_file_as_one_value() -> None:
     """A sign-in file nested past the parser's limit is masked whole, never a crash."""
-    blob = "[" * 100_000 + '"opaque-token-0123456789abcdefghijklmnop"' + "]" * 100_000
+    blob = "[" * 5_000 + '"opaque-token-0123456789abcdefghijklmnop"' + "]" * 5_000
     payload = SecretPayload(
         credential=CredentialMaterial(
             env={"MUSE_AUTH_JSON": blob}, source=CredentialSource.BYO_OAUTH
         )
     )
 
-    assert scrub_materials(payload) == [blob]
+    materials = scrub_materials(payload)
+
+    assert materials == [blob]
+    assert blob not in Scrubber(materials)(f"printed: {blob}")
+
+
+def test_a_sign_in_token_that_is_deeply_nested_json_is_masked_not_a_crash() -> None:
+    """A token string nested past the parser's limit still builds a scrubber that masks
+    it, where the phase's own setup would otherwise abort on the parse."""
+    nested = "[" * 5_000 + '"opaque-token-0123456789abcdefghijklmnop"' + "]" * 5_000
+    blob = json.dumps(
+        {"providers": {"meta": {"mechanism": "oauth", "access_token": nested}}}
+    )
+    payload = SecretPayload(
+        credential=CredentialMaterial(
+            env={"MUSE_AUTH_JSON": blob}, source=CredentialSource.BYO_OAUTH
+        )
+    )
+
+    materials = scrub_materials(payload)
+
+    assert materials == [blob, nested]
+    assert nested not in Scrubber(materials)(f"printed: {nested}")
 
 
 def test_scrub_materials_is_empty_for_a_credential_less_phase() -> None:

@@ -54,7 +54,7 @@ from ge_core.models.credential import CredentialKind, CredentialRole
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
-from ge_core.scrubber import Scrubber, has_credential_shape, is_sensitive_key, scrub
+from ge_core.scrubber import Scrubber, nested_secrets, scrub
 from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
 
 logger = logging.getLogger(__name__)
@@ -240,23 +240,8 @@ async def _vault_material(
 def scrubber_for_materials(materials: list[str]) -> tuple[Scrubber, str]:
     scrubber = Scrubber(materials)
     for material in materials:
-        try:
-            pending: list[tuple[str | None, object]] = [(None, json.loads(material))]
-        except ValueError:
-            continue
-        while pending:
-            key, value = pending.pop()
-            if isinstance(value, dict):
-                pending.extend(value.items())
-            elif isinstance(value, list):
-                pending.extend((key, item) for item in value)
-            elif (
-                isinstance(value, str)
-                and key
-                and is_sensitive_key(key)
-                and has_credential_shape(value)
-            ):
-                scrubber.register(value)
+        for secret in nested_secrets(material):
+            scrubber.register(secret)
     fingerprint = digest_bytes(json.dumps(sorted(set(materials))).encode())
     return scrubber, fingerprint
 

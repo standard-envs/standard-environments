@@ -7840,6 +7840,66 @@ async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
         assert replacement not in masked
 
 
+async def test_a_preview_masks_a_bare_token_printed_from_a_sign_in_file(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A task that prints one opaque token out of a Muse sign-in file is masked in the
+    live preview, not only a print of the whole file."""
+    import json
+
+    from ge_api.db.tables import JobCredential
+    from ge_api.services.job_log_redaction import record_job_log_redaction_context
+    from ge_core.models.credential import CredentialRole
+
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "sign-in-scrub-data",
+        storage=bundle_storage,
+    )
+    # Shapeless on purpose: a prefixed key or a JWT is masked by shape anyway.
+    token = "M3taT0kenKq8Wm2pZx7Vb4Tn8rLp9Hy5"
+    sign_in = json.dumps(
+        {"providers": {"meta": {"mechanism": "oauth", "access_token": token}}}
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.META,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="meta_sign_in",
+        secret=sign_in,
+        salt="sign-in-scrub-test",
+    )
+    job = JobSubmission(
+        job_id=uuid4(),
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        harbor_job_config={"agents": [{"name": "muse-code"}]},
+        gateway_route=None,
+        credentials=[
+            JobCredential(
+                credential_id=credential.credential_id, role=CredentialRole.AGENT
+            )
+        ],
+    )
+    session.add(job)
+    await session.flush()
+    await record_job_log_redaction_context(
+        session,
+        service._services.secrets,
+        job.job_id,
+        [sign_in],
+        credential_ids=(credential.credential_id,),
+    )
+
+    preview_scrub = await service._live_preview_scrubber(session, job)
+
+    assert preview_scrub is not None
+    assert token not in preview_scrub(f"agent printed {token}")
+
+
 async def test_an_unreadable_capture_after_an_edit_skips_preview_and_holds_ingest(
     session, users, bundle_storage, tmp_path
 ) -> None:

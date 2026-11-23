@@ -54,6 +54,7 @@ __all__ = [
     "hint",
     "hint_tail",
     "is_sensitive_key",
+    "nested_secrets",
     "scrub_keyed_value",
     "scrub_structure",
     "scrub",
@@ -632,7 +633,7 @@ def _json_container_text(secret: str) -> bool:
         return False
     try:
         return isinstance(json.loads(secret), (dict, list))
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return False
 
 
@@ -781,26 +782,29 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     return masked
 
 
-def _sign_in_tokens(blob: str) -> list[str]:
-    """The token strings inside a sign-in JSON file, so one printed bare is masked."""
+def nested_secrets(material: str) -> list[str]:
+    """The credential-shaped strings under a sensitive key inside JSON *material*, so
+    one a task prints bare is masked; none when *material* is not readable JSON."""
     try:
-        parsed = json.loads(blob)
+        parsed = json.loads(material)
     except (ValueError, RecursionError):
         return []
-    tokens: list[str] = []
-    pending = [parsed]
+    found: list[str] = []
+    pending: list[tuple[str | None, object]] = [(None, parsed)]
     while pending:
-        node = pending.pop()
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if isinstance(value, str):
-                    if "token" in key.lower() and has_credential_shape(value):
-                        tokens.append(value)
-                else:
-                    pending.append(value)
-        elif isinstance(node, list):
-            pending.extend(node)
-    return tokens
+        key, value = pending.pop()
+        if isinstance(value, dict):
+            pending.extend(value.items())
+        elif isinstance(value, list):
+            pending.extend((key, item) for item in value)
+        elif (
+            isinstance(value, str)
+            and key
+            and is_sensitive_key(key)
+            and has_credential_shape(value)
+        ):
+            found.append(value)
+    return found
 
 
 def scrub_materials(spec: Any) -> list[str]:
@@ -819,7 +823,7 @@ def scrub_materials(spec: Any) -> list[str]:
             for value in env.values():
                 if has_credential_shape(value):
                     materials.append(value)
-                    materials.extend(_sign_in_tokens(value))
+                    materials.extend(nested_secrets(value))
     for runtime in (
         getattr(spec, "gateway_runtime", None),
         getattr(spec, "judge_gateway_runtime", None),
@@ -869,13 +873,13 @@ class Scrubber:
                 self._json_texts.add(secret)
             try:
                 parsed = json.loads(secret)
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, RecursionError):
                 return
             if not isinstance(parsed, (dict, list)):
                 return
             try:
                 canonical = _canonical_json(parsed)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 # `json.loads` accepts `NaN`/`Infinity`, which have no
                 # canonical form. Registration still masks the secret by its
                 # exact text; only the parsed-object match is unavailable.

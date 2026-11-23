@@ -342,7 +342,7 @@ from ge_core.runner_images import (
     runner_policy_key,
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
-from ge_core.scrubber import Scrubber
+from ge_core.scrubber import Scrubber, nested_secrets
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_judge import (
     JUDGE_SELECTOR,
@@ -5536,6 +5536,9 @@ class JobService:
         if captured is None:
             return None
         secrets.extend(captured)
+        secrets.extend(
+            leaf for secret in list(secrets) for leaf in nested_secrets(secret)
+        )
         return Scrubber(secrets)
 
     async def _captured_redaction_materials(
