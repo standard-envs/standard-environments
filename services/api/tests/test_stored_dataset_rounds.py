@@ -676,6 +676,9 @@ async def test_a_second_build_scores_after_the_first_commits(
         try:
             await asyncio.wait_for(entered.wait(), 10)
             tasks.append(asyncio.create_task(write(writer)))
+            if seeded:
+                # A header's mark only reads it: the score commits before the refusal.
+                await asyncio.wait_for(tasks[-1], 10)
             # The database's one-shot deadline proves the wait: a build that needs the
             # header while the first holds it is refused (55P03), none that skips it.
             await second.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
