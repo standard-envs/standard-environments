@@ -472,6 +472,9 @@ async def test_removing_a_task_while_its_retry_is_queued_cancels_the_retry(
 
 async def _until_a_backend_waits(engine) -> None:
     """Return once a connection to the test database waits on a row lock."""
+    # Review finding shown invalid (polling): Postgres signals no event when a backend
+    # starts a lock wait, so this test-only, deadline-bound read is a one-shot wait
+    # under Code rule 11, as in test_additional_gradings and test_migration_retry.
     deadline = asyncio.get_running_loop().time() + 30
     while True:
         async with engine.connect() as conn:
