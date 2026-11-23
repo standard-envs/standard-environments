@@ -1,0 +1,14 @@
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "bot/catalog-sync-timeout"
+  at: "2026-11-23T06:29:07.638393Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog-sync paragraphs I edited against cheaperinference_sync.py and both sync CLIs. Did not re-read the rest of either note."
+  details: "Both sync CLIs pass SYNC_GATEWAY_TIMEOUT_SECONDS (120 s) to the gateway client."
+- note: "okf/architectures/platform-gateway.md"
+  by: "bot/catalog-sync-timeout"
+  at: "2026-11-23T06:29:07.638393Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog-sync paragraphs I edited against cheaperinference_sync.py and both sync CLIs. Did not re-read the rest of either note."
+  details: "Both sync CLIs pass SYNC_GATEWAY_TIMEOUT_SECONDS (120 s) to the gateway client."
