@@ -736,15 +736,13 @@ class _RegradeEvidence:
             else {}
         )
         candidates = dict(root_trials)
-        # Review (PR 2646): a slot with no lineage is walked too, as the press walks
-        # every trial, so each root carries its count (`RegradeRoot.trial_count`). Plain
-        # runs alone pay one batched job read for it; beside a lineage their ids join
-        # the walk's job read, and a separate count read would cost three more queries.
         candidates.update(
             {
                 candidate.trial.trial_id: candidate.trial
                 for candidate in found
-                if candidate.root_id is None and candidate.trial is not None
+                if candidate.root_id is None
+                and candidate.source_id is not None
+                and candidate.trial is not None
             }
         )
         resolved_roots = await resolve_regrade_roots(session, list(candidates.values()))
@@ -809,7 +807,8 @@ class _RegradeEvidence:
         active = frozenset(
             root for root in (await session.scalars(in_flight) if roots else ()) if root
         )
-        # Source-only checks count their jobs here; each root carries its own count.
+        # One read counts plain runs' and source-only regrades' jobs; a walked root
+        # carries its own count (`RegradeRoot.trial_count`).
         trial_counts = dict(
             await source_job_trial_counts(
                 session, {job_id for job_id in payload_job_ids | source_ids if job_id}

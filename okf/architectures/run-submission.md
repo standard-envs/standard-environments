@@ -1414,9 +1414,10 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   record's agent is proven by its job's answered gateway calls only when
   `source_job_trial_counts` gives that job one admitted trial, the count the press reads,
   for a lineage root's record as for a slot's own. The lineage walk reads that count
-  once for every record and keeps it on `RegradeRoot.trial_count`, so neither the preview
-  nor the press (`retry_grading_job`) reads a record count of its own. Both count a
-  source-only regrade's own and source jobs in one batched read. One
+  for each root it walks and keeps it on `RegradeRoot.trial_count`, so the press
+  (`retry_grading_job`) reads no record count of its own. The preview takes a walked
+  root's count from the walk and counts a plain run's job, and a source-only regrade's
+  own and source jobs, in one batched read. One
   `visible_to` read per owner decides this before any task.toml is read, so no viewer
   sees a hidden version's step names or TOML errors. Each of the preview's batched reads,
   its lineage walk included, binds its ids as one array, so the preview still loads for a
