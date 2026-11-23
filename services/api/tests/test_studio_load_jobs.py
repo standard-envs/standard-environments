@@ -961,6 +961,45 @@ class LoadedStudioServer(StudioServer):
         return HttpResponse(200, json.dumps(body).encode())
 
 
+class LapsingAfterStatusServer(LoadedStudioServer):
+    """Answer a clean verification, then lapse the lease before the locked recheck."""
+
+    def __init__(self, monkeypatch) -> None:
+        """Keep the patcher that moves the clock once status was served."""
+        super().__init__()
+        self.monkeypatch = monkeypatch
+
+    async def request(self, method: str, url: str, **kwargs) -> HttpResponse:
+        """Serve the live status, then read every later clock as past the lease."""
+        response = await super().request(method, url, **kwargs)
+        if url.endswith("/v1/status"):
+            self.monkeypatch.setattr(control, "datetime", AfterTheLease)
+        return response
+
+
+async def test_a_lease_lapsing_after_a_clean_verification_ends_interrupted(
+    studio, monkeypatch
+) -> None:
+    """A lapse between the clean snapshot and the locked recheck commits nothing."""
+    from ge_api.db.tables.studio_load_jobs import StudioLoadJob
+
+    studio.server = LapsingAfterStatusServer(monkeypatch)
+    jobs = {}
+    first = await _start(studio, jobs, started_by_worker=True)
+    await asyncio.wait_for(jobs[studio.endpoint_id], timeout=10)
+    monkeypatch.undo()
+    async with studio.factory() as reader:
+        row = await reader.get(StudioLoadJob, studio.endpoint_id)
+        endpoint = await reader.get(ModelEndpoint, studio.endpoint_id)
+    assert row is not None and row.state == "loading"
+    assert row.load_request_id == first.load_request_id
+    assert endpoint.studio_load_expires_at is None
+    new_jobs = {}
+    outcome = await _outcome(studio, new_jobs)
+    assert not outcome.failed
+    await asyncio.gather(*new_jobs.values(), return_exceptions=True)
+
+
 @pytest.mark.parametrize("outcome", ["loaded", "failed", "cancelled"])
 async def test_finished_studio_task_handles_retire(studio, outcome: str) -> None:
     """Real task handles retire after success, failure or cancellation."""

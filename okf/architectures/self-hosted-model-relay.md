@@ -336,11 +336,13 @@ rows are never rewritten.
    revoked, or its lease changed): a lost change listener or a failed read cancels
    nothing, and a failed read is read again with failure-only backoff that a wake
    cuts short, until the task finishes, its lease lapsed included. A load whose
-   lease lapsed before its verification takes the endpoint lock ends interrupted:
-   the row stays `loading`, its lease and the loaded flags are cleared, and
-   admission ignores it and starts a fresh load; a lapse after the lock is taken
-   can still commit loaded. Shutdown (the API `stop_loads`, the worker `close()`)
-   also awaits evicted or replaced tasks still cleaning up. Each Studio
+   lease lapsed before its verification started, or whose verification succeeded but
+   whose lease lapsed before it takes the endpoint lock, ends interrupted: the row
+   stays `loading`, its lease and the loaded flags are cleared, and admission ignores
+   it and starts a fresh load. A verification that started and then failed or timed
+   out is still recorded failed with its error past the lease, and a lapse after the
+   lock is taken can still commit loaded. Shutdown (the API `stop_loads`, the worker
+   `close()`) also awaits evicted or replaced tasks still cleaning up. Each Studio
    call has one total deadline of `STUDIO_LOAD_TIMEOUT_SECONDS` (600 s), DNS lookup and key
    read included, because httpx's timeout bounds each read only (2026-11-21, PR 2499 parity:
    a server sending a byte at a time held a load task past its lease): the load task's
