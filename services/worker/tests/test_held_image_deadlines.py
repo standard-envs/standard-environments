@@ -13,7 +13,7 @@ from sqlalchemy import event
 from temporalio.service import RPCError, RPCStatusCode
 from test_preparation_awaiter import DIGEST, _jobs, _rows, _SignalClient
 
-from ge_api.db.tables import JobSubmission
+from ge_api.db.tables import JobSubmission, PreparationBuild
 from ge_core.config import TemporalSettings
 from ge_worker.activities import JobActivities
 from ge_worker.service import _held_image_group_of
@@ -345,6 +345,16 @@ async def test_startup_arms_old_and_pending_holds_once(lane, sessions) -> None:
     async with sessions() as session:
         future = await session.scalar(sa.select(sa.func.clock_timestamp()))
         future += timedelta(seconds=30)
+        session.add(
+            PreparationBuild(
+                deployment=lane.service.deployment,
+                workflow_id=lane.request.workflow_id,
+                kind="runner_image",
+                environment="gcpbatch",
+                state="ready",
+                digest=DIGEST,
+            )
+        )
         await session.execute(
             sa.update(JobSubmission)
             .where(JobSubmission.job_id.in_(ids))
@@ -357,14 +367,14 @@ async def test_startup_arms_old_and_pending_holds_once(lane, sessions) -> None:
         )
         await session.commit()
     attempts = len(lane.runner.inspections)
-    await lane.service.recover_held_preparations()
+    await lane.service.prepare_runner_images()
     rows = await _rows(sessions, ids)
+    assert all(row.runner_image_held_at is not None for row in rows)
     head = min(rows, key=lambda row: (row.runner_image_held_at, row.job_id))
     assert head.runner_image_retry_at is not None and head.due_at is not None
-    assert all(row.runner_image_held_at is not None for row in rows)
     assert all(row.due_at is None for row in rows if row.job_id != head.job_id)
     original = (head.runner_image_retry_at, head.due_at)
-    await lane.service.recover_held_preparations()
+    await lane.service.prepare_runner_images()
     rows = {row.job_id: row for row in await _rows(sessions, ids)}
     assert (
         rows[head.job_id].runner_image_retry_at,
@@ -630,27 +640,26 @@ async def test_distinct_pinned_digest_does_not_wait_for_missing_head(
     for job_id in (head, follower):
         assert await lane.service.prepare_wait(job_id, "run-1") is True
     unavailable = False
-    if hasattr(JobSubmission, "runner_image_retry_at"):
-        held = await _rows(sessions, [head, follower])
-        assert all(row.due_at == row.runner_image_retry_at for row in held)
-        assert all(row.due_at is not None for row in held)
-        async with sessions() as session:
-            await session.execute(
-                sa.update(JobSubmission)
-                .where(JobSubmission.job_id.in_([head, follower]))
-                .values(
-                    runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
-                    due_at=sa.func.now() - timedelta(seconds=1),
-                )
+    held = await _rows(sessions, [head, follower])
+    assert all(row.due_at == row.runner_image_retry_at for row in held)
+    assert all(row.due_at is not None for row in held)
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_([head, follower]))
+            .values(
+                runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+                due_at=sa.func.now() - timedelta(seconds=1),
             )
-            await session.commit()
-        lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
-        client = _SignalClient()
-        activities = JobActivities(
-            lane.service, client, TemporalSettings(), host_queue=None
         )
-        assert await activities.retry_held_preparation() == 2
-        assert sorted(client.woken) == sorted([f"job-{head}", f"job-{follower}"])
+        await session.commit()
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    assert await activities.retry_held_preparation() == 2
+    assert sorted(client.woken) == sorted([f"job-{head}", f"job-{follower}"])
     assert await lane.service.prepare_wait(head, "run-1") is True
     assert await lane.service.prepare_wait(follower, "run-1") is False
     [row] = await _rows(sessions, [follower])
@@ -684,17 +693,16 @@ async def test_same_pinned_digest_shares_one_retry_head(lane, sessions) -> None:
     for job_id in ids:
         assert await lane.service.prepare_wait(job_id, "run-1") is True
     [head] = await lane.service.held_preparation_heads()
-    if hasattr(JobSubmission, "runner_image_retry_at"):
-        async with sessions() as session:
-            await session.execute(
-                sa.update(JobSubmission)
-                .where(JobSubmission.job_id == head)
-                .values(
-                    runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
-                    due_at=sa.func.now() - timedelta(seconds=1),
-                )
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head)
+            .values(
+                runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+                due_at=sa.func.now() - timedelta(seconds=1),
             )
-            await session.commit()
+        )
+        await session.commit()
     lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
     client = _SignalClient()
     activities = JobActivities(
@@ -845,6 +853,7 @@ async def test_a_locked_held_ack_does_not_block_an_unrelated_wake(
         """Record each signal and notify when the other job is reached."""
 
         async def signal(_name):
+            """Record the signal and release the unrelated-job waiter."""
             seen.append(workflow_id)
             if workflow_id == f"job-{other}":
                 other_woken.set()
@@ -1293,6 +1302,49 @@ async def test_stale_missing_wake_does_not_clear_a_replacement(lane, sessions) -
     [row] = await _rows(sessions, [job_id])
     assert row.workflow_run_id == "run-2"
     assert row.due_at == due
+
+
+async def test_missing_held_wake_is_recovered_by_orphan_reconcile(
+    lane, sessions
+) -> None:
+    """NOT_FOUND clears its delivered wake; reconciliation releases the dead owner."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    [held] = await _rows(sessions, [job_id])
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(
+                look_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+                due_at=sa.func.clock_timestamp() - timedelta(seconds=1),
+            )
+        )
+        await session.commit()
+    handle = SimpleNamespace(
+        signal=AsyncMock(side_effect=RPCError("missing", RPCStatusCode.NOT_FOUND, b""))
+    )
+    client = SimpleNamespace(get_workflow_handle=lambda _id: handle)
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    await activities.wake_due()
+    [after] = await _rows(sessions, [job_id])
+    assert after.workflow_run_id == "run-1"
+    assert after.runner_image_held_at == held.runner_image_held_at
+    assert after.runner_image_retry_at == held.runner_image_retry_at
+    assert after.look_at is None and after.due_at is None
+    activities._workflow_running = AsyncMock(return_value=False)
+    assert await activities._release_orphan((job_id, "run-1")) is True
+    [released] = await _rows(sessions, [job_id])
+    assert released.workflow_run_id is None
+    assert await lane.service.bind(job_id, "run-2") is True
+    [rebound] = await _rows(sessions, [job_id])
+    assert rebound.workflow_run_id == "run-2"
+    assert rebound.runner_image_held_at is None
+    assert rebound.runner_image_retry_at is None and rebound.due_at is None
 
 
 async def test_fifty_ready_preparations_take_no_group_lock(lane, sessions) -> None:

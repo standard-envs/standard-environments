@@ -72,17 +72,16 @@ async def test_held_event_parity(
     if event in ("registry_ready", "policy", "restart"):
         lane.runner.reasons = []
         if event == "registry_ready":
-            if hasattr(JobSubmission, "runner_image_retry_at"):
-                async with sessions() as session:
-                    await session.execute(
-                        sa.update(JobSubmission)
-                        .where(JobSubmission.job_id == head)
-                        .values(
-                            runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
-                            due_at=sa.func.now() - timedelta(seconds=1),
-                        )
+            async with sessions() as session:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == head)
+                    .values(
+                        runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+                        due_at=sa.func.now() - timedelta(seconds=1),
                     )
-                    await session.commit()
+                )
+                await session.commit()
             assert await activities.retry_held_preparation() == 1
             assert f"job-{head}" in client.woken
         elif event == "policy":
@@ -150,7 +149,7 @@ async def test_held_event_parity(
             assert row.runner_image_digest == DIGEST
             assert row.runner_image_run_id == "retained-run"
         remaining = follower if target == head else head
-        if remaining == head and hasattr(JobSubmission, "runner_image_retry_at"):
+        if remaining == head:
             async with sessions() as session:
                 await session.execute(
                     sa.update(JobSubmission)
@@ -185,12 +184,9 @@ async def test_held_event_parity(
         handle.signal.assert_awaited_once()
         [row] = await _rows(sessions, [target])
         assert row.status is RunStatus.PENDING and row.wait_reason == "runner_image"
-        if hasattr(JobSubmission, "runner_image_retry_at"):
-            async with sessions() as session:
-                now = await session.scalar(sa.select(sa.func.clock_timestamp()))
-            assert row.due_at is not None and row.due_at > now
-        else:
-            assert row.look_at is not None
+        async with sessions() as session:
+            now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        assert row.due_at is not None and row.due_at > now
         if pinned:
             assert row.runner_image_digest == DIGEST
         return
@@ -208,6 +204,7 @@ async def test_held_event_parity(
         """Record the unrelated job's signal."""
 
         async def signal(_name):
+            """Notice delivery to the unrelated job."""
             if workflow_id == f"job-{other}":
                 other_woken.set()
 

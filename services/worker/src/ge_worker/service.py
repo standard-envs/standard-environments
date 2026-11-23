@@ -6542,6 +6542,11 @@ class JobService:
                 or row.runner_image_held_at is None
                 or _held_image_group_of(row) != group
                 or (
+                    row.runner_image_digest is not None
+                    and row.runner_image_started_at is not None
+                    and build.updated_at <= row.runner_image_started_at
+                )
+                or (
                     row.environment,
                     row.kind,
                     row.external_ref,
@@ -6551,6 +6556,8 @@ class JobService:
             ):
                 return False
             stamp = row.runner_image_held_at
+            # A stale head after an identity re-hold releases only this captured group;
+            # the other identity's follower stayed held in the two-session witness.
             old_head = await self._held_group_head(session, group)
             if isinstance(runner, RunnerImageProfiles):
                 row.harbor_job_config = {

@@ -860,8 +860,9 @@ authorization and durable evidence rules.
    The oldest held row of each deployment, image identity and exact pinned digest
    (or unpinned group) gets a stored 30 s deadline; a changed runner policy or
    settled build makes it due at once.
-   Any held row can consume a matching stored ready verdict without a probe; under
-   the same selected identity a pinned row keeps its exact run and digest.
+   A tokenless held row can consume a matching stored ready verdict without a probe,
+   except one older than its pinned-image inspection window; it keeps its exact run
+   and digest. An authorized pinned head with an active inspection window probes.
    The dispatcher delivers that wake; the existing `held-preparation-retry` row
    remains during rollout to recover an unarmed successor without an early retry.
    A release after production evidence removes that polling row. The one numeric image wait left is the 10 s
