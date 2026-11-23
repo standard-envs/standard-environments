@@ -52,3 +52,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched okf/ for notes the alert-triage guide requires; did not re-read cloud-sql-database-cutover (dependency-only)."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T15:15:33.157913Z"
+  kind: reread
+  status: pass
+  method: "Re-read the resolver run's Terraform assertions and the trailer shape the note describes."
