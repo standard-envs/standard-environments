@@ -1155,11 +1155,16 @@ since in production they were mostly quotas that reset hours later.
   A source graded from its trial follows the unspent
   slot budget, so that refusal does not block it. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
-  If a GCP Batch source's retained evidence is temporarily unreachable, the automatic
-  scheduler leaves that source undecided while committing healthy sources from any lane.
+  If a GCP Batch source's retained evidence is temporarily unreachable, or the source's stored
+  identity changes while that evidence is read, the automatic scheduler leaves that source
+  undecided and logs `automatic retry deferred` with its id and cause, while committing
+  healthy sources from any lane. A source with no pre-read evidence is still refused.
   The startup drain skips the unavailable source until other due work is drained, then
   retries it with failure backoff; a named finish fails retryably so Temporal retries it.
-  An operator Regrade still fails the request with 503 without a partial replacement.
+  An operator Regrade fails the request with 503, with no partial replacement, when that
+  evidence is unreachable; when the source's identity changed during the read it skips
+  that source with the reason `retained source agent outcome is unavailable` and stores
+  no decision, so the next press reads it afresh.
   Since 2026-10-27 a record Harbor has refused with `RegradeError` is refused for that
   version, with Harbor's message: the same record and version can only be refused again.
   Since 2026-10-28 that holds only while the Harbor that recorded the refusal is the one

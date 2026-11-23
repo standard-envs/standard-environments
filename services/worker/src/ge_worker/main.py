@@ -277,13 +277,16 @@ async def _drain_automatic_retries(
             level = logging.ERROR if failed_wait >= alert_after else logging.WARNING
             logger.log(
                 level,
-                "automatic retry storage unavailable sources=%d; retrying in %ss",
+                "automatic retry backing off deferred=%d; retrying in %ss",
                 len(deferred_sources),
                 delay,
             )
             await sleep(delay)
             failed_wait += delay
             failed_attempt += 1
+            # Review finding shown invalid: the batch after a re-deferral excludes that
+            # source again and decides any other due source before the next sleep, so it
+            # is not extra work; it costs one batch read per failure-only backoff wait.
             deferred_sources.clear()
             continue
         logger.info(

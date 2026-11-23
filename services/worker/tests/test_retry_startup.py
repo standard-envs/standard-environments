@@ -305,7 +305,7 @@ async def test_a_storage_outage_through_the_retry_window_escalates(caplog) -> No
     assert [
         record.levelname
         for record in caplog.records
-        if "storage unavailable" in record.getMessage()
+        if "automatic retry backing off" in record.getMessage()
     ] == ["WARNING"] * 4 + ["ERROR"]
     assert batch.await_count == 12
 

@@ -1869,6 +1869,13 @@ class _SourceProvenanceState(NamedTuple):
         return self._replace(handle=None), key
 
 
+# Review finding shown invalid: an operator Regrade skips this source with its reason
+# and stores no decision (`_retry_run_group_failures` logs it and goes on), so the next
+# press reads it afresh; only the automatic scheduler stores a refusal, so it defers.
+class SourceChangedDuringRead(RunGroupRefused):
+    """A source's stored identity moved during its evidence read; retry afresh."""
+
+
 # Review: the snapshot's readers are the retry coordinator's pre-lock and locked phases;
 # keeping them together exposes the shared candidate and identity checks.
 @dataclass(frozen=True, slots=True)
@@ -2062,8 +2069,10 @@ async def _checked_source_provenance(
     ):
         snapshot = snapshots.get(source.job_id)
         current = await _source_provenance_state(session, source)
-        if snapshot is None or snapshot.state.compared() != current.compared():
-            raise RunGroupRefused("retained source agent outcome is unavailable")
+        if snapshot is None:
+            raise RunGroupRefused(SOURCE_AGENT_OUTCOME_UNAVAILABLE)
+        if snapshot.state.compared() != current.compared():
+            raise SourceChangedDuringRead(SOURCE_AGENT_OUTCOME_UNAVAILABLE)
         if snapshot.error is not None:
             raise snapshot.error
         return snapshot.outcome
@@ -4036,14 +4045,22 @@ async def schedule_automatic_run_group_retries(
         except RunGroupRetryExhausted as exc:
             decision = exc.reason.value
             exhausted += len(source_rows)
+        except (TaskStorageUnreachable, SourceChangedDuringRead) as exc:
+            # Review finding shown invalid: only a grader regrade reads evidence here,
+            # its source backs one slot and its replacement builds no gateway route, so
+            # a deferral leaves no effect outside the rolled-back savepoint.
+            logger.warning(
+                "automatic retry deferred source=%s cause=%s",
+                source_job_id,
+                type(exc.__cause__ or exc).__name__,
+            )
+            evaluated -= len(source_rows)
+            deferred.append(source_job_id)
+            continue
         except RunGroupRefused as exc:
             decision = _REPLACEMENT_REFUSED
             error = str(exc)
             refused += len(source_rows)
-        except TaskStorageUnreachable:
-            evaluated -= len(source_rows)
-            deferred.append(source_job_id)
-            continue
         else:
             decision = RetryScheduleReason.SCHEDULED.value
             created += len(source_rows)
