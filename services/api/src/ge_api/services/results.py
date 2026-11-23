@@ -2084,11 +2084,7 @@ async def ingest_trial_result(
             reward_errors=reward_errors,
             scored_error=scored_error,
             source_counts=reused_counts,
-            proof_job_id=(
-                lineage.source_agent_job_id or lineage.source_job_id
-                if lineage is not None
-                else None
-            ),
+            proof_job_id=lineage.source_agent_job_id or lineage.source_job_id,
         )
         if grading_only and lineage is not None
         else None

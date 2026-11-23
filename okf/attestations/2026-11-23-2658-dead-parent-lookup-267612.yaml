@@ -10,3 +10,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched okf/ for the ingest count preload's ordering section; did not re-read (text unchanged, dependency-only)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane8/2658-dead-parent-lookup"
+  at: "2026-11-23T13:27:56.711875Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for the ingest proof section; did not re-read (text unchanged, dependency-only)."
