@@ -120,7 +120,7 @@ This rule applies to all retained trajectory scopes, harnesses and execution lan
 
 `trial_display.PROJECTOR_VERSION` is 2 since #2155 (2026-11-22): the fold
 now feeds blank lines as paragraph breaks, so a projection stamped 1 is prepared
-again on its first read. `trial_display.SCRUB_VERSION` is 2 since PR 1899 (2026-11-15). Exact matching now masks a
+again on its first read, in every execution lane and harness. `trial_display.SCRUB_VERSION` is 2 since PR 1899 (2026-11-15). Exact matching now masks a
 saved key's ASCII-escaped and more deeply nested JSON-encoded forms, so a projection
 stamped 1 stays hidden and is prepared again on its first read, in every scope,
 harness and lane. Zero's `trials.display` query names the same version
