@@ -14,7 +14,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import starts  # noqa: F401  (a fixture)
 from test_analyze_board_public import FINISHED, _board, _dataset, _group, _round
-from test_dataset_reads_api import READER, _publication
+from test_dataset_reads_api import READER, _member, _publication
 from test_owned_run_deletion_feedback import stop_tasks
 from test_score_projection import _sessions
 
@@ -93,6 +93,28 @@ async def test_a_dataset_with_a_group_still_builds_its_header(session, users):
 
     header = await _header(session, dataset)
     assert sorted(header.trial_ids) == sorted(trials)
+
+
+async def test_a_family_the_dataset_does_not_hold_does_not_mark_its_header(
+    session, users
+):
+    """A pool-counted trial on a family the dataset lacks marks no header; one on a
+    family it holds does."""
+    dataset, members, _ = await _dataset(session)
+    away = await _publication(session, name="away", seed="a", task_count=1)
+    other = await _member(session, away, ordinal=0, seed="a")
+    [(held, held_job)] = await _round(session, members[:1], rewards=(1.0,))
+    [(_, away_job)] = await _round(session, [other], rewards=(1.0,), start=5)
+    owner_only = sa.update(Trial).where(Trial.trial_id == held)
+    await session.execute(owner_only.values(owner_only=True))
+    families = [(members[0].org, members[0].name), (other.org, other.name)]
+
+    await analyze_stats.mark_family_boards(session, families, jobs=[held_job, away_job])
+    assert await _header(session, dataset) is None
+
+    await session.execute(owner_only.values(owner_only=False))
+    await analyze_stats.mark_family_boards(session, families, jobs=[held_job, away_job])
+    assert await _marks(session, dataset)
 
 
 @pytest.mark.parametrize(
