@@ -32,7 +32,7 @@ class Outcome(BaseModel):
     pr_url: str | None = None
     rounds: int = 0
     note: str = ""
-    #: The branch and PR went up; only the marker update failed, so `report` may still be ready.
+    #: The branch and PR went up; only the marker update failed, so `report` refuses ready.
     marker_failed: bool = False
 
 
