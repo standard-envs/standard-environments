@@ -30,7 +30,10 @@ from ge_core.ports.runner import RunStatus
 
 async def test_studio_wake_migration_round_trips(engine):
     """Downgrade and upgrade remove and restore every Studio wake trigger."""
-    path = Path("services/api/migrations/versions/20261106_studio_in_use_wakes.py")
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
+    )
     spec = importlib.util.spec_from_file_location("studio_wake_migration", path)
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
@@ -1255,7 +1258,10 @@ async def test_use_commit_wakes_a_load_created_after_its_update_statement(
 async def test_studio_progress_drop_migration_round_trips(engine):
     """Downgrade restores the four progress columns, nullable, with the trigger that
     watched them; upgrade drops both and the lease column stays watched."""
-    path = Path("services/api/migrations/versions/20261107_drop_studio_progress.py")
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261107_drop_studio_progress.py"
+    )
     spec = importlib.util.spec_from_file_location("studio_progress_migration", path)
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)

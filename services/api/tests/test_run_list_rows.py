@@ -82,7 +82,10 @@ IMMUTABLE_TABLES = [
 #: their insert names no run, and each child's own insert asks.
 CHILD_SEEDED_TABLES = ["run_groups", "run_group_tasks", "run_group_attempt_slots"]
 IMMUTABLE, POINTED_AT = "23514", ("23503", "23001")
-MIGRATION = Path("services/api/migrations/versions/20261114_run_list_rows.py")
+MIGRATION = (
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261114_run_list_rows.py"
+)
 MARK_MIGRATION = MIGRATION.with_name("20261123_stamp_generated_origin.py")
 
 

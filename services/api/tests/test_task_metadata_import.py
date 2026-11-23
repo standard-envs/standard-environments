@@ -28,7 +28,10 @@ from ge_api.testing import write_bundle
 from ge_core.models.task import TaskProvenance
 
 GENERATOR = {"plugin": "0.1.6", "model": "claude-haiku-5-5", "prompt_sha256": "ab12"}
-MIGRATION = Path("services/api/migrations/versions/20261106_task_metadata_documents.py")
+MIGRATION = (
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261106_task_metadata_documents.py"
+)
 
 
 def test_the_migration_follows_its_parent_and_cascades_from_tasks() -> None:
@@ -47,8 +50,9 @@ def test_the_migration_follows_its_parent_and_cascades_from_tasks() -> None:
 
 def test_the_search_text_migration_holds_the_models_expression() -> None:
     """The migration keeps its own copy, which must be what the model says is stored."""
-    path = Path(
-        "services/api/migrations/versions/20261108_task_metadata_search_text.py"
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261108_task_metadata_search_text.py"
     )
     spec = importlib.util.spec_from_file_location("task_metadata_search_text", path)
     assert spec and spec.loader

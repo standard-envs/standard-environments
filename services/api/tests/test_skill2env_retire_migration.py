@@ -10,7 +10,10 @@ import sqlalchemy as sa
 from alembic import command
 from test_migrations import _alembic_config
 
-PATH = Path("services/api/migrations/versions/20261121_skill2env_retire_live_jobs.py")
+PATH = (
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261121_skill2env_retire_live_jobs.py"
+)
 ERROR = "Skill2Env was removed on 2026-11-21; this conversion did not finish"
 CHECK = "ck_job_submissions_skill2env_retired"
 JOB = sa.text(
