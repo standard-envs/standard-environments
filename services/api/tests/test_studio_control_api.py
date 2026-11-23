@@ -6,7 +6,7 @@ import asyncio
 import dataclasses
 import json
 from collections.abc import AsyncIterator, Mapping
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,14 +18,24 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.session import SESSION_AUTOFLUSH
-from ge_api.db.tables import EndpointModel, ModelEndpoint
+from ge_api.db.tables import (
+    EndpointModel,
+    JobGatewayRoute,
+    JobSubmission,
+    ModelEndpoint,
+    StudioLoadJob,
+)
 from ge_api.deps import get_session
+from ge_api.routers.studio_control import stop_loads
 from ge_api.services.endpoints import EndpointRefused
-from ge_api.testing import SuiteSession, as_user
+from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+from ge_api.services.worker_wakes import LIVE_CHANNEL, worker_wakes
+from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import RelaySettings
+from ge_core.ports.runner import RunStatus
 
 FIXTURES = (
     Path(__file__).parent.parent.parent.parent
@@ -125,6 +135,7 @@ class BlockingLoadServer(FakeServer):
     def __init__(self, routes: Mapping[tuple[str, str], tuple[int, Any]]) -> None:
         super().__init__(routes)
         self.release = asyncio.Event()
+        self.reached = asyncio.Event()
 
     async def request(
         self,
@@ -137,6 +148,7 @@ class BlockingLoadServer(FakeServer):
         json_body: Mapping[str, Any] | None = None,
     ) -> HttpResponse:
         if method == "POST" and url.endswith("/v1/load"):
+            self.reached.set()
             await self.release.wait()
         return await super().request(
             method,
@@ -197,30 +209,18 @@ def _fake_ca(tmp_path: Path) -> Path:
     return ca
 
 
-class _FlushOnlyRequestSession(SuiteSession):
-    """The suite session with its commit replaced by a flush, so a route's commit
-    cannot release a savepoint that a background load holds on the shared connection."""
-
-    async def commit(self) -> None:
-        """Write the pending rows without ending the test transaction."""
-        await self._session.flush()
-
-
-def _no_commit_session(override):
-    """Wrap the suite's request override so each request's session flushes on commit."""
-
-    async def _override() -> AsyncIterator[Any]:
-        """Yield the wrapped session with its commit replaced by a flush."""
-        async for suite in override():
-            yield _FlushOnlyRequestSession(suite)
-
-    return _override
+@pytest.fixture
+async def session(isolated_engine) -> AsyncIterator[AsyncSession]:
+    """Use real commits in a unique physical database owned by this test."""
+    async with async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
+    )() as inspection:
+        yield inspection
 
 
 @pytest.fixture(autouse=True)
-async def relay_services(api_app, tmp_path, session: AsyncSession):
-    """A temp secret store, a mocked LiteLLM control plane, and a
-    sessionmaker bound to the test transaction for background loads."""
+async def relay_services(api_app, tmp_path, session: AsyncSession, users):
+    """Run request and task transactions independently on this test's database."""
 
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/model/update":
@@ -255,25 +255,100 @@ async def relay_services(api_app, tmp_path, session: AsyncSession):
     api_app.state.endpoint_resolver = FakeResolver({"models.example.com": ("1.1.1.1",)})
     api_app.state.endpoint_transport = None
     api_app.state.studio_loads = {}
-    # Background loads open a "fresh" session; bind it to the same
-    # connection as the test transaction so its writes are visible here
-    # and roll back with everything else.
+    await session.commit()
     api_app.state.sessionmaker = async_sessionmaker(
-        bind=await session.connection(),
+        bind=session.bind,
         expire_on_commit=False,
         autoflush=SESSION_AUTOFLUSH,
-        join_transaction_mode="create_savepoint",
     )
-    # Review (#1448): the unload 409 test passes with its route's commit deleted,
-    # wrapper or not: the suite override never rolls back a failed request and
-    # flushes before the next, so a flush-only commit hides nothing it could catch.
-    api_app.dependency_overrides[get_session] = _no_commit_session(
-        api_app.dependency_overrides[get_session]
+
+    async def committed_request() -> AsyncIterator[AsyncSession]:
+        """Publish test setup, then match production request commit and rollback."""
+        await session.commit()
+        session.expire_all()
+        async with api_app.state.sessionmaker() as request_session:
+            try:
+                yield request_session
+                await request_session.commit()
+            except BaseException:
+                await request_session.rollback()
+                raise
+
+    api_app.dependency_overrides[get_session] = committed_request
+    listener = TaskShareAuthorizationListener(
+        session.bind.url.render_as_string(hide_password=False),
+        channels={LIVE_CHANNEL: worker_wakes.receive},
+        on_reconnect=(worker_wakes.resync,),
+        on_disconnect=(worker_wakes.disconnect,),
     )
-    yield
-    api_app.state.endpoint_transport = None
-    api_app.state.endpoint_resolver = None
-    api_app.state.studio_loads = {}
+    await listener.start()
+    assert listener.connected
+    worker_wakes.resync()
+    try:
+        yield
+    finally:
+        await stop_loads(api_app)
+        await listener.close()
+        worker_wakes.disconnect()
+        await http.aclose()
+        api_app.state.endpoint_transport = None
+        api_app.state.endpoint_resolver = None
+
+
+async def _stored_job(api_app, endpoint_id) -> StudioLoadJob | None:
+    """Read a committed outcome independently of this process's task handles."""
+    async with api_app.state.sessionmaker() as reader:
+        return await reader.get(StudioLoadJob, UUID(str(endpoint_id)))
+
+
+async def _seed_job(
+    api_app,
+    endpoint_id,
+    request_id,
+    alias,
+    started_at,
+    *,
+    state="loading",
+    error=None,
+    phase=None,
+) -> StudioLoadJob:
+    """Seed durable identity/outcome and derive a use wait from a real running route."""
+    async with api_app.state.sessionmaker() as writer:
+        endpoint = await writer.get(ModelEndpoint, UUID(str(endpoint_id)))
+        model_id = await writer.scalar(
+            sa.select(EndpointModel.model_id).where(
+                EndpointModel.gateway_alias == alias
+            )
+        )
+        row = StudioLoadJob(
+            endpoint_id=endpoint.endpoint_id,
+            load_request_id=request_id,
+            gateway_alias=alias,
+            model_id=model_id or "fixture/model",
+            started_at=started_at,
+            state=state,
+            error=error,
+        )
+        await writer.merge(row)
+        endpoint.studio_load_expires_at = (
+            datetime.now(UTC) + timedelta(minutes=20) if state == "loading" else None
+        )
+        if phase is not None:
+            writer.add(
+                JobSubmission(
+                    submitted_by=endpoint.user_id,
+                    status=RunStatus.RUNNING,
+                    harbor_job_config={},
+                    gateway_route=JobGatewayRoute(
+                        gateway_id="https://gateway.example",
+                        key_alias=request_id,
+                        model=alias,
+                        secret_ref=f"secret://gateway/{request_id}",
+                    ),
+                )
+            )
+        await writer.commit()
+        return row
 
 
 async def _create_studio_endpoint(client, headers) -> str:
@@ -364,9 +439,10 @@ async def test_load_on_a_studio_endpoint_sends_the_exact_body_and_refreshes(
     )
     assert load.status_code == 202, load.text
     assert load.json()["state"] in {"loading", "loaded"}
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
-    assert job.task is not None
-    await job.task
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    assert task is not None
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "loaded"
 
     method, _origin, path, sent_body = next(
@@ -447,14 +523,14 @@ async def test_progress_reports_loading_until_the_post_load_refresh_commits(
     assert load.status_code == 202, load.text
 
     await asyncio.wait_for(blocking.reached.wait(), timeout=2)
-    # `progress()` reports exactly `job.state` for a tracked job; read it
-    # directly rather than a concurrent request sharing the held session's
-    # single connection (`join_transaction_mode="create_savepoint"`).
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    # Read the shared outcome while refresh still holds its own transaction.
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "loading"
 
     blocking.release.set()
-    await job.task
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "loaded"
 
     after = await client.get(
@@ -515,15 +591,10 @@ async def _start_blocked_load(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
 
-    async def resolved() -> None:
-        """Wait until the load task has found where Studio is."""
-        while job.follow is None:
-            await asyncio.sleep(0.01)
-
-    await asyncio.wait_for(resolved(), timeout=2)
-    return endpoint_id, alias, blocking, job
+    await asyncio.wait_for(blocking.reached.wait(), timeout=2)
+    return endpoint_id, alias, blocking, task
 
 
 async def test_a_loading_jobs_progress_is_read_from_studio_when_asked(
@@ -536,7 +607,7 @@ async def test_a_loading_jobs_progress_is_read_from_studio_when_asked(
     asks it: the numbers are Studio's reply each time, not a copy kept on a clock."""
     headers = as_user(users["contributor"])
     progress = dict(IN_FLIGHT_PROGRESS)
-    endpoint_id, alias, blocking, job = await _start_blocked_load(
+    endpoint_id, alias, blocking, task = await _start_blocked_load(
         client, headers, api_app, progress
     )
     url = f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress"
@@ -554,7 +625,7 @@ async def test_a_loading_jobs_progress_is_read_from_studio_when_asked(
     assert len(asked) == 2
 
     blocking.release.set()
-    await job.task
+    await task
     row = ModelEndpoint.endpoint_id == UUID(endpoint_id)
     lease = await session.scalar(
         sa.select(ModelEndpoint.studio_load_expires_at).where(row)
@@ -585,12 +656,12 @@ async def test_a_running_load_schedules_no_timer(
 
     monkeypatch.setattr(asyncio, "sleep", sleep)
     headers = as_user(users["contributor"])
-    _, _, blocking, job = await _start_blocked_load(
+    _, _, blocking, task = await _start_blocked_load(
         client, headers, api_app, dict(IN_FLIGHT_PROGRESS)
     )
     await real_sleep(0.1)
     blocking.release.set()
-    await job.task
+    await task
     assert slept == []
 
 
@@ -602,7 +673,7 @@ async def test_a_failed_studio_read_leaves_a_loading_job_loading_without_numbers
     """A read Studio does not answer is not an empty snapshot and not a 502: the job
     is still loading, and the page shows no numbers until a read succeeds."""
     headers = as_user(users["contributor"])
-    endpoint_id, alias, blocking, job = await _start_blocked_load(
+    endpoint_id, alias, blocking, task = await _start_blocked_load(
         client, headers, api_app, dict(IN_FLIGHT_PROGRESS)
     )
     url = f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress"
@@ -618,7 +689,7 @@ async def test_a_failed_studio_read_leaves_a_loading_job_loading_without_numbers
     assert failed.json()["fraction"] is None
     assert failed.json()["bytes_loaded"] is None
     blocking.release.set()
-    await job.task
+    await task
 
 
 async def test_progress_reports_the_jobs_wait_text_with_no_studio_numbers(
@@ -628,7 +699,6 @@ async def test_progress_reports_the_jobs_wait_text_with_no_studio_numbers(
 ) -> None:
     """A load waiting for running trials has not reached Studio, so there are no
     numbers, but the page still reads why nothing is moving."""
-    from ge_api.services.studio_control import StudioLoadJob
 
     headers = as_user(users["contributor"])
     api_app.state.endpoint_transport = FakeServer(
@@ -643,8 +713,8 @@ async def test_progress_reports_the_jobs_wait_text_with_no_studio_numbers(
     (model,) = (await _refresh(client, headers, endpoint_id))["models"]
     alias = model["gateway_alias"]
     waiting = "waiting for running trials before applying settings"
-    api_app.state.studio_loads[UUID(endpoint_id)] = StudioLoadJob(
-        "req-wait", alias, datetime.now(UTC), phase=waiting
+    await _seed_job(
+        api_app, endpoint_id, "req-wait", alias, datetime.now(UTC), phase=waiting
     )
     read = await client.get(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
@@ -656,10 +726,13 @@ async def test_progress_reports_the_jobs_wait_text_with_no_studio_numbers(
     assert read.json()["fraction"] is None
 
 
+@pytest.mark.parametrize("registry_exists", [False, True])
 async def test_a_progress_read_of_a_load_no_job_tracks_registers_nothing(
     client: httpx.AsyncClient,
     users: dict[str, str],
     api_app,
+    monkeypatch,
+    registry_exists: bool,
 ) -> None:
     """A load another process started (or one whose process died) is reported from
     Studio's reply; this process adopts nothing and follows nothing."""
@@ -677,6 +750,15 @@ async def test_a_progress_read_of_a_load_no_job_tracks_registers_nothing(
     (model,) = (await _refresh(client, headers, endpoint_id))["models"]
     alias = model["gateway_alias"]
     server.routes[("GET", "/v1/load-progress")] = (200, dict(IN_FLIGHT_PROGRESS))
+    registry = api_app.state.studio_loads
+    if not registry_exists:
+        del api_app.state.studio_loads
+
+    def reject_registry_access(request):
+        """A progress GET must never consult the task-handle registry."""
+        raise AssertionError("progress accessed the Studio task registry")
+
+    monkeypatch.setattr("ge_api.routers.studio_control._jobs", reject_registry_access)
     read = await client.get(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
         headers=headers,
@@ -684,7 +766,11 @@ async def test_a_progress_read_of_a_load_no_job_tracks_registers_nothing(
     assert read.status_code == 200, read.text
     assert read.json()["state"] == "loading"
     assert read.json()["fraction"] == 0.5
-    assert UUID(endpoint_id) not in api_app.state.studio_loads
+    if registry_exists:
+        assert api_app.state.studio_loads is registry
+        assert registry == {}
+    else:
+        assert not hasattr(api_app.state, "studio_loads")
 
 
 async def test_a_refresh_crash_fails_the_job_instead_of_stranding_it_loading(
@@ -731,8 +817,9 @@ async def test_a_refresh_crash_fails_the_job_instead_of_stranding_it_loading(
     )
     assert load.status_code == 202, load.text
 
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "failed"
     assert job.error == "model loaded but the endpoint refresh failed: disk full"
 
@@ -803,7 +890,7 @@ async def test_a_failed_refresh_clears_the_previously_loaded_alias(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    await api_app.state.studio_loads[_uuid.UUID(endpoint_id)].task
+    await api_app.state.studio_loads[_uuid.UUID(endpoint_id)]
 
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
     assert listed.status_code == 200, listed.text
@@ -854,9 +941,10 @@ async def test_a_settings_mismatch_after_load_names_the_mismatch_not_a_refresh(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await task
 
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "failed"
     assert job.error.startswith("Studio model: requested ")
     assert "Settings were not applied." in job.error
@@ -918,8 +1006,9 @@ async def test_a_partial_refresh_commit_failure_fails_the_job(
     )
     assert load.status_code == 202, load.text
 
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "failed"
     assert "partial refresh commit failed" in job.error
 
@@ -980,8 +1069,9 @@ async def test_a_failed_post_load_probe_fails_the_job_instead_of_loaded(
     )
     assert load.status_code == 202, load.text
 
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "failed"
     assert reason.value in job.error
 
@@ -1073,8 +1163,8 @@ async def test_a_second_load_while_one_is_in_flight_is_refused(
     assert "already in progress" in second.json()["detail"]
 
     blocking.release.set()
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await task
 
 
 async def test_unload_sends_model_path_and_refreshes(
@@ -1396,8 +1486,9 @@ async def test_a_transport_exception_during_load_fails_the_job_and_unblocks_next
         headers=headers,
     )
     assert first.status_code == 202, first.text
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "failed"
     assert job.error
 
@@ -1407,9 +1498,9 @@ async def test_a_transport_exception_during_load_fails_the_job_and_unblocks_next
         headers=headers,
     )
     assert second.status_code == 202, second.text
-    # The failed load now clears flags through the shared test connection (440);
-    # settle it before teardown reuses that connection.
-    await api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)].task
+    # The task sessionmaker binds to session.bind, so the load task has its own
+    # session; settle it before teardown closes the engine under it.
+    await api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
 
 
 async def test_load_progress_with_no_job_derives_loading_from_the_live_phase(
@@ -1539,13 +1630,14 @@ async def test_unload_clears_the_job_registry_entry(
     )
     assert load.status_code == 202, load.text
     endpoint_uuid = __import__("uuid").UUID(endpoint_id)
-    job = api_app.state.studio_loads[endpoint_uuid]
-    await job.task
+    task = api_app.state.studio_loads[endpoint_uuid]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "loaded"
     # A load still waiting for running trials (PR 766, Codex): unload must cancel
     # it, or it sends /v1/load once they drain and the model is resident again.
     waiting = asyncio.create_task(asyncio.sleep(3600))
-    job.task = waiting
+    api_app.state.studio_loads[endpoint_uuid] = waiting
 
     fake.routes[("POST", "/v1/unload")] = (
         200,
@@ -1561,6 +1653,7 @@ async def test_unload_clears_the_job_registry_entry(
     )
     assert unloaded.status_code == 200, unloaded.text
     assert endpoint_uuid not in api_app.state.studio_loads
+    assert await _stored_job(api_app, endpoint_id) is None
     await asyncio.sleep(0)
     assert waiting.cancelled()
 
@@ -1618,15 +1711,22 @@ async def test_unload_keeps_another_aliases_queued_load(
     )
     assert load.status_code == 202, load.text
     endpoint_uuid = __import__("uuid").UUID(endpoint_id)
-    job = api_app.state.studio_loads[endpoint_uuid]
-    await job.task
+    task = api_app.state.studio_loads[endpoint_uuid]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "loaded"
     # A load still waiting for running trials (PR 766, Codex): unload must cancel
     # it, or it sends /v1/load once they drain and the model is resident again.
     waiting = asyncio.create_task(asyncio.sleep(3600))
-    job.task = waiting
+    api_app.state.studio_loads[endpoint_uuid] = waiting
     # Gitar (PR 766): the tracked load is another alias's, queued behind trials.
-    job.gateway_alias = "sh-another-alias"
+    async with api_app.state.sessionmaker() as writer:
+        await writer.execute(
+            sa.update(StudioLoadJob)
+            .where(StudioLoadJob.endpoint_id == endpoint_uuid)
+            .values(gateway_alias="sh-another-alias")
+        )
+        await writer.commit()
 
     fake.routes[("POST", "/v1/unload")] = (
         200,
@@ -1641,10 +1741,13 @@ async def test_unload_keeps_another_aliases_queued_load(
         f"/settings/endpoints/{endpoint_id}/models/{alias}/unload", headers=headers
     )
     assert unloaded.status_code == 200, unloaded.text
-    assert api_app.state.studio_loads[endpoint_uuid] is job
+    assert api_app.state.studio_loads[endpoint_uuid] is waiting
+    retained = await _stored_job(api_app, endpoint_id)
+    assert retained.gateway_alias == "sh-another-alias"
     await asyncio.sleep(0)
     assert not waiting.cancelled()
     waiting.cancel()
+    await asyncio.gather(waiting, return_exceptions=True)
 
 
 async def test_unload_translates_a_studio_error_to_502(
@@ -1733,8 +1836,9 @@ async def test_load_progress_for_a_different_alias_is_not_reported_as_the_tracke
         headers=headers,
     )
     assert load_a.status_code == 202, load_a.text
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "loaded"
     assert job.gateway_alias == alias_a
 
@@ -1810,8 +1914,9 @@ async def test_a_partial_gateway_refusal_after_load_still_persists_first_row(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[__import__("uuid").UUID(endpoint_id)]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "loaded"
 
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
@@ -1828,8 +1933,6 @@ async def test_revoking_an_endpoint_evicts_its_load_job(
 ) -> None:
     from datetime import UTC, datetime
 
-    from ge_api.services.studio_control import StudioLoadJob
-
     headers = as_user(users["contributor"])
     api_app.state.endpoint_transport = FakeServer(
         {
@@ -1842,13 +1945,14 @@ async def test_revoking_an_endpoint_evicts_its_load_job(
     endpoint_id = await _create_studio_endpoint(client, headers)
     endpoint_uuid = __import__("uuid").UUID(endpoint_id)
     # A terminal job left over from an earlier load, not tied to this revoke.
-    api_app.state.studio_loads[endpoint_uuid] = StudioLoadJob(
-        "req-x", "some-alias", datetime.now(UTC), state="loaded"
+    await _seed_job(
+        api_app, endpoint_id, "req-x", "some-alias", datetime.now(UTC), state="loaded"
     )
 
     revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
     assert revoked.status_code == 200, revoked.text
     assert endpoint_uuid not in api_app.state.studio_loads
+    assert await _stored_job(api_app, endpoint_id) is None
 
 
 async def test_revoking_an_endpoint_cancels_its_loading_task(
@@ -1888,24 +1992,23 @@ async def test_revoking_an_endpoint_cancels_its_loading_task(
     )
     assert load.status_code == 202, load.text
     endpoint_uuid = __import__("uuid").UUID(endpoint_id)
-    job = api_app.state.studio_loads[endpoint_uuid]
-    assert not job.task.done()
+    task = api_app.state.studio_loads[endpoint_uuid]
+    assert not task.done()
 
     revoked = await client.delete(f"/settings/endpoints/{endpoint_id}", headers=headers)
     assert revoked.status_code == 200, revoked.text
 
-    _done, pending = await asyncio.wait([job.task], timeout=2)
-    assert not pending, "job.task did not finish (was it cancelled?)"
-    assert job.task.cancelled()
+    _done, pending = await asyncio.wait([task], timeout=2)
+    assert not pending, "task did not finish (was it cancelled?)"
+    assert task.cancelled()
     assert endpoint_uuid not in api_app.state.studio_loads
+    assert await _stored_job(api_app, endpoint_id) is None
 
 
 async def test_unload_evicts_the_job_and_persists_partial_state_on_refusal(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
     from datetime import UTC, datetime
-
-    from ge_api.services.studio_control import StudioLoadJob
 
     headers = as_user(users["contributor"])
     api_app.state.endpoint_transport = FakeServer(
@@ -1923,8 +2026,8 @@ async def test_unload_evicts_the_job_and_persists_partial_state_on_refusal(
     alias_b = by_model_id["unsloth/Qwen3.5-4B-GGUF"]["gateway_alias"]
 
     endpoint_uuid = __import__("uuid").UUID(endpoint_id)
-    api_app.state.studio_loads[endpoint_uuid] = StudioLoadJob(
-        "req-x", alias_a, datetime.now(UTC), state="loaded"
+    await _seed_job(
+        api_app, endpoint_id, "req-x", alias_a, datetime.now(UTC), state="loaded"
     )
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -1961,6 +2064,7 @@ async def test_unload_evicts_the_job_and_persists_partial_state_on_refusal(
     )
     assert resp.status_code == 409, resp.text
     assert endpoint_uuid not in api_app.state.studio_loads
+    assert await _stored_job(api_app, endpoint_id) is None
 
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
     aliases = {m["gateway_alias"] for m in listed.json()["models"]}
@@ -1972,8 +2076,6 @@ async def test_progress_reports_a_terminal_job_when_studio_is_unreachable(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:
     from datetime import UTC, datetime
-
-    from ge_api.services.studio_control import StudioLoadJob
 
     headers = as_user(users["contributor"])
     api_app.state.endpoint_transport = FakeServer(
@@ -1989,9 +2091,14 @@ async def test_progress_reports_a_terminal_job_when_studio_is_unreachable(
     (model,) = body["models"]
     alias = model["gateway_alias"]
 
-    endpoint_uuid = __import__("uuid").UUID(endpoint_id)
-    api_app.state.studio_loads[endpoint_uuid] = StudioLoadJob(
-        "req-x", alias, datetime.now(UTC), state="failed", error="boom from studio"
+    await _seed_job(
+        api_app,
+        endpoint_id,
+        "req-x",
+        alias,
+        datetime.now(UTC),
+        state="failed",
+        error="boom from studio",
     )
 
     class RaisingServer(FakeServer):
@@ -2088,8 +2195,8 @@ async def test_progress_for_an_idle_alias_while_another_loads_is_idle_with_no_pa
 
     blocking.release.set()
     endpoint_uuid = __import__("uuid").UUID(endpoint_id)
-    job = api_app.state.studio_loads[endpoint_uuid]
-    await job.task
+    task = api_app.state.studio_loads[endpoint_uuid]
+    await task
 
 
 async def test_a_routing_change_during_load_fails_the_job_and_skips_refresh(
@@ -2139,8 +2246,9 @@ async def test_a_routing_change_during_load_fails_the_job_and_skips_refresh(
 
     blocking.release.set()
     endpoint_uuid = __import__("uuid").UUID(endpoint_id)
-    job = api_app.state.studio_loads[endpoint_uuid]
-    await job.task
+    task = api_app.state.studio_loads[endpoint_uuid]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "failed"
     assert job.error == "endpoint routing changed during load"
 
@@ -2150,8 +2258,6 @@ async def test_a_stale_loaded_job_is_reconciled_with_live_status(
 ) -> None:
     from datetime import UTC, datetime
     from uuid import UUID
-
-    from ge_api.services.studio_control import StudioLoadJob
 
     headers = as_user(users["contributor"])
     api_app.state.endpoint_transport = FakeServer(
@@ -2168,8 +2274,8 @@ async def test_a_stale_loaded_job_is_reconciled_with_live_status(
     alias = model["gateway_alias"]
 
     # A load this process completed, but Studio has since dropped the model.
-    api_app.state.studio_loads[UUID(endpoint_id)] = StudioLoadJob(
-        "req-x", alias, datetime.now(UTC), state="loaded"
+    await _seed_job(
+        api_app, endpoint_id, "req-x", alias, datetime.now(UTC), state="loaded"
     )
     api_app.state.endpoint_transport = FakeServer(
         {
@@ -2184,6 +2290,8 @@ async def test_a_stale_loaded_job_is_reconciled_with_live_status(
     assert resp.status_code == 200, resp.text
     assert resp.json()["state"] == "idle"
     assert UUID(endpoint_id) not in api_app.state.studio_loads
+    historical = await _stored_job(api_app, endpoint_id)
+    assert historical.state == "loaded"
 
 
 async def test_progress_with_no_job_translates_a_transport_failure_to_502(
@@ -2275,16 +2383,27 @@ async def test_a_cancelled_load_clears_the_loaded_alias_too(
     )
     assert load.status_code == 202, load.text
 
-    job = api_app.state.studio_loads[_uuid.UUID(endpoint_id)]
+    task = api_app.state.studio_loads[_uuid.UUID(endpoint_id)]
     await started.wait()
-    job.task.cancel()
+    task.cancel()
     with pytest.raises(_asyncio.CancelledError):
-        await job.task
+        await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "loading"
+    async with api_app.state.sessionmaker() as reader:
+        endpoint = await reader.get(ModelEndpoint, _uuid.UUID(endpoint_id))
+        assert endpoint.studio_load_expires_at is None
 
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
     assert listed.status_code == 200, listed.text
     assert all(row["loaded"] is not True for row in listed.json()["models"])
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{second['gateway_alias']}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "failed"
+    assert "interrupted" in progress.json()["error"].lower()
 
 
 async def test_a_dropped_connection_after_the_load_was_sent_clears_the_loaded_alias(
@@ -2360,8 +2479,9 @@ async def test_a_dropped_connection_after_the_load_was_sent_clears_the_loaded_al
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[_uuid.UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[_uuid.UUID(endpoint_id)]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "failed"
     assert any(call[0] == "POST" and call[2] == "/v1/load" for call in server.calls)
 
@@ -2420,32 +2540,35 @@ async def test_a_failed_load_stays_exclusive_until_its_flag_clear_lands(
         }
     )
     release = asyncio.Event()
-    original_clear = studio_control._clear_loaded_flags
+    cleanup_reached = asyncio.Event()
+    original_finish = studio_control._finish_load
 
-    async def held_clear(sessionmaker: Any, endpoint: Any) -> None:
+    async def held_finish(*args: Any, **kwargs: Any) -> None:
+        """Hold cleanup before the failure and lease clear commit together."""
+        cleanup_reached.set()
         await release.wait()
-        await original_clear(sessionmaker, endpoint)
+        await original_finish(*args, **kwargs)
 
-    monkeypatch.setattr(studio_control, "_clear_loaded_flags", held_clear)
+    monkeypatch.setattr(studio_control, "_finish_load", held_finish)
     url = f"/settings/endpoints/{endpoint_id}/models/{second['gateway_alias']}/load"
     payload = {"context_length": 65536, "lanes": 4}
     first = await client.post(url, json=payload, headers=headers)
     assert first.status_code == 202, first.text
-    job = api_app.state.studio_loads[_uuid.UUID(endpoint_id)]
-    for _ in range(200):
-        if job.state == "failed":
-            break
-        await asyncio.sleep(0.01)
-    assert job.state == "failed"
+    task = api_app.state.studio_loads[_uuid.UUID(endpoint_id)]
+    await asyncio.wait_for(cleanup_reached.wait(), timeout=2)
+    job = await _stored_job(api_app, endpoint_id)
+    assert job.state == "loading"
 
     retry = await client.post(url, json=payload, headers=headers)
 
     assert retry.status_code == 409, retry.text
     release.set()
-    await job.task
+    await task
+    job = await _stored_job(api_app, endpoint_id)
+    assert job.state == "failed"
     accepted = await client.post(url, json=payload, headers=headers)
     assert accepted.status_code == 202, accepted.text
-    await api_app.state.studio_loads[_uuid.UUID(endpoint_id)].task
+    await api_app.state.studio_loads[_uuid.UUID(endpoint_id)]
 
 
 async def test_load_refuses_silent_context_reduction_and_retains_requested_settings(
@@ -2487,8 +2610,9 @@ async def test_load_refuses_silent_context_reduction_and_retains_requested_setti
         headers=headers,
     )
     assert response.status_code == 202
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "failed"
     assert "requested 128000, actual 4096" in job.error
     listed = await client.get(f"/settings/endpoints/{endpoint_id}", headers=headers)
@@ -2518,7 +2642,114 @@ async def test_load_refuses_silent_context_reduction_and_retains_requested_setti
         headers=headers,
     )
     assert progress.status_code == 200
+    assert progress.json()["state"] == "failed"
+    assert "requested 128000, actual 4096" in progress.json()["error"]
+    status["cache_type_kv"] = "q8_0"
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200
     assert progress.json()["state"] == "loaded"
+
+
+async def test_verified_live_progress_preserves_failed_load_outcome(
+    client: httpx.AsyncClient, users: dict[str, str], api_app
+) -> None:
+    """Verified live settings win the display without rewriting stored facts."""
+    headers = as_user(users["contributor"])
+    server = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    api_app.state.endpoint_transport = server
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    model = (await _refresh(client, headers, endpoint_id))["models"][0]
+    alias = model["gateway_alias"]
+    failure = "Studio model: requested 128000, actual 4096. Settings were not applied."
+    await _seed_job(
+        api_app,
+        endpoint_id,
+        "req-failed-settings",
+        alias,
+        datetime.now(UTC),
+        state="failed",
+        error=failure,
+    )
+    async with api_app.state.sessionmaker() as writer:
+        await writer.execute(
+            sa.update(EndpointModel)
+            .where(EndpointModel.endpoint_id == UUID(endpoint_id))
+            .values(
+                loaded=False,
+                context_length=4096,
+                requested_load_options={"context_length": 128000, "lanes": 1},
+            )
+        )
+        await writer.commit()
+    async with api_app.state.sessionmaker() as reader:
+        before_job = (
+            await reader.execute(
+                sa.select(*StudioLoadJob.__table__.c).where(
+                    StudioLoadJob.endpoint_id == UUID(endpoint_id)
+                )
+            )
+        ).one()
+        before_model = (
+            await reader.execute(
+                sa.select(*EndpointModel.__table__.c).where(
+                    EndpointModel.endpoint_id == UUID(endpoint_id)
+                )
+            )
+        ).one()
+    server.routes.update(
+        {
+            ("GET", "/v1/status"): (
+                200,
+                {
+                    **UNSLOTH_STUDIO_STATUS_IDLE,
+                    "active_model": model["model_id"],
+                    "model_identifier": model["model_id"],
+                    "is_gguf": True,
+                    "gguf_variant": "UD-IQ1_M",
+                    "context_length": 128000,
+                    "parallel_slots": 1,
+                },
+            ),
+            ("GET", "/v1/load-progress"): (200, {"phase": None}),
+        }
+    )
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "loaded"
+    assert progress.json()["error"] is None
+    async with api_app.state.sessionmaker() as reader:
+        after_job = (
+            await reader.execute(
+                sa.select(*StudioLoadJob.__table__.c).where(
+                    StudioLoadJob.endpoint_id == UUID(endpoint_id)
+                )
+            )
+        ).one()
+        after_model = (
+            await reader.execute(
+                sa.select(*EndpointModel.__table__.c).where(
+                    EndpointModel.endpoint_id == UUID(endpoint_id)
+                )
+            )
+        ).one()
+    assert after_job.state == "failed"
+    assert after_job.error == failure
+    assert after_job == before_job
+    assert after_model.loaded is False
+    assert after_model.context_length == 4096
+    assert after_model == before_model
 
 
 @pytest.mark.parametrize("changed_variant", [False, True])
@@ -2575,8 +2806,9 @@ async def test_terminal_load_progress_verifies_live_settings_after_alias_change(
         json={"context_length": 128000, "lanes": 1, "gguf_variant": variant},
     )
     assert loaded.status_code == 202, loaded.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
-    await job.task
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
+    await task
+    job = await _stored_job(api_app, endpoint_id)
     assert job.state == "loaded", job.error
     url = f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress"
     verified = await client.get(url, headers=headers)
@@ -2601,7 +2833,6 @@ async def test_load_rechecks_routing_after_running_trials_drain(
     changed: str,
 ) -> None:
     """An edit or remote revoke while draining prevents a stale-server load."""
-    from datetime import UTC, datetime
     from unittest.mock import AsyncMock
     from uuid import UUID
 
@@ -2652,16 +2883,20 @@ async def test_load_rechecks_routing_after_running_trials_drain(
         json={"context_length": 128000, "lanes": 1},
     )
     assert accepted.status_code == 202
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
     await asyncio.wait_for(draining.wait(), timeout=2)
-    if changed != "unchanged":
+    if changed == "revoked_at":
+        revoked = await client.delete(
+            f"/settings/endpoints/{endpoint_id}", headers=headers
+        )
+        assert revoked.status_code == 200, revoked.text
+        assert revoked.json()["status"] == "revoked"
+    elif changed != "unchanged":
         value = {
             "public_url": "https://replacement.example.com",
             "upstream_key_secret_ref": "replaced-credential",
-            "revoked_at": datetime.now(UTC),
         }[changed]
         updates = {changed: value}
-        if changed == "revoked_at":
-            updates["status"] = "revoked"
         await session.execute(
             sa.update(ModelEndpoint)
             .where(ModelEndpoint.endpoint_id == UUID(endpoint_id))
@@ -2669,12 +2904,99 @@ async def test_load_rechecks_routing_after_running_trials_drain(
         )
         await session.commit()
     release.set()
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
-    await job.task
+    if changed == "revoked_at":
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        await task
     sent = any(call[0] == "POST" and call[2] == "/v1/load" for call in fake.calls)
     assert sent is (changed == "unchanged")
     if changed == "unchanged":
+        job = await _stored_job(api_app, endpoint_id)
         assert job.state == "loaded", job.error
+    elif changed == "revoked_at":
+        assert await _stored_job(api_app, endpoint_id) is None
+        async with api_app.state.sessionmaker() as reader:
+            endpoint = await reader.get(ModelEndpoint, UUID(endpoint_id))
+            assert endpoint.revoked_at is not None
+            assert endpoint.studio_load_expires_at is None
+        progress = await client.get(
+            f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+            headers=headers,
+        )
+        assert progress.status_code == 409, progress.text
+        assert progress.json()["detail"] == "a revoked endpoint cannot be controlled"
     else:
+        job = await _stored_job(api_app, endpoint_id)
         assert job.state == "failed"
         assert "endpoint routing changed before load" in job.error
+
+
+@pytest.mark.parametrize(
+    "old_argument", ["--a\tb", "--a b"], ids=["control", "printable"]
+)
+async def test_a_failed_clear_stays_failed_while_studio_holds_old_arguments(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, old_argument: str
+) -> None:
+    """A report of old arguments is a mismatch even when its text cannot be parsed."""
+    headers = as_user(users["contributor"])
+    api_app.state.endpoint_transport = FakeServer(
+        {
+            ("GET", "/v1/status"): (200, UNSLOTH_STUDIO_STATUS_IDLE),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+        }
+    )
+    endpoint_id = await _create_studio_endpoint(client, headers)
+    (model,) = (await _refresh(client, headers, endpoint_id))["models"]
+    alias = model["gateway_alias"]
+    held = {
+        **UNSLOTH_STUDIO_STATUS_IDLE,
+        "active_model": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "model_identifier": "unsloth/Qwen3.8-Flash-Next-GGUF",
+        "is_gguf": True,
+        "context_length": 65536,
+        "parallel_slots": 4,
+        "gguf_variant": "UD-IQ1_M",
+        "requested_llama_extra_args": [old_argument],
+    }
+    fake = FakeServer(
+        {
+            ("GET", "/v1/load-progress"): (
+                200,
+                {"phase": None, "bytes_loaded": 0, "bytes_total": 0, "fraction": 0.0},
+            ),
+            ("GET", "/v1/status"): (200, held),
+            ("GET", "/version"): (200, {"version": "0.1"}),
+            ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+            ("POST", "/v1/messages"): (400, {}),
+            ("POST", "/v1/load"): (
+                200,
+                _load_response("v1_load_response_flashnext_64k.json"),
+            ),
+        }
+    )
+    api_app.state.endpoint_transport = fake
+
+    async def load(arguments: list[str]) -> None:
+        """Send one load and wait for its task to finish."""
+        response = await client.post(
+            f"/settings/endpoints/{endpoint_id}/models/{alias}/load",
+            json={"context_length": 65536, "lanes": 4, "llama_extra_args": arguments},
+            headers=headers,
+        )
+        assert response.status_code == 202, response.text
+        await api_app.state.studio_loads[UUID(endpoint_id)]
+
+    await load([old_argument])
+    # The clearing load's post-load probe fails and Studio keeps its old arguments.
+    fake.routes[("GET", "/v1/models")] = (500, {})
+    await load([])
+    progress = await client.get(
+        f"/settings/endpoints/{endpoint_id}/models/{alias}/load-progress",
+        headers=headers,
+    )
+
+    assert progress.status_code == 200, progress.text
+    assert progress.json()["state"] == "failed"

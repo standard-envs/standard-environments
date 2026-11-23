@@ -2698,7 +2698,9 @@ and admission goes on. Optional load settings are not compared.
 
 Loads reserve `model_endpoints.studio_load_expires_at` under the worker admission
 transaction lock. Existing trials drain while new admissions wait; completion clears
-the reservation and a crashed process's reservation expires. Requested settings stay
+the reservation and a crashed process's reservation expires. The request identity and
+outcome are stored in `studio_load_jobs`; after expiry a queued run can start a new
+request under a new fence, without retrying the dead request. Requested settings stay
 separate from observed facts. The route freezes entry and judge context independently
 after apply; retries preserve both windows and admission rejects known-window drift.
 A variant rename updates the selection after successful or failed load verification

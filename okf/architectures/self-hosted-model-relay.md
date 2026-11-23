@@ -298,27 +298,41 @@ rows are never rewritten.
 6. **Load / unload (Unsloth Studio only, layer 1 of 3, 2026-09-15)** —
    `POST …/models/{alias}/load` guards `server_kind == unsloth_studio`,
    not revoked, and refuses a second load in flight (409); it fires
-   `POST /v1/load` in a background `asyncio.Task` tracked in a process-local
-   `app.state.studio_loads` dict keyed by endpoint id (no table — a restart
-   drops in-flight state, which is fine, since the progress route then reads
-   Studio's own `/v1/status`), because Studio's `/v1/load` blocks server-side until
+   `POST /v1/load` in a background `asyncio.Task` tracked locally by endpoint id,
+   because Studio's `/v1/load` blocks server-side until
    the model is resident. On completion it opens a fresh session and calls
    `refresh_endpoint`, the same probe-and-register path as a manual refresh,
    so `loaded`, `parallel_slots`, `context_length`, and quantization update
-   from the server's own `/v1/status`. `GET …/load-progress` reports the process-local
-   job's state and wait text, with the numbers (`phase`, bytes, fraction) read from
+   from the server's own `/v1/status`. `studio_load_jobs` stores the request identity,
+   alias, model, start time, outcome and scrubbed error for both API and worker;
+   its `loaded` outcome records that request's result, while `endpoint_models.loaded`
+   records current observed residency. A loading row with an expired or absent lease
+   reads as interrupted; a new request can replace it under the request fence.
+   A worker-started failure fails at most one queued job; its consumer is recorded
+   with that job's failure, without removing the page's outcome. A page-started
+   failure does not fail a queued job; a later load replaces the old outcome.
+   A verified live read can show a model as loaded after a failed request; the
+   stored outcome and observed residency are unchanged by that read.
+   `GET …/load-progress` reads the stored outcome and live wait text, with the numbers (`phase`, bytes, fraction) read from
    Studio's `/v1/load-progress` at the moment of the request and stored nowhere: Studio has
    no progress push and samples only when asked, so nothing reads it on a clock, and a
-   request to Studio that fails leaves the job `loading` with no numbers. A load no job
-   here tracks (another process's, or one whose process died) is reported from Studio's own
-   `/v1/load-progress` and `/v1/status` the same way. The page hears a load start and end
-   through the endpoint's `studio_load_expires_at` lease (set by `begin_load`, cleared by
-   the load task with a failure-only backoff) and the `loaded` flag, each sending the
+   request to Studio that fails leaves the job `loading` with no numbers. A load without a
+   stored job is reported from Studio's own `/v1/load-progress` and `/v1/status`.
+   The page hears a load start and end through committed `studio_load_jobs` writes,
+   the endpoint's lease and the `loaded` flag, each sending the
    `endpoints:` event (2026-11-07). While a load runs and its tab is visible, the load form
    reads this route again 2 s after each reply (Studio exposes progress only as a snapshot),
-   so the line keeps moving and a load whose API process died is still seen to end. `POST …/unload` sends `POST /v1/unload` then
+   so the line keeps moving. `POST …/unload` sends `POST /v1/unload` then
    refreshes the same way, and cancels a load of that endpoint still waiting
-   for running trials, which would otherwise send `/v1/load` once they drain. Each Studio
+   for running trials, which would otherwise send `/v1/load` once they drain; the
+   retirement also marks every alias not loaded and advances the lane-fact fence in its
+   own transaction (`evict_job(clear_loaded=True)`), because the cancelled task then finds
+   no row to clear them and a failed probe would leave them stale; a revoke retires the
+   row without that clear. A failed job whose live Studio reports an argument list that
+   was unreadable (control characters, or over the bound) stays failed, not loaded. A load
+   task is cancelled only by a committed row fact (its row gone, replaced or revoked, or
+   its lease changed): a lost change listener or a failed read cancels nothing, and a
+   failed read is read again with failure-only backoff that a wake cuts short. Each Studio
    call has one total deadline of `STUDIO_LOAD_TIMEOUT_SECONDS` (600 s), DNS lookup and key
    read included, because httpx's timeout bounds each read only (2026-11-21, PR 2499 parity:
    a server sending a byte at a time held a load task past its lease): the load task's
@@ -785,7 +799,9 @@ unscrubbed. The endpoint's key alone is always inside the budget. Every load req
 carries `llama_extra_args`, an empty list when the model has none: Studio keeps the
 previous load's arguments on a reload that leaves the list out (measured 2026-10-07,
 `okf/research/local-model-server-facts.md`), so until this change a cleared box in
-the load form cleared nothing.
+the load form cleared nothing. A failed save is shown as loaded only when the live
+report matches every optional field the request sent; an omitted argument report
+counts as an empty list, while unrequested text settings do not affect recovery.
 
 A run records them. Submission freezes the model's settings and its lanes on the
 job's route (`model_load_` columns and `model_parallel_slots`), both retry paths

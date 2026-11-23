@@ -22,7 +22,7 @@ from ge_api.db.tables import (
     ModelEndpoint,
     User,
 )
-from ge_api.services.studio_control import StudioLoadJob
+from ge_api.db.tables import StudioLoadJob as StudioLoadJobRow
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import RunnerSettings, Settings
 from ge_core.lanes import VM_LANES
@@ -750,12 +750,17 @@ async def test_manual_settings_hold_blocks_new_admissions_until_released(
     await session.flush()
     load_jobs = {}
     if local_state is not None:
-        load_jobs[endpoint.endpoint_id] = StudioLoadJob(
-            load_request_id="previous-load",
-            gateway_alias="sh-00000099-settings",
-            started_at=datetime.now(UTC) - timedelta(minutes=1),
-            state=local_state,
+        session.add(
+            StudioLoadJobRow(
+                endpoint_id=endpoint.endpoint_id,
+                model_id="unsloth/sh-00000099-settings",
+                load_request_id="previous-load",
+                gateway_alias="sh-00000099-settings",
+                started_at=datetime.now(UTC) - timedelta(minutes=1),
+                state=local_state,
+            )
         )
+        await session.flush()
     admission = await studio_admission_for_tick(session, load_jobs=load_jobs)
     assert admission.blocked_job_ids == [pending.job_id]
     assert admission.reservations == {}

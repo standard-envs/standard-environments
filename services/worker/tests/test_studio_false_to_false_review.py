@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.orm import selectinload
 
-from ge_api.db.tables import EndpointModel, ModelEndpoint, User
+from ge_api.db.tables import EndpointModel, ModelEndpoint, StudioLoadJob, User
 from ge_api.services.studio_control import begin_load
 from ge_api.services.worker_wakes import worker_wakes
 from ge_core.adapters.local_secrets import LocalFileSecretStore
@@ -210,14 +210,20 @@ async def test_failed_dispatched_load_fences_old_status_when_flags_were_already_
                 remember=False,
             )
             await api.commit()
-            load_task = load.task
-            assert load_task is not None
+            load_task = jobs[endpoint_id]
         await asyncio.wait_for(studio.load_reached.wait(), timeout=5)
         worker_task = asyncio.create_task(refresh_in_worker())
         await asyncio.wait_for(held_status.reached.wait(), timeout=5)
         studio.allow_switch.set()
         await asyncio.wait_for(load_task, timeout=5)
-        assert load.state == "failed"
+        async with factory() as reader:
+            stored_load = await reader.get(StudioLoadJob, endpoint_id)
+            assert stored_load is not None
+            assert stored_load.load_request_id == load.load_request_id
+            assert stored_load.state == "failed"
+            assert (
+                stored_load.error == "connection lost after Studio switched the model"
+            )
         assert studio.active_model == _MODEL_B
         assert await committed_flags() == ({_MODEL_A: False, _MODEL_B: False}, None)
         held_status.release.set()
