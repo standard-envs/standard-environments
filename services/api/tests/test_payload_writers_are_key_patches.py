@@ -102,6 +102,9 @@ def _whole_payload_writes(source: str) -> list[tuple[str, str]]:
     place, other than through `patched`."""
     found: list[tuple[str, str]] = []
     scope: list[str] = []
+    # Review finding shown invalid: the column is plain JSONB (no `MutableDict`, no
+    # `flag_modified` in the code), so a payload bound to a name and edited in place
+    # never reaches the row; it persists only by assignment, `.values` or `setattr`.
 
     def target_kind(target: ast.AST) -> str | None:
         """How an assignment or delete target writes a payload, or None."""
