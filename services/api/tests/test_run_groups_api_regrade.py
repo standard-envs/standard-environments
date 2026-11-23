@@ -2521,8 +2521,8 @@ async def test_a_regrade_counts_its_roots_trials_once(
 async def test_a_slot_regrade_walks_its_lineage_before_and_under_the_locks(
     client, session, users, tmp_path, stored_bundle, bundle_storage, monkeypatch
 ) -> None:
-    """One press walks a slot's lineage with the source check before its locks and
-    again under them, and passes its first walk on instead of walking a third time."""
+    """One press walks a slot's lineage with the source check before its job locks
+    and again after taking them, and passes its first walk on instead of a third."""
     group_id, tasks, jobs = await _group(
         client, session, count=1, key="regrade-press-walks", archive=stored_bundle
     )
@@ -2538,12 +2538,34 @@ async def test_a_slot_regrade_walks_its_lineage_before_and_under_the_locks(
         return await real(read_on, trials, check_source=check_source, **kwargs)
 
     monkeypatch.setattr(job_service, "resolve_regrade_roots", walk)
+    statements: list[str] = []
+    connection = (await session.connection()).sync_connection
 
-    response = await _regrade(client, group_id, "regrade-press-walks-1")
+    def capture(_conn, _cursor, statement, _params, _context, _many):
+        """Keep each statement the press sends, in order."""
+        statements.append(statement)
+
+    sa.event.listen(connection, "before_cursor_execute", capture)
+    try:
+        response = await _regrade(client, group_id, "regrade-press-walks-1")
+    finally:
+        sa.event.remove(connection, "before_cursor_execute", capture)
 
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1, response.text
     assert walks == [True, True]
+    job_locks = [
+        index
+        for index, statement in enumerate(statements)
+        if "FROM job_submissions" in statement and "FOR SHARE" in statement
+    ]
+    trial_counts = [
+        index
+        for index, statement in enumerate(statements)
+        if "GROUP BY trials.job_id" in statement
+    ]
+    # The second walk reads the root's trial count after the job locks are taken.
+    assert job_locks and trial_counts and trial_counts[-1] > job_locks[0]
 
 
 async def test_a_slot_regrade_reads_a_trial_ingested_after_its_first_walk(
