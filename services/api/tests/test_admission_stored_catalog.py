@@ -52,6 +52,7 @@ from ge_api.db.tables import (
     RunGroup,
     UserCredential,
 )
+from ge_api.services import jobs as job_service
 from ge_api.services.credentials import register_credential
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -1241,3 +1242,83 @@ async def test_a_comparison_lists_same_provider_keys_before_refreshing_a_missing
             0.000013,
         ),
     ]
+
+
+async def test_active_own_key_replay_primes_a_missing_quote_for_its_successor(
+    client,
+    api_app,
+    session,
+    task,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Refresh the missing public price before an active job ends under the lock."""
+    account_requests = _AccountListingRequests(session)
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
+    public_model = "anthropic/claude-haiku-5.5"
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), public_model)
+    )
+    await session.commit()
+    refresh_transactions = []
+
+    class Gateway(_Gateway):
+        """Record the request transaction state before the public refresh."""
+
+        async def list_models(self, credential, freshness):
+            """Return the public price and note whether the request holds a lock."""
+            refresh_transactions.append(session.in_transaction())
+            return await super().list_models(credential, freshness)
+
+    gateway = Gateway(
+        _catalog(await database_now(session), public_model, price="0.000011")
+    )
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    body = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    headers = as_user("dev-contributor")
+    original = await client.post("/jobs", json=body, headers=headers)
+    assert original.status_code == 202, original.text
+    active_id = UUID(original.json()["job_id"])
+    assert gateway.asked == []
+    active_route = await session.get(JobGatewayRoute, active_id)
+    assert active_route is not None and active_route.input_cost_per_token == 0.000002
+
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), "acme/alpha")
+    )
+    await session.commit()
+    lock = job_service._lock_submission_scope
+
+    async def terminalize_after_lock(in_session, **kwargs):
+        """End the active job between optimistic preflight and cleanup under lock."""
+        await lock(in_session, **kwargs)
+        await in_session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == active_id)
+            .values(status=RunStatus.SUCCEEDED)
+        )
+
+    monkeypatch.setattr(job_service, "_lock_submission_scope", terminalize_after_lock)
+    successor = await client.post("/jobs", json=body, headers=headers)
+
+    assert successor.status_code == 202, successor.text
+    successor_id = UUID(successor.json()["job_id"])
+    assert successor_id != active_id
+    assert gateway.asked == [FreshnessRequirement.ADMISSION_FRESH]
+    assert refresh_transactions == [False]
+    assert account_requests.open_transactions == [False, True]
+    route = await session.get(JobGatewayRoute, successor_id)
+    assert route is not None and route.input_cost_per_token == 0.000011

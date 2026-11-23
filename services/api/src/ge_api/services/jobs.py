@@ -3216,6 +3216,15 @@ class ModelAdmission:
             if model is None:
                 continue
             model_id = model.removeprefix(f"{row.harbor_model_prefix}/")
+            missing_public_price = (
+                snapshot is not None
+                and not refresh_own_key_price
+                and row.upstream.openrouter_namespace is not None
+                and _borrowed_price_is_missing(
+                    catalogs.openrouter_price_for(row.id, model_id, snapshot),
+                    can_be_held=can_be_held,
+                )
+            )
             ref = credential_ref(credential)
             key = (row.id, ref)
             if key not in self._own_key_listings:
@@ -3234,9 +3243,10 @@ class ModelAdmission:
                     if route is not None and _can_reuse_own_key_quote(
                         route, credential, gateway_id=gateway_id, model=model
                     ):
-                        # Review finding shown invalid: when the active job ends
-                        # under the submit lock, main and this path each make one
-                        # in-transaction account lookup for the successor.
+                        # With a fresh public price, main and this path each list
+                        # once under the lock if the active job ends mid-submit.
+                        if missing_public_price:
+                            refresh_own_key_price = True
                         continue
                 # Preflight has only read rows. Release the connection before I/O.
                 await session.commit()
@@ -3245,17 +3255,10 @@ class ModelAdmission:
                     credential=ref,
                     freshness=FreshnessRequirement.ADMISSION_FRESH,
                 )
-            if (
-                snapshot is not None
-                and not refresh_own_key_price
-                and catalogs.own_key_price_needs_openrouter(
-                    row.id, self._own_key_listings[key], model_id
-                )
+            if missing_public_price and catalogs.own_key_price_needs_openrouter(
+                row.id, self._own_key_listings[key], model_id
             ):
-                price = catalogs.openrouter_price_for(row.id, model_id, snapshot)
-                refresh_own_key_price = _borrowed_price_is_missing(
-                    price, can_be_held=can_be_held
-                )
+                refresh_own_key_price = True
         return refresh_own_key_price
 
     def own_key_listing(
