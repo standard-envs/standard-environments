@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/watch-takeover-2655"
+  at: "2026-11-23T13:53:39.145397Z"
+  kind: reread
+  status: pass
+  method: "Reread the billing-alert paragraph this PR edits (the one starting 'A third cause is an early exit 1') against the code: .github/workflows/deploy.yml (the pending job's gate, the pending decision, and the 'Point the billing job at the release' step), scripts/deploy_decide.py (pending_decision and superseded), scripts/release_healer.py (chain_decision's already-dispatched check), and the manual gcloud command in the Compute usage metering section. NOT reread: the rest of okf/runbooks/main-vm.md (other alert sections and procedures) and the other workflows beyond the steps named."
+  details: "Paragraph now says: an owner-dispatched Migrate during a pause leaves Deploy gated off, and after unpausing nothing starts Deploy for that commit, so dispatch Deploy by hand. A rerun updates the billing image only when the release has deployable changes since the latest successful release; otherwise the billing step is skipped, and the image is set by hand with the gcloud command in Compute usage metering."
