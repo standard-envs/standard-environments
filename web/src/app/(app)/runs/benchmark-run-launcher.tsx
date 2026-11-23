@@ -125,6 +125,21 @@ function asPicked(target: RunTargetSelection, picked: RunTargetSelection | undef
   return next;
 }
 
+/** The selector's next cards as picked: it hands an untouched card back as shown, which maps to
+ *  its pick, and an edit that kept a card's filled key drops it (PR 2707 r4). */
+function asPickedCards(
+  next: readonly RunTargetSelection[],
+  shown: readonly RunTargetSelection[],
+  picked: readonly RunTargetSelection[],
+): RunTargetSelection[] {
+  return next.map((target, index) => {
+    const at = shown.indexOf(target);
+    if (at >= 0) return picked[at] ?? target;
+    const was = next.length === shown.length ? shown[index] : undefined;
+    return was && target.credentialId === was.credentialId ? asPicked(target, picked[index]) : target;
+  });
+}
+
 /** The two prompt arms a benchmark's Prompts workspace launches side by side. */
 export interface PromptArms {
   readonly qaProposalId?: string;
@@ -944,7 +959,7 @@ function BenchmarkRunLauncherIntent({
               rowErrors={agents.rowErrors}
               unreadable={agents.unreadable}
               targets={targets}
-              onTargetsChange={(next) => changeIntent(() => setTargets(next))}
+              onTargetsChange={(next) => changeIntent(() => setTargets(asPickedCards(next, targets, rawTargets)))}
               isLoading={agents.isPending || isSubmitting}
               devUserId={devUserId}
               credentials={credentialSnapshot}

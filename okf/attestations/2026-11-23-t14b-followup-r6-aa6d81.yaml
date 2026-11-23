@@ -138,3 +138,17 @@
   status: pass
   method: "reread"
   details: "Reread the launch-gate passage against routeLacksModelRefusal after PR 2707 r3: no gateway list means the gateway is off for that caller (agents.py sends gatewayModels only with the platform route)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T23:12:56.662094Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "PR 2707 r4: reread against harness-routing.ts gatewayPickNotOffered (a cut page marks nothing not offered; an unavailable row is left to its own reason), target-refusal.ts (cut-short sentence; jobs.py checks no gateway list) and benchmark-run-launcher.tsx asPickedCards."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T23:12:57.585397Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "PR 2707 r4: reread against harness-routing.ts gatewayPickNotOffered (a cut page marks nothing not offered; an unavailable row is left to its own reason), target-refusal.ts (cut-short sentence; jobs.py checks no gateway list) and benchmark-run-launcher.tsx asPickedCards."

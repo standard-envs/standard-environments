@@ -309,6 +309,30 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     const cut = { ...whole, modelRoutes: [{ gateway: "litellm" as const, catalog: cutList }], gatewayModels: cutList };
     render(<AgentSelector {...selectorRoster([cut])} targets={[gone]} onTargetsChange={() => {}} />);
     expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+    cleanup();
+    // A cut page proves no absence of a keyless pick the own key lists, either (PR 2707 r4).
+    const keyless: RunTargetSelection = { harness: "goose", providerModelId: PROVIDER_MODEL_ID, gateway: "litellm" };
+    const keyed = { ...cut, modelRoutes: [...(routedAt().modelRoutes ?? []), ...cut.modelRoutes] };
+    expect(runTargetRefusal([keyed], [keyless])).toBe(
+      `The platform gateway's list is cut short and does not show ${PROVIDER_MODEL_ID}; pick a key that lists it or another model.`,
+    );
+    render(<AgentSelector {...selectorRoster([keyed])} targets={[keyless]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+  });
+
+  it("leaves an unavailable row's gateway pick unlabeled, since Run names the row's own reason (PR 2707 r4)", () => {
+    const gone: RunTargetSelection = { harness: "goose", providerModelId: "vendor/gone", gateway: "litellm" };
+    const list: AgentModelCatalog = { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/gw")] };
+    const down: AgentRosterEntry = {
+      ...routedAt(),
+      state: "unavailable",
+      reason: "The harness image is being rebuilt.",
+      modelRoutes: [{ gateway: "litellm", catalog: list }],
+      gatewayModels: list,
+    };
+    expect(runTargetRefusal([down], [gone])).toBe("The harness image is being rebuilt.");
+    render(<AgentSelector {...selectorRoster([down])} targets={[gone]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
   });
 
   it("says a gateway list that cannot prove absence has not loaded, never that it lacks the pick (PR 2707 r2)", () => {

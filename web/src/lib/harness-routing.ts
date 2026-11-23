@@ -452,7 +452,9 @@ export function gatewayPickNotOffered(
   if (!agent || !providerModelId || gateway !== "litellm" || credentialId || agent.state !== "available") {
     return false;
   }
-  return gatewayListLoaded(agent) && !agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId);
+  // A cut page proves no absence either, even of a model an own-key route lists (PR 2707 r4).
+  const whole = gatewayListLoaded(agent) && agent.gatewayModels?.truncated !== true;
+  return whole && !agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId);
 }
 
 /** True when the gateway list was read: the server's smoke-only fallback carries no freshness,

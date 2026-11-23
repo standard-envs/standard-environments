@@ -586,13 +586,14 @@ def test_run_setup_says_which_gateway_picks_the_model_search_marks_not_offered()
     )
 
 
-def test_run_setup_says_an_unloaded_gateway_list_marks_nothing_not_offered():
-    """The run-setup guide says a gateway list that has not loaded or cannot be read
-    marks no pick not offered and names each refusal, an off gateway's too (r3)."""
+def test_run_setup_says_an_unloaded_gateway_list_alone_marks_nothing_not_offered():
+    """The run-setup guide says an unloaded, unreadable or cut gateway list marks no
+    pick not offered, a key's own list still can, and names each refusal (PR 2707 r4)."""
     text = _inline(_block("run-setup", "run-setup-agent-p")["content"])
     assert (
-        "While the gateway's model list has not loaded or cannot be read, no pick is "
-        "marked “not offered”." in text
+        "While the gateway's model list has not loaded, cannot be read or shows only its "
+        "first page, that list marks no pick “not offered”; your own key's readable list "
+        "can still mark its pick." in text
     )
     assert (
         "Run says “The platform gateway's model list has not loaded; try again shortly "
@@ -601,6 +602,11 @@ def test_run_setup_says_an_unloaded_gateway_list_marks_nothing_not_offered():
     assert (
         "Where the platform gateway is off, Run says “The platform gateway is not "
         "available on this harness; pick another key.”" in text
+    )
+    assert (
+        "Where only the first page of a longer list was read and your key lists the pick, "
+        "Run says “The platform gateway's list is cut short and does not show <model>; "
+        "pick a key that lists it or another model.”" in text
     )
 
 

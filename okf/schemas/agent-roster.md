@@ -202,7 +202,7 @@ pick "Selected model — not offered" (`notOffered` from `ownKeyRouteLacksModel`
 unreadable catalog never sets; PR 2688 r3, r5), as it heads a keyless platform-gateway pick
 Run refuses because no gateway list offers it (`gatewayPickNotOffered`, never a pick past a
 cut-short page; PR 2707 r1, and never from the smoke-only fallback or an unreadable list,
-which `gatewayListLoaded` reads as no proof; PR 2707 r2). A native pick is kept and refused only
+which `gatewayListLoaded` reads as no proof; PR 2707 r2; nor from a cut page for a pick an own key lists, nor on a row that is not available, whose own reason Run gives; PR 2707 r4). A native pick is kept and refused only
 where its list is whole and fresh
 (`nativeListIsWhole`, a stored user list taken at the row's own release: since PR 2688 r1 a
 newest-list fallback whose `listedRelease` is another release proves nothing, though since

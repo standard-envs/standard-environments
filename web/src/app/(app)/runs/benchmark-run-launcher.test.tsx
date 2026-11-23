@@ -467,6 +467,39 @@ describe("BenchmarkRunLauncher", () => {
     }
   });
 
+  it("keeps a card keyless after another card is removed, though the roster filled its key (PR 2707 r4)", async () => {
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
+    const gone = { harness: "aider", providerModelId: "vendor/gone", gateway: "litellm" as const };
+    writeLaunchDraft(slot, {
+      targets: [gone, gone],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    const list = { ...rosterEntry().modelCatalog, state: "gateway_proven" as const };
+    const row = {
+      ...rosterEntry(),
+      modelRoutes: [...(rosterEntry().modelRoutes ?? []), { gateway: "litellm" as const, catalog: list }],
+      gatewayModels: list,
+    } satisfies AgentRosterEntry;
+    stubAgentRoster({ items: [row], total: 1, limit: 100, offset: 0 });
+    try {
+      await renderLauncher();
+      const user = userEvent.setup();
+      const removes = await screen.findAllByRole("button", { name: "Remove aider target" });
+      await user.click(removes[1]);
+
+      expect(screen.getAllByRole("button", { name: "Remove aider target" })).toHaveLength(1);
+      expect(
+        await screen.findByText("The platform gateway does not offer vendor/gone; pick a model it lists or another key."),
+      ).toBeVisible();
+      expect(screen.queryByText(/no route for the selected key/)).toBeNull();
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
   it("accepts a live-search pick outside the embedded roster page as a launch-acceptable target (ticket 169 §2)", async () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [task(1)],

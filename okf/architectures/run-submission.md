@@ -557,9 +557,9 @@ reads the targets as chosen, before the fill below, so it names only a key the u
 keyless platform-gateway pick no gateway list offers gets the not-offered refusal, never "no
 route for the selected key" for the sign-in the fill attached (PR 2707 r1). The benchmark
 launcher fills its targets for the selector, so it hands the gate each target with only the
-key the user picked (`asPicked`, PR 2707 r2). Only a loaded gateway
+key the user picked (`asPicked`, PR 2707 r2), and it stores the selector's next cards the same way: an untouched card maps back to its pick and an edit that kept a filled key drops it, so adding, editing or removing another card never turns the fill into a pick (`asPickedCards`, PR 2707 r4). Only a loaded gateway
 list proves that: an unreadable one gives its reason, and the smoke-only fallback says the list
-has not loaded (`routeLacksModelRefusal`, PR 2707 r2); with no list at all, the gateway is off for that caller, and Run says so (PR 2707 r3). This holds on every lane, since Run refuses before submission. Both first fill a native target that names no credential
+has not loaded (`routeLacksModelRefusal`, PR 2707 r2); with no list at all, the gateway is off for that caller, and Run says so (PR 2707 r3). A launch checks no gateway list (`jobs.py` checks only that a registered provider qualifies the model), so where only the first page was read and an own key lists the pick, Run says the list is cut short and does not show it, never that the gateway lacks it (PR 2707 r4). This holds on every lane, since Run refuses before submission. Both first fill a native target that names no credential
 with the roster's satisfying one (`withSatisfyingCredential`, 488), so a selection built
 before the roster could name one self-heals instead of being refused; the launcher
 derives the targets it hands the selector through the same fill, so listing discovery
