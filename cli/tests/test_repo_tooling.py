@@ -2659,6 +2659,24 @@ def test_review_receipt_reads_no_array_nested_in_another(text: str) -> None:
     assert _load_review_receipt()._findings_array(text) is None
 
 
+@pytest.mark.parametrize(
+    "report",
+    ["`[]`", "[]"],
+    ids=["quoted-report", "bare-report"],
+)
+def test_review_receipt_reads_a_report_between_quoted_lone_brackets(
+    report: str,
+) -> None:
+    """A lone `[` and a lone `]` quoted in prose around a report do not enclose it,
+    so the report counts (Devin, PR 2712 r5)."""
+    text = (
+        "The parser handles an unpaired `[` correctly,\n\n"
+        f"{report}\n\nNo issues with an unpaired `]` either."
+    )
+
+    assert _load_review_receipt()._findings_array(text) == []
+
+
 def test_review_receipt_refuses_a_bare_empty_object_result() -> None:
     """A result that is exactly `{}` is JSON, not prose, so the session's own messages
     are not read for a report, as for any other non-report JSON (PR 2712 r2)."""

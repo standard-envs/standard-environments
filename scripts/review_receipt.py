@@ -32,6 +32,7 @@ _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL 
 # array mid-sentence is prose.
 _ARRAY_START = re.compile(r"^[ \t]*(`?)\[", re.M)
 _DECODER = json.JSONDecoder()
+_CODE_SPAN = re.compile(r"(`+)[^`\n]+?\1")
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -294,10 +295,17 @@ def _completed(report: dict) -> bool:
 
 
 def _span_end(text: str, start: int) -> int | None:
-    """Where the `[` at *start* closes, skipping double-quoted strings; None when the
-    text never closes it, so an unclosed `[` in prose hides nothing after it."""
+    """Where the `[` at *start* closes, counting brackets only in its own code span and
+    skipping strings; None when nothing closes it, so it hides nothing after it."""
+    spans = [code.span() for code in _CODE_SPAN.finditer(text)]
+    home = next((span for span in spans if span[0] <= start < span[1]), None)
+    # A quoted `[` closes inside its own code span; a bare one skips every code span.
+    stop, skips = (home[1], {}) if home else (len(text), dict(spans))
     depth, quoted, index = 0, False, start
-    while index < len(text):
+    while index < stop:
+        if index in skips:
+            index = skips[index]
+            continue
         char = text[index]
         if quoted:
             index += char == "\\"  # an escaped character never closes the string
