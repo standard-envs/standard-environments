@@ -56,8 +56,8 @@ async def test_context_reads_task_selection_and_groups_from_one_snapshot(
         seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR, display_name="Owner"))
         await seed.flush()
         benchmark, tasks = await _benchmark(seed, 2)
-        # Tasks commit before the setup is saved, as in production: a save's marks
-        # come before a commit's family locks, so queued score rows must drain first.
+        # Tasks commit before the save, as in production: a commit's hook locks score
+        # families for the tasks' queued rows, and the save's board marks must follow.
         await seed.commit()
         owner = groups.ModelGroupOwner(
             benchmark.benchmark_id,
