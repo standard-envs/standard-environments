@@ -1,0 +1,30 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "lane8/2658-attest-followup"
+  at: "2026-11-23T08:35:23.854738Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for notes naming live-events' retry-trigger sentence; did not read in-app-docs (reached only through live-events' requires)."
+- note: "okf/architectures/run-submission.md"
+  by: "lane8/2658-attest-followup"
+  at: "2026-11-23T08:35:25.972699Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for notes naming run_group_retries and results.py source-proof reads; did not read run-submission (reached through their requires)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "lane8/2658-attest-followup"
+  at: "2026-11-23T08:35:27.623343Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for notes naming run_group_retries' withheld() path; did not read skill2env-authoring (reached through its requires)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "lane8/2658-attest-followup"
+  at: "2026-11-23T08:35:29.342053Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/ for notes naming results.py's ingest counts; did not read dataset-loading-pipeline (reached through results.py's requires)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "lane8/2658-attest-followup"
+  at: "2026-11-23T09:15:21.205327Z"
+  kind: reread
+  status: pass
+  method: "Read the note's ingest source list against results.py's count reuse; its dataset ingest section still matches the changed path."
