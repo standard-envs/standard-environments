@@ -345,6 +345,56 @@ async def test_dropping_a_fork_whose_images_changed_drops_its_stale_return(
     assert await session.get(TaskRunReturn, fork_id) is None
 
 
+async def test_a_refused_drop_whose_cleanup_fails_still_returns_the_later_fork(
+    client, session, library, monkeypatch, caplog
+) -> None:
+    """A stale-row cleanup that fails is logged, and the forks after it still return."""
+    refused = await _fork(
+        session,
+        library.parent,
+        seed="refused",
+        task_id=UUID(int=5),
+        name=f"{library.parent.name}-refused-fork",
+    )
+    later = await _fork(
+        session,
+        library.parent,
+        seed="later",
+        task_id=UUID(int=6),
+        name=f"{library.parent.name}-later-fork",
+    )
+    refused_id, later_id = refused.task_id, later.task_id
+    returned = await client.post(
+        f"/forks/{refused_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert returned.status_code == 200, returned.text
+    image = await _image(session, "python:3.12-slim", "1")
+    session.add_all(
+        TaskEnvironmentImage(task_id=task_id, image_id=image.image_id)
+        for task_id in (library.parent.task_id, later_id)
+    )
+    await session.commit()
+    real = fork_run_returns.revalidate_returns
+
+    async def failing(session, task_ids):
+        """The stale-row cleanup timing out for the refused fork alone."""
+        if refused_id in set(task_ids):
+            raise TimeoutError("database read timed out")
+        return await real(session, task_ids)
+
+    monkeypatch.setattr(fork_run_returns, "revalidate_returns", failing)
+    caplog.set_level("INFO", logger=fork_run_returns.logger.name)
+
+    assert later_id in await _drop_members(client, session, CURATOR, refused, later)
+    logged = [
+        r.getMessage() for r in caplog.records if r.name == fork_run_returns.logger.name
+    ]
+    assert logged[0] == (
+        f"dropped fork {refused_id} kept its runs; its stale return was not "
+        "rechecked: database read timed out"
+    )
+
+
 async def test_a_contributor_dropping_their_fork_keeps_its_runs(
     client, session, library
 ) -> None:

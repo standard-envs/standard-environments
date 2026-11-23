@@ -158,15 +158,28 @@ async def return_removed_forks(
             await return_runs(session, principal, storage, fork_task_id)
         except ForkRunReturnRefused as refused:
             await session.rollback()
-            # An image change a stopped re-import left unrechecked drops its
-            # stale row here, as that import's next pass would.
-            await revalidate_returns(session, [fork_task_id])
-            await session.commit()
+            await _drop_stale_return(session, fork_task_id)
             logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
         except Exception as exc:
             # The edit has committed, so one fork's failure must not answer 500 for it.
             await session.rollback()
             await _log_failed_return(session, fork_task_id, exc)
+
+
+async def _drop_stale_return(session: AsyncSession, fork_task_id: UUID) -> None:
+    """Drop a row an interrupted image change left stale, as that import's pass would;
+    the edit has committed, so a failure here is logged, never answered."""
+    try:
+        await revalidate_returns(session, [fork_task_id])
+        await session.commit()
+    except Exception as exc:
+        await session.rollback()
+        logger.error(
+            "dropped fork %s kept its runs; its stale return was not rechecked: %s",
+            fork_task_id,
+            exc,
+            exc_info=exc,
+        )
 
 
 async def _log_failed_return(
