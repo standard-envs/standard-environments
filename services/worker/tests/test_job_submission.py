@@ -7312,7 +7312,7 @@ async def test_a_cancel_wake_skips_a_run_with_terminal_proof(
     activities = JobActivities(service, None, TemporalSettings(), host_queue=None)
     woken: list[list[UUID]] = []
 
-    async def record(job_ids: list[UUID]) -> int:
+    async def record(job_ids: list[UUID], *, source: str = "event") -> int:
         """Capture the pass's rows in place of a Temporal signal."""
         woken.append(job_ids)
         return len(job_ids)

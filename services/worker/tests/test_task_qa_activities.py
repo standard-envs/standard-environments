@@ -626,7 +626,7 @@ async def test_the_sweep_stops_lost_access_before_it_calls_batch() -> None:
         mark_batch_looks=AsyncMock(side_effect=ConnectionError("batch down")),
     )
 
-    async def wake(ids: list[Any], table: Any = JOBS) -> int:
+    async def wake(ids: list[Any], table: Any = JOBS, *, source: str = "event") -> int:
         """Record each table's wake."""
         calls.append((ids, table))
         return len(ids)
