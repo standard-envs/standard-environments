@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the TM-05 token-key sentence against _url_carries_secret after it also treats a bracket or non-ASCII character as a possible key carrier; did not re-read the other threat rows."
   details: "TM-05 names the text rule: a safe token_* value is read as a secret when it holds ?, #, @, a bracket or a non-ASCII character."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/2453-scrub-one-pass"
+  at: "2026-11-23T21:38:29.641300Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 token-URL sentence this round changed against _url_carries_secret and _PLAIN_BRACKETS in scrubber.py (a ?, # or @ after NFKC folding, or a bracket around anything but an IPv6 literal, marks the value; no urlsplit call) and the cases in test_scrub_materials.py; grepped the note for _url_carries_secret (one match). Did not re-read the rest of the note."
+  details: "A token URL with an IPv6 literal or an internationalized host is no longer masked."

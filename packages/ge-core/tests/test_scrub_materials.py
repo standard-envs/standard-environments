@@ -195,6 +195,8 @@ def test_nested_secrets_reads_every_token_named_credential_key_of_a_sign_in_file
         ("token_uri", "https://oauth2.googleapis.com/token"),
         ("tokenUrl", "https://example.com/oauth/token/exchange"),
         ("token_endpoint", "https://auth.example.com/oauth2/v1/token"),
+        ("token_uri", "https://[2001:db8::1]:8443/oauth2/token"),
+        ("token_url", "https://bücher.example/oauth2/token"),
         ("token_expiry", "2026-11-23T10:00:00.123456Z"),
     ],
 )
@@ -222,12 +224,13 @@ def test_nested_secrets_skips_a_token_named_key_that_holds_no_secret(
         "https://auth.example.com/token?key=opaque-key-0123456789abcdefghij",
         "https://auth.example.com/token#opaque-fragment-0123456789abcdefghij",
         "https://[auth.example.com/token-opaque-0123456789abcdefghij",
+        "https://[opaque-host-0123456789abcdefghij]/token",
         "https://user＠auth.example.com/token-opaque-0123456789abcdefghij",
     ],
 )
 def test_nested_secrets_reads_a_token_url_that_carries_a_credential(value: str) -> None:
-    """A token URL with a user, password, query or fragment, or one a parser refuses (a bad
-    bracket, a host a client may fold into `@`), may hold a key, so it is masked."""
+    """A token URL with a user, password, query or fragment, or one a parser refuses (a
+    bad bracket, a host a client may fold into `@`), may hold a key, so it is masked."""
     blob = json.dumps({"providers": {"meta": {"token_uri": value}}})
 
     secrets = nested_secrets(blob)

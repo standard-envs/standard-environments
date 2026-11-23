@@ -36,6 +36,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from array import array
 from collections.abc import Callable, Iterable
 from importlib.resources import files
@@ -826,10 +827,17 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     return masked
 
 
+#: No bracket, or one pair around an IPv6 literal: the only brackets a plain URL holds.
+_PLAIN_BRACKETS = re.compile(r"[^\[\]]*(\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\][^\[\]]*)?")
+
+
 def _url_carries_secret(value: str) -> bool:
-    """Whether *value* holds a `?`, `#`, `@` or bracket, or any non-ASCII character a
-    client may fold into one; read as text, as a parse caches the value for good."""
-    return any(mark in value for mark in "?#@[]") or not value.isascii()
+    """Whether *value* holds `?`, `#` or `@` as a client folds it, or a bracket around
+    anything but an IPv6 literal; read as text, as a parse caches the value for good."""
+    folded = unicodedata.normalize("NFKC", value)
+    return any(mark in folded for mark in "?#@") or not _PLAIN_BRACKETS.fullmatch(
+        folded
+    )
 
 
 def nested_secrets(material: str) -> list[str]:
