@@ -32,3 +32,10 @@
   status: pass
   method: "Re-read only the start-up backfill sentences of the rounds-header paragraph in analyze-board.md against analyze_stats.py (backfill_dataset_headers, marked_owners over BOARD_OWNERS tables) and the two tests in test_dataset_header_board.py that cover them. Did not re-read the rest of the note."
   details: "Added the sentences on a failed start-up backfill (logged as an error, no header made, first event or publish makes it) and on the start pass finding an owner whose only mark is its header."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-34a-pr2-header-board"
+  at: "2026-11-23T22:48:50.774845Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/tests/test_harbor_dataset_import.py changed and this note lists it as a resource. Searched the note for that file name (two hits: the resource list and the Test polling families paragraph, lines 1108-1124, which I read) and for stored_dataset_rounds and row census (no hits). Did not read the rest of the note."
+  details: "The test change adds stored_dataset_rounds to a set in test_the_row_census_is_derived_from_the_schema; the note's passage about this file concerns polling loops in concurrency tests and stays accurate."
