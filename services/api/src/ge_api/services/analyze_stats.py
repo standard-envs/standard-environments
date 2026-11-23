@@ -1151,10 +1151,13 @@ async def _refresh_group(
     """Read and compute a group's fresh documents, as its owner sees it; the result
     replaces its stored partitions with them, an unavailable group keeping no rows."""
     boards = {
-        partition: row.board_id
-        for partition, row in (
-            await _stored_partitions(session, benchmark.benchmark_id, group.group_id)
-        ).items()
+        partition: board
+        for partition, board in await session.execute(
+            sa.select(AnalyzeGroupStats.partition_id, AnalyzeGroupStats.board_id).where(
+                AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+                AnalyzeGroupStats.group_id == group.group_id,
+            )
+        )
     }
     # The groups or the legacy group's settings may have changed since `benchmark` was
     # read, so both are read again here.
@@ -1431,6 +1434,8 @@ async def _saved_order(session: AsyncSession, benchmark: CustomBenchmark) -> lis
 
 async def _renumber_groups(session: AsyncSession, benchmark: CustomBenchmark) -> None:
     """Drop the boards of groups no longer saved and number the rest in saved order."""
+    # One row per benchmark: two groups' commits take turns, after any group lock.
+    await _lock_judge(session, benchmark.benchmark_id)
     order = await _saved_order(session, benchmark)
     await session.execute(
         sa.delete(AnalyzeGroupStats).where(
@@ -1584,7 +1589,12 @@ async def _refresh_dataset_group(
 ) -> Computed:
     """Read and compute one dataset group's board: a public group as no one sees it,
     over the community pool, and a custom one as its creator does, with their runs."""
-    kept = await _stored_dataset_group(session, dataset_id, group.group_id)
+    board = await session.scalar(
+        sa.select(AnalyzeDatasetStats.board_id).where(
+            AnalyzeDatasetStats.dataset_id == dataset_id,
+            AnalyzeDatasetStats.group_id == group.group_id,
+        )
+    )
     viewer = None
     if group.kind == "custom":
         viewer = await DatabasePrincipalRepository.read_principal(
@@ -1634,7 +1644,7 @@ async def _refresh_dataset_group(
             "default": True,
             "kind": group.kind,
         },
-        board=kept.board_id if kept else None,
+        board=board,
     )
     partition = page.partition_id or ""
     covered, named = _carried(trials, (*page.items, *page.incomplete))
@@ -2437,12 +2447,15 @@ async def _rebuild_step(
     marks: Mapping[UUID, tuple[str, str]],
     current: sa.Select[Any],
 ) -> bool:
-    """Run one rebuild step: reads and compute with no transaction held, then one short
-    store a stale result skips; True when it failed, which leaves its boards marked."""
+    """Run one rebuild step: its marks, reads and compute with no transaction held, then
+    one short store a stale result skips; True when it failed, which keeps its marks."""
     held = list(boards)
     kept: set[UUID] = set()
     try:
         async with reading(sessions)() as read:
+            # Read as the step begins, not as the pass did: a mark written since is in
+            # the reads that follow, and a stale digest would refuse a current result.
+            seen = await marks_of(read, held)
             token = SCORED.set(await scored_changes(read, held))
             holding = HELD.set(kept)
             try:
@@ -2454,15 +2467,15 @@ async def _rebuild_step(
             await computed.lock(session)
             # A cleared mark or a moved definition makes the result stale: store none.
             # A moved data mark is stored over, and stays for the next pass.
-            if await _moved(session, held, current, marks):
+            if await _moved(session, held, current, seen):
                 return False
             await computed.store(session)
             for board in held:
-                if board not in marks:
+                if board not in seen:
                     continue
-                # Cleared only if the digest is still the one the pass saw.
+                # Cleared only if the digest is still the one the step saw.
                 settle = hold_mark if board in kept else clear_mark
-                await settle(session, board, marks[board][0])
+                await settle(session, board, seen[board][0])
     except Exception as exc:
         logger.warning(
             "analyze board rebuild failed kind=%s owner=%s step=%s type=%s error=%s",

@@ -18,3 +18,10 @@
   status: pass
   method: "Re-read the paragraphs this diff rewrites (group rebuild, dataset rebuild, judge pairing, rounds, setup build) against _rebuild_step, _moved (a cleared mark or a definition mark that is new or moved refuses; a moved data mark stores and stays), Computed, _read_stored_rounds, _write_stored_rounds and rebuild_model_group_settings, and searched the note for transaction, session, STORED, lock and read_cells. Did not re-read the rest of the note."
   details: "The note says every rebuild read is its own statement outside a transaction, only the write is a transaction under the group lock, and it skips the store when a seen mark is gone or a definition mark moved but stores over a moved data mark."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/lane2-migrate-lockout-rebuild"
+  at: "2026-11-23T21:35:02.637326Z"
+  kind: reread
+  status: pass
+  method: "Re-read the four sentences this round changed (the judge lock taken by _renumber_groups beside the group lock, and the setup build named build_model_setup in place of store_model_setup three times plus the complete-group rule) against _renumber_groups, _lock_judge, build_model_setup, its returned store (lock_and_verify_setup, completed_rounds) and _refresh_dataset_group; grepped the note and okf/ for store_model_setup (0 left). Did not re-read the rest of the note."
+  details: "A save's renumbering still takes the benchmark's judge lock, and the setup build is named build_model_setup."

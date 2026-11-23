@@ -86,7 +86,7 @@ report) is separate and unchanged.
 
 Each saved model setup is stored on Standard's stored-page path (2026-11-02), one row per
 setup keyed by `settings_id`: a benchmark's in `analyze_model_stats`, a dataset's (public
-or personal) in `analyze_dataset_model_stats` (`analyze_stats.store_model_setup`). The row
+or personal) in `analyze_dataset_model_stats` (`analyze_stats.build_model_setup`). The row
 holds the setup's whole Model groups page with `page_orders`, `page_id` and the coverage
 columns Standard's rows carry, and the setup's Analyze board. The board keys each row by
 its model group (`group:<hex>`), so two groups of one model keep two rows. `BOARD_OWNERS`
@@ -263,7 +263,7 @@ the commit (see "Marks and the rebuild"). The writers:
   a group with no board gets a placeholder row (no document, only its mark) so the page has
   a `board_id` to subscribe to. A save that only removes or reorders groups deletes the
   removed groups' rows and renumbers `group_position` itself (`_renumber_groups`), under
-  the lock the save already holds, and marks the judge pairing.
+  the lock the save already holds and the benchmark's judge lock, and marks the judge pairing.
 - **A benchmark's members or leaderboard settings change.** Its legacy group compares the
   member list and the tasks the settings select, so each public member edit
   (`create_custom_benchmark`, `append_forks`, `append_owned_tasks`, `set_member_order`,
@@ -681,7 +681,7 @@ On a model setup's board (2026-11-02), `compared_set` receives every model group
 attempts, complete or not, as its complete set. Its field statistics therefore compare all of
 those groups over the tasks every one of them has a reward on, as a Standard board compares its
 complete run
-groups; a group with no attempts is left out. `store_model_setup` stores a group as complete
+groups; a group with no attempts is left out. `build_model_setup`'s store writes a group as complete
 only when it has a completed round (`completed_rounds`); an unfinished group, whose mean so far
 counts each covered task's first attempt, keeps every attempt on the board, as Standard's
 incomplete rows do (2026-11-02). Three groups covering 253, 254 and 255 of 256
@@ -1238,7 +1238,7 @@ Its builds read and compute `model_group_page`, `_document` and `_trial_tasks` o
 transaction (each read its own statement, `reading`) and without holding the setup's
 advisory lock, then one short transaction takes `lock_setup` (`analyze-setup:<id>`, via
 `lock_and_verify_setup`) only to store and never hold the setup's row. Under `lock_setup`,
-`store_model_setup` checks that `setup_definition_digest` and the pre-compute snapshot
+The store `build_model_setup` returns checks that `setup_definition_digest` and the pre-compute snapshot
 (`read_setup_build_snapshot`: the setup and board `computed_at` stamps and stored page md5
 digest, queried as scalar columns so `settings.updated_at` in `session.identity_map` is
 never overwritten) still match; if a save changed the
@@ -1256,7 +1256,7 @@ board marks can wait on a build only between that build's `clear_mark` and its c
 statements later. The save holds the setup row meanwhile, so a commit that marks it
 waits that same window. A build reads the setup and its groups in one statement
 (`model_group_context`, `populate_existing`) and builds both its page and its board's
-failure windows (`store_model_setup`'s `windows`) from that read. It stamps that
+failure windows (`build_model_setup`'s `windows`) from that read. It stamps that
 statement's `updated_at`, so a save during a build leaves the setup dirty for the next pass
 and never mixes into the board it stores (2026-11-16). Until 2026-11-17 every scoring
 commit marked that row (a going run's score now leaves it alone, `mark_setups`), and while

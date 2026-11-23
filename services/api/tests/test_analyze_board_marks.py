@@ -658,6 +658,57 @@ async def test_a_failed_step_marks_its_boards_that_held_no_mark(isolated_engine)
     assert (failed, set(after), after[marked]) == (True, set(held), marks[marked])
 
 
+async def test_a_step_judges_the_marks_as_it_begins_not_as_the_pass_began(
+    isolated_engine,
+):
+    """A save committed after the pass read the marks and before the step began is in
+    the step's reads, so the step stores and clears its mark, not discards it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    board = uuid4()
+    async with factory() as session:
+        await analyze_parts.mark_boards(session, [board], analyze_parts.DEFINITION)
+        await session.commit()
+        passed = await analyze_parts.marks_of(session, [board])
+        await analyze_parts.mark_boards(session, [board], analyze_parts.DEFINITION)
+        await session.commit()
+    stored: list[bool] = []
+
+    async def refresh(_session) -> analyze_stats.Computed:
+        """Compute nothing, and store a note that the store ran."""
+
+        async def store(_writer) -> None:
+            """Note the store."""
+            stored.append(True)
+
+        return analyze_stats.Computed(analyze_stats._nothing, store)
+
+    current = sa.select(AnalyzeBoardPart.board_id).where(
+        AnalyzeBoardPart.board_id == board
+    )
+    failed = await analyze_stats._rebuild_step(
+        factory, ("benchmark", uuid4()), "group", refresh, [board], passed, current
+    )
+    async with factory() as session:
+        left = await analyze_parts.marks_of(session, [board])
+    assert (failed, stored, left) == (False, [True], {})
+
+
+async def test_a_group_step_reads_a_stored_page_once(session, users):
+    """The compute needs a stored row's board id only, so a page's columns are read
+    once per step, by the store that compares them."""
+    _, stored = await _board(session)
+    await analyze_parts.mark_boards(session, [stored.board_id])
+    await session.flush()
+    with _statements(session) as seen:
+        await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    pages = [
+        s
+        for s in seen
+        if s.lstrip().startswith("SELECT") and "analyze_group_stats.page_orders" in s
+    ]
+    assert len(pages) == 1
+
+
 async def test_a_pass_over_an_unchanged_board_writes_nothing(session, users):
     """A pass that finds the same numbers leaves the row, its parts and its stamp."""
     benchmark, stored = await _board(session)

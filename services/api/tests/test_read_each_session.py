@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.read_each import reading
 from ge_api.db.tables import User
@@ -49,3 +49,16 @@ async def test_a_factory_bound_to_one_connection_is_returned_as_it_is(session):
     """A test's connection owns its transaction, so a read there joins it."""
     sessions = worker_sessions(session)
     assert reading(sessions) is sessions
+
+
+async def test_a_reading_factory_keeps_the_session_class_it_was_made_from(
+    isolated_engine,
+):
+    """A factory made from a session subclass reads with that subclass."""
+
+    class Mine(AsyncSession):
+        """A session class of the caller's own."""
+
+    factory = async_sessionmaker(isolated_engine, class_=Mine, expire_on_commit=False)
+    async with reading(factory)() as session:
+        assert isinstance(session, Mine)

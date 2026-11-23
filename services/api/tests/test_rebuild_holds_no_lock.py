@@ -8,6 +8,7 @@ import threading
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from test_analyze_board import _scored
@@ -306,6 +307,45 @@ async def test_a_data_mark_arriving_during_the_compute_stores_and_keeps_its_mark
     again = await case.run()
     assert not again.again
     assert await _state(case) == (set(), boards)
+
+
+async def test_a_group_save_waits_for_the_judge_lock_as_it_always_did(
+    isolated_engine, monkeypatch
+):
+    """A save's renumbering takes the benchmark's judge lock, so a pairing stored by a
+    pass that read the groups before the save committed is not left beside it."""
+    case = await _benchmark_case(isolated_engine, monkeypatch)
+    async with case.factory() as holder, holder.begin():
+        await analyze_stats._lock_judge(holder, case.owner[1])
+        with pytest.raises(DBAPIError):
+            async with case.factory() as saver, saver.begin():
+                await saver.execute(sa.text("SET LOCAL lock_timeout = '1s'"))
+                benchmark = await saver.get(CustomBenchmark, case.owner[1])
+                await analyze_stats._renumber_groups(saver, benchmark)
+
+
+async def test_a_dataset_group_step_reads_a_stored_page_once(
+    isolated_engine, monkeypatch
+):
+    """The compute needs the stored row's board id only, so its page columns are read
+    once per step, by the store that compares them."""
+    case = await _dataset_case(isolated_engine, monkeypatch)
+    case.pause[1].set()
+    await case.run()
+    await _save_dataset_group(case)
+    seen: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001
+        """Keep the statement's text."""
+        seen.append(statement)
+
+    event.listen(isolated_engine.sync_engine, "before_cursor_execute", record)
+    try:
+        await case.run()
+    finally:
+        event.remove(isolated_engine.sync_engine, "before_cursor_execute", record)
+    pages = [s for s in seen if "analyze_dataset_stats.page_orders" in s]
+    assert len([s for s in pages if s.lstrip().startswith("SELECT")]) == 1
 
 
 async def test_a_mark_another_pass_cleared_during_the_compute_refuses_the_store(

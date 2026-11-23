@@ -5,14 +5,14 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
 
-def reading(sessions: async_sessionmaker[AsyncSession]) -> async_sessionmaker[Any]:
+def reading(sessions: async_sessionmaker[Any]) -> async_sessionmaker[Any]:
     """*sessions*' engine with each statement its own transaction, for reads only; a
     factory bound to one connection (a test's) is returned as it is."""
     bind = sessions.kw.get("bind")
     if not isinstance(bind, AsyncEngine):
         return sessions
     each = bind.execution_options(isolation_level="AUTOCOMMIT")
-    return async_sessionmaker(**{**sessions.kw, "bind": each})
+    return async_sessionmaker(class_=sessions.class_, **{**sessions.kw, "bind": each})
