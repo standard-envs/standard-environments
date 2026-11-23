@@ -182,7 +182,9 @@ OpenRouter shares `openai/` and `anthropic/` ids with those routes. The same che
 prompt lets through is also launched. A card already on an own key is not asked for one.
 
 Since T14b a key switch keeps the card's model, and only a card with no model takes the key's
-first listed one (`targetForByokRoute`, `targetForCredential` in `credential-switch.ts`). When
+first listed one (`targetForByokRoute`, `targetForCredential` in `credential-switch.ts`). A
+native pick moves onto an own key's gateway route only when that key offers it, since native
+and gateway ids differ; otherwise it takes the key's first model, as before. When
 the card's own key does not list its model, `runTargetRefusal` answers "<key label> does not
 offer <model>; pick a model it lists or another key." ("The platform gateway" when no own key is
 chosen). A native pick is kept and refused only where its list is whole and fresh

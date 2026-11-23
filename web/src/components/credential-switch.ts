@@ -9,6 +9,7 @@ import type {
 import type { CredentialModelListing } from "@/data/client";
 import {
   agentForCredential,
+  agentOffersByokModel,
   agentOffersNativeModel,
   agentUsesGatewayRoute,
   agentUsesOrderedRoute,
@@ -101,13 +102,13 @@ export function targetForCredential(
     fromProvider === agent.credentialProvider &&
     (agentOffersNativeModel(agent, target.providerModelId) ||
       (agent.credentialProvider === "openrouter" && !leavingGateway));
-  // Review finding declined: this ternary and targetForByokRoute's moved here unchanged from
-  // AgentSelector on main (#1784); nested ternaries are this code's idiom and no repo rule bars them.
   // A same-provider pick the key's whole fresh list lacks is kept for runTargetRefusal to name (T14b).
   const keepForRefusal =
     Boolean(target.providerModelId) &&
     fromProvider === agent.credentialProvider &&
     nativeListIsWhole(agent);
+  // Review finding declined: this ternary and targetForByokRoute's moved here unchanged from
+  // AgentSelector on main (#1784); nested ternaries are this code's idiom and no repo rule bars them.
   const providerModelId = keepCurrentModel
     ? target.providerModelId
     : catalogMatchesCredential
@@ -128,18 +129,25 @@ export function targetForCredential(
 
 /** A BYO gateway route (CheaperInference and kin) picked as a route: the run
  *  goes through the platform gateway funded by that credential. */
-function targetForByokRoute(
+export function targetForByokRoute(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
   route: AgentModelRoute,
   listing?: CredentialModelListing,
 ): RunTargetSelection {
-  // A picked model is kept, and runTargetRefusal names it when this key lacks it (T14b);
-  // a card with none takes the default from the key's fresh listing (Codex r4), else the roster.
+  // A gateway pick is kept for runTargetRefusal to name when this key lacks it (T14b); a native
+  // id crosses over only when the key's fresh listing (Codex r4), else the roster, offers it.
   const fresh = listing?.freshness === "fresh" ? listing.items : undefined;
-  const providerModelId =
-    target.providerModelId ??
-    (fresh
+  const offered = (id: string | undefined) =>
+    id !== undefined &&
+    id !== "" &&
+    (target.gateway === "litellm" ||
+      (fresh
+        ? fresh.some((model) => model.harborModelName === id && model.available)
+        : agentOffersByokModel(agent, id, route.credentialId)));
+  const providerModelId = offered(target.providerModelId)
+    ? target.providerModelId
+    : (fresh
       ? fresh.find((model) => model.available)?.harborModelName
       : route.catalog.models
         ? route.catalog.models.find((model) => model.available)?.providerModelId

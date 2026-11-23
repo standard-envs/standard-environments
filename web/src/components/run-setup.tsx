@@ -147,7 +147,9 @@ function missingOwnKeyProvider(
   if (agentOffersGatewayModel(agent, target.providerModelId, target.gateway)) {
     return undefined;
   }
-  // A key chosen on a gateway route is not a missing credential; routeLacksModelRefusal names the model it lacks (T14b).
+  // Review finding shown invalid: a key chosen on a gateway route is not a missing credential.
+  // runTargetRefusal names the model it lacks (routeLacksModelRefusal), and targetIsCurrent's
+  // gateway checks below this call still return false for it, so neither caller lets it run (T14b).
   if (ownKeyRoute(agent, target)) return undefined;
   return agentOffersByokModel(agent, target.providerModelId, target.credentialId)
     ? undefined
@@ -510,6 +512,8 @@ export function runTargetRefusal(
         // thread PRRT_kwDOT8sw5c6fmk6r) -- page-absence alone stayed silent.
         return NO_LONGER_OFFERED_REFUSAL;
       } else if (nativeListIsWhole(agent)) {
+        // Review finding shown invalid: a stored user list belongs to one credential, which
+        // withSatisfyingCredential has put on the target, and no release is named without a pin.
         const release = target.harnessVersion ? ` ${target.harnessVersion}` : "";
         return `${agent.name}${release} does not offer ${target.providerModelId} with this credential; pick a model it lists.`;
       }
