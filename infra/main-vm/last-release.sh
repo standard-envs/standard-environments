@@ -39,6 +39,42 @@ newest_success() {
   done
 }
 
+# The alembic head $1's own release recorded, successful or not. Empty when that
+# commit never recorded one.
+commit_head() {
+  local listed deployment head
+  listed="$(gh api --paginate \
+    "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=100" \
+    --jq '.[] | "\(.id):\(.sha)"')" || return 1
+  for deployment in ${listed}; do
+    [[ "${deployment#*:}" == "$1" ]] || continue
+    head="$(gh api "repos/${repo}/deployments/${deployment%%:*}" \
+      --jq '.payload.alembic_head // empty')" || head=""
+    if [[ -n "${head}" ]]; then
+      echo "${head}"
+      return 0
+    fi
+  done
+}
+
+# `<id>:<sha>` of the newest successful release whose payload records alembic head $1.
+success_with_head() {
+  local listed deployment state head
+  listed="$(gh api --paginate \
+    "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=100" \
+    --jq '.[] | "\(.id):\(.sha)"')" || return 1
+  for deployment in ${listed}; do
+    state="$(state_of "${deployment%%:*}")" || return 1
+    [[ "${state}" == success ]] || continue
+    head="$(gh api "repos/${repo}/deployments/${deployment%%:*}" \
+      --jq '.payload.alembic_head // empty')" || return 1
+    if [[ "${head}" == "$1" ]]; then
+      echo "${deployment}"
+      return 0
+    fi
+  done
+}
+
 if [[ "${mode}" == newest-state || "${mode}" == newest-sha ]]; then
   # The newest deploy.yml attempt, successful or not; empty with none on record.
   newest="$(gh api "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=1" \
@@ -77,6 +113,14 @@ fi
 # Only deploy.yml's own Deployments carry this task; Actions also makes payload-less
 # ones (task "deploy") for every job that names the environment.
 release="$(newest_success production "&task=main-vm-release${want:+&sha=${want}}" "${want}")"
+if [[ -z "${release}" && "${mode}" == payload && -n "${want}" ]]; then
+  # Its own release failed. A later success with the same head still has a
+  # compatible billing image; a different head does not.
+  recorded="$(commit_head "${want}")" || exit 1
+  if [[ -n "${recorded}" ]]; then
+    release="$(success_with_head "${recorded}")" || exit 1
+  fi
+fi
 if [[ -z "${release}" ]]; then
   # No release on record: `sha` answers empty, so the first deploy ships everything.
   [[ "${mode}" == sha ]] && exit 0

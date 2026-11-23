@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/lane7-2690"
+  at: "2026-11-23T21:20:39.072062Z"
+  kind: reread
+  status: pass
+  method: "Reread the manual billing lookup (line 1056) against infra/main-vm/last-release.sh payload: an exact successful release is used first, otherwise the newest successful release whose payload.alembic_head matches the head that commit's own release recorded. NOT reread: the rest of okf/runbooks/main-vm.md and the workflows."
+  details: "When the migration commit has no successful release, payload returns the newest successful release that recorded the same alembic head. The sentence matches that lookup. A release with a different head is still refused."

@@ -115,6 +115,43 @@ def test_a_rollback_target_reads_that_commits_recorded_payload(
     assert json.loads(done.stdout) == {"commit": OLD, "alembic_head": "head-1"}
 
 
+def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A migration commit whose release failed still yields the digest of a later
+    success that recorded the same alembic head."""
+    migrated = "a" * 40
+    repo = "repos/davidbzyk/general-environments"
+    release = "main-vm-release"
+    _api(
+        tmp_path,
+        f"{repo}/deployments",
+        [
+            {"id": 5, "sha": migrated, "task": release},
+            {"id": 2, "sha": NEW, "task": release},
+            {"id": 1, "sha": OLD, "task": release},
+        ],
+    )
+    _api(tmp_path, f"{repo}/deployments/5/statuses", [{"state": "failure"}])
+    _api(
+        tmp_path,
+        f"{repo}/deployments/5",
+        {
+            "id": 5,
+            "payload": {
+                "commit": migrated,
+                "alembic_head": "head-2",
+                "billing_job": "sha256:unreleased",
+            },
+        },
+    )
+
+    done = _last(github, "payload", migrated)
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"commit": NEW, "alembic_head": "head-2"}
+
+
 def test_a_commit_never_released_successfully_is_refused(
     github: dict[str, str],
 ) -> None:
