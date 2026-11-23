@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import sys
-import urllib.parse
 from collections.abc import Callable
 from types import FrameType
 from typing import Any
@@ -15,7 +14,13 @@ from ge_core.gcp_batch.manifest import SecretPayload
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
-from ge_core.scrubber import Scrubber, nested_secrets, scrub_materials, shape_label
+from ge_core.scrubber import (
+    Scrubber,
+    _forms_in,
+    nested_secrets,
+    scrub_materials,
+    shape_label,
+)
 
 _PADDING = ("log line without a secret in it " * 9_000)[: 256 * 1024]
 
@@ -63,6 +68,39 @@ class _CountedSecret(str):
     __hash__ = str.__hash__
 
 
+class _CountedText(str):
+    """A text that counts each call a scan of it can make."""
+
+    scans = 0
+
+    def __contains__(self, key: object, /) -> bool:
+        """Count one membership test."""
+        type(self).scans += 1
+        return str.__contains__(self, str(key))
+
+    def find(self, sub: str, *bounds: Any) -> int:
+        """Count one search."""
+        type(self).scans += 1
+        return str.find(self, sub, *bounds)
+
+    def count(self, sub: str, *bounds: Any) -> int:
+        """Count one tally."""
+        type(self).scans += 1
+        return str.count(self, sub, *bounds)
+
+    def __getitem__(self, key: Any, /) -> str:
+        """Count one slice or index."""
+        type(self).scans += 1
+        return str.__getitem__(self, key)
+
+
+def _scans(forms: int) -> int:
+    """How many calls the prefilter makes on one text while it checks *forms* forms."""
+    _CountedText.scans = 0
+    _forms_in(_CountedText(_PADDING[:20_000]), _opaque(forms))
+    return _CountedText.scans
+
+
 def test_building_a_scrubber_does_not_compare_each_secret_with_every_other() -> None:
     """A credential with thousands of nested values built a scrubber in quadratic time
     (each new secret was compared with all held), so a build checks one by hash."""
@@ -75,6 +113,12 @@ def test_building_a_scrubber_does_not_compare_each_secret_with_every_other() -> 
 
     assert len(scrubber) == len(secrets)
     assert _CountedSecret.compared < len(secrets)
+
+
+def test_the_prefilter_scans_the_text_once_however_many_forms_it_checks() -> None:
+    """Checking each form against the text would scan it once per form, so the scan
+    count must not grow with the forms."""
+    assert _scans(3_000) == _scans(6_000) > 0
 
 
 def test_scrubbing_makes_one_pass_over_the_text_however_many_secrets_are_held() -> None:
@@ -189,24 +233,14 @@ def test_nested_secrets_reads_every_token_named_credential_key_of_a_sign_in_file
     assert nested_secrets(blob) == [token]
 
 
-@pytest.mark.parametrize(
-    ("key", "value"),
-    [
-        ("token_uri", "https://oauth2.googleapis.com/token"),
-        ("tokenUrl", "https://example.com/oauth/token/exchange"),
-        ("token_endpoint", "https://auth.example.com/oauth2/v1/token"),
-        ("token_uri", "https://[2001:db8::1]:8443/oauth2/token"),
-        ("token_url", "https://bücher.example/oauth2/token"),
-        ("token_expiry", "2026-11-23T10:00:00.123456Z"),
-    ],
-)
-def test_nested_secrets_skips_a_token_named_key_that_holds_no_secret(
-    key: str, value: str
-) -> None:
-    """A URL or timestamp under a `token_*` key is no credential, so a log that prints
-    it stays whole while the sign-in's own token beside it is still masked."""
+def test_nested_secrets_skips_a_token_expiry_that_holds_no_secret() -> None:
+    """A timestamp under `token_expiry` is no credential, so a log that prints it stays
+    whole while the sign-in's own token beside it is still masked."""
+    value = "2026-11-23T10:00:00.123456Z"
     token = "opaque-meta-token-0123456789abcdefghijklmnop"
-    blob = json.dumps({"providers": {"meta": {key: value, "access_token": token}}})
+    blob = json.dumps(
+        {"providers": {"meta": {"token_expiry": value, "access_token": token}}}
+    )
 
     secrets = nested_secrets(blob)
 
@@ -216,39 +250,31 @@ def test_nested_secrets_skips_a_token_named_key_that_holds_no_secret(
     )
 
 
+@pytest.mark.parametrize("key", ["token_uri", "tokenUrl", "token_endpoint"])
 @pytest.mark.parametrize(
     "value",
     [
+        "https://oauth2.googleapis.com/token",
+        "https://[2001:db8::1]:8443/oauth2/token",
+        "https://bücher.example/oauth2/token",
+        "https://auth.example.com/token/opaque-meta-token-0123456789abcdefghij",
         "https://user:opaque-pass-0123456789abcdef@auth.example.com/token",
         "https://opaque-user-0123456789abcdefghij@auth.example.com/token",
         "https://auth.example.com/token?key=opaque-key-0123456789abcdefghij",
         "https://auth.example.com/token#opaque-fragment-0123456789abcdefghij",
         "https://[auth.example.com/token-opaque-0123456789abcdefghij",
-        "https://[opaque-host-0123456789abcdefghij]/token",
         "https://user＠auth.example.com/token-opaque-0123456789abcdefghij",
     ],
 )
-def test_nested_secrets_reads_a_token_url_that_carries_a_credential(value: str) -> None:
-    """A token URL with a user, password, query or fragment, or one a parser refuses (a
-    bad bracket, a host a client may fold into `@`), may hold a key, so it is masked."""
-    blob = json.dumps({"providers": {"meta": {"token_uri": value}}})
+def test_nested_secrets_reads_a_token_url_of_any_shape(key: str, value: str) -> None:
+    """A token URL is masked whatever it holds, a plain endpoint too, as a key may sit
+    in its path, user, password, query, fragment or host."""
+    blob = json.dumps({"providers": {"meta": {key: value}}})
 
     secrets = nested_secrets(blob)
 
     assert secrets == [value]
     assert Scrubber(secrets)(f"POST {value}") == f"POST {_mark(value)}"
-
-
-def test_reading_a_token_url_leaves_no_copy_in_the_url_parse_cache() -> None:
-    """A URL parse keeps the whole value, key included, in the standard library's cache
-    of 128 for the life of the process, so the check reads a token URL as text."""
-    value = "https://auth.example.com/token?key=opaque-key-0123456789abcdefghij"
-    parse_cache: Any = urllib.parse.urlsplit
-    parse_cache.cache_clear()
-
-    nested_secrets(json.dumps({"providers": {"meta": {"token_uri": value}}}))
-
-    assert parse_cache.cache_info().currsize == 0
 
 
 def test_secrets_opening_alike_are_each_masked_among_thousands() -> None:

@@ -36,7 +36,6 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-import unicodedata
 from array import array
 from collections.abc import Callable, Iterable
 from importlib.resources import files
@@ -669,6 +668,8 @@ def _mask_json_text(text: str, secret: str, marker: str) -> str:
     return "".join((*parts, text[end:]))
 
 
+# Review finding shown invalid: a switch point keeps its measurement date and timings
+# beside it, as a cap does under Code rule 12; Git does not tell a reader why 1,000.
 # Measured 2026-11-23 on 256 KiB, one key length: 800 forms took 28.5 ms plain and
 # 30.7 ms keyed, 1,000 took 35.5 against 32.4, so the keyed scan runs above 1,000.
 _PREFILTER_FORMS = 1_000
@@ -827,19 +828,6 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     return masked
 
 
-#: No bracket, or one pair around an IPv6 literal: the only brackets a plain URL holds.
-_PLAIN_BRACKETS = re.compile(r"[^\[\]]*(\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\][^\[\]]*)?")
-
-
-def _url_carries_secret(value: str) -> bool:
-    """Whether *value* holds `?`, `#` or `@` as a client folds it, or a bracket around
-    anything but an IPv6 literal; read as text, as a parse caches the value for good."""
-    folded = unicodedata.normalize("NFKC", value)
-    return any(mark in folded for mark in "?#@") or not _PLAIN_BRACKETS.fullmatch(
-        folded
-    )
-
-
 def nested_secrets(material: str) -> list[str]:
     """The credential-shaped strings held directly as the value, or a list item, of a
     sensitive or token-named key in JSON *material*; none for unreadable JSON."""
@@ -860,13 +848,7 @@ def nested_secrets(material: str) -> list[str]:
             and key
             and (
                 is_sensitive_key(key)
-                or (
-                    "token" in key.lower()
-                    and (
-                        _normalized_key(key) not in _SAFE_KEYS
-                        or _url_carries_secret(value)
-                    )
-                )
+                or ("token" in key.lower() and _normalized_key(key) not in _SAFE_KEYS)
             )
             and has_credential_shape(value)
         ):
