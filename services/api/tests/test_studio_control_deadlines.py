@@ -706,8 +706,8 @@ async def test_an_unload_keeps_a_catalog_a_reconnect_voided_meanwhile(
     api_app,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A relay reconnect takes no lock, so it can void the catalog mid-probe; the unload
-    still answers that Studio unloaded, and the voided date stands."""
+    """A relay reconnect skips the advisory lock, so it can void the catalog mid-probe;
+    the unload still answers that Studio unloaded, and the voided date stands."""
     from test_relay_plugin_api import _proxy_op, _registered
 
     from ge_api.services import studio_control

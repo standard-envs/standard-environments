@@ -78,10 +78,21 @@ async def decide(
     endpoint = await _authenticated(session, store, request)
     if endpoint is None:
         return reject("unknown relay user or token")
-    # Dated after the awaited lookup, so a probe started meanwhile is older than a bind.
-    now = datetime.now(UTC)
     if request.op in (PluginOp.NEW_WORK_CONN, PluginOp.NEW_USER_CONN):
         return accept()
+    # Ownership and transitions read the committed row under its lock, not the lookup's;
+    # clearing an already-null date would otherwise write nothing.
+    # Review (2026-11-21), shown invalid: this adds no heartbeat wait behind a slow
+    # refresh. Its `probed_at` UPDATE flushes before `_register_models`, so a
+    # heartbeat's own UPDATE already waited on that row lock until the refresh
+    # committed; the lock only moves that wait ahead of the ownership check.
+    await session.refresh(
+        endpoint,
+        ["status", "last_seen_at", "relay_run_id", "last_probe_at", "probed_at"],
+        with_for_update=True,
+    )
+    # Dated once the row is held, so a probe or refresh it waited behind is older.
+    now = datetime.now(UTC)
     if request.op is PluginOp.LOGIN:
         if _owns_proxy(endpoint, request):
             endpoint.last_seen_at = now
@@ -94,12 +105,6 @@ async def decide(
             return reject("remote port does not match the assigned relay port")
         if request.proxy_name not in (f"{request.user}.models", "models"):
             return reject("proxy name must be 'models'")
-        # Read what a refresh committed: clearing an already-null date writes nothing.
-        await session.refresh(
-            endpoint,
-            ["status", "last_seen_at", "relay_run_id", "last_probe_at", "probed_at"],
-            with_for_update=True,
-        )
         new_session = bool(
             request.run_id
             and endpoint.relay_run_id
@@ -111,7 +116,9 @@ async def decide(
         ):
             # What the server offers may have changed while it was away.
             endpoint.last_probe_at = None
-            endpoint.probed_at = now
+            # Never back past a refresh that dated it later, as refresh_endpoint does.
+            if endpoint.probed_at is None or endpoint.probed_at < now:
+                endpoint.probed_at = now
         endpoint.status = EndpointStatus.CONNECTED
         endpoint.relay_run_id = request.run_id or None
         endpoint.last_seen_at = now

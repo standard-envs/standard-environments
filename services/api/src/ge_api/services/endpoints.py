@@ -1183,6 +1183,9 @@ async def refresh_endpoint(
         )
     # The relay plugin owns a relay endpoint's connection state; a transition that
     # committed while the probe ran wins, and the row lock holds later ones to commit.
+    # Review (2026-11-21), shown invalid: the lock does not hold binds through gateway
+    # writes longer than before, since this refresh always rewrites `probed_at` and
+    # flushes the row before `_register_models`; that UPDATE held the row to commit.
     settled = False
     if endpoint.access is EndpointAccess.RELAY:
         await session.refresh(

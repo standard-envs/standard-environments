@@ -5,7 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -59,7 +59,7 @@ def _proxy_op(
 
 
 async def _backdate_heartbeat(session, endpoint_id: str, minutes: int) -> None:
-    from datetime import UTC, datetime, timedelta
+    from datetime import UTC, datetime
     from uuid import UUID
 
     from ge_api.db.tables import ModelEndpoint
@@ -775,9 +775,23 @@ async def test_a_reconnect_voids_a_catalog_committed_after_its_lookup(
         return endpoint
 
     monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
-    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r2"))).json()[
-        "reject"
-    ] is False
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        """Keep each SQL statement the reconnect sends."""
+        statements.append(statement)
+
+    engine = (await session.connection()).sync_engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        reconnect = await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r2"))
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert reconnect.json()["reject"] is False
+    # The write above shares the reconnect's connection; only the lock proves it waits.
+    assert any("FROM model_endpoints" in s and "FOR UPDATE" in s for s in statements), (
+        statements
+    )
     headers = as_user(users["contributor"])
     (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
     dated = await session.scalar(
@@ -786,3 +800,200 @@ async def test_a_reconnect_voids_a_catalog_committed_after_its_lookup(
         )
     )
     assert dated is None
+
+
+async def test_a_bind_never_moves_a_newer_probe_date_back(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A refresh that dated `probed_at` past the bind's stamp keeps that date, so a
+    probe started before it still yields; the bind clears the catalog either way."""
+    from ge_api.services import relay_plugin
+
+    user, token, port = await _registered(client, users["contributor"])
+
+    def bind(run_id: str) -> dict[str, Any]:
+        """A NewProxy for this connector run."""
+        return _proxy_op(
+            "NewProxy",
+            user,
+            token,
+            run_id=run_id,
+            proxy_name=f"{user}.models",
+            proxy_type="tcp",
+            remote_port=port,
+        )
+
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r1"))).json()[
+        "reject"
+    ] is False
+    real_authenticated = relay_plugin._authenticated
+    later = sa.func.clock_timestamp() + sa.text("interval '1 hour'")
+
+    async def authenticated(db, *args, **kwargs):
+        """The real lookup, then a refresh committing a later probe date behind it."""
+        endpoint = await real_authenticated(db, *args, **kwargs)
+        await (await db.connection()).execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+            .values(probed_at=later, last_probe_at=later)
+        )
+        return endpoint
+
+    monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind("r2"))).json()[
+        "reject"
+    ] is False
+    headers = as_user(users["contributor"])
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    probed_at, last_probe_at = (
+        await session.execute(
+            sa.select(ModelEndpoint.probed_at, ModelEndpoint.last_probe_at).where(
+                ModelEndpoint.endpoint_id == UUID(row["endpoint_id"])
+            )
+        )
+    ).one()
+    assert last_probe_at is None
+    assert probed_at > datetime.now(UTC)
+
+
+async def test_a_bind_is_dated_after_its_lock_wait(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The bind reads the clock once it holds the row, so a refresh it waited behind
+    is never dated after it."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    user, token, port = await _registered(client, users["contributor"])
+    real_refresh = AsyncSession.refresh
+    locked: list[datetime] = []
+
+    async def refresh(self, instance, *args, **kwargs):
+        """The real refresh, noting when a locking one returned."""
+        await real_refresh(self, instance, *args, **kwargs)
+        if kwargs.get("with_for_update"):
+            locked.append(datetime.now(UTC))
+
+    monkeypatch.setattr(AsyncSession, "refresh", refresh)
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind)).json()[
+        "reject"
+    ] is False
+    headers = as_user(users["contributor"])
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    seen = await session.scalar(
+        sa.select(ModelEndpoint.last_seen_at).where(
+            ModelEndpoint.endpoint_id == UUID(row["endpoint_id"])
+        )
+    )
+    assert locked and seen is not None and seen >= locked[-1]
+
+
+@pytest.mark.parametrize("op", ["Login", "Ping", "CloseProxy"])
+async def test_a_replaced_runs_late_op_spares_the_bind_that_overtook_it(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    session,
+    monkeypatch: pytest.MonkeyPatch,
+    op: str,
+) -> None:
+    """A login, heartbeat or close looked up before a new run bound checks ownership
+    on the committed row, so the old run neither extends nor ends the new binding."""
+    from ge_api.services import relay_plugin
+    from ge_core.models.self_hosted import EndpointStatus
+
+    user, token, port = await _registered(client, users["contributor"])
+    bind = _proxy_op(
+        "NewProxy",
+        user,
+        token,
+        run_id="r1",
+        proxy_name=f"{user}.models",
+        proxy_type="tcp",
+        remote_port=port,
+    )
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=bind)).json()[
+        "reject"
+    ] is False
+    real_authenticated = relay_plugin._authenticated
+    bound: list[datetime] = []
+
+    async def authenticated(db, *args, **kwargs):
+        """The real lookup, then run r2 binding behind it a minute ago."""
+        endpoint = await real_authenticated(db, *args, **kwargs)
+        written = await (await db.connection()).execute(
+            sa.update(ModelEndpoint)
+            .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+            .values(
+                relay_run_id="r2",
+                status=EndpointStatus.CONNECTED,
+                last_seen_at=sa.func.clock_timestamp() - sa.text("interval '1 minute'"),
+            )
+            .returning(ModelEndpoint.last_seen_at)
+        )
+        bound.append(written.scalar_one())
+        return endpoint
+
+    monkeypatch.setattr(relay_plugin, "_authenticated", authenticated)
+    late = (
+        _op("Login", user=user, metas={"token": token}, run_id="r1")
+        if op == "Login"
+        else _proxy_op(op, user, token, run_id="r1", proxy_name=f"{user}.models")
+    )
+    assert (await client.post(f"/relay/plugin/{PLUGIN}", json=late)).json()[
+        "reject"
+    ] is False
+    headers = as_user(users["contributor"])
+    (row,) = (await client.get("/settings/endpoints", headers=headers)).json()
+    run, status, seen = (
+        await session.execute(
+            sa.select(
+                ModelEndpoint.relay_run_id,
+                ModelEndpoint.status,
+                ModelEndpoint.last_seen_at,
+            ).where(ModelEndpoint.endpoint_id == UUID(row["endpoint_id"]))
+        )
+    ).one()
+    assert (run, status, seen) == ("r2", EndpointStatus.CONNECTED, bound[-1])
+
+
+@pytest.mark.parametrize("op", ["Login", "Ping", "CloseProxy"])
+async def test_every_writing_op_rereads_the_row_under_its_lock(
+    client: httpx.AsyncClient, users: dict[str, str], session, op: str
+) -> None:
+    """Like a bind, a login, heartbeat or close decides on the row it locked, so a
+    reconnect committed during its lookup is the one it sees."""
+    user, token, _ = await _registered(client, users["contributor"])
+    request = (
+        _op("Login", user=user, metas={"token": token}, run_id="r1")
+        if op == "Login"
+        else _proxy_op(op, user, token, proxy_name=f"{user}.models")
+    )
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:
+        """Keep each SQL statement the operation sends."""
+        statements.append(statement)
+
+    engine = (await session.connection()).sync_engine
+    sa.event.listen(engine, "before_cursor_execute", record)
+    try:
+        response = await client.post(f"/relay/plugin/{PLUGIN}", json=request)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record)
+    assert response.json()["reject"] is False
+    assert any("FROM model_endpoints" in s and "FOR UPDATE" in s for s in statements), (
+        statements
+    )
