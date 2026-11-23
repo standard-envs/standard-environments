@@ -6,7 +6,7 @@ from __future__ import annotations
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
@@ -22,12 +22,7 @@ from test_jobs_api import (  # noqa: F401  (task is a fixture)
 from ge_api.db.tables import JobGatewayRoute, JobModelRoute, UserCredential
 from ge_api.deps import get_harness_registry
 from ge_api.services.credentials import register_credential
-from ge_api.services.jobs import (
-    JobSubmissionRefused,
-    PlatformGatewayIntent,
-    _own_key_gateway_model,
-    _with_user_gateway_budget,
-)
+from ge_api.services.jobs import JobSubmissionRefused, _own_key_gateway_model
 from ge_api.services.sandbox import gateway_when_reachable
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import GatewayCatalogSource, ModelCatalogService
@@ -357,24 +352,6 @@ def test_every_cloud_lane_needs_a_gateway_address_it_can_dial(environment) -> No
     assert gateway_when_reachable(lifecycle, loopback, "docker") is lifecycle
 
 
-def test_the_own_key_budget_adds_the_per_request_charge() -> None:
-    """A route's request charge counts once per trial, as the direct quote counts it."""
-    intent = PlatformGatewayIntent(
-        lifecycle=_RecordingGatewayRouteLifecycle(),
-        plan=object(),
-        credential_id=uuid4(),
-        input_cost_per_token=1e-6,
-        output_cost_per_token=2e-6,
-        request_usd=1.0,
-    )
-
-    budget = _with_user_gateway_budget(
-        0.6, intent, estimated_tokens_per_trial=20_000, trial_count=1
-    )
-
-    assert budget == pytest.approx(1.06)
-
-
 async def test_a_price_the_own_key_route_lacks_runs_direct_as_before(
     client, api_app, session, task, tmp_path
 ) -> None:
@@ -415,10 +392,10 @@ async def test_a_launch_only_the_direct_quote_fits_runs_direct(
     assert direct is not None
 
 
-async def test_a_per_request_charge_is_in_the_redirected_launch_estimate(
+async def test_a_per_request_charge_the_route_cannot_budget_stays_direct(
     client, api_app, session, task, tmp_path
 ) -> None:
-    """The gateway estimate keeps the request charge the direct quote already counts."""
+    """The own-key budget omits request charges, so a charged price runs direct."""
     credential = await _own_key(
         api_app, session, tmp_path, max_job_usd=50.0, request_usd=Decimal("5")
     )
@@ -432,9 +409,9 @@ async def test_a_per_request_charge_is_in_the_redirected_launch_estimate(
     )
 
     assert response.status_code == 202, response.text
-    gateway, _ = await _routes(session, response)
-    assert gateway is not None
-    assert response.json()["estimated_usd"] >= 5.0
+    gateway, direct = await _routes(session, response)
+    assert gateway is None
+    assert direct is not None
 
 
 class _AnyPlan:

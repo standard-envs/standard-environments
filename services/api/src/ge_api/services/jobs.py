@@ -535,7 +535,7 @@ class PlatformGatewayIntent:
     cache_creation_input_token_cost: float | None = None
     catalog_endpoint: str | None = None
     catalog_observed_at: datetime | None = None
-    #: The per-request charge a fresh quote carried, which the token rates omit.
+    #: The per-request charge a fresh quote carried; the route's budget omits it.
     request_usd: float | None = None
     #: The user key this route was admitted on; an in-place edit swaps it.
     credential_secret_ref: str | None = None
@@ -645,16 +645,15 @@ def own_key_estimated_usd(
     price: PlatformGatewayIntent | OwnKeyPrice,
     *,
     estimated_tokens: int,
-    request_usd_total: float = 0.0,
 ) -> float:
-    """Budget the top input/cache rate, output and request charges, over the base."""
+    """Budget the highest input/cache rate plus output, keeping the original base."""
     input_per_token = max(
         price.input_cost_per_token or 0.0,
         price.cache_read_input_token_cost or 0.0,
         price.cache_creation_input_token_cost or 0.0,
     )
     per_token = input_per_token + (price.output_cost_per_token or 0.0)
-    return max(base_estimated_usd, per_token * estimated_tokens + request_usd_total)
+    return max(base_estimated_usd, per_token * estimated_tokens)
 
 
 def _with_user_gateway_budget(
@@ -671,7 +670,6 @@ def _with_user_gateway_budget(
         base_estimated_usd,
         intent,
         estimated_tokens=estimated_tokens_per_trial * trial_count,
-        request_usd_total=(intent.request_usd or 0.0) * trial_count,
     )
 
 
@@ -4601,16 +4599,15 @@ async def submit_task_job(
         )
         if (
             direct_replay
+            or (gateway_intent.request_usd or 0.0) > 0
             or not (
                 await meter.check_ceiling(
                     user_id=submitted_by, estimated_usd=redirect_usd
                 )
             ).allowed
         ):
-            # An active direct job replays as it started, and the own-key budget is
-            # the higher quote, so the direct route may still fit. If that job ends
-            # before the lock, this one runs direct as before; a gateway job started
-            # in that window makes a retriable 409 (named in platform-gateway.md).
+            # Direct replays as it started, prices a per-request charge the route's
+            # budget omits, and may fit where the higher own-key quote does not.
             gateway_intent = None
     if redirected and gateway_intent is None:
         # The redirect adds no refusal: what the own-key route would refuse runs direct.
