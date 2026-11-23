@@ -81,3 +81,10 @@
   status: pass
   method: "reread"
   details: "Reread the run-target refusal paragraph against run-setup.tsx credentialRemoved, keySaved, routeLacksModelRefusal and gatewayCredentialRefusal after PR 2700 r4; the vault-held unrouted-key sentence matches the code."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T17:14:51.801748Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-target refusal paragraph against runTargetRefusal order (hoisted removed-key check, ordered live-model check, per-target state check) and the unavailable-row roster test after PR 2700 r5."

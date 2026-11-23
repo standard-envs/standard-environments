@@ -606,8 +606,9 @@ Two refusals are checked before that one. A key the roster no longer carries (no
 route, native sign-in or satisfying credential has its id) is refused as "The selected
 credential is no longer available." whether or not another key or the gateway lists the
 model, and before an ordered run of several harnesses is told it needs live server models
-(PR 2700 r2). That check reads only an available harness, since an unavailable one lists no
-key routes; its own reason is shown instead (PR 2700 r3). Once the vault list has loaded,
+(PR 2700 r2). That check reads only an available harness, since an unavailable one may list
+no key route, or only one whose list is unreadable. Such a harness goes on to the later
+checks, which show the ordered-run live-model refusal or else its own reason (PR 2700 r3). Once the vault list has loaded,
 a key it still holds is never called removed: with no own-key route (the gateway is off,
 or the key's fresh list is empty) it is refused as "The platform gateway has no route for
 the selected key on this harness.", as the native path reads the vault (PR 2700 r4). An own key whose model list could not be read is refused with that reason after its
