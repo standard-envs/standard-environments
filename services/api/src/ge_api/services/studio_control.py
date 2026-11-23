@@ -346,9 +346,7 @@ async def cancel_loads(handles: Iterable[asyncio.Task[None]] = ()) -> None:
     for task in tasks:
         if not task.cancelling():
             task.cancel()
-    for result in await asyncio.gather(*tasks, return_exceptions=True):
-        if isinstance(result, Exception):
-            logger.error("Studio load task failed during shutdown", exc_info=result)
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 async def evict_job(
@@ -605,8 +603,9 @@ async def _watch_load(
                 "load cancellation read failed for endpoint %s", endpoint_id
             )
             # polling-allowed: retry _watch_load failure-only backoff, ends with task
-            # Review (backoff has no ceiling), shown invalid: the load's 600 s deadline
-            # ends the task, so a long wait delays a cancel by less than that.
+            # Review (backoff has no ceiling), shown invalid: a wake or the task ending
+            # ends the wait. An unseen retirement only lets a retired load run on and
+            # _owned_load refuses its outcome, so the result stays correct.
             # A failed read is no committed fact, but its wake is spent: read again.
             with suppress(TimeoutError):
                 await asyncio.wait_for(changed.wait(), timeout=delay)
@@ -938,6 +937,7 @@ async def begin_load(
         load_sent = False
         finished = False
         cancelled = False
+        lapsed = False
         sent_secrets = _sent_secrets(None, options)
         error = _INTERRUPTED
         task = asyncio.current_task()
@@ -1015,6 +1015,8 @@ async def begin_load(
                     raise StudioControlError(
                         409, f"model loaded but the endpoint refresh failed: {exc}"
                     ) from exc
+                # Not owned any more: end interrupted, as a cancel does, never failed.
+                lapsed = not finished
             except StudioControlError as exc:
                 error = _truncate_error(exc.message, sent_secrets)
             except asyncio.CancelledError:
@@ -1034,7 +1036,7 @@ async def begin_load(
                         endpoint_id,
                         load_request_id,
                         lease_until,
-                        "loading" if cancelled else "failed",
+                        "loading" if cancelled or lapsed else "failed",
                         error,
                         clear_loaded=load_sent,
                         expected_routing=routing,

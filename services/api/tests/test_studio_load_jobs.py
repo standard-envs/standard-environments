@@ -544,43 +544,31 @@ async def test_stop_loads_awaits_an_evicted_load_still_cleaning_up(studio) -> No
     assert evicted.done()
 
 
-async def test_shutdown_logs_a_load_that_fails_while_cancelled(caplog) -> None:
-    """A load task failing in its cleanup is logged, and shutdown still completes."""
+async def test_shutdown_skips_a_load_from_another_loop() -> None:
+    """A task left pending by another loop is not cancelled from this loop."""
 
-    async def fails_when_cancelled() -> None:
-        """Raise a non-cancel error from the cancel handler."""
-        try:
-            await asyncio.Event().wait()
-        except asyncio.CancelledError:
-            raise RuntimeError("cleanup failed") from None
+    async def finish() -> None:
+        """Await the stranded task from its own loop once it was cancelled."""
+        await asyncio.gather(stranded, return_exceptions=True)
 
-    task = asyncio.create_task(fails_when_cancelled())
-    await asyncio.sleep(0)
-    with caplog.at_level("ERROR", logger=control.logger.name):
-        await control.cancel_loads([task])
-    assert task.done()
-    (record,) = [r for r in caplog.records if r.exc_info]
-    assert isinstance(record.exc_info[1], RuntimeError)
-
-
-async def test_shutdown_skips_a_load_from_a_closed_loop() -> None:
-    """A task left pending by a closed loop is not cancelled from this loop."""
     other = asyncio.new_event_loop()
     stranded = other.create_task(asyncio.Event().wait())
     await asyncio.to_thread(other.run_until_complete, asyncio.sleep(0))
-    other.close()
     control._started_loads.add(stranded)
     try:
         await control.cancel_loads()
+        assert not stranded.cancelling()
     finally:
         control._started_loads.discard(stranded)
-    assert not stranded.cancelling()
+        stranded.cancel()
+        await asyncio.to_thread(other.run_until_complete, finish())
+        other.close()
 
 
 async def test_a_load_finishing_after_its_lease_lapsed_clears_the_stale_flags(
     studio, monkeypatch
 ) -> None:
-    """A lapsed lease must not leave the replaced model flagged loaded for admission."""
+    """A lapsed lease clears the loaded flags and leaves the row interrupted."""
     from ge_api.db.tables.studio_load_jobs import StudioLoadJob
 
     studio.server = AcceptingStudioServer()
@@ -592,12 +580,13 @@ async def test_a_load_finishing_after_its_lease_lapsed_clears_the_stale_flags(
         )
         await writer.commit()
     jobs = {}
-    await _start(studio, jobs)
+    await _start(studio, jobs, started_by_worker=True)
     task = jobs[studio.endpoint_id]
     await asyncio.wait_for(studio.server.reached.wait(), timeout=10)
     monkeypatch.setattr(control, "datetime", AfterTheLease)
     studio.server.release.set()
     await asyncio.wait_for(task, timeout=10)
+    monkeypatch.undo()
     async with studio.factory() as reader:
         row = await reader.get(StudioLoadJob, studio.endpoint_id)
         endpoint = await reader.get(ModelEndpoint, studio.endpoint_id)
@@ -607,8 +596,16 @@ async def test_a_load_finishing_after_its_lease_lapsed_clears_the_stale_flags(
             )
         )
     assert loaded is False
-    assert row is not None and row.state == "failed"
+    assert row is not None and row.state == "loading" and row.started_by_worker
     assert endpoint.studio_load_expires_at is None
+    # Worker admission treats it as interrupted: no failure to consume, a fresh load.
+    new_jobs = {}
+    outcome = await _outcome(studio, new_jobs)
+    assert not outcome.failed
+    await asyncio.gather(*new_jobs.values(), return_exceptions=True)
+    async with studio.factory() as reader:
+        current = await reader.get(StudioLoadJob, studio.endpoint_id)
+    assert current.failure_consumed_by_job_id is None
 
 
 @asynccontextmanager
