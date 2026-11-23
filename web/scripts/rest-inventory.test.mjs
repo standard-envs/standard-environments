@@ -1,4 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -74,6 +84,16 @@ function tree(document, marks = FIXTURE_MARKS, extra = {}) {
     writeFileSync(join(root, name), text);
   }
   return { repoRoot: root, webRoot: join(root, "web"), document: join(root, "services/api/openapi.json") };
+}
+
+/** Run a copy of the script placed under `webRoot`, so it takes that folder as its web root, and return the result. */
+function cli(webRoot, ...args) {
+  const script = join(webRoot, "scripts", "rest-inventory.mjs");
+  copyFileSync(join(process.cwd(), "scripts", "rest-inventory.mjs"), script);
+  if (!existsSync(join(webRoot, "node_modules"))) {
+    symlinkSync(join(process.cwd(), "node_modules"), join(webRoot, "node_modules"), "dir");
+  }
+  return spawnSync(process.execPath, [script, ...args], { cwd: webRoot, encoding: "utf8" });
 }
 
 describe("buildInventory", () => {
@@ -286,6 +306,15 @@ describe("run", () => {
     run({ ...paths, check: false });
     expect(run({ ...paths, check: true }).ok).toBe(true);
     expect(readFileSync(join(paths.webRoot, "rest-inventory.json"), "utf8")).toContain('"path":"/new"');
+  });
+
+  it("exits 1 from the --check command on a stale inventory, and 0 once the inventory is rewritten", () => {
+    const { webRoot } = tree(fixtureDocument());
+
+    const stale = cli(webRoot, "--check");
+    expect([stale.status, stale.stderr]).toEqual([1, expect.stringContaining("out of date")]);
+    expect(cli(webRoot).status).toBe(0);
+    expect(cli(webRoot, "--check").status).toBe(0);
   });
 });
 
