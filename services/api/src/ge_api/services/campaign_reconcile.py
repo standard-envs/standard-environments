@@ -396,9 +396,6 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         _record(campaign, state, failed=False)
         if campaign.publish_error != before:
             await session.commit()
-    if ready:
-        # Ends this pass's key-share holds, so none reaches the group lock below.
-        await session.commit()
     published = 0
     # A ready campaign publishes once and leaves `due`; `publish_campaign` rereads it
     # under the group lock because the sort above was taken before any lock.

@@ -1018,7 +1018,10 @@ async def test_concurrent_publishers_stamp_a_campaign_once(
     async with race_sessions() as s1, race_sessions() as s2:
         _after_sorting(s1, enumerated.wait)
         _after_sorting(s2, enumerated.wait)
-        c1, c2 = await asyncio.gather(_publish(s1, first_at), _publish(s2, second_at))
+        async with asyncio.timeout(20):
+            c1, c2 = await asyncio.gather(
+                _publish(s1, first_at), _publish(s2, second_at)
+            )
 
     assert (c1 + c2, sorted((c1, c2))) == (1, [0, 1])
     winner_at = first_at if c1 == 1 else second_at
