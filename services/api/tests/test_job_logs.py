@@ -1580,5 +1580,5 @@ def test_the_api_scrubber_masks_a_shapeless_token_printed_bare_from_a_sign_in_fi
 
     run, _ = scrubber_for_materials([blob])
 
-    assert token not in run(f"printed: {token}")
-    assert blob not in run(f"printed: {blob}")
+    assert run(f"printed: {token}") == "printed: [redacted:credential]"
+    assert run(f"printed: {blob}") == "printed: [redacted:credential]"

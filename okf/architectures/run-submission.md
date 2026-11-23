@@ -3374,10 +3374,12 @@ times holds a run of 2^(d-1) or more; `_holdable_depth`). The reusable `Scrubber
 level deeper, since a cut or a preview's first byte can leave only part of a form's
 backslash run in the window; the one-shot `scrub` does not. A `Scrubber` reused across
 windows keeps the forms each window needed (`_known_forms`), and builds none that is as
-long as one window and as deep as another. Since 2026-11-23, when a window is scrubbed under
-many forms (a sign-in file's tokens; about 600 on a 256 KiB window), `_forms_in` reads it once
-for the first 16 characters of each form and masks only the forms whose first characters it
-holds, so the work is one pass over the window plus one key per form, not one pass per form.
+long as one window and as deep as another. Since 2026-11-23, above 1,000 forms for each key
+length (a sign-in file's tokens; a key is the first 16 characters of a form, or all of a shorter
+one), `_forms_in` scans a window once per key length and masks only the forms whose key it
+holds, so the work is those scans plus one key per form, not one pass per form; forms that
+share a key all stay once the window holds it. At or below that count the plain pass per form is
+faster (28.5 ms against 30.7 at 800 forms on 256 KiB), so it runs.
 The masking is the same, longest form first, except that a form found only in text an earlier
 mask wrote (a secret holding part of `[redacted:`) is no longer tried. A key with a non-ASCII
 character is also matched as JSON spells it in ASCII (`\uXXXX`, hex in either case) and as

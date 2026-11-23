@@ -28,14 +28,15 @@ def _mark(secret: str) -> str:
     return f"[redacted:{shape_label(secret)}]"
 
 
-def _replace_calls(run: Callable[[], object]) -> int:
-    """How many `str.replace` calls *run* makes, counted by a profile hook."""
+def _calls(run: Callable[[], object], name: str) -> int:
+    """How many C calls named *name* (`replace`, `update`) *run* makes, counted by a
+    profile hook."""
     calls = 0
 
     def watch(frame: FrameType, event: str, arg: object) -> None:
-        """Count one `replace` call."""
+        """Count one call named *name*."""
         nonlocal calls
-        if event == "c_call" and getattr(arg, "__name__", "") == "replace":
+        if event == "c_call" and getattr(arg, "__name__", "") == name:
             calls += 1
 
     previous = sys.getprofile()
@@ -79,10 +80,54 @@ def test_scrubbing_makes_one_pass_over_the_text_however_many_secrets_are_held() 
     so one artifact cost a second; the pass count must not grow with the secrets."""
     few, many = Scrubber(_opaque(3_000)), Scrubber(_opaque(6_000))
 
-    passes = _replace_calls(lambda: many(_PADDING))
+    passes = _calls(lambda: many(_PADDING), "replace")
 
-    assert passes == _replace_calls(lambda: few(_PADDING))
+    assert passes == _calls(lambda: few(_PADDING), "replace")
     assert passes < 100
+
+
+@pytest.mark.parametrize(
+    ("long", "short", "keyed"), [(800, 0, False), (1_200, 0, True), (750, 750, False)]
+)
+def test_the_text_is_keyed_only_past_a_thousand_forms_for_each_key_length(
+    long: int, short: int, keyed: bool
+) -> None:
+    """The plain pass per form beats the keyed scan up to about a thousand forms, and a
+    second key length is a second scan, so it takes a thousand more."""
+    secrets = [*_opaque(long), *(f"short-{i:06d}" for i in range(short))]
+
+    passes = _calls(lambda: Scrubber(secrets)(_PADDING), "replace")
+
+    assert (passes < len(secrets) / 2) is keyed
+
+
+def test_a_shared_prefix_is_read_once_however_often_the_text_holds_it() -> None:
+    """Thousands of tokens that open alike (a JWT header) were all added to the held
+    set again at every place the text printed that opening."""
+    secrets = [f"shared-prefix-xx{i:06d}-0123456789abcdefghij" for i in range(3_000)]
+    opening = "shared-prefix-xx "
+    many = opening * 2_000 + _PADDING[:50_000]
+    few = opening * 2 + _PADDING[: 50_000 + len(opening) * 1_998]
+
+    assert len(few) == len(many)
+    assert _calls(lambda: Scrubber(secrets)(many), "update") == _calls(
+        lambda: Scrubber(secrets)(few), "update"
+    )
+
+
+def test_an_encoded_secret_is_masked_among_thousands_the_text_lacks() -> None:
+    """A secret's JSON spelling of a non-ASCII letter is masked beside thousands of
+    other secrets, as it is when it is the only one held."""
+    secret = "pässwörd-0123456789abcdefghij"
+    spelled = json.dumps(secret)[1:-1]
+    text = f"{_PADDING[:500]}raw {secret} json {spelled} {_PADDING[500:]}"
+
+    masked = Scrubber([secret, *_opaque(3_000)])(text)
+
+    assert spelled != secret
+    assert masked == (
+        f"{_PADDING[:500]}raw {_mark(secret)} json {_mark(secret)} {_PADDING[500:]}"
+    )
 
 
 def test_a_secret_the_text_holds_is_masked_among_thousands_the_text_lacks() -> None:
