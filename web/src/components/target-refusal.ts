@@ -16,10 +16,6 @@ export function routeLacksModelRefusal(agent: AgentRosterEntry, target: RunTarge
   if (!route && !gatewayListLoaded(agent)) {
     return "The platform gateway's model list has not loaded; try again shortly or pick another key.";
   }
-  // The launch checks no gateway list (jobs.py), so a cut page's gap is refused as what it is (PR 2707 r4).
-  if (!route && agent.gatewayModels?.truncated === true) {
-    return `The platform gateway's list is cut short and does not show ${target.providerModelId}; pick a key that lists it or another model.`;
-  }
   if (!route) return `The platform gateway ${lacks}`;
   const label = route.credentialLabel ?? "This key";
   if (route.catalog.freshness === "unavailable") {

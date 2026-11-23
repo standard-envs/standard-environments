@@ -152,3 +152,10 @@
   status: pass
   method: "reread"
   details: "PR 2707 r4: reread against harness-routing.ts gatewayPickNotOffered (a cut page marks nothing not offered; an unavailable row is left to its own reason), target-refusal.ts (cut-short sentence; jobs.py checks no gateway list) and benchmark-run-launcher.tsx asPickedCards."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T23:17:47.422359Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "PR 2707 r4 final: reread against target-refusal.ts (no cut-page branch), run-setup.tsx missingOwnKeyProvider (a keyless pick an own key lists is asked for that key) and agents.py model_routes (no platform list means no platform route, own keys may still use the gateway)."

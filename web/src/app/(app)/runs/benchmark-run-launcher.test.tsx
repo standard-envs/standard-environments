@@ -448,7 +448,9 @@ describe("BenchmarkRunLauncher", () => {
     });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
     const list = { ...rosterEntry().modelCatalog, state: "gateway_proven" as const };
-    // The roster pairs the gateway list with its platform route, beside the sign-in's own routes.
+    // Review finding shown invalid (PR 2707 r4): retained smoke proof is checked on the server,
+    // which sends the platform route only while it holds (agents.py `model_routes`); the client
+    // contract carries just `gateway` and this gateway_proven list, beside the sign-in's own routes.
     const row = {
       ...rosterEntry(),
       modelRoutes: [...(rosterEntry().modelRoutes ?? []), { gateway: "litellm" as const, catalog: list }],

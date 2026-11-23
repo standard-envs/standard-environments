@@ -310,12 +310,10 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     render(<AgentSelector {...selectorRoster([cut])} targets={[gone]} onTargetsChange={() => {}} />);
     expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
     cleanup();
-    // A cut page proves no absence of a keyless pick the own key lists, either (PR 2707 r4).
+    // Nor of a keyless pick an own key lists, which Run asks a key for (PR 2707 r4).
     const keyless: RunTargetSelection = { harness: "goose", providerModelId: PROVIDER_MODEL_ID, gateway: "litellm" };
     const keyed = { ...cut, modelRoutes: [...(routedAt().modelRoutes ?? []), ...cut.modelRoutes] };
-    expect(runTargetRefusal([keyed], [keyless])).toBe(
-      `The platform gateway's list is cut short and does not show ${PROVIDER_MODEL_ID}; pick a key that lists it or another model.`,
-    );
+    expect(runTargetRefusal([keyed], [keyless])).toBe("Select a credential for this CheaperInference model.");
     render(<AgentSelector {...selectorRoster([keyed])} targets={[keyless]} onTargetsChange={() => {}} />);
     expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
   });
@@ -337,7 +335,7 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
 
   it("says a gateway list that cannot prove absence has not loaded, never that it lacks the pick (PR 2707 r2)", () => {
     const gone: RunTargetSelection = { harness: "goose", providerModelId: "vendor/gone", gateway: "litellm" };
-    // The roster pairs each gateway list with its platform route (agents.py `model_routes`).
+    /** A roster row whose gateway list is paired with its platform route (agents.py `model_routes`). */
     const withList = (catalog: AgentModelCatalog): AgentRosterEntry => ({
       ...routedAt(),
       modelRoutes: [{ gateway: "litellm", catalog }],
