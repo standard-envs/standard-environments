@@ -16,6 +16,7 @@ from run_groups_api_support import (
     USER,
     _bare_sandboxes,
     _benchmark,
+    _comparison,
     _digest,
     _ingest_failed_source,
     _lanes,
@@ -24,6 +25,7 @@ from run_groups_api_support import (
     _retry_state,
     _RetryGatewayLifecycle,
     _stub_lane_reasons,
+    _versioned_codex_launch,
     schedule_automatic_run_group_retries,
 )
 
@@ -2150,6 +2152,78 @@ async def test_operator_rerun_uses_accurate_sum_for_unequal_replacement_estimate
     )
 
     assert response.status_code == 402, response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == jobs_before
+    )
+
+
+@pytest.mark.parametrize(
+    "submission_kind", ["group", "comparison"], ids=["group", "comparison"]
+)
+async def test_initial_run_group_submission_uses_accurate_aggregate_estimate(
+    client, api_app, session, users, fake_catalogs, monkeypatch, submission_kind
+) -> None:
+    """A rounded child sum cannot admit a launch above the spend ceiling."""
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    estimates = (1.0, 2.0**-53, 2.0**-107)
+    assert sum(estimates) == 1.0
+    assert math.fsum(estimates) == math.nextafter(1.0, math.inf)
+    remaining = iter(estimates)
+    estimated: list[float] = []
+
+    def controlled_estimate(**_kwargs) -> float:
+        """Supply each child the controlled estimate used by the launch."""
+        value = next(remaining)
+        estimated.append(value)
+        return value
+
+    monkeypatch.setattr(
+        "ge_api.services.jobs.estimate_task_job_usd", controlled_estimate
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=1.0)),
+    )
+    if submission_kind == "group":
+        dataset_id, tasks = await _benchmark(session, count=len(estimates))
+        body = _request(dataset_id, tasks, key="initial-group-fsum-ceiling")
+        run = body["run"]
+        assert isinstance(run, dict)
+        run["n_attempts"] = 1
+        endpoint = "/run-groups"
+    else:
+        request = await _versioned_codex_launch(
+            client, session, fake_catalogs, enabled=True, count=1
+        )
+        versions = (
+            {"harness_versions": {"codex": "0.156.1"}},
+            {"harness_versions": {"codex": "0.155.0"}},
+            {"harness_versions": {"codex": "0.154.0"}},
+        )
+        body = _comparison(request, "initial-comparison-fsum-ceiling", *versions)
+        endpoint = "/run-groups/comparisons"
+
+    await session.commit()
+    groups_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(RunGroup)
+    )
+    jobs_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(JobSubmission)
+    )
+
+    response = await client.post(endpoint, json=body, headers=as_user(USER))
+
+    assert response.status_code == 402, response.text
+    assert estimated == list(estimates)
+    # The suite session override leaves the rollback to the test on a refusal.
+    await session.rollback()
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(RunGroup))
+        == groups_before
+    )
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
         == jobs_before

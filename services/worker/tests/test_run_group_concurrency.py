@@ -424,15 +424,32 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         "provider-timeout-retry",
         "provider-unavailable-retry",
     }
-    task_count = (
-        6
-        if case == "six-cent-ceiling"
-        else 3
-        if unequal_ceiling
-        else 2
-        if multiple_children
-        else 1
-    )
+    original_estimates: list[float] | None = None
+    balance_usd: float | None
+    if unequal_ceiling:
+        original_estimates = [1.0, 2.0**-53, 2.0**-107]
+        task_count = len(original_estimates)
+        original_estimate = original_estimates[0]
+        ceiling_usd = balance_usd = 1.0
+    elif case == "six-cent-ceiling":
+        task_count = 6
+        original_estimate = 0.01
+        ceiling_usd = balance_usd = 0.06
+    else:
+        task_count = 2 if multiple_children else 1
+        original_estimate = 0.5 if multiple_children else 1.5
+        ceiling_usd = 2.0
+        balance_usd = (
+            2.0
+            if case
+            in {
+                "multi-ceiling-over",
+                "multi-ceiling-within",
+                "multi-ceiling-first-fails",
+                "multi-ceiling-first-cancelled",
+            }
+            else None
+        )
     task_artifacts = []
     for ordinal in range(task_count):
         task_name = f"pledge-{case}-{uuid4().hex[:8]}-{ordinal}"
@@ -472,24 +489,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     runner = FakeRunner()
     meter = NoopCostMeter(
         MeterSettings(
-            default_max_job_usd=(
-                0.06 if case == "six-cent-ceiling" else 1.0 if unequal_ceiling else 2.0
-            ),
-            default_balance_usd=(
-                0.06
-                if case == "six-cent-ceiling"
-                else 1.0
-                if unequal_ceiling
-                else 2.0
-                if case
-                in {
-                    "multi-ceiling-over",
-                    "multi-ceiling-within",
-                    "multi-ceiling-first-fails",
-                    "multi-ceiling-first-cancelled",
-                }
-                else None
-            ),
+            default_max_job_usd=ceiling_usd,
+            default_balance_usd=balance_usd,
         )
     )
     service = make_service(
@@ -533,15 +534,6 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     model = f"{provider.value}/{model_id}"
     upstream = model if case == "borrowed" else f"openai/{model_id}"
     endpoint = f"https://api.{provider.value}.com/v1/models"
-    original_estimate = (
-        0.01
-        if case == "six-cent-ceiling"
-        else 1.0
-        if unequal_ceiling
-        else 0.5
-        if multiple_children
-        else 1.5
-    )
     additional_estimated_usd = 0.3 if case == "additional-over-ceiling" else 0.0
     original_base_estimate = (
         0.9
@@ -552,11 +544,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     )
     if additional_estimated_usd:
         original_estimate = original_base_estimate + additional_estimated_usd
-    original_estimates = (
-        [1.0, 2.0**-53, 2.0**-107]
-        if unequal_ceiling
-        else [original_estimate] * len(jobs)
-    )
+    if original_estimates is None:
+        original_estimates = [original_estimate] * len(jobs)
     original_model_rates = (
         (0.05e-6, 0.05e-6)
         if case == "six-cent-ceiling"
@@ -917,6 +906,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         await service.launch(job.job_id, job.workflow_run_id)
         await session.refresh(job)
         await session.refresh(route)
+        assert job.status is RunStatus.FAILED
+        assert job.failure_reason == "credential_unusable"
         assert account_calls == [(credential.credential_id, False)]
         assert public_calls == []
         assert lifecycle.prepared == []
