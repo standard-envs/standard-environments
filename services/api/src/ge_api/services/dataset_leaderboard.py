@@ -1088,19 +1088,18 @@ async def dataset_leaderboard(
     section: Literal["all", "completed", "progress"] = "all",
 ) -> DatasetLeaderboard:
     """Rank complete rounds; unknown cost/runtime reduce coverage, not eligibility."""
+    found = await session.execute(
+        sa.select(CanonicalDatasetTask.task_id, public_task_clause())
+        .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+    )
+    members = found.tuples().all()
+    if not members:
+        return DatasetLeaderboard([], 0, 0, None)
     # Only public members, as the community rounds use, so a hidden task's projection
     # never shows through the public page's status.
     updating, stale = await scores_state(
-        session,
-        list(
-            await session.scalars(
-                sa.select(CanonicalDatasetTask.task_id)
-                .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
-                .where(
-                    CanonicalDatasetTask.dataset_id == dataset_id, public_task_clause()
-                )
-            )
-        ),
+        session, [task_id for task_id, public in members if public]
     )
 
     relation = dataset_rounds(

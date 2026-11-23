@@ -33,6 +33,8 @@ from ge_api.services.dataset_leaderboard import (
 from ge_api.services.visibility import public_task_clause
 
 # What a row holds in its own columns or only in the statement, so not in its payload.
+# Review: `round_id` and `latest_analysis_id` are joined when a row is read, because the
+# round registry and new analyses change after a build.
 _NOT_PAYLOAD = frozenset(
     (
         *ROUND_KEYS,
@@ -40,6 +42,7 @@ _NOT_PAYLOAD = frozenset(
         "completed_at",
         "covered_tasks",
         "member_count",
+        "member_ids",
         "members",
         "complete",
         "missing_ordinals",
@@ -86,6 +89,8 @@ def _encode(value: Any) -> Any:
 def round_payload(row: Mapping[Any, Any]) -> dict[str, Any]:
     """The fields of a round row that no column holds; a contributor keeps its user id,
     and its name is read when the row is read."""
+    # Review: a NaN cost or runtime fails here as on the live board, whose JSONResponse
+    # refuses NaN; the fix belongs where a measurement is accepted, not in this write.
     payload = {
         key: json.loads(json.dumps(value, default=_encode))
         for key, value in row.items()
@@ -101,14 +106,18 @@ def round_payload(row: Mapping[Any, Any]) -> dict[str, Any]:
 async def dataset_rounds_for_store(
     session: AsyncSession, dataset_id: UUID
 ) -> StoredDatasetBuild:
-    """Score the dataset's rounds in one statement: those a signed-in reader is offered,
-    their shares and gaps, and every trial their numbering depends on."""
-    task_ids = list(
-        await session.scalars(
-            sa.select(CanonicalDatasetTask.task_id)
-            .where(CanonicalDatasetTask.dataset_id == dataset_id)
-            .order_by(CanonicalDatasetTask.ordinal)
+    """Score the dataset's rounds in one statement: its members, the rounds a signed-in
+    reader is offered, their shares and gaps, and every trial their numbering uses."""
+    member_ids = (
+        sa.select(
+            sa.func.array_agg(
+                aggregate_order_by(
+                    CanonicalDatasetTask.task_id, CanonicalDatasetTask.ordinal
+                )
+            )
         )
+        .where(CanonicalDatasetTask.dataset_id == dataset_id)
+        .scalar_subquery()
     )
     numbered = numbered_stored_trials(community_scope(dataset_id))
     relation = dataset_rounds(dataset_id, sa.true(), numbered=numbered)
@@ -163,6 +172,7 @@ async def dataset_rounds_for_store(
     result = await session.execute(
         sa.select(
             relation.total.c.member_count.label("members"),
+            member_ids.label("member_ids"),
             *stored.c,
             judges.c.judges,
             contributors.c.contributors,
@@ -176,10 +186,11 @@ async def dataset_rounds_for_store(
         .outerjoin(gaps, round_matches(stored, gaps))
         .outerjoin(dependencies, round_matches(stored, dependencies))
     )
-    rows = [row for row in result.mappings() if row["config_digest"] is not None]
+    fetched = result.mappings().all()
+    rows = [row for row in fetched if row["config_digest"] is not None]
     trial_ids = {trial for row in rows for trial in row["dependencies"]}
     return StoredDatasetBuild(
-        task_ids=task_ids,
+        task_ids=list(fetched[0]["member_ids"] or []) if fetched else [],
         trial_ids=sorted(trial_ids),
         rounds=[
             StoredRound(
@@ -211,6 +222,8 @@ async def build_dataset_rounds(
         "computed_at": now,
         "stored_at": now,
     }
+    # Review: the header upsert locks the header row, so a second build of this dataset
+    # waits here for the first to commit and then replaces its rows; no other lock.
     await session.execute(
         insert(StoredDatasetRounds)
         .values(dataset_id=dataset_id, **values)

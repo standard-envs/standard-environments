@@ -509,3 +509,75 @@ async def test_observed_effort_is_read_live(session, users) -> None:
             StoredDatasetRoundRow.dataset_id == dataset
         )
     )
+
+
+async def test_an_empty_dataset_answers_after_one_statement(session, users) -> None:
+    """A dataset with no members returns the empty board after the one statement that
+    finds it has none, with no score-state read and no scoring statement."""
+    empty = await _publication(session, name="empty", seed="empty", task_count=0)
+    connection = await session.connection()
+    sent: list[str] = []
+
+    def capture(_conn, _cursor, text, _parameters, _context, _many) -> None:
+        """Keep each statement's text."""
+        sent.append(text)
+
+    sa.event.listen(connection.sync_connection, "before_cursor_execute", capture)
+    try:
+        board = await dataset_leaderboard(
+            session,
+            None,
+            empty,
+            limit=20,
+            offset=0,
+            incomplete_offset=0,
+            missing_limit=20,
+            missing_offset=0,
+        )
+    finally:
+        sa.event.remove(connection.sync_connection, "before_cursor_execute", capture)
+
+    assert board == DatasetLeaderboard([], 0, 0, None)
+    assert len(sent) == 1, sent
+
+
+async def test_the_header_and_rows_come_from_one_snapshot(session, users) -> None:
+    """A member removed right after the build's first statement changes neither side:
+    the header lists the members the rows were scored against."""
+    fixture = await _ranked(session)
+    connection = await session.connection()
+    fired: list[bool] = []
+
+    def drop_a_member(conn, _cursor, _text, _parameters, _context, _many) -> None:
+        """After the first statement, remove the last member in the same transaction."""
+        if fired:
+            return
+        fired.append(True)
+        conn.execute(
+            sa.delete(CanonicalDatasetTask).where(
+                CanonicalDatasetTask.dataset_id == fixture.dataset,
+                CanonicalDatasetTask.ordinal == 3,
+            )
+        )
+
+    sa.event.listen(connection.sync_connection, "after_cursor_execute", drop_a_member)
+    try:
+        await build_dataset_rounds(session, fixture.dataset)
+    finally:
+        sa.event.remove(
+            connection.sync_connection, "after_cursor_execute", drop_a_member
+        )
+
+    header = await session.get(StoredDatasetRounds, fixture.dataset)
+    rows = list(
+        await session.scalars(
+            sa.select(StoredDatasetRoundRow).where(
+                StoredDatasetRoundRow.dataset_id == fixture.dataset,
+                ~StoredDatasetRoundRow.complete,
+            )
+        )
+    )
+    assert fired and header is not None and rows
+    assert {row.covered_tasks + len(row.missing_ordinals or []) for row in rows} == {
+        header.task_count
+    }

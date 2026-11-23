@@ -953,7 +953,7 @@ round, complete or not, under dataset, configuration digest, round pool and roun
 The header's `trial_ids` is what the generic stored-trial lookup reads, and deleting a
 header drops its board parts. A row stores the round's scores and shares and, for an
 incomplete one, the ordinals of the public tasks it lacks; contributor names, observed
-effort and round ids are read when a row is read. Hidden pinned members still count toward
+effort, round ids and latest analysis ids are read when a row is read. Hidden pinned members still count toward
 the member count, and the build uses the signed-in view of which gaps block a round.
 Nothing reads or marks these rows yet: the dataset leaderboard still answers from the
 live relation. `compute_round_trials` still carries its own copy of the representative
