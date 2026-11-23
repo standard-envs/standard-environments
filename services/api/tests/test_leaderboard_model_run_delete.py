@@ -84,7 +84,11 @@ async def _personal(session, family_count):
     owner = groups.ModelGroupOwner(
         dataset, Principal(user_id=OWNER, role=Role.CONTRIBUTOR), kind="custom"
     )
+    # Trials and the setup save commit apart, as ingest and the save route write them:
+    # one transaction would project the trials' families after the save's marks began.
+    await session.commit()
     context = await _save(session, owner, tasks)
+    await session.commit()
     return context, tasks, jobs
 
 
