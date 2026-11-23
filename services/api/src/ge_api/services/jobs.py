@@ -3243,8 +3243,10 @@ class ModelAdmission:
                     if route is not None and _can_reuse_own_key_quote(
                         route, credential, gateway_id=gateway_id, model=model
                     ):
-                        # With a fresh public price, main and this path each list
-                        # once under the lock if the active job ends mid-submit.
+                        # Prime a missing public price in case this job ends
+                        # before the lock. A successful refresh serves later
+                        # replays from storage. With a fresh price, main and this
+                        # path each list once under the lock for a successor.
                         if missing_public_price:
                             refresh_own_key_price = True
                         continue
