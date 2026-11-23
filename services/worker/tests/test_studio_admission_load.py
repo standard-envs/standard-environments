@@ -195,6 +195,8 @@ async def session(isolated_engine):
         try:
             yield committed_session
         finally:
+            # An uncommitted tick holds the endpoint row lock a cancelled load needs.
+            await committed_session.rollback()
             tasks = {
                 task
                 for jobs in committed_session.info.get("studio_load_task_maps", [])
@@ -1936,14 +1938,15 @@ async def test_failed_settings_load_cannot_admit_resident_model_or_next_job(
     second.submitted_at = first.submitted_at + timedelta(seconds=1)
     session.add_all([first, second])
     await session.flush()
-    failure = "Studio lanes: requested 4, actual 1. Settings were not applied."
+    page_error = "the page row kept this unrelated first-attempt error"
+    refusal = "Studio lanes: requested 4, actual 1. Settings were not applied."
     await _seed_load(
         session,
         endpoint,
         alias,
         state="failed",
         request_id="failed-verification",
-        error=failure,
+        error=page_error,
     )
     load_jobs: dict[UUID, asyncio.Task[None]] = {}
     server = _StudioServer(model.model_id, alias, parallel_slots=1)
@@ -1956,8 +1959,10 @@ async def test_failed_settings_load_cannot_admit_resident_model_or_next_job(
         transport=server,
     )
     assert admission.reservations == {}
-    assert failure in admission.load_failures[first.job_id][0]
-    assert failure in admission.load_failures[second.job_id][0]
+    for queued in (first, second):
+        # The wording is the live saved-settings refusal, not the page row's own error.
+        assert refusal in admission.load_failures[queued.job_id][0]
+        assert page_error not in admission.load_failures[queued.job_id][0]
     assert all(call != ("POST", "/v1/load") for call in server.calls)
 
 
@@ -2509,3 +2514,36 @@ async def test_one_admission_pass_assigns_a_failed_load_to_only_one_candidate(
     row = await _stored_load(session, endpoint_id)
     assert row.load_request_id != request_id and row.state == "loaded"
     assert len(server.load_bodies) == 2
+
+
+async def test_an_active_loading_row_with_no_local_task_joins_and_sends_no_second_load(
+    session, users
+) -> None:
+    """Another process's committed load is joined, not started again."""
+    alias = "sh-00000150-model"
+    endpoint, _model = await _endpoint(
+        session,
+        users,
+        label="studio-load-join",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    session.add(job)
+    await session.flush()
+    await _seed_load(session, endpoint, alias)
+    server = _StudioServer(f"unsloth/{alias}", alias)
+    load_jobs: dict[UUID, asyncio.Task[None]] = {}
+
+    admission = await _tick(
+        session,
+        sessionmaker=await _session_bound_sessionmaker(session),
+        load_jobs=load_jobs,
+        transport=server,
+    )
+
+    assert load_jobs == {}
+    assert server.load_bodies == []
+    assert admission.blocked_job_ids == [job.job_id]
+    assert admission.wait_reasons[job.job_id] == f"loading {alias} on studio-load-join"

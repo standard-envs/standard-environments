@@ -106,9 +106,13 @@ def _task(value):
     return value if isinstance(value, asyncio.Task) else value.task
 
 
-@pytest.mark.parametrize("live_context", [4096, 8192], ids=["matching", "mismatch"])
+@pytest.mark.parametrize(
+    ("catalog_context", "live_context"),
+    [(8192, 4096), (4096, 8192)],
+    ids=["matching", "mismatch"],
+)
 async def test_superseded_failed_probe_verifies_live_required_settings(
-    api_app, client, session, users, monkeypatch, live_context
+    api_app, client, session, users, monkeypatch, catalog_context, live_context
 ):
     """A newer successful API catalog survives while the old load verifies Studio."""
     alias = f"sh-{uuid4().hex[:8]}-superseded"
@@ -142,7 +146,7 @@ async def test_superseded_failed_probe_verifies_live_required_settings(
     api_app.state.sessionmaker = factory
     api_app.dependency_overrides.pop(get_session, None)
     api_app.state.studio_loads = {}
-    server = _RecoveringStudio(live_context)
+    server = _RecoveringStudio(catalog_context)
     api_app.state.endpoint_transport = server
     api_app.state.endpoint_resolver = _Resolver()
     old_probe_finished = asyncio.Event()
@@ -194,6 +198,8 @@ async def test_superseded_failed_probe_verifies_live_required_settings(
             newer_catalog_date = refreshed.last_probe_at
             assert newer_probe_date is not None and newer_catalog_date is not None
 
+        # The refreshed catalog keeps its value; only Studio itself now reports another.
+        server.context = live_context
         server.old_probe_released = True
         release_old_probe.set()
         await asyncio.wait_for(asyncio.shield(task), 5)
@@ -215,7 +221,7 @@ async def test_superseded_failed_probe_verifies_live_required_settings(
             active = await reader.get(
                 EndpointModel, (endpoint_id, "unsloth/review-active")
             )
-            assert active is not None and active.context_length == live_context
+            assert active is not None and active.context_length == catalog_context
             durable_type = getattr(tables, "StudioLoadJob", None)
             outcome = (
                 await reader.get(durable_type, endpoint_id)
@@ -233,10 +239,7 @@ async def test_superseded_failed_probe_verifies_live_required_settings(
                 f"state={state}; error={error}; live_context={live_context}"
             )
             assert "requested 4096, actual 8192" in (error or "")
-        print(
-            f"live_context={live_context} state={state} "
-            f"post_release_status_reads={server.verification_reads}"
-        )
+        assert server.verification_reads >= 1, "Studio was never read for verification"
     finally:
         release_old_probe.set()
         if task is not None and not task.done():

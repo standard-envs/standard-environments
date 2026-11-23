@@ -17,6 +17,7 @@ from ge_api.services.studio_control import (
     StudioLoadJob,
     StudioProgressView,
     begin_load,
+    cancel_loads,
 )
 from ge_api.services.studio_control import (
     progress as studio_progress,
@@ -40,14 +41,9 @@ def _jobs(request: Request) -> dict[UUID, asyncio.Task[None]]:
 
 
 async def stop_loads(app) -> None:
-    """Cancel and await API-owned Studio tasks before their dependencies close."""
-    jobs = getattr(app.state, "studio_loads", None)
-    if jobs is None:
-        return
-    tasks = list(jobs.values())
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    """Cancel and await API-started Studio tasks, evicted ones too, before shutdown."""
+    jobs = getattr(app.state, "studio_loads", None) or {}
+    await cancel_loads(jobs.values())
     jobs.clear()
 
 

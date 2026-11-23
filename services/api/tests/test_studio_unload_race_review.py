@@ -203,6 +203,15 @@ async def unload_case(api_app, session, users, monkeypatch):
         worker_wakes.disconnect()
 
 
+async def _pending_row(factory, endpoint_id):
+    """Read the endpoint load row's request id, state and lease from the database."""
+    async with factory() as reader:
+        row = await reader.get(tables.StudioLoadJob, endpoint_id)
+        endpoint = await reader.get(ModelEndpoint, endpoint_id)
+        assert row is not None and endpoint is not None
+        return row.load_request_id, row.state, endpoint.studio_load_expires_at
+
+
 async def _assert_retired(factory, endpoint_id):
     """Assert committed retirement survives both successful and late cleanup writes."""
     async with factory() as reader:
@@ -244,6 +253,7 @@ async def test_accepted_unload_prevents_matching_reload_during_held_probe(
     assert task is not None
     await asyncio.wait_for(busy_seen.wait(), 5)
     assert not server.loads
+    pending = await _pending_row(factory, endpoint_id)
     unload_alias = aliases[1] if different_alias else aliases[0]
     request = asyncio.create_task(
         client.post(f"{root}/{unload_alias}/unload", headers=headers)
@@ -274,6 +284,8 @@ async def test_accepted_unload_prevents_matching_reload_during_held_probe(
         if different_alias:
             assert len(loads_before_probe_release) == 1
             assert loads_before_probe_release[0]["model_path"] == "unsloth/reload"
+            # The unrelated reload keeps its request, state and lease.
+            assert await _pending_row(factory, endpoint_id) == pending
         else:
             assert loads_before_probe_release == [], (
                 "a matching reload dispatched after Studio accepted unload "
@@ -332,5 +344,55 @@ async def test_accepted_unload_probe_timeout_releases_matching_reservation(
         await _assert_retired(factory, endpoint_id)
         assert server.loads == []
     finally:
+        task.cancel()
+        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
+
+
+async def test_failed_retirement_after_an_accepted_unload_keeps_the_pending_load(
+    client, users, unload_case, isolated_engine
+):
+    """A retirement that fails after Studio unloaded is a 502 and retires nothing."""
+    app, factory, server, endpoint_id, aliases, _running_id, busy_seen = unload_case
+    headers = as_user(users["contributor"])
+    root = f"/settings/endpoints/{endpoint_id}/models/{aliases[0]}"
+    server.release_probe.set()
+    loaded = await client.post(
+        f"{root}/load", json={"context_length": 4096, "lanes": 1}, headers=headers
+    )
+    assert loaded.status_code == 202, loaded.text
+    task = _task(app.state.studio_loads[endpoint_id])
+    failing = {"on": True}
+
+    def fail_retirement(_conn, _cursor, statement, *_rest) -> None:
+        """Drop the retirement's row delete like a lost connection, while armed."""
+        if failing["on"] and "delete from studio_load_jobs" in statement.lower():
+            raise ConnectionError("retirement connection lost")
+
+    sa.event.listen(
+        isolated_engine.sync_engine, "before_cursor_execute", fail_retirement
+    )
+    try:
+        await asyncio.wait_for(busy_seen.wait(), 5)
+        pending = await _pending_row(factory, endpoint_id)
+        response = await asyncio.wait_for(
+            client.post(f"{root}/unload", headers=headers), 5
+        )
+        assert server.accepted.is_set()
+        assert response.status_code == 502, response.text
+        assert "could not be retired" in response.text
+        assert await _pending_row(factory, endpoint_id) == pending
+        assert _task(app.state.studio_loads[endpoint_id]) is task and not task.done()
+        failing["on"] = False
+        retried = await asyncio.wait_for(
+            client.post(f"{root}/unload", headers=headers), 5
+        )
+        assert retried.status_code == 200, retried.text
+        await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
+        assert task.cancelled()
+        await _assert_retired(factory, endpoint_id)
+    finally:
+        sa.event.remove(
+            isolated_engine.sync_engine, "before_cursor_execute", fail_retirement
+        )
         task.cancel()
         await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)

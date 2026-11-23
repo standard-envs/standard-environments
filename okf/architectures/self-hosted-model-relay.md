@@ -328,11 +328,17 @@ rows are never rewritten.
    retirement also marks every alias not loaded and advances the lane-fact fence in its
    own transaction (`evict_job(clear_loaded=True)`), because the cancelled task then finds
    no row to clear them and a failed probe would leave them stale; a revoke retires the
-   row without that clear. A failed job whose live Studio reports an argument list that
-   was unreadable (control characters, or over the bound) stays failed, not loaded. A load
-   task is cancelled only by a committed row fact (its row gone, replaced or revoked, or
-   its lease changed): a lost change listener or a failed read cancels nothing, and a
-   failed read is read again with failure-only backoff that a wake cuts short. Each Studio
+   row without that clear. When the model has saved load options
+   (`requested_load_options`; the worker loads with `remember=False` and never
+   writes them), a failed job whose live Studio reports an argument list that was
+   unreadable (control characters, or over the bound) stays failed, not loaded. A
+   load task is cancelled only by a committed row fact (its row gone, replaced or
+   revoked, or its lease changed): a lost change listener or a failed read cancels
+   nothing, and a failed read is read again with failure-only backoff that a wake
+   cuts short, until the task finishes, its lease lapsed included. A load that
+   finishes after its lease lapsed clears the loaded flags. Shutdown (the API
+   `stop_loads`, the worker `close()`) also awaits evicted or replaced tasks still
+   cleaning up, and logs any that fail with an error other than the cancel. Each Studio
    call has one total deadline of `STUDIO_LOAD_TIMEOUT_SECONDS` (600 s), DNS lookup and key
    read included, because httpx's timeout bounds each read only (2026-11-21, PR 2499 parity:
    a server sending a byte at a time held a load task past its lease): the load task's

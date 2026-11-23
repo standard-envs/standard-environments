@@ -1,0 +1,21 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-45b-studio-load-followup"
+  at: "2026-11-23T10:31:50.754465Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against code: worker-loop.md Studio admission sentence against studio_admission._studio_load_outcome (waits for another alias mid-load and for an endpoint in use, then begin_load); self-hosted-model-relay.md load-task paragraph against studio_control._watch_load (failure backoff, no lease clip), _refresh_loaded (False when the lease lapsed, so the flags clear), cancel_loads and _started_loads (API stop_loads and worker close()), and the saved-options sentence against load_options_for/requested_load_options and begin_load remember=False in the worker. Witness tests: the lapsed watcher, stale-flag and evicted-stop_loads tests fail on the old source and pass on the new. The rest of both notes was not re-read."
+  details: "Watcher retries until the task finishes, lapsed lease included; a lapsed load clears loaded flags; shutdown awaits evicted tasks; two doc sentences corrected."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/eq-45b-studio-load-followup"
+  at: "2026-11-23T10:31:50.754465Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against code: worker-loop.md Studio admission sentence against studio_admission._studio_load_outcome (waits for another alias mid-load and for an endpoint in use, then begin_load); self-hosted-model-relay.md load-task paragraph against studio_control._watch_load (failure backoff, no lease clip), _refresh_loaded (False when the lease lapsed, so the flags clear), cancel_loads and _started_loads (API stop_loads and worker close()), and the saved-options sentence against load_options_for/requested_load_options and begin_load remember=False in the worker. Witness tests: the lapsed watcher, stale-flag and evicted-stop_loads tests fail on the old source and pass on the new. The rest of both notes was not re-read."
+  details: "Watcher retries until the task finishes, lapsed lease included; a lapsed load clears loaded flags; shutdown awaits evicted tasks; two doc sentences corrected."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/eq-45b-studio-load-followup"
+  at: "2026-11-23T10:36:25.716209Z"
+  kind: reread
+  status: pass
+  method: "Re-read the load-task paragraph after adding the shutdown-logging clause, against studio_control.cancel_loads (logger.error with exc_info for each non-cancel exception from the gather) and test_shutdown_logs_a_load_that_fails_while_cancelled, which fails without the loop. Earlier read in this file covers the rest of the changed sentences; the rest of the note was not re-read."
+  details: "Shutdown logs a load that fails while cancelled."

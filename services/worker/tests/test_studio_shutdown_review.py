@@ -149,6 +149,11 @@ async def test_shutdown_interruption_is_not_consumed_as_a_worker_load_failure(
         assert len(server.load_bodies) == 2
         assert endpoint_id in restarted._studio_load_jobs
     finally:
-        for service in (original, restarted):
-            await asyncio.wait_for(service.close(), timeout=5)
-        worker_wakes.disconnect()
+        # A close that fails must not skip the other service or the listener teardown.
+        try:
+            await asyncio.wait_for(original.close(), timeout=5)
+        finally:
+            try:
+                await asyncio.wait_for(restarted.close(), timeout=5)
+            finally:
+                worker_wakes.disconnect()

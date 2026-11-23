@@ -1365,7 +1365,9 @@ dispatched load that fails, an API change to facts the worker can overwrite, or 
 route/source change advances its version and keeps that timestamp. A worker that
 restarts inside the window after a failed load reuses only an unconsumed, worker-started
 failure for the same model alias, refusing the run with that retryable failure; for any
-other stored state it joins the running load or starts one. A run whose frozen build drifted is never admitted on the
+other stored state it joins the running load or starts one, except that it waits
+while another alias is mid-load on the endpoint or a running or admitted job is using
+it. A run whose frozen build drifted is never admitted on the
 drifted build. It is refused when a load succeeds, and
 it gets a retryable load failure when a load fails.
 The worker briefly checks due rows with a nonblocking lock and releases it before

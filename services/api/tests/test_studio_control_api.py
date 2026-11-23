@@ -2235,6 +2235,7 @@ async def test_a_routing_change_during_load_fails_the_job_and_skips_refresh(
         headers=headers,
     )
     assert load.status_code == 202, load.text
+    await asyncio.wait_for(blocking.reached.wait(), timeout=5)
 
     api_app.state.endpoint_resolver.mapping["models2.example.com"] = ("2.2.2.2",)
     patch = await client.patch(

@@ -11,8 +11,10 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import httpx
+import pytest
 import sqlalchemy as sa
 import test_studio_control_api as studio_api
+from test_studio_load_jobs import AfterTheLease
 
 from ge_api.db.tables import EndpointModel, ModelEndpoint, StudioLoadJob
 from ge_api.services import studio_control as control
@@ -271,14 +273,17 @@ async def test_committed_retirement_after_resync_still_cancels_the_load(
             assert await reader.get(StudioLoadJob, held.endpoint_id) is None
 
 
+@pytest.mark.parametrize("lease_lapsed", [False, True], ids=["leased", "lapsed"])
 async def test_a_failed_read_after_a_committed_retirement_still_cancels_the_load(
-    client, users, api_app, isolated_engine
+    client, users, api_app, isolated_engine, monkeypatch, lease_lapsed
 ) -> None:
     """The retirement's wake meets a failing read; the load must still be cancelled."""
     async with _held_load(
         client, users, api_app, isolated_engine, in_gateway=False
     ) as held:
         await _listener_barrier(held.factory)
+        if lease_lapsed:
+            monkeypatch.setattr(control, "datetime", AfterTheLease)
         armed = False
         failed = asyncio.Event()
 

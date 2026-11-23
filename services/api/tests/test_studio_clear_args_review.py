@@ -125,3 +125,10 @@ async def test_rejected_argument_clear_stays_failed_while_old_arguments_are_resi
     assert extra_text.json()["state"] == "loaded"
     if before_rows is not None:
         assert await _persisted_rows(api_app, endpoint_id) == before_rows
+
+    # A report Studio sent and the adapter discarded may still hold the old arguments.
+    resident["requested_llama_extra_args"] = ["--top-k", "1\x00"]
+    discarded = await client.get(f"{base}/load-progress", headers=headers)
+    assert discarded.status_code == 200, discarded.text
+    assert discarded.json()["state"] == "failed"
+    assert rejection in discarded.json()["error"]

@@ -196,6 +196,7 @@ from ge_api.services.skill_refinement import (
     collect_finished,
     uncollected_refinements,
 )
+from ge_api.services.studio_control import cancel_loads
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
@@ -7580,11 +7581,7 @@ class JobService:
     async def close(self) -> None:
         """Stop background loads before closing their shared transports."""
         # 423: a load cut off here reads as unloaded, so the next start reloads.
-        for task in list(self._studio_load_jobs.values()):
-            if not task.done():
-                task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await task
+        await cancel_loads(self._studio_load_jobs.values())
         self._studio_load_jobs.clear()
         if self._bundle_sweep_later is not None:
             self._bundle_sweep_later.cancel()
