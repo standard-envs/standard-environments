@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/bot-gcp-0.ofc9qmc1m7im"
+  at: "2026-11-23T00:45:06.666160Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Edited the 'Billing pass failures' section only. Read that section and checked its cited code: billing_job.tf (max_retries, timeout, schedule, image ignore_changes), deploy.yml (billing step order), schema_gate.py (mismatch message), migration 20261121_endpoint_probed_at.py (down_revision 0fe4b2a49b67). Did not re-read the rest of the note; did not read GCP logs or metrics."
+  details: "Added the schema-head mismatch paragraph for an early exit 1 between Migrate and Deploy, with the 2026-11-23 example and the confirm-or-rerun check."
