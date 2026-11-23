@@ -146,10 +146,13 @@ def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
         },
     )
 
-    done = _last(github, "payload", migrated)
+    rollback = _last(github, "payload", migrated)
+    digest = _last(github, "billing-digest", migrated)
 
-    assert done.returncode == 0, done.stderr
-    assert json.loads(done.stdout) == {"commit": NEW, "alembic_head": "head-2"}
+    assert rollback.returncode == 1
+    assert "no successful production release" in rollback.stderr
+    assert digest.returncode == 0, digest.stderr
+    assert json.loads(digest.stdout) == {"commit": NEW, "alembic_head": "head-2"}
 
 
 def test_a_commit_never_released_successfully_is_refused(

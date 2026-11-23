@@ -2,10 +2,10 @@
 # The newest successful production release among GitHub Deployments (KTD9), the one for
 # <commit>, the newest attempt's state or commit, the commit whose migrations the database holds,
 # or one Deployment's state.
-# Usage: last-release.sh sha | payload [<commit>] | newest-state | newest-sha | schema-sha | state <id>
+# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | state <id>
 set -euo pipefail
 
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | newest-state | newest-sha | schema-sha | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -112,10 +112,14 @@ fi
 
 # Only deploy.yml's own Deployments carry this task; Actions also makes payload-less
 # ones (task "deploy") for every job that names the environment.
+if [[ "${mode}" == billing-digest && -z "${want}" ]]; then
+  echo "usage: last-release.sh billing-digest <commit>" >&2
+  exit 2
+fi
 release="$(newest_success production "&task=main-vm-release${want:+&sha=${want}}" "${want}")"
-if [[ -z "${release}" && "${mode}" == payload && -n "${want}" ]]; then
-  # Its own release failed. A later success with the same head still has a
-  # compatible billing image; a different head does not.
+if [[ -z "${release}" && "${mode}" == billing-digest ]]; then
+  # A failed release. A later success with the same head has a compatible image.
+  # `payload` does not do this: a rollback reads that commit's own release.
   recorded="$(commit_head "${want}")" || exit 1
   if [[ -n "${recorded}" ]]; then
     release="$(success_with_head "${recorded}")" || exit 1
