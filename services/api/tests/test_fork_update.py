@@ -621,10 +621,23 @@ async def test_an_update_of_a_generated_fork_awaits_its_own_approval(
         .values(state=ReviewState.ACCEPTED, generated_origin="approved")
     )
 
-    applied = await _update(client, fork_id)
+    mark_reads: list[str] = []
+
+    def record_mark_read(_connection, _cursor, statement: str, *_args) -> None:
+        """Record standalone reads of the mark after the task refresh."""
+        if statement.splitlines()[0].strip() == "SELECT tasks.generated_origin":
+            mark_reads.append(statement)
+
+    engine = (await session.connection()).sync_connection.engine
+    sa.event.listen(engine, "before_cursor_execute", record_mark_read)
+    try:
+        applied = await _update(client, fork_id)
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", record_mark_read)
 
     assert applied.status_code == 201, applied.text
     assert applied.json()["state"] == "draft"
+    assert mark_reads == []
     row = await session.get(Skill2EnvTaskOrigin, UUID(applied.json()["task_id"]))
     assert row is not None and row.security_approved_at is None
 

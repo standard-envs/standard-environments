@@ -122,7 +122,7 @@ async def test_mark_readers_match_the_retained_origin(
         assert await runnable_generated_tasks(session, bundle_storage, [subject]) == {
             subject: True
         }
-    assert await fork_state(session, task, parent) == (
+    assert fork_state(task, parent) == (
         ReviewState.DRAFT if has_origin else ReviewState.ACCEPTED
     )
     reason = "Skill2Env-generated" if has_origin else "failed the server's schema"

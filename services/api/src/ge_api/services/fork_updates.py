@@ -876,9 +876,7 @@ async def apply_prepared_update(
     await session.refresh(new)
     # An owner's edit makes a draft, as a private save does; an all-origin version takes
     # the stored generated-origin mark set by the insert trigger.
-    new.state = (
-        ReviewState.DRAFT if prepared.owned else await fork_state(session, new, target)
-    )
+    new.state = ReviewState.DRAFT if prepared.owned else fork_state(new, target)
     await _bind_images(session, fork, target, new)
     # The new version holds the newer origin version's files, so it takes that
     # version's labels as a fork takes its parent's, and the fork's own otherwise.

@@ -11,7 +11,9 @@ from ge_api.db.tables import Job, JobSubmission, Task, Trial
 from ge_api.db.tables.skill2env import (
     Skill2EnvTaskOrigin,
 )
+from ge_api.schemas import RunAdmission
 from ge_api.services.owned_run_deletion import preview_owned_deletion
+from ge_api.services.run_admission import run_readiness
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskVisibility
@@ -468,6 +470,11 @@ async def test_revision_successor_preserves_generated_lineage(
         origin = await session.get(Skill2EnvTaskOrigin, successor.task_id)
         assert origin.source_task_id == task.task_id
         assert origin.validated_at is None and origin.security_approved_at is None
+        await session.refresh(successor)
+        assert successor.generated_origin == "unapproved"
+        readiness = (await run_readiness(session, [successor]))[successor.task_id]
+        assert not readiness.runnable
+        assert readiness.admission is RunAdmission.NEEDS_REVALIDATION
 
 
 def test_unused_skill2env_schema_roundtrip_removes_all_guards(database_url):

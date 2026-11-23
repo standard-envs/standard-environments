@@ -110,3 +110,16 @@
   status: unknown
   method: "Dependency-only: Searched for generated_origin and admitted_by_columns and checked the search-admission sentence. It describes the same eligibility. The full note was not reread."
   details: "The catalog architecture records the new source of generated-task presence; search results keep the same rule."
+- note: "okf/architectures/live-events.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T12:21:01.689845Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-state access facts against unapproved_origin, RETRY_ACCESS, and the live read-set witness. Scoped reread."
+  details: "The task mark replaces the retained origin approval column in the access read set. The read-set witness failed on the missing entry and passes with it placed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T12:22:34.530859Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, retry state, generated origin and approval. Only the dependency link matched. The guide system was not reread."
