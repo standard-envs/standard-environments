@@ -349,8 +349,12 @@ async def publish_campaign(
                 logger.exception("campaign %s failed to publish", campaign_id)
                 await savepoint.rollback()
                 savepoint, failed = None, True
+    # FOR NO KEY UPDATE, not the key share `hold_campaigns` takes: a second publisher
+    # waits here and rereads `published_at` set, so it stamps nothing (review finding).
     await lock_campaigns(session, [campaign_id])
     campaign, state, setup = await _read(session, campaign_id)
+    # Ready only under the lock stages no group, and marks cannot be taken after the
+    # campaign lock (`lock_order`), so it waits one pass, as its test says.
     ready = state == "ready" and not failed and (dataset_id is None or setup == staged)
     if campaign is not None and ready:
         if savepoint is not None:
@@ -359,6 +363,9 @@ async def publish_campaign(
         campaign.publish_error = None
         await session.commit()
         return True
+    # The rollback frees the row lock taken in the savepoint, but the group lock taken
+    # before it holds to this commit and `published_at` is written only above, so no
+    # other publisher stamps this campaign before `_record` commits.
     if savepoint is not None:
         await savepoint.rollback()
     _record(campaign, state, failed=failed)
@@ -390,8 +397,11 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         if campaign.publish_error != before:
             await session.commit()
     if ready:
+        # Ends this pass's key-share holds, so none reaches the group lock below.
         await session.commit()
     published = 0
+    # A ready campaign publishes once and leaves `due`; `publish_campaign` rereads it
+    # under the group lock because the sort above was taken before any lock.
     for campaign_id in ready:
         published += await publish_campaign(session, campaign_id, now)
     return published
