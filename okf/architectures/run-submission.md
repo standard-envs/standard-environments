@@ -1145,11 +1145,18 @@ since in production they were mostly quotas that reset hours later.
   `source_jobs` path is the checked reference, and the Batch launch reads that path
   (`_foreign_regrade_reference`), never the source's handle. An operator Regrade prefetches
   that evidence only for the sources its max_replacements slot budget keeps, in the
-  replacement loop's order. That budget is the caller's existing replacement limit,
+  replacement loop's order. The budget read and the locked loop build their candidate
+  rows from the same query builder (`_current_slot_candidates`); only the loop adds its
+  row lock.
+  That budget is the caller's existing replacement limit,
   not a separate cap. A Batch source outside that read stays outside it, including
   when an earlier source is refused and spends no slot, because reading the tree
-  then would hold the retry lock. A source the limit already excludes when the loop
-  reaches it is skipped before any trial lookup. Which of those Batch sources kept a
+  then would hold the retry lock. Its runs count under `replacement_limit`, which the runs
+  table shows as over the replacement limit. The runs table always asks for the highest
+  limit, and the budget read takes sources in slot order (task, target, sample), so a
+  later press reads the source once the sources ahead of it no longer fill the limit. A
+  source the limit already excludes when the loop reaches it is skipped before any
+  trial lookup. Which of those Batch sources kept a
   trial is read in one query under the retry lock, when the first of them still has a
   slot, and that query also covers later ones the limit then skips.
   A source graded from its trial follows the unspent
