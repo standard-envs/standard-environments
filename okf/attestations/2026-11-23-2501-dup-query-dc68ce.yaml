@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "lane4/2501-dup-query"
+  at: "2026-11-23T06:23:52.795286Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against run_group_retries.py (SourceChangedDuringRead, the deferral except and its log) and ge_worker/main.py (the drain's deferred handling). The rest of each note was not re-read."
+  details: "A source whose stored identity changes during its evidence read is deferred like an unreachable one, and each deferral logs source id and cause."
+- note: "okf/runbooks/worker-loop.md"
+  by: "lane4/2501-dup-query"
+  at: "2026-11-23T06:23:52.795286Z"
+  kind: reread
+  status: pass
+  method: "Read the changed passages against run_group_retries.py (SourceChangedDuringRead, the deferral except and its log) and ge_worker/main.py (the drain's deferred handling). The rest of each note was not re-read."
+  details: "A source whose stored identity changes during its evidence read is deferred like an unreachable one, and each deferral logs source id and cause."

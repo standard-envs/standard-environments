@@ -1145,8 +1145,10 @@ since in production they were mostly quotas that reset hours later.
   `source_jobs` path is the checked reference, and the Batch launch reads that path
   (`_foreign_regrade_reference`), never the source's handle. Unknown outcomes use the existing source check;
   there is no backfill. Source-specific zero-counter evidence is tracked in #2436.
-  If a GCP Batch source's retained evidence is temporarily unreachable, the automatic
-  scheduler leaves that source undecided while committing healthy sources from any lane.
+  If a GCP Batch source's retained evidence is temporarily unreachable, or the source's stored
+  identity changes while that evidence is read, the automatic scheduler leaves that source
+  undecided and logs `automatic retry deferred` with its id and cause, while committing
+  healthy sources from any lane. A source with no pre-read evidence is still refused.
   The startup drain skips the unavailable source until other due work is drained, then
   retries it with failure backoff; a named finish fails retryably so Temporal retries it.
   An operator Regrade still fails the request with 503 without a partial replacement.

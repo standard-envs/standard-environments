@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -25,6 +26,18 @@ from ge_api.db.tables import (
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
+
+RETRIES_LOGGER = "ge_api.services.run_group_retries"
+
+
+def _deferral_logs(caplog, job_id: UUID) -> list[str]:
+    """The cause each deferral log line names for *job_id*."""
+    lines = (record.getMessage() for record in caplog.records)
+    return [
+        line.rsplit("cause=", 1)[1]
+        for line in lines
+        if "automatic retry deferred" in line and str(job_id) in line
+    ]
 
 
 # Review finding shown invalid: this builder returns a handle and can stamp
@@ -102,7 +115,7 @@ async def _retained_batch_phase(
 
 
 async def _current_jobs(session) -> dict[UUID, UUID]:
-    """Each group's current execution's job, as the retry scheduler last left it."""
+    """Each group's current job as the scheduler left it; one slot per group here."""
     rows = await session.execute(
         sa.select(
             RunGroupAttemptSlot.group_id, RunGroupAttemptCurrentExecution.job_id
@@ -114,6 +127,20 @@ async def _current_jobs(session) -> dict[UUID, UUID]:
     return dict(rows.tuples().all())
 
 
+async def _one_slot_sources(api_app, factory, monkeypatch, names: list[str]):
+    """Failed retry sources in one-slot groups, as a split Batch phase requires."""
+    make_request = retry_tests._request_with_retry
+
+    def one_attempt(*args, **kwargs):
+        """Create one-slot groups."""
+        request = make_request(*args, **kwargs)
+        request["run"]["n_attempts"] = 1
+        return request
+
+    monkeypatch.setattr(retry_tests, "_request_with_retry", one_attempt)
+    return await retry_tests._failed_retry_sources(api_app, factory, names)
+
+
 @pytest.mark.parametrize("unavailable_first", [True, False])
 @pytest.mark.parametrize("healthy_is_batch", [False, True], ids=["mixed", "batch"])
 async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
@@ -122,6 +149,7 @@ async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
     bundle_storage,
     tmp_path,
     monkeypatch,
+    caplog,
     unavailable_first,
     healthy_is_batch,
 ) -> None:
@@ -129,17 +157,8 @@ async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
     from ge_api.services import regrade
 
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    make_request = retry_tests._request_with_retry
-
-    def one_attempt(*args, **kwargs):
-        """Create one-slot groups as a split Batch agent phase requires."""
-        request = make_request(*args, **kwargs)
-        request["run"]["n_attempts"] = 1
-        return request
-
-    monkeypatch.setattr(retry_tests, "_request_with_retry", one_attempt)
-    pairs = await retry_tests._failed_retry_sources(
-        api_app, factory, ["unavailable", "healthy"]
+    pairs = await _one_slot_sources(
+        api_app, factory, monkeypatch, ["unavailable", "healthy"]
     )
     (_, unavailable_id), (_, healthy_id) = pairs
     now = datetime.now(UTC)
@@ -181,13 +200,15 @@ async def test_unavailable_batch_source_does_not_roll_back_healthy_retry(
         lambda _self, exc: isinstance(exc, ServiceUnavailable),
     )
     # The worker's session: the prefetch closes it before a tree read, then it commits.
-    async with factory() as retry:
-        first = await schedule_automatic_run_group_retries(
-            retry, now=now, limit=10, storage=bundle_storage
-        )
-        await retry.commit()
+    with caplog.at_level(logging.WARNING, logger=RETRIES_LOGGER):
+        async with factory() as retry:
+            first = await schedule_automatic_run_group_retries(
+                retry, now=now, limit=10, storage=bundle_storage
+            )
+            await retry.commit()
     assert first.sources == (healthy_id,)
     assert first.deferred == (unavailable_id,)
+    assert _deferral_logs(caplog, unavailable_id) == ["ServiceUnavailable"]
     # A deferred source stays due but is not held, so the drain backs off first.
     assert first.held == ()
 
@@ -230,17 +251,8 @@ async def test_automatic_retry_refuses_a_verified_failed_batch_agent(
 ) -> None:
     """The automatic scheduler never replaces a proven failed source agent."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    make_request = retry_tests._request_with_retry
-
-    def one_attempt(*args, **kwargs):
-        """Create the single-slot group a retained Batch phase backs."""
-        request = make_request(*args, **kwargs)
-        request["run"]["n_attempts"] = 1
-        return request
-
-    monkeypatch.setattr(retry_tests, "_request_with_retry", one_attempt)
-    ((_, source_id),) = await retry_tests._failed_retry_sources(
-        api_app, factory, ["failed-source"]
+    ((_, source_id),) = await _one_slot_sources(
+        api_app, factory, monkeypatch, ["failed-source"]
     )
     async with factory.begin() as seed:
         source = await seed.get(JobSubmission, source_id)
@@ -267,3 +279,81 @@ async def test_automatic_retry_refuses_a_verified_failed_batch_agent(
         assert execution is not None
         assert execution.automatic_retry_decision == "replacement_refused"
         assert "source agent failed" in execution.automatic_retry_error
+
+
+async def test_a_source_that_changes_during_its_read_is_decided_on_the_next_pass(
+    api_app, isolated_engine, bundle_storage, tmp_path, monkeypatch, caplog
+) -> None:
+    """A source whose stored ref moves during its evidence read waits, not refused."""
+    from ge_api.services import regrade
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    ((group_id, source_id),) = await _one_slot_sources(
+        api_app, factory, monkeypatch, ["moving-source"]
+    )
+    async with factory.begin() as seed:
+        source = await seed.get(JobSubmission, source_id)
+        assert source is not None
+        task = await seed.get(Task, source.task_id)
+        assert task is not None
+        handle, trial_id = await _retained_batch_phase(
+            source, task, bundle_storage, tmp_path
+        )
+        seed.add(RunnerHandle(job_id=source_id, provider="gcpbatch", handle=handle))
+        stored_ref = source.retained_output_ref
+
+    async def store_ref(ref: str | None) -> None:
+        """Write the source's stored output ref, as a concurrent writer could."""
+        async with factory.begin() as writer:
+            await writer.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == source_id)
+                .values(retained_output_ref=ref)
+            )
+
+    original_load = regrade.load_phase_tree
+    moved = False
+
+    async def load_then_move(job_id, *args, **kwargs):
+        """Read the tree, then move the source's stored ref once."""
+        nonlocal moved
+        tree = await original_load(job_id, *args, **kwargs)
+        if not moved:
+            moved = True
+            await store_ref(f"{stored_ref}-moved")
+        return tree
+
+    monkeypatch.setattr(regrade, "load_phase_tree", load_then_move)
+    now = datetime.now(UTC)
+    with caplog.at_level(logging.WARNING, logger=RETRIES_LOGGER):
+        async with factory() as retry:
+            first = await schedule_automatic_run_group_retries(
+                retry, now=now, limit=10, storage=bundle_storage
+            )
+            await retry.commit()
+    assert first.deferred == (source_id,)
+    assert (first.created, first.refused) == (0, 0)
+    assert _deferral_logs(caplog, source_id) == ["SourceChangedDuringRead"]
+    async with factory() as check:
+        execution = await check.scalar(
+            sa.select(RunGroupAttemptExecution).where(
+                RunGroupAttemptExecution.job_id == source_id
+            )
+        )
+        assert execution is not None and execution.automatic_retry_decision is None
+
+    await store_ref(stored_ref)
+    async with factory() as retry:
+        second = await schedule_automatic_run_group_retries(
+            retry, now=now, limit=10, storage=bundle_storage
+        )
+        await retry.commit()
+    assert second.sources == (source_id,)
+    async with factory() as check:
+        current = await _current_jobs(check)
+        replacement = await check.get(JobSubmission, current[group_id])
+        assert replacement is not None and current[group_id] != source_id
+        assert replacement.source_agent_provenance == {
+            "outcome": "succeeded",
+            "trial_id": str(trial_id),
+        }

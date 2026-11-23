@@ -1877,8 +1877,10 @@ returns deferred sources to the next batch, then a skip-locked batch decides the
 sources whose locks freed and holds the rest. Batch
 failures wait on the existing worker backoff, and once those waits reach the job step's
 maximum retry interval the next failure logs ERROR. A GCP Batch source whose retained
-evidence is temporarily unreachable remains undecided while healthy sources from any lane
-are drained; `automatic retry storage unavailable` reports the deferred count and retry delay.
+evidence is temporarily unreachable, or whose stored identity changed during its read, remains
+undecided while healthy sources from any lane are drained; `automatic retry deferred` names
+each such source and its cause, and `automatic retry storage unavailable` reports the deferred
+count and retry delay.
 The drain then retries the deferred sources on the same failure backoff. The backoff resets
 only after a call that leaves no source held or deferred, so the drain reaches ERROR when one
 lock or evidence outage persists;
