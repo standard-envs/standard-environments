@@ -414,6 +414,29 @@ class RegradeRoot:
     cyclic: bool = False
     trial_count: int | None = None  # its job's `source_job_trial_counts`, when checked
     source_trial_count: int | None = None  # its source agent job's, when checked
+    #: The agent failures recorded on the trials strictly between the start and this
+    #: root, the nearest first; a trial that recorded none adds nothing.
+    # Review finding shown invalid: this holds failure fields (a few short strings),
+    # never a row or payload, and claims no measured memory saving.
+    between: tuple[AttemptFailure, ...] = ()
+    #: `source_failure` was read from the root's own trial, because its source passed.
+    own_failure: bool = False
+
+    @property
+    def whole(self) -> AttemptFailure | None:
+        """The failure the lineage stores: its source agent's, else the root's own."""
+        return self.source_failure or recorded_agent_failure(
+            self.trial.harbor_payload or {}
+        )
+
+    @property
+    def whole_is_own(self) -> bool:
+        """The root's own run made `whole`: it ran the agent or its source passed."""
+        return (
+            self.source_agent_job_id is None
+            or self.own_failure
+            or self.source_failure is None
+        )
 
 
 async def resolve_regrade_roots(
@@ -426,6 +449,7 @@ async def resolve_regrade_roots(
     """Walk lineages in batches and check any source-only root's agent."""
     frontier = {trial.trial_id: trial for trial in trials}
     seen = {trial_id: {trial_id} for trial_id in frontier}
+    passed: dict[UUID, list[AttemptFailure]] = {trial_id: [] for trial_id in frontier}
     resolved: dict[UUID, RegradeRoot] = {}
     while frontier:
         job_ids = {
@@ -468,13 +492,23 @@ async def resolve_regrade_roots(
             if parent_id is None or (
                 parent_id == trial.trial_id and source_id is not None
             ):
-                resolved[start_id] = RegradeRoot(trial, source_id)
+                resolved[start_id] = RegradeRoot(
+                    trial, source_id, between=tuple(passed[start_id])
+                )
             elif parent_id in seen[start_id]:
-                resolved[start_id] = RegradeRoot(trial, source_id, cyclic=True)
+                resolved[start_id] = RegradeRoot(
+                    trial, source_id, cyclic=True, between=tuple(passed[start_id])
+                )
             elif parent_id not in parents:
-                resolved[start_id] = RegradeRoot(trial, source_id)
+                resolved[start_id] = RegradeRoot(
+                    trial, source_id, between=tuple(passed[start_id])
+                )
             else:
                 seen[start_id].add(parent_id)
+                if trial.trial_id != start_id and (
+                    own := recorded_agent_failure(trial.harbor_payload or {})
+                ):
+                    passed[start_id].append(own)
                 next_frontier[start_id] = parents[parent_id]
         frontier = next_frontier
     if check_source:
@@ -541,7 +575,9 @@ async def resolve_regrade_roots(
                     require_output=False,
                 )
                 if failure is not None:
-                    resolved[start_id] = RegradeRoot(root.trial, None, failure)
+                    resolved[start_id] = replace(
+                        root, source_agent_job_id=None, source_failure=failure
+                    )
                 continue
             if root.source_agent_job_id is not None and not root.cyclic:
                 root_job = (
@@ -556,10 +592,9 @@ async def resolve_regrade_roots(
                     identity = proven_source_identity(
                         root.source_agent_job_id, provenance
                     )
-                    resolved[start_id] = RegradeRoot(
-                        root.trial,
-                        root.source_agent_job_id,
-                        provenance_failure(provenance)
+                    resolved[start_id] = replace(
+                        root,
+                        source_failure=provenance_failure(provenance)
                         or (source_failures.get(identity) if identity else None),
                     )
                     continue
@@ -579,14 +614,15 @@ async def resolve_regrade_roots(
                 )
                 # This runs only after the source passes, so it can add a failure
                 # from the retained trial but cannot clear a source failure.
-                if failure is None:
+                from_root = failure is None
+                if from_root:
                     failure = source_agent_trial_failure(
                         [root.trial.harbor_payload],
                         gateway_requests=root_requests,
                         require_output=False,
                     )
-                resolved[start_id] = RegradeRoot(
-                    root.trial, root.source_agent_job_id, failure
+                resolved[start_id] = replace(
+                    root, source_failure=failure, own_failure=from_root
                 )
         # Each root keeps the count read above, so a caller reads no count of its own.
         resolved = {

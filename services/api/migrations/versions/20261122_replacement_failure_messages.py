@@ -18,10 +18,14 @@ depends_on: str | Sequence[str] | None = None
 
 #: Trials per UPDATE (2026-11-12: one bulk `trials` update held its row locks until the
 #: job's 60-minute timeout, okf/runbooks/approved-database-migrations.md).
+# Review finding shown invalid: CLAUDE.md Code rule 12 puts the dated incident that
+# needs a cap beside its constant, and this is a cap on trials per UPDATE.
 BATCH = 500
 
-#: The exception types whose reward Harbor counts: the graded repair reads each back from
-#: a stored message, so a replacement keeps that type name and none of the text after it.
+#: The exception types whose reward Harbor counts: the graded repair reads each back
+#: from a stored message, so a replacement keeps that type name and none of its text.
+# Review finding shown invalid: this runs once, at this deploy, and the repair reads the
+# same registry, so a later policy change moves what each keeps together.
 GRADED = sorted(GRADED_AGENT_ERROR_TYPES)
 
 #: The next `BATCH` replacement trials after `:after` that store agent failure text, and

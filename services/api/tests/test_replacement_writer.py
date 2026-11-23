@@ -22,6 +22,7 @@ from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.regrade import unknown_source_agent_failure
 from ge_api.services.replacement_failure import (
     ask_demotion,
+    fail_replacements,
     fail_stored_attempt,
     inherited_by,
     recheck_replacements,
@@ -724,6 +725,220 @@ async def test_a_returning_submitter_keeps_the_message_past_anothers_replacement
     assert shown["message"] == SOURCE_FAILURE.message
 
 
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize(("who", "kept"), [("dev-admin", True), ("dev-c", False)])
+async def test_a_retry_below_anothers_replacement_follows_the_source_submitter(
+    isolated_engine, held, shape, who, kept
+) -> None:
+    """A retry of B's replacement of A's failed source stores A's text for A, though B's
+    replacement between them holds none, and none for a third user."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id,) = await _world(factory, shape, owner=OTHER)
+    await _fail_the_source(factory, source_id)
+    async with factory() as seed:
+        job = await _batch_job(seed, retry_of_trial_id=middle_id)
+        await _hand_to(seed, who, job, None)
+        await seed.commit()
+
+    last_id, _ = await _ingest_replacement(factory, job, held, who)
+
+    assert (await _shown_to(factory, middle_id, OTHER)).get("message") is None
+    shown = await _shown_to(factory, last_id, who)
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == (SOURCE_FAILURE.message if kept else None)
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+async def test_a_walk_started_below_anothers_replacement_keeps_the_owners_message(
+    isolated_engine, held, shape
+) -> None:
+    """When B's replacement stores A's failure cut, the walk below it still hands A's
+    own retry the root's whole failure, as the walk from the root does."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id, last_id) = await _world(
+        factory, shape, retries=2, owner=OTHER
+    )
+    async with factory() as seed:
+        job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert job is not None
+        await _hand_to(seed, "dev-admin", job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, source_id, SOURCE_FAILURE)
+    cut = inherited_by(SOURCE_FAILURE, OTHER, "dev-admin")
+
+    async with factory() as session:
+        middle = await session.get(Trial, middle_id)
+        assert middle is not None
+        await fail_stored_attempt(session, middle, cut)
+        await session.commit()
+
+    assert (await _shown_to(factory, middle_id, OTHER)).get("message") is None
+    shown = await _shown_to(factory, last_id, "dev-admin")
+    assert shown["message"] == SOURCE_FAILURE.message
+
+
+@pytest.mark.parametrize("shape", ["retry", "retry-verified"])
+async def test_a_verifier_failure_between_does_not_hold_back_the_owners_message(
+    isolated_engine, held, shape
+) -> None:
+    """A trial between that failed in the verifier has no agent text of its own, so a
+    walk below it still hands the owner's retry the root's whole failure."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id, below_id, last_id) = await _world(
+        factory, shape, retries=3, owner=OTHER
+    )
+    async with factory() as seed:
+        job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert job is not None
+        await _hand_to(seed, "dev-admin", job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, source_id, SOURCE_FAILURE)
+    grader = AttemptFailure("verifier", VERIFIER_NOT_SCORED, "grader crashed", False)
+    await _store_its_own_failure(factory, middle_id, grader)
+    cut = inherited_by(SOURCE_FAILURE, OTHER, "dev-admin")
+
+    async with factory() as session:
+        below = await session.get(Trial, below_id)
+        assert below is not None
+        await fail_stored_attempt(session, below, cut)
+        await session.commit()
+
+    shown = await _shown_to(factory, last_id, "dev-admin")
+    assert shown["message"] == SOURCE_FAILURE.message
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize(("who", "kept"), [(OTHER, True), ("dev-admin", False)])
+async def test_a_walk_at_a_replacements_own_failure_keeps_it_with_its_submitter(
+    isolated_engine, held, shape, who, kept
+) -> None:
+    """A failure B's replacement stored itself is B's text: B's retry below it gets it
+    whole and the source's submitter, whose run it is not, gets the cut copy."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id, last_id) = await _world(
+        factory, shape, retries=2, owner=OTHER
+    )
+    async with factory() as seed:
+        job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert job is not None
+        await _hand_to(seed, who, job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, source_id, SOURCE_FAILURE)
+    own = AttemptFailure("agent", SOURCE_FAILURE.code, "ValueError: its own", False)
+
+    async with factory() as session:
+        middle = await session.get(Trial, middle_id)
+        assert middle is not None
+        await fail_stored_attempt(session, middle, own)
+        await session.commit()
+
+    shown = await _shown_to(factory, last_id, who)
+    assert shown.get("message") == (own.message if kept else None)
+
+
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize(("who", "kept"), [("dev-admin", True), (OTHER, False)])
+async def test_a_walk_from_the_root_past_a_failed_cut_copy_keeps_the_owners_text(
+    isolated_engine, held, shape, who, kept
+) -> None:
+    """B's replacement already holds the source's failure cut, and a scored retry below
+    it, walked from the source, gets the whole failure only if its submitter ran it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id, last_id) = await _world(
+        factory, shape, retries=2, owner=OTHER
+    )
+    async with factory() as seed:
+        job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert job is not None
+        await _hand_to(seed, who, job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, source_id, SOURCE_FAILURE)
+    cut = inherited_by(SOURCE_FAILURE, OTHER, "dev-admin")
+    await _store_its_own_failure(factory, middle_id, cut)
+
+    await _fail_the_source(factory, source_id)
+
+    shown = await _shown_to(factory, last_id, who)
+    assert shown.get("message") == (SOURCE_FAILURE.message if kept else None)
+
+
+@pytest.mark.parametrize("path", ["ingest", "walk"])
+async def test_a_retry_below_anothers_own_failure_is_not_given_the_roots_text(
+    isolated_engine, held, path
+) -> None:
+    """B's replacement failed on a text of its own and its retry holds that failure cut,
+    so the source's submitter's retry of it gets none of the source's different text."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id, last_id) = await _world(
+        factory, "retry", retries=2, owner=OTHER
+    )
+    async with factory() as seed:
+        last_job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert last_job is not None
+        await _hand_to(seed, "dev-c", last_job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, source_id, SOURCE_FAILURE)
+    own = AttemptFailure("agent", SOURCE_FAILURE.code, "ValueError: its own", False)
+    async with factory() as session:
+        middle = await session.get(Trial, middle_id)
+        assert middle is not None
+        await fail_stored_attempt(session, middle, own)
+        await session.commit()
+    async with factory() as seed:
+        job = await _batch_job(seed, retry_of_trial_id=last_id)
+        retry = await _scored_in(seed, _trial(412), job) if path == "walk" else None
+        await _hand_to(seed, "dev-admin", job, retry.trial_id if retry else None)
+        await seed.commit()
+    if retry is None:
+        retry_id, _ = await _ingest_replacement(factory, job, held, "dev-admin")
+    else:
+        retry_id = retry.trial_id
+        async with factory() as session:
+            last = await session.get(Trial, last_id)
+            assert last is not None
+            stored = recorded_agent_failure(last.harbor_payload or {})
+            assert stored is not None and stored.message is None
+            await fail_replacements(session, last, stored)
+            await session.commit()
+
+    shown = await _shown_to(factory, retry_id, "dev-admin")
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") is None
+
+
+@pytest.mark.parametrize(
+    ("who", "kept"), [("dev-admin", True), (OTHER, False), ("dev-c", False)]
+)
+async def test_a_retry_below_a_source_only_regrade_follows_the_source_jobs_owner(
+    isolated_engine, held, who, kept
+) -> None:
+    """A retry of another user's source-only regrade shows the text to the user who
+    submitted the source job, not to the regrader or anyone else."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (regrade_id,) = await _world(factory, "source-job", owner=OTHER)
+    await _fail_the_source(factory, source_id)
+    async with factory() as seed:
+        job = await _batch_job(seed, retry_of_trial_id=regrade_id)
+        await _hand_to(seed, who, job, None)
+        await seed.commit()
+
+    retry_id, _ = await _ingest_replacement(factory, job, held, who)
+
+    shown = await _shown_to(factory, retry_id, who)
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == (SOURCE_FAILURE.message if kept else None)
+
+
 def test_a_reward_counted_exceptions_type_is_kept_for_every_submitter() -> None:
     """Another submitter's replacement keeps the type name of an exception whose reward
     Harbor counts, which the graded repair reads back, and none of its text."""
@@ -765,3 +980,61 @@ async def test_a_failing_background_start_logs_its_error_class_and_no_bound_valu
 
     assert "a start failed: ValueError" in caplog.text
     assert "trial-payload-marker" not in caplog.text
+
+
+ROOT_OWN = AttemptFailure("agent", SOURCE_FAILURE.code, PRIVATE, False)
+WHO_READS = [("dev-admin", False), (OTHER, True)]
+
+
+@pytest.mark.parametrize(("who", "kept"), WHO_READS)
+async def test_a_walk_below_a_source_only_roots_own_failure_keeps_it_with_the_root(
+    isolated_engine, held, who, kept
+) -> None:
+    """B's source-only grading of A's passing source failed on a text of its own and its
+    replacement holds it cut; a retry below reads it only if B submitted that retry."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, _, (root_id, middle_id, last_id) = await _world(
+        factory, "source-job", retries=3, owner=OTHER
+    )
+    async with factory() as seed:
+        last_job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert last_job is not None
+        await _hand_to(seed, who, last_job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, root_id, ROOT_OWN)
+    async with factory() as session:
+        middle = await session.get(Trial, middle_id)
+        assert middle is not None
+        cut = inherited_by(ROOT_OWN, "dev-c", OTHER)
+        await fail_stored_attempt(session, middle, cut)
+        await session.commit()
+
+    shown = await _shown_to(factory, last_id, who)
+
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == (PRIVATE if kept else None)
+
+
+@pytest.mark.parametrize(("who", "kept"), WHO_READS)
+async def test_a_retry_of_a_source_only_roots_own_failure_ingests_it_with_the_root(
+    isolated_engine, held, who, kept
+) -> None:
+    """B's source-only grading of A's passing source failed on a text of its own; its
+    retry ingests that failure with the text only if B submitted the retry."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    _, _, (root_id,) = await _world(factory, "source-job", owner=OTHER)
+    await _store_its_own_failure(factory, root_id, ROOT_OWN)
+    async with factory() as seed:
+        # Review finding shown invalid: ingest reads the stored lineage, not admission;
+        # a retry admitted before its root failed ingests after, as this one does.
+        job = await _batch_job(seed, retry_of_trial_id=root_id)
+        await _hand_to(seed, who, job, None)
+        await seed.commit()
+
+    retry_id, _ = await _ingest_replacement(factory, job, held, who)
+
+    shown = await _shown_to(factory, retry_id, who)
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == (PRIVATE if kept else None)

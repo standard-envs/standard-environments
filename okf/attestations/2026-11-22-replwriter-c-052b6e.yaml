@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-22T22:13:34.132239Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-rule paragraph, the nested-retry sentence and the new migration sentence against results._regrade_source_failure, replacement_failure.inherited_by and migration 9e4b7a1c3d62 (_RESTORE, root, GRADED)."
+  details: "Follow-up to 2636: a retry's ingest below another user's replacement reads the root's failure when the parent's copy is its cut, and a migration restores rows stored cut."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-22T22:21:06.808232Z"
+  kind: reread
+  status: pass
+  method: "Reread the nested-retry sentences against replacement_failure._walk_origin, uncut and _walk_replacements, and results._regrade_source_failure."
+  details: "The walk that starts below another user's replacement now reads the root's whole failure and the agent run's submitter, as ingest does."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-22T23:09:52.099744Z"
+  kind: reread
+  status: pass
+  method: "Reread the promotion and nested-retry sentences against attempt_outcome_backfill._repeats_failure, replacement_failure._walk_origin and the restore migration's root filter."
+  details: "A job error that is a counted type alone now promotes with an attempt whose message opens with it; the walk resolves a lineage root only for a replacement; source-only roots stay unrestored for the stated reason."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T00:07:39.930529Z"
+  kind: reread
+  status: pass
+  method: "Reread the two sentences changed in round 2 against the code: the source-only regrade reason against resolve_regrade_roots (regrade.py), which finds a source-only root's failure from the provenance decision or, with none, the source job's trial payloads, and the migration's root CTE, which reads neither; and the walk-origin sentence against _walk_replacements, which takes the root's submitter as origin only when uncut returned the root's whole failure and otherwise the start trial's own submitter, held by test_a_walk_at_a_replacements_own_failure_keeps_it_with_its_submitter. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 2: a source-only retry's text sits on its source job's agent trial (provenance decision or trial payloads), and a walk keeps a failure the start trial stored with that trial's submitter."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T00:34:21.464969Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph changed in round 3 against the code: uncut returns the whole failure when the stored one equals the cut form (replacement_failure.py), so an independent failure with the same fields and no text reads the same; and the migration's new NOT EXISTS over the chain's intermediate trials (a trial between the retry and the root whose message is neither absent, the type name, nor the root's text blocks the restore), held by the distinct_back case in test_restore_owner_failure_messages_migration.py, red before and green after. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 3: the cut-copy test is equality with the cut form, and a retry below a trial that failed on its own text is not restored."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T01:35:06.899719Z"
+  kind: reread
+  status: pass
+  method: "Reread the nested-retry paragraph and the restore-migration sentence against replacement_failure.uncut and _has_own_text, RegradeRoot.between (regrade.py), results._regrade_source_failure and the migration's NOT EXISTS (agent phase only, message neither the root's nor its cut): test_a_retry_below_anothers_own_failure_is_not_given_the_roots_text (ingest and walk) and the migration test's verifier_back case were red before and green after. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 4: a trial between a retry and its root that failed in the agent on a text of its own keeps the root's text from the copy, on ingest, the walk and the migration; a verifier failure does not count."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T01:35:08.572032Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for RegradeRoot, resolve_regrade_roots, lineage root and between: it names regrade.py only as a source and describes retry lineage without those names. regrade.py gained a RegradeRoot field (between) that only replacement_failure reads. The rest of the note was not read."
+  details: "Dependency only: RegradeRoot carries the trials between a retry and its root."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T04:48:33.625219Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on a source-only root whose source passed against inherited_from_source, _agent_submitter, resolve_regrade_roots (agent_records), source_agent_trial_failure and the two callers in results.py, and test_replacement_source_evidence_owner.py, red before and green after. The rest of the note was not re-read."
+  details: "Ingest and its recheck resolve a retry's owner with the retained agent record the failure was read with."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T05:19:35.812120Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on a retried trial's own failure against _agent_submitter and _walk_origin (replacement_failure.py), the uncut call in _regrade_source_failure (results.py) that makes the failure the root's whole or the parent's stored one, and test_a_retry_below_an_own_failure_stores_its_text_only_for_its_submitter."
+  details: "A retry's ingest below a trial that stored an agent failure of its own takes that trial's submitter as origin, so a retry by anyone else stores no text."

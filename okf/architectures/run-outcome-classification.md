@@ -1375,12 +1375,52 @@ replacement of an exception whose reward Harbor counts (`GRADED_AGENT_ERROR_TYPE
 refusal before issue 1863) keeps the exception's type name alone, with none of the text
 after it: `--include-graded-timeouts` selects a failed attempt by that type
 (`_rescore_failed_graded_agent_errors`, `_graded_failure_record`), and
-`_promote_graded_jobs` accepts a job error that opens with it (`_repeats_failure`).
+`_promote_graded_jobs` accepts a job error that opens with it, or that is the type alone
+where an attempt's stored message opens with it (`_repeats_failure`).
 A job's `last_error` is unchanged and public as above, so a replacement job already
 failed keeps the text it stored. Migration `5d2c8e1a7b94` cuts the message from stored
 grading-only agent failures whose submitter did not submit the agent run to that type
 name when it is a counted one, else removes it, except the `source_agent_outcome_unknown`
 code, one UPDATE per key-ordered batch; a test runs the repair over a migrated row.
+A retry's own ingest below another user's replacement reads the failure from its retry
+root when the parent's stored copy equals that failure as a replacement cuts it
+(`_regrade_source_failure`), and a walk that starts below such a replacement reads the
+whole failure and the agent run's submitter from the same root (`_walk_origin`, `uncut`),
+so the submitter of the agent run keeps the text on a nested retry, unless a trial between
+them failed in the agent on a text of its own (`RegradeRoot.between` holds each such trial's
+recorded agent failure, never the trial row, and none for a verifier failure): the copy is then
+that trial's cut failure, and neither path reads the root's text. A retry whose job
+carries a provenance decision reads no stored copy: `_regrade_source_failure` takes the
+failure from the decision (`provenance_failure`) or from the proven source trial's own
+record (`recorded_source_failures`), else the lineage root's own source failure
+(`root.source_failure`), and compares no failure between them (`resolve_regrade_roots`
+still reads those trials on the way to the root). The test is equality
+with the cut form, so an independent failure with the same fields and no text of its own
+reads the same; it has no text to lose, and the owner reads the text of the run it
+submitted. Migration `9e4b7a1c3d62` gives that text back to the retries stored cut before
+that read: each retry of the root agent run whose submitter also submitted it, with the
+same failure code and a message absent or reduced to the counted type name, one UPDATE
+per key-ordered batch, unless a trial between them failed in the agent on a text of its
+own (its retry's copy is that failure's; a verifier failure does not count, as in
+`uncut`). A retry below a source-only regrade is not restored: its text sits on its
+source job's agent trial, which the runtime finds through the provenance
+decision or, for an older row with none, the source job's trial payloads
+(`resolve_regrade_roots`), and the migration reads neither. A source-only root whose source
+passed holds a failure of its own (`RegradeRoot.own_failure`, read through `whole_is_own`):
+that text is the root submitter's, so the walk and ingest's origin (`_agent_submitter`) take the
+root's submitter, and the source job's submitter reads none of it. A source with no stored
+trial passes only by the retained agent record, so ingest and its recheck hand
+`_agent_submitter` the record the failure was read with; without it the lookup finds the
+source's outcome unknown and gives the text to the source job's submitter. When the
+retried trial stored an agent failure of its own that is not the root's whole failure,
+`_agent_submitter` takes that trial's submitter, as the walk does, so a retry by anyone else stores
+its code and phase and no text. `_walk_origin` resolves a
+lineage root only for a trial whose job regrades or retries another, and a walk takes the
+root's submitter as origin only for the root's failure as a replacement cut it; a failure
+the start trial stored itself stays with that trial's submitter. A walk that passes a
+replacement already failed on the failure it carries, cut, treats that copy as the carried
+failure, so a scored retry below it by the agent run's submitter still gets the text; a
+stored failure of any other text stays with the replacement's submitter.
 
 Every other writer of a stored trial or job `harbor_payload` patches it by key the same
 way, in one UPDATE (`patch_payload`, which takes a `Trial` or a `Job`; `patched` for an

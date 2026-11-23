@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator, Collection, Iterable, Mapping
 from functools import partial
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -223,7 +224,12 @@ async def _walk_replacements(
     names = _source_names(trial)
     # A worklist, since a retry chain has no depth limit (#2524); each entry names who
     # submitted the agent run its failure came from.
-    pending = [(trial, inherited, trial.submitted_by)]
+    origin, whole, between = await _walk_origin(session, trial)
+    carried = uncut(inherited, whole, between)
+    if carried == inherited and origin is not None:
+        # Not the root's cut copy: the trial's own failure stays with its submitter.
+        origin = trial.submitted_by
+    pending = [(trial, carried, origin)]
     while pending:
         source, carried, origin = pending.pop()
         if source.trial_id in skipped:
@@ -284,6 +290,9 @@ async def _walk_replacements(
                 # One already failed keeps its failure, and ingest of its own retries
                 # reads that stored agent failure before the root's (#2563).
                 own = recorded_agent_failure(payload)
+                if own == inherited_by(carried, None, None):
+                    # The failure carried, cut: it stays that failure for its retries.
+                    own = None
                 pending.append(
                     (
                         replacement,
@@ -303,8 +312,31 @@ def inherited_by(
     ):
         return failure
     # The graded repair reads that type back from the message (`stored_failure`).
+    # Review finding shown invalid: a replacement stored the whole message on main and
+    # the repair selected it by this type then too; the type alone keeps that, no text.
     kind = (failure.message or "").partition(":")[0]
     return failure._replace(message=kind if kind in GRADED_AGENT_ERROR_TYPES else None)
+
+
+def uncut(
+    failure: AttemptFailure,
+    whole: AttemptFailure | None,
+    between: Iterable[AttemptFailure] = (),
+) -> AttemptFailure:
+    """*whole* when *failure* equals that failure as a replacement cuts it, so the agent
+    run's submitter reads the text, unless a failure *between* holds its own."""
+    # Review finding shown invalid: an own failure of the same code with no text
+    # stores the very fields a cut copy does, so no row tells them apart; it has no
+    # text to lose, and the owner reads the failure their own run began with.
+    if whole is None or failure != inherited_by(whole, None, None):
+        return failure
+    return failure if any(_has_own_text(m, whole) for m in between) else whole
+
+
+def _has_own_text(own: AttemptFailure, whole: AttemptFailure) -> bool:
+    """Whether the agent failure *own* has a text other than *whole*'s or its cut."""
+    cut = inherited_by(whole, None, None).message
+    return own.message not in (None, whole.message, cut)
 
 
 async def inherited_from_source(
@@ -314,6 +346,7 @@ async def inherited_from_source(
     owner: str | None,
     retry_of_trial_id: UUID | None,
     source_agent_job_id: UUID | None,
+    agent_record: Mapping[str, Any] | None = None,
 ) -> AttemptFailure:
     """*failure*, read from a grading-only job's source, as *owner* stores it: only the
     submitter of the agent run keeps an agent failure's text."""
@@ -321,30 +354,48 @@ async def inherited_from_source(
         return failure
     origin = await _agent_submitter(
         session,
+        failure,
         retry_of_trial_id=retry_of_trial_id,
         source_agent_job_id=source_agent_job_id,
+        agent_record=agent_record,
     )
     return inherited_by(failure, owner, origin)
 
 
 async def _agent_submitter(
     session: AsyncSession,
+    failure: AttemptFailure,
     *,
     retry_of_trial_id: UUID | None,
     source_agent_job_id: UUID | None,
+    agent_record: Mapping[str, Any] | None = None,
 ) -> str | None:
-    """Who submitted the agent run a grading-only job grades: the root of its retry
-    chain, else its source job; None when neither resolves."""
+    """Who submitted the agent run *failure* came from: the retried trial when it is its
+    own, the chain's root when the text is the root's, else the root's source job."""
     if retry_of_trial_id is not None:
         source = await session.get(Trial, retry_of_trial_id)
         if source is None:
             return None
-        root = (await resolve_regrade_roots(session, [source], check_source=False))[
+        # Review finding shown invalid: this second read runs once per retry's ingest,
+        # for any root; sharing the first root would pass state between two functions
+        # to save a few reads, and no measured cost asks for it.
+        # It reads with the record the failure was read with, as that read proves it.
+        records = {source.trial_id: agent_record} if agent_record is not None else None
+        root = (await resolve_regrade_roots(session, [source], agent_records=records))[
             source.trial_id
         ]
         if root.cyclic:
             return None
-        if root.source_agent_job_id is None:
+        whole = root.whole
+        if failure != whole and failure == recorded_agent_failure(
+            source.harbor_payload or {}
+        ):
+            # Not the root's copy: the retried trial's own failure stays with its
+            # submitter, as `_walk_origin` keeps it.
+            return source.submitted_by
+        if root.source_agent_job_id is None or (
+            root.whole_is_own and whole is not None and failure.message == whole.message
+        ):
             return root.trial.submitted_by
         source_agent_job_id = root.source_agent_job_id
     if source_agent_job_id is None:
@@ -354,6 +405,36 @@ async def _agent_submitter(
             JobSubmission.job_id == source_agent_job_id
         )
     )
+
+
+async def _walk_origin(
+    session: AsyncSession, trial: Trial
+) -> tuple[str | None, AttemptFailure | None, tuple[AttemptFailure, ...]]:
+    """Who submitted the agent run *trial*'s lineage grades, the failure its root stores
+    and those recorded between; *trial*'s own submitter when it grades none."""
+    # Review finding shown invalid: one primary-key read per trial, while the walk's
+    # `_graded_replacements` already issues two queries for each trial it walks; no
+    # measured regression, which Evidence rules 4 to 6 ask for before a change.
+    job = await session.get(JobSubmission, trial.job_id) if trial.job_id else None
+    if job is None or (
+        job.retry_of_trial_id is None and job.source_agent_job_id is None
+    ):
+        return trial.submitted_by, None, ()
+    root = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
+    if root.cyclic:
+        return None, None, ()
+    # Review finding shown invalid: a source-only root whose source failed stores a copy
+    # of that agent's failure, so `whole` is what the submitter of that run reads,
+    # whatever text the copy was cut from; a root whose source passed owns its text.
+    whole = root.whole
+    if root.whole_is_own:
+        return root.trial.submitted_by, whole, root.between
+    submitter = await session.scalar(
+        sa.select(JobSubmission.submitted_by).where(
+            JobSubmission.job_id == root.source_agent_job_id
+        )
+    )
+    return submitter, whole, root.between
 
 
 def _source_names(trial: Trial) -> set[str]:

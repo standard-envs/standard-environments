@@ -962,6 +962,30 @@ async def _failed_split_agent_trial(
     return trial.trial_id
 
 
+@pytest.mark.parametrize(
+    ("error", "promoted"),
+    [("AgentSafetyRefusalError", True), ("NonZeroAgentExitCodeError", False)],
+)
+async def test_a_job_error_that_is_a_counted_type_alone_is_promoted_with_its_attempt(
+    session, users, error, promoted
+) -> None:
+    """A job whose error is a replacement's kept type name succeeds when the repair
+    scores the attempt whose full message that type opens; another type stays failed."""
+    from ge_api.db.tables import JobSubmission
+    from ge_core.ports.runner import RunStatus
+
+    job_id = uuid4()
+    await _failed_split_agent_job(session, job_id=job_id, error=error)
+    await _failed_split_agent_trial(session, job_id=job_id)
+
+    await backfill_attempt_outcomes(
+        session, job_id=job_id, include_graded_timeouts=True
+    )
+
+    submission = await session.get(JobSubmission, job_id)
+    assert submission.status == (RunStatus.SUCCEEDED if promoted else RunStatus.FAILED)
+
+
 @pytest.mark.parametrize("dry_run", [False, True])
 @pytest.mark.parametrize("output_tokens", [1291, 0])
 async def test_a_stored_failed_split_refusal_is_rescored(

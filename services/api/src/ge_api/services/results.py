@@ -120,6 +120,7 @@ from ge_api.services.replacement_failure import (
     fail_replacements_of,
     fail_stored_attempt,
     inherited_from_source,
+    uncut,
 )
 from ge_api.services.replacement_recheck import ask_recheck
 from ge_api.services.retained_agent_metadata import (
@@ -1760,10 +1761,11 @@ async def _regrade_source_failure(
         )[source_trial.trial_id]
         if root.cyclic:
             return unknown_source_agent_failure()
+        whole = root.whole
+        if failure is not None:
+            failure = uncut(failure, whole, root.between)
         if failure is None:
-            failure = root.source_failure or recorded_agent_failure(
-                root.trial.harbor_payload
-            )
+            failure = whole
             if failure is None:
                 job_id = root.trial.job_id
                 counts = (
@@ -1835,6 +1837,7 @@ async def _recheck_replacement(
     retry_of_trial_id: UUID | None,
     source_agent_job_id: UUID | None,
     read: Callable[..., Awaitable[AttemptFailure | None]],
+    agent_record: Mapping[str, Any] | None = None,
 ) -> None:
     """Fail the scored replacement *trial_id* if *read* now finds a failure on its
     source that ingest's own read missed."""
@@ -1855,6 +1858,7 @@ async def _recheck_replacement(
             owner=trial.submitted_by,
             retry_of_trial_id=retry_of_trial_id,
             source_agent_job_id=source_agent_job_id,
+            agent_record=agent_record,
         )
         jobs: set[UUID] = set()
         await fail_stored_attempt(session, trial, failure, if_unchanged=True, jobs=jobs)
@@ -2171,6 +2175,7 @@ async def ingest_trial_result(
                 owner=submitted_by,
                 retry_of_trial_id=lineage.retry_of_trial_id,
                 source_agent_job_id=lineage.source_agent_job_id,
+                agent_record=evidence.agent_record,
             )
 
     effective_exception_type = exception_info.get("exception_type")
@@ -3027,6 +3032,7 @@ async def ingest_trial_result(
                 trial_id=trial_id,
                 retry_of_trial_id=lineage.retry_of_trial_id,
                 source_agent_job_id=lineage.source_agent_job_id,
+                agent_record=evidence.agent_record,
                 # Review finding shown invalid: these are the read above's inputs, held
                 # only until this commit's own recheck runs, not across requests; a
                 # job's provenance is set once at creation, and the recheck rereads

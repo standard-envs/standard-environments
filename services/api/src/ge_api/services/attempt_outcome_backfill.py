@@ -528,11 +528,13 @@ async def _stored_failure_texts(
 
 def _repeats_failure(error: str | None, own: set[str]) -> bool:
     """Whether a job's *error* is empty or repeats an attempt's failure: its message, or
-    the counted exception type that opens it, which a replacement keeps alone."""
+    the counted exception type that opens it, whichever side holds that type alone."""
     if not error or error in own:
         return True
     kind = error.partition(":")[0]
-    return kind in own and kind in GRADED_AGENT_ERROR_TYPES
+    if kind not in GRADED_AGENT_ERROR_TYPES:
+        return False
+    return kind in own or (error == kind and any(t.startswith(f"{kind}:") for t in own))
 
 
 async def _promote_graded_jobs(
@@ -541,7 +543,7 @@ async def _promote_graded_jobs(
     failures: dict[UUID, set[str]],
 ) -> list[UUID]:
     """Succeed each failed `harbor_run` job in *failures* with an attempt that counts
-    now; its error columns may only repeat an attempt's own failure message."""
+    now; its error columns may only repeat an attempt's failure or its counted type."""
     promoted: list[UUID] = []
     eligible: list[UUID] = []
     stored = await _stored_failure_texts(session, sorted(failures))
