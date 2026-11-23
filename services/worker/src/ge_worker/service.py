@@ -59,6 +59,7 @@ from ge_api.db.base import uuid_array
 from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
+    Campaign,
     CostAttribution,
     DraftQualityCheckRun,
     DraftRevisionRun,
@@ -71,6 +72,7 @@ from ge_api.db.tables import (
     JobSubmission,
     PluginRunGatewayRoute,
     PreparationBuild,
+    RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
@@ -95,6 +97,7 @@ from ge_api.services.credentials import (
     CredentialUnusable,
     TaskSecretMissing,
     collect_orphaned_secrets,
+    credential_health,
     live_secrets,
     lock_credential_admission_scope,
     lock_secret_registry,
@@ -144,6 +147,9 @@ from ge_api.services.job_serving_providers import record_job_serving_providers
 from ge_api.services.jobs import (
     IMAGE_PUBLISH_WAIT_CEILING,
     WORKER_LOCAL_ENVIRONMENTS,
+    JobSubmissionRefused,
+    OwnKeyPrice,
+    admit_own_key_price,
     bounded_tree_digest,
     prepare_grading_retry,
     prepare_task_job,
@@ -159,6 +165,7 @@ from ge_api.services.plugin_runs import (
     extra_role_payers,
     freeze_judge_route,
     parties_active,
+    route_price,
 )
 from ge_api.services.run_group_retries import (
     AutomaticRetryBatchResult,
@@ -200,7 +207,10 @@ from ge_api.services.trial_policy import completed_graded_run
 from ge_api.services.trial_records import save_trial_records
 from ge_api.services.worker_wakes import WorkerWakesUnavailable, worker_wakes
 from ge_api.settings import get_api_settings, resolved_catalog_keys
-from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.cheaperinference_catalog import (
+    PRICE_MAX_AGE,
+    cheaperinference_price_is_fresh,
+)
 from ge_core.adapters.cloud_run_jobs import ExecutionListing, ExecutionState
 from ge_core.adapters.factory import Services, gcp_worker_credentials
 from ge_core.adapters.gcp_batch_runner import GcpBatchRunner
@@ -252,6 +262,7 @@ from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState
 from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
     CredentialKind,
     CredentialMaterial,
     CredentialRole,
@@ -725,6 +736,37 @@ class PollOutcome:
     handle: RunHandle | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _PledgeQuote:
+    """A price fetched before locking the pledge for gateway activation."""
+
+    previous_route: tuple[object, ...]
+    price: OwnKeyPrice
+
+
+def _pledge_price_identity(route: JobGatewayRoute) -> tuple[object, ...]:
+    """Capture the original route and prices before the activation reread."""
+    return (
+        route.job_id,
+        route.gateway_id,
+        route.key_alias,
+        route.secret_ref,
+        route.model,
+        route.protocol,
+        route.provider,
+        route.credential_id,
+        route.credential_secret_ref,
+        route.upstream_model,
+        route.deployment_alias,
+        route.input_cost_per_token,
+        route.output_cost_per_token,
+        route.cache_read_input_token_cost,
+        route.cache_creation_input_token_cost,
+        route.catalog_observed_at,
+        route.catalog_endpoint,
+    )
+
+
 def _held_image_group() -> sa.ColumnElement[str]:
     """A held runner-image row's group: its image identity, or one group for rows still
     waiting on worker policy before they have one."""
@@ -837,8 +879,75 @@ class JobService:
             secret_ref=row.secret_ref,
         )
 
-    async def _gateway_runtime(
+    async def _prepare_pledge_quote(
         self, session: AsyncSession, job: JobSubmission
+    ) -> _PledgeQuote | None:
+        """Fetch a fresh quote for an unminted own-key route that expired while held."""
+        route = job.gateway_route
+        lifecycle = self._services.gateway_route_lifecycle
+        if (
+            route is None
+            or route.credential_id is None
+            or route.credential_secret_ref is None
+            or route.provider is None
+            or route.token_id is not None
+            or route.released_at is not None
+            or route.catalog_observed_at is None
+            or lifecycle is None
+            or lifecycle.gateway_id != route.gateway_id
+            or not self._services.settings.cheaperinference_byok_enabled
+            or cheaperinference_price_is_fresh(route.catalog_observed_at)
+        ):
+            return None
+        fired_at = await session.scalar(
+            sa.select(Campaign.fired_at)
+            .join(RunGroup, RunGroup.campaign_id == Campaign.campaign_id)
+            .join(
+                RunGroupAttemptExecution,
+                RunGroupAttemptExecution.group_id == RunGroup.group_id,
+            )
+            .where(RunGroupAttemptExecution.job_id == job.job_id)
+        )
+        if (
+            fired_at is None
+            or job.submitted_at >= fired_at
+            or not cheaperinference_price_is_fresh(
+                route.catalog_observed_at, now=job.submitted_at
+            )
+            or route.catalog_observed_at + PRICE_MAX_AGE > fired_at
+        ):
+            return None
+        provider = litellm_byok_provider(route.provider)
+        credential = await session.get(
+            UserCredential, route.credential_id, populate_existing=True
+        )
+        if (
+            provider is None
+            or credential is None
+            or credential.user_id != job.submitted_by
+            or credential.provider is not route.provider
+            or credential.kind is not CredentialKind.API_KEY
+            or credential.secret_ref != route.credential_secret_ref
+            or credential_health(credential) not in RUNNABLE_HEALTH
+        ):
+            return None
+        previous_route = _pledge_price_identity(route)
+        model_id = route.model.partition("/")[2]
+        await session.commit()
+        try:
+            price = await admit_own_key_price(
+                session, self._model_catalogs, provider, credential, model_id=model_id
+            )
+        except JobSubmissionRefused:
+            return None
+        return _PledgeQuote(previous_route, price)
+
+    async def _gateway_runtime(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        *,
+        pledge_quote: _PledgeQuote | None = None,
     ) -> GatewayRuntime | None:
         row = job.gateway_route
         if row is None:
@@ -873,6 +982,7 @@ class JobService:
         byok_row = (
             litellm_byok_provider(row.provider) if row.provider is not None else None
         )
+        price = None
         if row.credential_id is not None:
             name = provider_display_name(row.provider) if row.provider else "BYOK"
             if not self._services.settings.cheaperinference_byok_enabled:
@@ -880,26 +990,48 @@ class JobService:
             if row.catalog_observed_at is None or not cheaperinference_price_is_fresh(
                 row.catalog_observed_at
             ):
-                raise CredentialUnusable(f"{name} price expired before gateway launch")
+                if (
+                    pledge_quote is None
+                    or row.token_id is not None
+                    or row.released_at is not None
+                    or job.status is not RunStatus.RUNNING
+                    or job.external_ref is not None
+                    or job.terminal_status is not None
+                    or job.cancel_requested_at is not None
+                    or _pledge_price_identity(row) != pledge_quote.previous_route
+                    or row.credential_secret_ref
+                    != pledge_quote.price.credential_secret_ref
+                    or not cheaperinference_price_is_fresh(
+                        pledge_quote.price.catalog_observed_at
+                    )
+                ):
+                    raise CredentialUnusable(
+                        f"{name} price expired before gateway launch"
+                    )
+                price = pledge_quote.price
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
             if row.credential_id is not None:
                 if byok_row is None or byok_row.upstream is None:
                     raise RuntimeError("own-key gateway route names no provider")
+                api_key = await resolve_gateway_api_key(
+                    session,
+                    self._services.secrets,
+                    credential_id=row.credential_id,
+                    user_id=job.submitted_by,
+                    admitted_secret_ref=row.credential_secret_ref,
+                )
+                if price is not None:
+                    for field, value in route_price(price).items():
+                        setattr(row, field, value)
                 # The login's entry is written only when its key or price changed.
                 await ensure_login_model(
                     session,
                     lifecycle,
                     route=row,
                     api_base=byok_row.upstream.api_base,
-                    api_key=await resolve_gateway_api_key(
-                        session,
-                        self._services.secrets,
-                        credential_id=row.credential_id,
-                        user_id=job.submitted_by,
-                        admitted_secret_ref=row.credential_secret_ref,
-                    ),
+                    api_key=api_key,
                 )
             activated = await lifecycle.prepare(
                 GatewayRouteRequest(
@@ -1926,6 +2058,7 @@ class JobService:
                 failure_stage=retry_failure_stage(job),
             )
             return job
+        pledge_quote = await self._prepare_pledge_quote(session, job)
 
         # Image composition shares the durable queue and lease protocol, but it
         # is platform build work, not a Harbor run. It therefore dispatches
@@ -2217,7 +2350,9 @@ class JobService:
         if environment_kwargs:
             environment_kwargs["dataset"] = await store.task_org(session, job)
         try:
-            gateway_runtime = await self._gateway_runtime(session, job)
+            gateway_runtime = await self._gateway_runtime(
+                session, job, pledge_quote=pledge_quote
+            )
             judge_gateway_runtime = await self._judge_gateway_runtime(
                 session, job, gateway_judge_credential, judge_selector
             )

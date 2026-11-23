@@ -445,6 +445,11 @@ it sets one.
 A user-funded route also records the key it was admitted on
 (`job_gateway_routes.credential_secret_ref`, migration 466). The worker's
 `resolve_gateway_api_key` refuses to launch once an edit has replaced that key.
+A campaign pledge whose quote was fresh at submit and expired by the campaign's
+fire can take a fresh quote at worker launch. The worker closes the read
+transaction before listing the original account. It applies the quote only
+to the same unminted and unreleased route under the job and credential locks.
+Without a fresh quote the worker keeps the existing price-expiry refusal.
 
 The public OpenRouter list is one stored row, not a list each API process holds.
 `platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,

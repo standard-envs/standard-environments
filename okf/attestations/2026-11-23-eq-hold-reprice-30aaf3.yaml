@@ -1,0 +1,28 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T00:28:59.970205Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign fire, quote and launch paragraphs against recount_campaigns, the worker preflight, the lock recheck and the gateway mint."
+  details: "An unminted own-key pledge can refresh a quote that expired before the campaign fired."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T00:28:59.970205Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign fire, quote and launch paragraphs against recount_campaigns, the worker preflight, the lock recheck and the gateway mint."
+  details: "An unminted own-key pledge can refresh a quote that expired before the campaign fired."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T00:28:59.970205Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign fire, quote and launch paragraphs against recount_campaigns, the worker preflight, the lock recheck and the gateway mint."
+  details: "An unminted own-key pledge can refresh a quote that expired before the campaign fired."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T00:29:00.954379Z"
+  kind: reread
+  status: pass
+  method: "Read the new Campaigns guide sentence against the worker expiry check and campaign tile return."
+  details: "The guide names when a price is read again and when the pledge returns."

@@ -3429,6 +3429,9 @@ task eligibility first.
 The advisory lock protects the replay check and final task selection. An
 existing own-key rerun replays its frozen group and quote. See
 [platform gateway](platform-gateway.md) for price freshness and refresh rules.
+A campaign pledge still unminted at launch can replace a quote that expired
+while its campaign filled. The worker fetches a new price on the original key
+before activation and rechecks the route and current key before minting.
 
 **Judges on a saved key (2026-11-09).** Any saved API key judges with no CLI, through the
 gateway. The picker's API-key rows send `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` and

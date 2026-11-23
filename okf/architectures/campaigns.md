@@ -84,6 +84,12 @@ campaign in that request. A start with Run
 immediately or a join after the campaign fires can use the stored quote. A
 replayed join keeps its original quote.
 
+If a pledge's own-key quote expires while the campaign fills, the worker asks
+the same account for a fresh price as it launches the job after the campaign
+fires. This applies before the gateway key is minted. If the price is still
+unavailable or the original key is unusable, the pledge fails before starting
+and the tile returns to the board.
+
 ## What a campaign shows that other pages hide
 
 These are stated here under OKF rule 3.

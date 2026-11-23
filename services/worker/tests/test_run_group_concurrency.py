@@ -5,19 +5,22 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
-from test_job_submission import FakeRunner, make_service
+from test_job_submission import FakeRunner, RecordingGatewayRoutes, make_service
 
 from ge_api.db.tables import (
     Campaign,
+    CampaignTask,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Dataset,
+    JobGatewayRoute,
     JobSubmission,
     RunGroup,
     RunGroupAttemptCurrentExecution,
@@ -29,9 +32,20 @@ from ge_api.db.tables import (
     RunGroupTask,
     Task,
 )
+from ge_api.services import campaign_cells
+from ge_api.services.credentials import register_credential, replace_credential_secret
 from ge_core.lanes import VM_LANES
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    CatalogUnavailableReason,
+    ModelCatalog,
+    ModelPrice,
+)
 from ge_core.ports.runner import RunStatus
 from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
 from ge_worker.settings import WorkerSettings
@@ -323,6 +337,190 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
     )
 
     assert job.job_id in await _ready_job_ids(session)
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["expired", "fresh", "late", "unavailable", "unpriced", "replaced", "minted"],
+)
+async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
+    session, users, bundle_storage, tmp_path, monkeypatch, case: str
+) -> None:
+    """Refresh only an unminted quote that expired while its campaign filled."""
+    user_id = users["contributor"]
+    group_id, (job,) = await _seed_capped_group(
+        session,
+        submitted_by=user_id,
+        max_concurrency=None,
+        count=1,
+        environment="docker",
+    )
+    campaign_id = await _share_campaign(session, group_id, status="filling")
+    lifecycle = RecordingGatewayRoutes()
+    runner = FakeRunner()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "pledge",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id=user_id,
+        provider=CredentialProvider.CHEAPERINFERENCE,
+        kind=CredentialKind.API_KEY,
+        label="cheaperinference",
+        secret="ci-held-pledge-fixture-key",
+        salt="held-pledge",
+    )
+    now = datetime.now(UTC)
+    pledged_at = now - (timedelta(minutes=1) if case == "fresh" else timedelta(days=2))
+    fire_at = pledged_at + timedelta(minutes=1) if case == "late" else now
+    model_id = "gpt-4.1-nano"
+    model = f"cheaperinference/{model_id}"
+    upstream = f"openai/{model_id}"
+    endpoint = "https://api.cheaperinference.com/v1/models"
+    job.submitted_at = pledged_at
+    job.harbor_job_config = {
+        "n_attempts": 1,
+        "agents": [{"name": "goose", "model_name": f"openai/{model}"}],
+    }
+    route = JobGatewayRoute(
+        job_id=job.job_id,
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{job.job_id}",
+        model=model,
+        token_id="already-minted" if case == "minted" else None,
+        secret_ref=lifecycle.secret_ref(job.job_id),
+        funding_route="byo_api_key",
+        credential_id=credential.credential_id,
+        credential_secret_ref=credential.secret_ref,
+        provider=credential.provider,
+        upstream_model=upstream,
+        deployment_alias=login_deployment_alias(credential.credential_id, upstream),
+        input_cost_per_token=1e-6,
+        output_cost_per_token=3e-6,
+        catalog_endpoint=endpoint,
+        catalog_observed_at=pledged_at,
+    )
+    campaign = await session.get(Campaign, campaign_id)
+    assert campaign is not None and job.task_id is not None
+    campaign.created_at = pledged_at
+    session.add(route)
+    admitted_ref = credential.secret_ref
+    if case == "replaced":
+        await replace_credential_secret(
+            session,
+            service._services.secrets,
+            credential_id=credential.credential_id,
+            user_id=user_id,
+            secret="ci-replaced-pledge-fixture-key",
+            salt="held-pledge",
+        )
+    await session.commit()
+
+    account_calls: list[tuple[UUID, bool]] = []
+
+    class AccountListing:
+        """Return the current price when the worker asks the saved account."""
+
+        async def list_account_models(self, ref, freshness) -> ModelCatalog:
+            """Capture the credential and transaction state at the provider call."""
+            account_calls.append((ref.credential_id, session.in_transaction()))
+            provider_unavailable = case == "unavailable"
+            return ModelCatalog(
+                provider=credential.provider,
+                credential_id=ref.credential_id,
+                endpoint=endpoint,
+                freshness=CatalogFreshness.UNAVAILABLE
+                if provider_unavailable
+                else CatalogFreshness.FRESH,
+                models=()
+                if provider_unavailable
+                else (
+                    CatalogModel(
+                        provider_model_id=model_id,
+                        harbor_model_name=model,
+                        display_name=model_id,
+                        price=None
+                        if case == "unpriced"
+                        else ModelPrice(
+                            input_usd_per_token=Decimal("0.000002"),
+                            output_usd_per_token=Decimal("0.000008"),
+                            observed_at=now,
+                        ),
+                    ),
+                ),
+                reason=CatalogUnavailableReason.PROVIDER_UNAVAILABLE
+                if provider_unavailable
+                else None,
+                observed_at=None if provider_unavailable else now,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=0 if provider_unavailable else 1,
+            )
+
+    service._model_catalogs._sources[credential.provider.value] = AccountListing()
+    assert job.job_id not in await _ready_job_ids(session)
+    session.add(
+        CampaignTask(
+            campaign_id=campaign_id,
+            task_id=job.task_id,
+            ordinal=0,
+            task_name="pledged task",
+            state="claimed",
+            contributor_user_id=user_id,
+            contributor_ref="pledger",
+            group_id=group_id,
+            join_key="held pledge",
+            job_id=job.job_id,
+            claimed_at=pledged_at,
+        )
+    )
+    await session.flush()
+
+    class FireClock(datetime):
+        """Set the campaign's fire time before starting the worker launch."""
+
+        @classmethod
+        def now(cls, tz=None):
+            """The instant the fully pledged campaign fired."""
+            return fire_at
+
+    with monkeypatch.context() as clock:
+        clock.setattr(campaign_cells, "datetime", FireClock)
+        await campaign_cells.recount_campaigns(session, {campaign_id})
+    await session.commit()
+
+    assert await service.admit() == [job.job_id]
+    assert job.workflow_run_id is not None
+    await service.launch(job.job_id, job.workflow_run_id)
+    await session.refresh(job)
+    await session.refresh(route)
+
+    assert account_calls == (
+        [(credential.credential_id, False)]
+        if case in {"expired", "unavailable", "unpriced"}
+        else []
+    )
+    assert route.credential_secret_ref == admitted_ref
+    if case in {"expired", "fresh"}:
+        assert job.last_error is None
+        assert len(runner.submissions) == len(lifecycle.prepared) == 1
+        assert lifecycle.prepared[0].model == model
+    else:
+        assert job.last_error == (
+            "gateway route unusable: CredentialUnusable: "
+            "CheaperInference price expired before gateway launch"
+        )
+        assert runner.submissions == lifecycle.prepared == []
+        assert job.failure_reason == "credential_unusable"
+    assert route.catalog_observed_at == (now if case == "expired" else pledged_at)
+    assert (route.input_cost_per_token, route.output_cost_per_token) == (
+        (2e-6, 8e-6) if case == "expired" else (1e-6, 3e-6)
+    )
 
 
 @pytest.mark.parametrize("max_concurrency", [None, 1])
