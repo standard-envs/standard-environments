@@ -298,10 +298,14 @@ export function studioLoadNoticeText(notice: StudioLoadNotice): string {
     : `Launching will load ${notice.modelLabel} on ${notice.endpointLabel}.`;
 }
 
-/** True when the agent's native list is a fresh stored list of the whole account, so a model
- *  absent from it is not offered; a partial page proves no absence (ticket 169 §2, T14b). */
+/** True when the row's native list is a fresh stored list of the whole account taken at its own
+ *  release, so a model absent from it is not offered (ticket 169 §2, T14b, PR 2688 r1). */
 export function nativeListIsWhole(agent: AgentRosterEntry): boolean {
-  return Boolean(agent.modelCatalog.userListed) && agent.modelCatalog.freshness === "fresh";
+  const catalog = agent.modelCatalog;
+  if (!catalog.userListed || catalog.freshness !== "fresh") return false;
+  const release =
+    agent.listedVersion ?? agent.harnessVersions?.newestVersion ?? agent.harnessVersions?.versions[0];
+  return catalog.listedRelease === undefined || catalog.listedRelease === release;
 }
 
 /** The first model the agent's native list offers, or undefined while a live list is not fresh. */

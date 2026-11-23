@@ -566,8 +566,9 @@ catalog is stale and the pick itself was never proven fresh. A model's mere
 absence from the embedded snapshot is not staleness and is not grounds for
 refusal, because the OpenRouter roster is now a bounded page, not the full
 catalog — a pick can be real and simply outside the page that was embedded.
-The one exception (T14b) is a fresh stored user list of the whole account
-(`nativeListIsWhole`): it proves absence, so a pick it lacks is refused as "<harness>
+The one exception (T14b) is a fresh stored user list of the whole account taken at the
+card's own release (`nativeListIsWhole`; a fallback list from another release does not count,
+PR 2688 r1): it proves absence, so a pick it lacks is refused as "<harness>
 <release> does not offer <model> with this credential; pick a model it lists." on Run setup
 and the benchmark launcher ([agent roster](../schemas/agent-roster.md)).
 A pick carrying its own live-fresh source freshness (`modelFreshness`,

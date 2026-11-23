@@ -97,6 +97,18 @@ describe("launch gate on stored CLI lists", () => {
     );
   });
 
+  it("names it when the list was taken at the card's own release", () => {
+    expect(runTargetRefusal([codexAt({ ...onlyTwo, listedRelease: "0.158.0" })], [switched])).toBe(
+      "codex 0.158.0 does not offer acme/one with this credential; pick a model it lists.",
+    );
+  });
+
+  it("stays silent when the list is another release's fallback (PR 2688 r1)", () => {
+    expect(
+      runTargetRefusal([codexAt({ ...onlyTwo, listedRelease: "0.159.3" })], [switched]),
+    ).toBeNull();
+  });
+
   it("stays silent when only a partial page lacks the pick", () => {
     const paged = agent({ name: "codex", listedVersion: "0.158.0", modelCatalog: { ...agent().modelCatalog, ...onlyTwo } });
     expect(runTargetRefusal([paged], [{ ...switched, modelFreshness: undefined }])).toBeNull();

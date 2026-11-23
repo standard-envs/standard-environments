@@ -192,7 +192,8 @@ ordered targets must use one credential." for a single card). A gateway pick mov
 sign-in takes the sign-in's first model, since a gateway id is no native model. The model
 dropdown shows a kept pick no option lists as a disabled "<model> — not offered" row rather
 than displaying a listed model the card does not hold. A native pick is kept and refused only where its list is whole and fresh
-(`nativeListIsWhole`, a stored user list). There a switch to another key of the same provider,
+(`nativeListIsWhole`, a stored user list taken at the row's own release: since PR 2688 r1 a
+newest-list fallback whose `listedRelease` is another release proves nothing). There a switch to another key of the same provider,
 and `targetsOnListedModels` after a release or list change, keep the pick, and Run answers "<harness>
 <release> does not offer <model> with this credential; pick a model it lists." A partial or
 stale native page keeps ticket 169 §2: absence never refuses, and a switch takes its first

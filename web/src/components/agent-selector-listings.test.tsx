@@ -11,6 +11,7 @@ import { rosterWithListings } from "@/lib/harness-routing";
 import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/lib/live-events.test-support";
 
 import { AgentSelector } from "./agent-selector";
+import type { LoadCredentialModels } from "./openrouter-model-combobox";
 import { CREDENTIAL_ID, OTHER_CREDENTIAL_ID, model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
 
 afterEach(() => {
@@ -280,7 +281,7 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
   });
 
   it("asks each key again when a later roster row lands", async () => {
-    const load = vi.fn(async () => ({
+    const load = vi.fn<LoadCredentialModels>(async () => ({
       items: BOTH.map((id) => model(id)),
       total: 2,
       freshness: "fresh" as const,
@@ -313,5 +314,9 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
     await userEvent.click(screen.getByRole("button", { name: "new row" }));
     await waitFor(() => expect(load).toHaveBeenCalledTimes(4));
+    // The later row rereads each key, not one key twice (PR 2688 r1).
+    expect(load.mock.calls.slice(2).map(([credentialId]) => credentialId).sort()).toEqual(
+      [CREDENTIAL_ID, OTHER_CREDENTIAL_ID].sort(),
+    );
   });
 });
