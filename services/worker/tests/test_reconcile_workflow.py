@@ -42,6 +42,8 @@ ALL_ROWS = housekeeping(
 
 #: Methods the fake child started, in order; the fake is unsandboxed to record them.
 STARTED: list[str] = []
+#: Parent run id of each fake child, so a count is per run and not a snapshot.
+PARENT_RUNS: list[str] = []
 #: Workflow threads deliver row starts through each queue's owning test loop.
 START_NOTICES: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Queue[None]]] = {}
 
@@ -64,6 +66,8 @@ class _FakeHousekeeping:
     async def run(self, request: HousekeepingInput) -> None:
         """Record the method; a `slow` sweep stays running, a `deadline` sweep fails."""
         STARTED.append(request.method)
+        if (parent := workflow.info().parent) is not None:
+            PARENT_RUNS.append(parent.run_id)
         if notice := START_NOTICES.get(request.method):
             owner_loop, queue = notice
             owner_loop.call_soon_threadsafe(queue.put_nowait, None)
@@ -104,6 +108,7 @@ async def temporal() -> AsyncIterator[WorkflowEnvironment]:
     if binary is None:
         pytest.skip("the temporal CLI (mise.toml) is not installed")
     STARTED.clear()
+    PARENT_RUNS.clear()
     START_NOTICES.clear()
     DISPATCHER_EVENTS.clear()
     env = await WorkflowEnvironment.start_local(
@@ -449,19 +454,13 @@ async def test_a_run_continues_as_new_without_losing_a_tick(temporal) -> None:
     assert 5 <= STARTED.count("every") <= 8
 
 
-async def _two_cuts(env: WorkflowEnvironment, handle) -> list[int]:
-    """Start counts at the first two continue-as-new hand-offs."""
-    seen = {handle.first_execution_run_id}
-    cuts: list[int] = []
-    for _ in range(12):
-        await env.sleep(timedelta(seconds=1))
-        latest = await env.client.get_workflow_handle(handle.id).describe()
-        if latest.run_id not in seen:
-            seen.add(latest.run_id)
-            cuts.append(len(STARTED))
-            if len(cuts) == 2:
-                return cuts
-    raise AssertionError(f"runs={len(seen)} starts={STARTED}")
+async def _until_next_run(notice: asyncio.Queue[None], current: str) -> str:
+    """The parent run of the next child that is not *current*.
+    The child signals the queue."""
+    while True:
+        await asyncio.wait_for(notice.get(), timeout=30)
+        if PARENT_RUNS[-1] != current:
+            return PARENT_RUNS[-1]
 
 
 # Review (PR 2469), shown invalid: one process runs one version of this loop.
@@ -472,6 +471,7 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
     """A loop that opened on 6 ticks adopts 2 from configure, and the run it
     continues as new keeps that 2 instead of the range it started with."""
     STARTED.clear()
+    PARENT_RUNS.clear()
     START_NOTICES.clear()
     notice: asyncio.Queue[None] = asyncio.Queue()
     START_NOTICES["kept"] = (asyncio.get_running_loop(), notice)
@@ -494,9 +494,10 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
         await handle.signal(
             ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
         )
-        cuts = await _two_cuts(env, handle)
-        assert cuts[0] <= 3, STARTED
-        assert cuts[1] - cuts[0] == 2, STARTED
+        second = await _until_next_run(notice, handle.first_execution_run_id)
+        await _until_next_run(notice, second)
+        assert PARENT_RUNS.count(handle.first_execution_run_id) <= 3, PARENT_RUNS
+        assert PARENT_RUNS.count(second) == 2, PARENT_RUNS
         first = await env.client.get_workflow_handle(
             handle.id, run_id=handle.first_execution_run_id
         ).fetch_history()
@@ -513,6 +514,7 @@ async def test_a_late_configure_ends_a_run_past_the_new_count() -> None:
     """A lower count signaled after the loop has passed it ends the run on the
     next tick, and the run continued as new keeps that count."""
     STARTED.clear()
+    PARENT_RUNS.clear()
     START_NOTICES.clear()
     notice: asyncio.Queue[None] = asyncio.Queue()
     START_NOTICES["kept"] = (asyncio.get_running_loop(), notice)
@@ -536,9 +538,10 @@ async def test_a_late_configure_ends_a_run_past_the_new_count() -> None:
         await handle.signal(
             ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
         )
-        cuts = await _two_cuts(env, handle)
-        assert cuts[0] < 6, STARTED
-        assert cuts[1] - cuts[0] == 2, STARTED
+        second = await _until_next_run(notice, handle.first_execution_run_id)
+        await _until_next_run(notice, second)
+        assert PARENT_RUNS.count(handle.first_execution_run_id) < 6, PARENT_RUNS
+        assert PARENT_RUNS.count(second) == 2, PARENT_RUNS
     START_NOTICES.clear()
 
 
