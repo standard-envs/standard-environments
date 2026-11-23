@@ -2079,6 +2079,7 @@ def test_combined_download_masks_a_registered_json_credential_whole():
 def test_a_blank_heavy_transcript_is_bounded_before_it_is_retained(tmp_path):
     """A source alternating prose and blanks cannot expand into unbounded steps."""
     import pytest
+
     from ge_api.services.trial_artifacts import project_single_step_transcript
     from ge_core.storage_stream import TooLarge
 
