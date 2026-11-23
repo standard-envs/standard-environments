@@ -42,8 +42,6 @@ ALL_ROWS = housekeeping(
 
 #: Methods the fake child started, in order; the fake is unsandboxed to record them.
 STARTED: list[str] = []
-#: Parent run id of each fake child, so a count is per run and not a snapshot.
-PARENT_RUNS: list[str] = []
 #: Workflow threads deliver row starts through each queue's owning test loop.
 #: Each notice carries the parent run id recorded when that child started.
 START_NOTICES: dict[str, tuple[asyncio.AbstractEventLoop, asyncio.Queue[str]]] = {}
@@ -68,8 +66,6 @@ class _FakeHousekeeping:
         """Record the method; a `slow` sweep stays running, a `deadline` sweep fails."""
         STARTED.append(request.method)
         parent = workflow.info().parent
-        if parent is not None:
-            PARENT_RUNS.append(parent.run_id)
         if notice := START_NOTICES.get(request.method):
             owner_loop, queue = notice
             owner_loop.call_soon_threadsafe(
@@ -112,7 +108,6 @@ async def temporal() -> AsyncIterator[WorkflowEnvironment]:
     if binary is None:
         pytest.skip("the temporal CLI (mise.toml) is not installed")
     STARTED.clear()
-    PARENT_RUNS.clear()
     START_NOTICES.clear()
     DISPATCHER_EVENTS.clear()
     env = await WorkflowEnvironment.start_local(
@@ -463,16 +458,16 @@ async def _one(notice: asyncio.Queue[str]) -> str:
     return await asyncio.wait_for(notice.get(), timeout=30)
 
 
-async def _until_next_run(notice: asyncio.Queue[str], current: str) -> str:
-    """The parent run of the next child that is not *current*.
-    Each notice carries the parent recorded when that child started."""
+async def _until_next_run(notice: asyncio.Queue[str], current: str) -> tuple[str, int]:
+    """The next run, and how many further notices still belonged to *current*.
+    The notice that names the next run is not part of that count."""
     # 2026-11-23: a hand-off that never came left this wait running.
     seen: list[str] = []
     for _ in range(12):
         run = await _one(notice)
         seen.append(run)
         if run != current:
-            return run
+            return run, len(seen) - 1
     raise AssertionError(seen)
 
 
@@ -484,7 +479,6 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
     """A loop that opened on 6 ticks adopts 2 from configure, and the run it
     continues as new keeps that 2 instead of the range it started with."""
     STARTED.clear()
-    PARENT_RUNS.clear()
     START_NOTICES.clear()
     notice: asyncio.Queue[str] = asyncio.Queue()
     START_NOTICES["kept"] = (asyncio.get_running_loop(), notice)
@@ -507,10 +501,12 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
         await handle.signal(
             ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
         )
-        second = await _until_next_run(notice, handle.first_execution_run_id)
-        await _until_next_run(notice, second)
-        assert PARENT_RUNS.count(handle.first_execution_run_id) <= 3, PARENT_RUNS
-        assert PARENT_RUNS.count(second) == 2, PARENT_RUNS
+        second, first_more = await _until_next_run(
+            notice, handle.first_execution_run_id
+        )
+        _, second_more = await _until_next_run(notice, second)
+        assert 1 + first_more <= 3, first_more
+        assert 1 + second_more == 2, second_more
         first = await env.client.get_workflow_handle(
             handle.id, run_id=handle.first_execution_run_id
         ).fetch_history()
@@ -527,7 +523,6 @@ async def test_a_late_configure_ends_a_run_past_the_new_count() -> None:
     """A lower count signaled after the loop has passed it ends the run on the
     next tick, and the run continued as new keeps that count."""
     STARTED.clear()
-    PARENT_RUNS.clear()
     START_NOTICES.clear()
     notice: asyncio.Queue[str] = asyncio.Queue()
     START_NOTICES["kept"] = (asyncio.get_running_loop(), notice)
@@ -551,10 +546,12 @@ async def test_a_late_configure_ends_a_run_past_the_new_count() -> None:
         await handle.signal(
             ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
         )
-        second = await _until_next_run(notice, handle.first_execution_run_id)
-        await _until_next_run(notice, second)
-        assert PARENT_RUNS.count(handle.first_execution_run_id) < 6, PARENT_RUNS
-        assert PARENT_RUNS.count(second) == 2, PARENT_RUNS
+        second, first_more = await _until_next_run(
+            notice, handle.first_execution_run_id
+        )
+        _, second_more = await _until_next_run(notice, second)
+        assert 4 + first_more < 6, first_more
+        assert 1 + second_more == 2, second_more
     START_NOTICES.clear()
 
 
