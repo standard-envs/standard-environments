@@ -237,6 +237,8 @@ async def _built_setup(
         else:
             dataset, tasks = await _dataset(seed, count=1)
             owner = groups.ModelGroupOwner(dataset, principal, kind=audience)
+        # The save request begins after the tasks it saves were committed and projected.
+        await seed.commit()
         context = await _save_setup(seed, owner, tasks)
         await seed.commit()
     row = context.row
