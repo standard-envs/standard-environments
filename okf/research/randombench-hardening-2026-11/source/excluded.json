@@ -1,0 +1,49 @@
+{
+ "removed_too_easy": {
+  "removed_at": "2026-11-21T22:20:00Z",
+  "reason": "Every model that got a score scored 1.0, apart from four tasks Claude Fable 5.2 scored 0 in one run of 2026-11-14 (see their notes). Each fork's runs went back to its original benchmark (task_run_returns) so they keep counting.",
+  "tasks": [
+   {"benchmark": "adebench/adebench", "task": "ade-bench-airbnb002", "runs": 18, "models": 15, "scored_1": 17, "below_1": 0},
+   {"benchmark": "aider-polyglot-cpp/aider-polyglot-cpp", "task": "polyglot-cpp-dnd-character", "runs": 18, "models": 15, "scored_1": 17, "below_1": 0},
+   {"benchmark": "facebook/BigOBench", "task": "time-2773-2773-68", "runs": 18, "models": 15, "scored_1": 17, "below_1": 0},
+   {"benchmark": "humanevalfix/humanevalfix", "task": "python-153", "runs": 18, "models": 15, "scored_1": 17, "below_1": 0},
+   {"benchmark": "repo2rlenv-cli-gym/repo2rlenv-cli-gym", "task": "cli-gym-1357760e3c23d8ecd5e6", "runs": 18, "models": 15, "scored_1": 17, "below_1": 0},
+   {"benchmark": "repo2rlenv-r2e-gym/repo2rlenv-r2e-gym", "task": "r2e-gym-9be39cbb00d55a837a52", "runs": 19, "models": 15, "scored_1": 17, "below_1": 0},
+   {"benchmark": "repo2rlenv-swe-next/repo2rlenv-swe-next", "task": "swe-next-61b6bcfdef57cdea0391", "runs": 18, "models": 15, "scored_1": 17, "below_1": 0},
+   {"benchmark": "repo2rlenv-swe-smith/repo2rlenv-swe-smith", "task": "swe-smith-8ef9ef9e8896e7724032", "runs": 18, "models": 15, "scored_1": 17, "below_1": 0},
+   {"benchmark": "ml-dev-bench/ml-dev-bench", "task": "ml_dev_bench_mcts_implementation", "runs": 19, "models": 15, "scored_1": 16, "below_1": 1, "note": "Claude Fable 5.2 scored 0 in its run of 2026-11-14."},
+   {"benchmark": "gitlab-tasks/gitlab-tasks", "task": "star-fork-create-milestone-issues-seed2", "runs": 25, "models": 16, "scored_1": 16, "below_1": 1, "note": "Claude Fable 5.2 scored 0 in its run of 2026-11-14."},
+   {"benchmark": "repo2rlenv-swe-gen/repo2rlenv-swe-gen", "task": "swe-gen-9cbd37b8f563aa5561ec", "runs": 18, "models": 15, "scored_1": 16, "below_1": 1, "note": "Claude Fable 5.2 scored 0 in its run of 2026-11-14."},
+   {"benchmark": "repo2rlenv-equivalence-tests/repo2rlenv-equivalence-tests", "task": "sympy__sympy-eqv-73bfe7b7", "runs": 18, "models": 15, "scored_1": 16, "below_1": 1, "note": "Claude Fable 5.2 scored 0 in its run of 2026-11-14."}
+  ]
+ },
+ "removed_aider": {
+  "removed_at": "2026-11-23T14:37:40Z",
+  "reason": "Aider polyglot is too easy (Dave). Each fork's runs went back to its original benchmark (task_run_returns, returned by dev-admin) so they keep counting.",
+  "tasks": [
+   {"task": "polyglot-javascript-resistor-color-trio-fork", "returned_to": "aider-polyglot-javascript/polyglot-javascript-resistor-color-trio", "runs": 18},
+   {"task": "polyglot-go-protein-translation-fork", "returned_to": "aider-polyglot-go/polyglot-go-protein-translation", "runs": 21},
+   {"task": "polyglot-java-resistor-color-trio-fork", "returned_to": "aider-polyglot-java/polyglot-java-resistor-color-trio", "runs": 20},
+   {"task": "polyglot-python-beer-song-fork", "returned_to": "aider-polyglot-python/polyglot-python-beer-song", "runs": 3},
+   {"task": "polyglot-rust-scale-generator-fork", "returned_to": "aider-polyglot-rust/polyglot-rust-scale-generator", "runs": 3},
+   {"task": "polyglot_go_beer-song-fork", "returned_to": "aider-polyglot/polyglot_go_beer-song", "runs": 20}
+  ]
+ },
+ "replaced_easy": {
+  "removed_at": "2026-11-23T14:52:00Z",
+  "reason": "Every scored model (16-17 of them) got 1.0, and a new pick in the same domain took its place, one for one (Dave). Each fork's runs were returned to its original benchmark before it was dropped. Easy tasks with no new pick in their domain stay. No software task qualified: none with 10 or more models scored all 1.0.",
+  "tasks": [
+   {"domain": "business_operations", "task": "create-stock-item-id-group-seed2-fork", "returned_to": "erpnext-tasks/create-stock-item-id-group-seed2", "runs": 25, "replaced_by": "event-ticketing-flat-fee-fork"},
+   {"domain": "cybersecurity", "task": "at-audit-sweep-fork", "returned_to": "rails-ai-evals/at-audit-sweep", "runs": 18, "replaced_by": "algotune-integer-factorization-fork"},
+   {"domain": "general_cross_domain", "task": "Flights-10-fork", "returned_to": "complexfuncbench/Flights-10", "runs": 20, "replaced_by": "nba--14-fork"},
+   {"domain": "health_medicine", "task": "medical_keywords_based_retrieval_non_radiology-4294-fork", "returned_to": "mega-bench/medical_keywords_based_retrieval_non_radiology-4294", "runs": 20, "replaced_by": "hvn-03-fork"},
+   {"domain": "health_medicine", "task": "kramabench-biomedical-hard-1-fork", "returned_to": "kramabench/kramabench-biomedical-hard-1", "runs": 21, "replaced_by": "easy--medical_and_health_services_managers--task1-fork"},
+   {"domain": "mathematics", "task": "elementary_mathematics-redux-27-fork", "returned_to": "chatbench/elementary_mathematics-redux-27", "runs": 20, "replaced_by": "scaler-83471fe6f47d83c1db58-fork"},
+   {"domain": "natural_sciences", "task": "VASoL_2007_5_22-fork", "returned_to": "faitheval-counterfactual-v1-0/VASoL_2007_5_22", "runs": 21, "replaced_by": "hb024-fork"}
+  ]
+ },
+ "benchmarks_kept_out": [
+  {"benchmark": "aider-polyglot (every language set)", "decided": "2026-11-23", "reason": "Too easy (Dave). No pick is added."},
+  {"benchmark": "cybergym/cybergym", "decided": "2026-11-23", "reason": "Kept out of RandomBench by choice (Dave). No pick is added."}
+ ]
+}
