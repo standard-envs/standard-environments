@@ -26,3 +26,10 @@
   status: pass
   method: "Reread the Migrate-to-Deploy sentence (line 1140) against .github/workflows/deploy.yml (the pending step: workflow_dispatch and workflow_run paths, the retry flag from newest-state) and scripts/deploy_decide.py pending_decision (returns no release when nothing deployable changed since the last successful release, and a release when the newest attempt did not succeed). NOT reread: the rest of the runbook and other workflows."
   details: "The sentence said Migrate's success releases the tip; it now says Deploy releases the tip only on a deployable change since the last successful release or a failed newest attempt, and otherwise skips it. Re-dispatching Migrate does nothing once the tip is released and its migrations are unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/watch-takeover-2655-followup"
+  at: "2026-11-23T14:53:59.361783Z"
+  kind: reread
+  status: pass
+  method: "Reread the Migrate-to-Deploy sentence (line 1140) against scripts/deploy_decide.py pending_decision: it returns a release when no successful release is on record (not since), when deployable paths changed since the last successful release, or when retry is set; otherwise it skips. The sentence previously omitted the no-release-on-record case. NOT reread: the rest of the runbook and other workflows."
+  details: "The sentence now lists the first-release case: Deploy releases the tip when no successful release is on record, as well as on a deployable change or a failed newest attempt. Thread qNJ (Devin) named the omitted case."
