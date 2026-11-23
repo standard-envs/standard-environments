@@ -9,10 +9,12 @@ from uuid import uuid4
 import pytest
 import sqlalchemy as sa
 from test_analyze_board import _boards
+from test_attempt_outcome_backfill_replacements import _batch_job
 from test_attempt_outcome_ingest import _trial_result
 from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
 from test_leaderboard_model_groups import _body, _group, _settings, _setup_row, _url
+from test_payload_key_writers import SUMMARY as RETAINED
 
 from ge_api.db.tables import ConfigurationObservedEfforts, Job, Trial
 from ge_api.services import results
@@ -28,10 +30,13 @@ from ge_api.services.evaluation_config import PROVIDER_DEFAULT, round_identity_d
 from ge_api.services.results import ingest_trial_result
 from ge_api.services.trial_projection import trial_read
 from ge_api.testing import as_user, build_setup, drain_score_queue, stored_setup
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal, Role
 
 DIGEST = "sha256:" + "a" * 64
+#: The summary key that marks a job inventory short of its expected trials.
+INCOMPLETE = "missing_trajectory_inventory"
 
 
 @pytest.mark.parametrize(
@@ -153,7 +158,7 @@ async def test_a_replayed_trial_labels_its_configuration_too(session, users) -> 
     assert await observed_efforts(session, [digest]) == {}
     evidence = results._TrialEvidence(
         authority="host_attested",
-        retained_metrics={"total_cost_usd": 0.1},
+        retained_metrics=RETAINED,
         reasoning_efforts=("medium",),
     )
 
@@ -169,6 +174,19 @@ async def test_a_replayed_trial_labels_its_configuration_too(session, users) -> 
     assert await observed_efforts(session, [digest]) == {digest: ("medium",)}
 
 
+async def _stored_job(session, *trials: Trial) -> Job:
+    """A stored job holding *trials*, as receipt validation hands the replay."""
+    job_id = await _batch_job(session)
+    for trial in trials:
+        trial.job_id = job_id
+    await session.flush()
+    job = await session.get(Job, job_id)
+    assert job is not None
+    job.n_total_trials = len(trials)
+    await session.flush()
+    return job
+
+
 async def test_a_replay_writes_the_trial_row_before_its_digest_row(
     engine, session, users
 ) -> None:
@@ -177,7 +195,7 @@ async def test_a_replay_writes_the_trial_row_before_its_digest_row(
     trial = await _ingest_claude(session, users, efforts=())
     evidence = results._TrialEvidence(
         authority="host_attested",
-        retained_metrics={"total_cost_usd": 0.1},
+        retained_metrics=RETAINED,
         reasoning_efforts=("medium",),
     )
     written: list[str] = []
@@ -189,11 +207,12 @@ async def test_a_replay_writes_the_trial_row_before_its_digest_row(
         elif statement.startswith("INSERT INTO configuration_observed_efforts "):
             written.append("configuration_observed_efforts")
 
+    job = await _stored_job(session, trial)
     sa.event.listen(engine.sync_engine, "before_cursor_execute", record)
     try:
         await results._backfill_replayed_usage(
             session,
-            Job(job_id=uuid4(), harbor_payload={}),
+            job,
             [results._TrialCandidate({"id": str(trial.trial_id)}, evidence)],
             None,
             None,
@@ -203,6 +222,57 @@ async def test_a_replay_writes_the_trial_row_before_its_digest_row(
 
     assert "configuration_observed_efforts" in written
     assert written.index("trials") < written.index("configuration_observed_efforts")
+    assert not job.harbor_payload[RETAINED_METRICS_KEY].get(INCOMPLETE)
+
+
+async def test_a_replay_writes_every_trial_row_before_any_digest_row(
+    engine, session, users
+) -> None:
+    """A replay holds a digest row to its commit, so it writes each trial first: a trial
+    it then waited on could be held by a writer waiting on that digest."""
+    trials = [await _ingest_claude(session, users, efforts=()) for _ in range(2)]
+    digest = trials[0].evaluation_config_digest
+    assert digest == trials[1].evaluation_config_digest
+    # Each trial adds a level of its own to the digest the two share.
+    evidence = [
+        results._TrialEvidence(
+            authority="host_attested",
+            retained_metrics=RETAINED,
+            reasoning_efforts=(level,),
+        )
+        for level in ("medium", "low")
+    ]
+    written: list[str] = []
+
+    def record(conn, cursor, statement, *_) -> None:
+        """Keep each statement that writes either row, in the order it was sent."""
+        if statement.startswith("UPDATE trials "):
+            written.append("trials")
+        elif statement.startswith("INSERT INTO configuration_observed_efforts "):
+            written.append("configuration_observed_efforts")
+
+    job = await _stored_job(session, *trials)
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        await results._backfill_replayed_usage(
+            session,
+            job,
+            [
+                results._TrialCandidate({"id": str(trial.trial_id)}, found)
+                for trial, found in zip(trials, evidence, strict=True)
+            ],
+            None,
+            None,
+        )
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+    assert written.count("trials") == 2
+    assert "configuration_observed_efforts" in written
+    last_trial = max(i for i, kind in enumerate(written) if kind == "trials")
+    assert last_trial < written.index("configuration_observed_efforts")
+    assert not job.harbor_payload[RETAINED_METRICS_KEY].get(INCOMPLETE)
+    assert await observed_efforts(session, [digest]) == {digest: ("low", "medium")}
 
 
 async def _ran(session, run, task, levels, *, request=PROVIDER_DEFAULT, at=FINISHED):

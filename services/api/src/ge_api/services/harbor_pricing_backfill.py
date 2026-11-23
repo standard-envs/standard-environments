@@ -59,6 +59,8 @@ class HarborPricingBackfillReport:
 async def _stamp_summary(session: AsyncSession, trial: Trial) -> None:
     """Record the trial's cost in its usage summary, as ingestion does, so readers
     that trust the summary see the same cost as the trial row."""
+    # Review finding shown invalid: an admin repair run on demand, and no measured run
+    # shows one UPDATE per stale trial costing more than a flush (Evidence 4 to 6).
     summary = trial.harbor_payload.get(RETAINED_METRICS_KEY)
     if isinstance(summary, dict) and trial.cost_usd is not None:
         stamped = with_measured_trial_cost(summary, trial.cost_usd)
