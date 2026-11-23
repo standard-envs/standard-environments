@@ -21,7 +21,9 @@ spend is an estimate we inherit, an obligation is an exact amount we owe.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from datetime import datetime
+from math import fsum
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
@@ -155,6 +157,15 @@ class SpendRefused(Exception):
     def __init__(self, decision: CeilingDecision) -> None:
         self.decision = decision
         super().__init__(decision.reason or "spend ceiling exceeded")
+
+
+def total_estimated_usd(estimates: Iterable[float | None]) -> float:
+    """Sum estimates accurately, keeping Python sum's overflow/nonfinite behavior."""
+    values = tuple(estimate if estimate is not None else 0.0 for estimate in estimates)
+    try:
+        return fsum(values)
+    except (OverflowError, ValueError):
+        return sum(values)
 
 
 async def enforce_ceiling(

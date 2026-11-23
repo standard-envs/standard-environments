@@ -145,7 +145,7 @@ from ge_core.harbor.regrade_policy import (
 from ge_core.models.credential import CredentialRole, provider_display_name
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.identity import Principal, Role
-from ge_core.ports.meter import CostMeter, enforce_ceiling
+from ge_core.ports.meter import CostMeter, enforce_ceiling, total_estimated_usd
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
@@ -1660,17 +1660,19 @@ async def read_run_group_operator_retry_state(
 async def replacement_estimates(
     session: AsyncSession, job_ids: Sequence[UUID]
 ) -> list[tuple[str | None, float]]:
-    """(submitter, summed estimate) of the jobs a rerun just created: what the route
-    puts to the account ceiling, exactly as a first submit does (Codex, PR 441)."""
+    """Total each submitter's replacement estimates for the account ceiling."""
     rows = await session.execute(
-        sa.select(
-            JobSubmission.submitted_by,
-            sa.func.sum(sa.func.coalesce(JobSubmission.estimated_usd, 0.0)),
+        sa.select(JobSubmission.submitted_by, JobSubmission.estimated_usd).where(
+            JobSubmission.job_id == sa.any_(uuid_array(job_ids))
         )
-        .where(JobSubmission.job_id == sa.any_(uuid_array(job_ids)))
-        .group_by(JobSubmission.submitted_by)
     )
-    return [(submitter, float(total or 0.0)) for submitter, total in rows.tuples()]
+    estimates: defaultdict[str | None, list[float | None]] = defaultdict(list)
+    for submitter, estimated_usd in rows.tuples():
+        estimates[submitter].append(estimated_usd)
+    return [
+        (submitter, total_estimated_usd(values))
+        for submitter, values in estimates.items()
+    ]
 
 
 async def recover_run_group_results(

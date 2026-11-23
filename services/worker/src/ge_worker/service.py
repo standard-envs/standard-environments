@@ -291,7 +291,7 @@ from ge_core.ports.gateway_route import (
     GatewayRuntime,
     GatewayUsage,
 )
-from ge_core.ports.meter import SpendRefused, enforce_ceiling
+from ge_core.ports.meter import SpendRefused, enforce_ceiling, total_estimated_usd
 from ge_core.ports.model_gateway import (
     GatewayKind,
     ModelPrice,
@@ -1158,10 +1158,8 @@ class JobService:
                             JobSubmission.cancel_requested_at.is_(None),
                         )
                     )
-                    # Use one sum to match submission's arithmetic.
-                    estimated_usd = sum(
-                        estimate or 0.0
-                        for estimate in (pledge_quote.estimated_usd, *sibling_estimates)
+                    estimated_usd = total_estimated_usd(
+                        (pledge_quote.estimated_usd, *sibling_estimates)
                     )
                     if not math.isfinite(estimated_usd):
                         raise CredentialUnusable(
@@ -2111,7 +2109,7 @@ class JobService:
         session: AsyncSession,
         *,
         claimed_job: JobSubmission,
-        run_id: str | None = None,
+        run_id: str,
     ) -> JobSubmission:
         """Compose image builds, or persist a runner handle before post-launch work."""
         # The capacity reservation is committed before slow materialisation.
@@ -2140,13 +2138,10 @@ class JobService:
                 failure_stage=retry_failure_stage(job),
             )
             return job
-        expected_run_id = run_id if run_id is not None else job.workflow_run_id
         try:
             pledge_quote = await self._prepare_pledge_quote(session, job)
         except OwnKeyCatalogRetryable as exc:
-            if expected_run_id is None:
-                return job
-            current = await self._relock_owned(session, job.job_id, expected_run_id)
+            current = await self._relock_owned(session, job.job_id, run_id)
             if (
                 current is None
                 or current.status is not RunStatus.RUNNING
@@ -2186,7 +2181,6 @@ class JobService:
                     subjects.append(f"user:{job.submitted_by}")
                 await worker_wakes.wait_until(subjects, image_cancel_requested)
 
-            image_run_id = job.workflow_run_id
             terminal_stream_state: LiveStreamState | None = None
             try:
                 worker_wakes.require_available()
@@ -2204,7 +2198,7 @@ class JobService:
             except store.StaleRun:
                 raise
             except WorkerWakesUnavailable as exc:
-                await self._require_launch_owner(session, job, image_run_id, lock=True)
+                await self._require_launch_owner(session, job, run_id, lock=True)
                 await store.defer_unstarted_launch(
                     session,
                     job,
@@ -4064,14 +4058,12 @@ class JobService:
         self,
         session: AsyncSession,
         job: JobSubmission,
-        run_id: str | None,
+        run_id: str,
         *,
         lock: bool,
     ) -> None:
         """Fence a launch on the chain that was admitted; `lock` holds the row
         until commit, so it is never taken across `runner.submit`."""
-        if run_id is None:
-            return
         await session.refresh(
             job,
             attribute_names=["workflow_run_id"],

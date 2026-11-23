@@ -129,7 +129,7 @@ from ge_core.config import RunnerEnvironment
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.ports.identity import Principal
-from ge_core.ports.meter import SpendRefused, enforce_ceiling
+from ge_core.ports.meter import SpendRefused, enforce_ceiling, total_estimated_usd
 from ge_core.ports.model_gateway import ModelTarget
 from ge_core.retry_policy import SystemErrorKind
 
@@ -608,7 +608,7 @@ async def submit_group(
     await enforce_ceiling(
         services.meter,
         user_id=principal.user_id,
-        estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
+        estimated_usd=total_estimated_usd(job.estimated_usd for job in jobs),
     )
     read = await read_run_group(session, group.group_id, principal)
     await store_run_group(session, group, read)
@@ -929,7 +929,7 @@ async def submit_comparison(
     await enforce_ceiling(
         services.meter,
         user_id=principal.user_id,
-        estimated_usd=sum(job.estimated_usd or 0.0 for job in jobs),
+        estimated_usd=total_estimated_usd(job.estimated_usd for job in jobs),
     )
     await record_origin(
         session, principal, comparison_id, created[0], body.origin, rerun_of

@@ -1,0 +1,77 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T04:52:08.110877Z"
+  kind: reread
+  status: pass
+  method: "Read the held-launch and group submission paragraphs against total_estimated_usd and the three ceiling call sites."
+  details: "Group submission, comparison submission and held pledge launch share the accurately rounded estimate total."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T04:52:08.110877Z"
+  kind: reread
+  status: pass
+  method: "Read the held-launch and group submission paragraphs against total_estimated_usd and the three ceiling call sites."
+  details: "Group submission, comparison submission and held pledge launch share the accurately rounded estimate total."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T04:52:09.021960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for group estimates, campaign ceiling, launch eligibility and run-submission references. The campaign and worker notes use the existing ceiling contract. Task QA launch and human review scrubber links do not state the changed aggregate. The rest of these notes was not reread."
+  details: "The submission note describes the shared rounding calculation. No dependent claim about job eligibility or price ownership changes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T04:52:09.021960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for group estimates, campaign ceiling, launch eligibility and run-submission references. The campaign and worker notes use the existing ceiling contract. Task QA launch and human review scrubber links do not state the changed aggregate. The rest of these notes was not reread."
+  details: "The submission note describes the shared rounding calculation. No dependent claim about job eligibility or price ownership changes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T04:52:09.021960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for group estimates, campaign ceiling, launch eligibility and run-submission references. The campaign and worker notes use the existing ceiling contract. Task QA launch and human review scrubber links do not state the changed aggregate. The rest of these notes was not reread."
+  details: "The submission note describes the shared rounding calculation. No dependent claim about job eligibility or price ownership changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T04:52:09.021960Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for group estimates, campaign ceiling, launch eligibility and run-submission references. The campaign and worker notes use the existing ceiling contract. Task QA launch and human review scrubber links do not state the changed aggregate. The rest of these notes was not reread."
+  details: "The submission note describes the shared rounding calculation. No dependent claim about job eligibility or price ownership changes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T04:53:09.483386Z"
+  kind: reread
+  status: pass
+  method: "Read Ownership and fencing and Admission and launch against workflow JobStep, the required launch run ID and the catalog retry re-lock."
+  details: "The bound owner is required through the launch and retry calls. Temporal still owns and schedules the same phases."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T04:53:10.388488Z"
+  kind: reread
+  status: pass
+  method: "Read the launch_next and poll-order fixture paragraphs against bind_all, mark_waiting and the explicit owner passed to claim_and_launch."
+  details: "The test driver passes its existing bound owner to launch. Its row selection and order are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T05:26:12.864962Z"
+  kind: reread
+  status: pass
+  method: "Read group submission, comparison and retry ceiling calls against the held-pledge check and total_estimated_usd."
+  details: "Operator group retries use the shared total, grouping replacement estimates by submitter."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T05:29:12.874014Z"
+  kind: reread
+  status: pass
+  method: "Read the operator retry and custom benchmark source sections against replacement_estimates and the new retry ceiling test."
+  details: "The retry still checks the original submitter and uses its existing authorization path. The new test covers estimate arithmetic only."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T05:29:13.779940Z"
+  kind: reread
+  status: pass
+  method: "Read Normal Harbor runs and output collection and the source reference to test_run_groups_api.py against the retry-only change."
+  details: "The estimate test exercises the ordinary retry API. It changes no retained-task or output collection behavior."

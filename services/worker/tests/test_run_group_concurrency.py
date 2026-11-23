@@ -4,6 +4,7 @@ lane quota pacing and stacking with Studio lane admission (ticket 429)."""
 from __future__ import annotations
 
 import hashlib
+import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -394,6 +395,7 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
         "multi-ceiling-first-fails",
         "multi-ceiling-first-cancelled",
         "six-cent-ceiling",
+        "legacy-fsum-ceiling-over",
         "budget-changed-during-listing",
     ],
 )
@@ -403,21 +405,51 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     """Refresh only an unminted quote that expired while its campaign filled.
     Variants share the real campaign recount, admission, and gateway launch flow."""
     user_id = users["contributor"]
-    multiple_children = case in {
-        "multi-higher",
-        "multi-within",
-        "multi-ceiling-over",
-        "multi-ceiling-within",
-        "multi-ceiling-first-fails",
-        "multi-ceiling-first-cancelled",
-        "six-cent-ceiling",
-    }
+    unequal_ceiling = case == "legacy-fsum-ceiling-over"
+    multiple_children = (
+        case
+        in {
+            "multi-higher",
+            "multi-within",
+            "multi-ceiling-over",
+            "multi-ceiling-within",
+            "multi-ceiling-first-fails",
+            "multi-ceiling-first-cancelled",
+            "six-cent-ceiling",
+        }
+        or unequal_ceiling
+    )
     retryable_catalog_cases = {
         "provider-rate-limited-retry",
         "provider-timeout-retry",
         "provider-unavailable-retry",
     }
-    task_count = 6 if case == "six-cent-ceiling" else 2 if multiple_children else 1
+    original_estimates: list[float] | None = None
+    balance_usd: float | None
+    if unequal_ceiling:
+        original_estimates = [1.0, 2.0**-53, 2.0**-107]
+        task_count = len(original_estimates)
+        original_estimate = original_estimates[0]
+        ceiling_usd = balance_usd = 1.0
+    elif case == "six-cent-ceiling":
+        task_count = 6
+        original_estimate = 0.01
+        ceiling_usd = balance_usd = 0.06
+    else:
+        task_count = 2 if multiple_children else 1
+        original_estimate = 0.5 if multiple_children else 1.5
+        ceiling_usd = 2.0
+        balance_usd = (
+            2.0
+            if case
+            in {
+                "multi-ceiling-over",
+                "multi-ceiling-within",
+                "multi-ceiling-first-fails",
+                "multi-ceiling-first-cancelled",
+            }
+            else None
+        )
     task_artifacts = []
     for ordinal in range(task_count):
         task_name = f"pledge-{case}-{uuid4().hex[:8]}-{ordinal}"
@@ -457,20 +489,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     runner = FakeRunner()
     meter = NoopCostMeter(
         MeterSettings(
-            default_max_job_usd=0.06 if case == "six-cent-ceiling" else 2.0,
-            default_balance_usd=(
-                0.06
-                if case == "six-cent-ceiling"
-                else 2.0
-                if case
-                in {
-                    "multi-ceiling-over",
-                    "multi-ceiling-within",
-                    "multi-ceiling-first-fails",
-                    "multi-ceiling-first-cancelled",
-                }
-                else None
-            ),
+            default_max_job_usd=ceiling_usd,
+            default_balance_usd=balance_usd,
         )
     )
     service = make_service(
@@ -514,9 +534,6 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     model = f"{provider.value}/{model_id}"
     upstream = model if case == "borrowed" else f"openai/{model_id}"
     endpoint = f"https://api.{provider.value}.com/v1/models"
-    original_estimate = (
-        0.01 if case == "six-cent-ceiling" else 0.5 if multiple_children else 1.5
-    )
     additional_estimated_usd = 0.3 if case == "additional-over-ceiling" else 0.0
     original_base_estimate = (
         0.9
@@ -527,6 +544,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     )
     if additional_estimated_usd:
         original_estimate = original_base_estimate + additional_estimated_usd
+    if original_estimates is None:
+        original_estimates = [original_estimate] * len(jobs)
     original_model_rates = (
         (0.05e-6, 0.05e-6)
         if case == "six-cent-ceiling"
@@ -543,8 +562,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         else pledged_at
     )
     routes = []
-    for job in jobs:
-        job.estimated_usd = original_estimate
+    for job, job_estimate in zip(jobs, original_estimates, strict=True):
+        job.estimated_usd = job_estimate
         job.submitted_at = pledged_at
         task = await session.get(Task, job.task_id)
         assert task is not None
@@ -630,6 +649,9 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     elif case == "legacy-cache-write-higher":
         refreshed_rates = (0.5e-6, 2.5e-6)
         refreshed_cache_rates = (0.1e-6, 0.5e-6)
+    elif unequal_ceiling:
+        refreshed_rates = (1e-6, 3e-6)
+        refreshed_cache_rates = (0.2e-6, 0.4e-6)
     elif case == "budget-changed-during-listing":
         refreshed_rates = (0.5e-6, 2.5e-6)
     elif case in {
@@ -675,6 +697,17 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     if case == "six-cent-ceiling":
         assert [job.estimated_usd for job in jobs] == [0.01] * 6
         assert (await meter.check_ceiling(user_id=user_id, estimated_usd=0.06)).allowed
+
+    if unequal_ceiling:
+        total = math.fsum(original_estimates)
+        assert sum(original_estimates) == 1.0
+        assert total == math.nextafter(1.0, math.inf)
+        single_decision = await meter.check_ceiling(
+            user_id=user_id, estimated_usd=original_estimates[0]
+        )
+        group_decision = await meter.check_ceiling(user_id=user_id, estimated_usd=total)
+        assert single_decision.allowed
+        assert not group_decision.allowed
 
     if case == "additional-over-ceiling":
         assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.8)).allowed
@@ -867,6 +900,29 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         assert route.token_id is not None
         assert len(runner.submissions) == len(lifecycle.prepared) == 1
         assert route.catalog_observed_at == now
+    elif unequal_ceiling:
+        job, route = jobs[0], routes[0]
+        assert job.workflow_run_id is not None
+        await service.launch(job.job_id, job.workflow_run_id)
+        await session.refresh(job)
+        await session.refresh(route)
+        assert job.status is RunStatus.FAILED
+        assert job.failure_reason == "credential_unusable"
+        assert account_calls == [(credential.credential_id, False)]
+        assert public_calls == []
+        assert lifecycle.prepared == []
+        assert lifecycle.registered == []
+        assert runner.submissions == []
+        assert route.token_id is None
+        assert route.catalog_observed_at == initial_observed_at
+        assert (
+            route.input_cost_per_token,
+            route.output_cost_per_token,
+            route.cache_read_input_token_cost,
+            route.cache_creation_input_token_cost,
+        ) == (*original_model_rates, *original_cache_rates)
+        assert job.estimated_usd == pytest.approx(original_estimates[0])
+        return
     stopped_first = case in {
         "multi-ceiling-first-fails",
         "multi-ceiling-first-cancelled",
@@ -1159,7 +1215,8 @@ async def test_a_pause_after_admission_returns_the_claim_unlaunched(
         session, runner, data_dir=tmp_path / "data", storage=bundle_storage
     )
 
-    await service.claim_and_launch(session, claimed_job=job)
+    assert job.workflow_run_id is not None
+    await service.claim_and_launch(session, claimed_job=job, run_id=job.workflow_run_id)
 
     assert job.status is RunStatus.PENDING
     assert job.attempts == 0
@@ -1198,7 +1255,8 @@ async def test_a_pause_during_launch_preparation_stops_the_submit(
         service, "_capture_log_redaction_context", pause_while_preparing
     )
 
-    await service.claim_and_launch(session, claimed_job=job)
+    assert job.workflow_run_id is not None
+    await service.claim_and_launch(session, claimed_job=job, run_id=job.workflow_run_id)
 
     assert calls == pause_on_call
     assert job.status is RunStatus.PENDING
@@ -1240,7 +1298,8 @@ async def test_a_paused_hand_back_drops_the_activated_gateway_key(
         session, FakeRunner(), data_dir=tmp_path / "data", storage=bundle_storage
     )
 
-    await service.claim_and_launch(session, claimed_job=job)
+    assert job.workflow_run_id is not None
+    await service.claim_and_launch(session, claimed_job=job, run_id=job.workflow_run_id)
     await session.refresh(route)
 
     assert job.status is RunStatus.PENDING
@@ -1274,7 +1333,8 @@ async def test_a_pause_during_runner_preparation_stops_the_submit(
 
     monkeypatch.setattr(service, "_prepared_launch_runner", pause_while_inspecting)
 
-    await service.claim_and_launch(session, claimed_job=job)
+    assert job.workflow_run_id is not None
+    await service.claim_and_launch(session, claimed_job=job, run_id=job.workflow_run_id)
 
     assert job.status is RunStatus.PENDING
     assert job.attempts == 0
@@ -1323,7 +1383,8 @@ async def test_a_cancel_during_the_last_pause_lookup_stops_the_submit(
     monkeypatch.setattr(service, "_prepared_launch_runner", mark_prepared)
     monkeypatch.setattr(worker_store, "held_by_a_paused_group", cancel_during_lookup)
 
-    await service.claim_and_launch(session, claimed_job=job)
+    assert job.workflow_run_id is not None
+    await service.claim_and_launch(session, claimed_job=job, run_id=job.workflow_run_id)
 
     assert prepared
     assert runner.submissions == []

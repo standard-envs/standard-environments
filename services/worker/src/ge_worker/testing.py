@@ -277,7 +277,10 @@ async def launch_next(
     if job is None:
         return None
     await session.commit()
-    return await service.claim_and_launch(session, claimed_job=job)
+    assert job.workflow_run_id is not None
+    return await service.claim_and_launch(
+        session, claimed_job=job, run_id=job.workflow_run_id
+    )
 
 
 __all__ = [
