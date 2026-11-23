@@ -461,6 +461,48 @@ async def test_uuid_backfill_cursor_resumes_without_requeueing_current_task(
     ) == (0, None)
 
 
+async def test_trial_backfill_requeues_an_old_projector_version(
+    session, users, tmp_path, monkeypatch
+):
+    """The trial backfill notices a ready row stamped with the old projector."""
+    from ge_api.services.display_preparation import backfill_display_jobs
+
+    task = await _task(
+        session, name="old-projector-backfill", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    await session.flush()
+    monkeypatch.setattr(session, "close", AsyncMock())
+    monkeypatch.setattr(
+        trial_display,
+        "credential_scrubber",
+        AsyncMock(return_value=(Scrubber(), "fingerprint")),
+    )
+    await trial_display.save_trial_display(session, trial.trial_id, object())
+    row = await session.get(
+        TrialDisplayProjection, (trial.trial_id, trial_display.DEFAULT_ARTIFACT)
+    )
+    assert row is not None
+    row.projector_version = 1
+    await session.execute(
+        sa.delete(DisplayProjectionJob).where(
+            DisplayProjectionJob.trial_id == trial.trial_id
+        )
+    )
+    await session.commit()
+    count, _ = await backfill_display_jobs(session, kind="trial", limit=100)
+    assert count >= 1
+    assert (
+        await session.scalar(
+            sa.select(DisplayProjectionJob).where(
+                DisplayProjectionJob.trial_id == trial.trial_id
+            )
+        )
+        is not None
+    )
+
+
 async def test_scrub_context_change_blocks_inflight_revision(
     session, users, tmp_path, monkeypatch
 ):
