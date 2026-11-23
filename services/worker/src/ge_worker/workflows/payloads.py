@@ -110,8 +110,9 @@ class ReconcileInput:
     #: The dispatcher a due tick signals with `wake`, every `wake_every_ticks`.
     dispatcher_id: str = ""
     wake_every_ticks: int = 3
-    #: Ticks one run loops before it continues as new, which bounds its history.
-    iterations_per_run: int = 180
+    #: 2026-11-20: a reconcile run deadlocked at event 1577, so one run is 40
+    #: ticks. A running loop adopts a lower count on its next tick.
+    iterations_per_run: int = 40
     #: When the last tick ran; carried over a continue-as-new so no period is skipped.
     last_at: datetime | None = None
 

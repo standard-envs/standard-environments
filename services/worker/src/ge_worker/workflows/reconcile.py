@@ -24,6 +24,9 @@ with workflow.unsafe.imports_passed_through():
 _NOT_FOUND = "ExternalWorkflowExecutionNotFound"
 #: The housekeeping method that starts the dispatcher again (signal-with-start).
 _REVIVE = ReconcileRow("dispatcher-wake", 1, "wake_dispatcher")
+#: Recorded only when a tick ends the run early, so a routine run adds no marker
+#: and a replay of a tick that did not break stays on the old path.
+ADOPT_ITERATION_BOUND = "reconcile-adopt-iteration-bound"
 
 
 def slot_of(at: datetime, tick_seconds: float) -> int:
@@ -105,17 +108,23 @@ class ReconcileWorkflow:
 
     @workflow.signal
     def configure(self, request: ReconcileInput) -> None:
-        """Use *request*'s registry and tick from the next iteration on."""
+        """Use *request* from the next iteration on, including a lower tick count."""
         self._configured = request
 
     @workflow.run
     async def run(self, request: ReconcileInput) -> None:
-        """Tick until the run has looped `iterations_per_run` times (or the server
-        suggests it), then continue as new with the registry and last tick."""
+        """Tick until this run reaches its current `iterations_per_run` (a configure
+        signal can lower it) or the server suggests it, then continue as new."""
         last = request.last_at or workflow.now()
-        for _ in range(request.iterations_per_run):
+        for i in range(request.iterations_per_run):
             if self._configured is not None:
                 request, self._configured = self._configured, None
+            # `range` is fixed when the run starts. The marker is recorded only
+            # when this tick ends the run early, so a routine run adds none.
+            if i >= request.iterations_per_run and workflow.patched(
+                ADOPT_ITERATION_BOUND
+            ):
+                break
             now = workflow.now()
             work = [
                 _start_row(request, row)

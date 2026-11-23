@@ -271,6 +271,7 @@ the commit (see "Marks and the rebuild"). The writers:
   saw, so a `data` or `definition` mark set during the rebuild survives and runs one more
   pass; scores gathered under it stay as a `score` mark (the mark's own section, below). A
   pass reads marks before definitions, so a mark it saw has its group in the list it builds.
+  The workflow also continues as new once its own history passes `HISTORY_BOUND` (1,000 events, added 2026-11-20), whatever the server suggests, so an ask cannot grow one run without end; its rule and tests are in `temporal-orchestration.md`.
 
 `rebuild_benchmark` builds each marked group with `_refresh_group`, which reads the group's
 leaderboard as the benchmark owner and selects the trials it counts (`_selection`). Under

@@ -23,6 +23,11 @@ REBUILD_GAP = timedelta(seconds=30)
 GAPPED_PASSES = "analyze-rebuild-gap"
 #: Patch id prefix; each pass appends its number (see `_handed_over`).
 SUGGESTED_HAND_OVER = "analyze-rebuild-suggested-hand-over"
+#: Events past which a run continues as new before its next pass. 2026-11-20: a rebuild
+#: run passed event 4000 with 5 to 10 s workflow tasks; the cause is not proven.
+HISTORY_BOUND = 1000
+#: Patch id prefix for the `HISTORY_BOUND` check; each pass appends its number.
+HISTORY_HAND_OVER = "analyze-rebuild-history-hand-over"
 #: Gates the wait after a failed pass, so a run begun before it replays its old path;
 #: with `/<pass>` appended, such a run adopts the wait at its first live failure.
 FAILED_PASS_WAIT = "analyze-rebuild-failed-pass-wait"
@@ -63,6 +68,14 @@ class AnalyzeBoardRebuildWorkflow:
             f"{SUGGESTED_HAND_OVER}/{passes}"
         )
 
+    @staticmethod
+    def _past_history_bound(passes: int) -> bool:
+        """True once this run's history passes `HISTORY_BOUND` events. A patch id per
+        pass lets a run begun earlier adopt it at its next live pass."""
+        return workflow.info().get_current_history_length() > HISTORY_BOUND and (
+            workflow.patched(f"{HISTORY_HAND_OVER}/{passes}")
+        )
+
     async def _wait_out_the_gap(self) -> None:
         """Stay open through the gap, so an ask joins this run instead of starting one
         that would pass at once; a run finishing ends the wait."""
@@ -91,7 +104,7 @@ class AnalyzeBoardRebuildWorkflow:
             # A suggestion on a fresh run's first task cannot loop with no pass:
             # that task holds four events. Asks inside one pass or gap grow the run
             # unread, since no workflow code can refuse a signal mid-pass.
-            if self._handed_over(passes):
+            if self._handed_over(passes) or self._past_history_bound(passes):
                 workflow.continue_as_new(
                     replace(request, failed_passes=failed) if retried else request
                 )
