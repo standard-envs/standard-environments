@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-t16"
+  at: "2026-11-21T14:35:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched local-runner, supervisor, PID and test_local_runner; compared group 9 and Test polling families with the test-only PID handshake. Runtime implementation and other sections were not reverified."
+  details: "The local runner test waits for a completed PID message; production behavior is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent5-t16"
+  at: "2026-11-21T14:35:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched test_local_runner, local runner, PID, orphan and supervisor; compared the normal Harbor run section with the test-only PID handshake. Conversion, hosted execution and the other claims were not reverified."
+  details: "The shared local-runner test changes its readiness handshake only; Skill2Env behavior is unchanged."
