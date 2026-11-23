@@ -138,8 +138,8 @@ POC.
 
 Both sync CLIs allow each gateway call 120 seconds (`SYNC_GATEWAY_TIMEOUT_SECONDS`), not the
 client's 10, because the job's first call can reach a gateway instance that is still
-starting, which takes about 60 seconds; the attempt of 2026-11-23 06:18:58Z exited 1 that way
-and its retry passed. Like any code change, it reaches the job when `catalog_sync_image` moves.
+starting, which takes about 60 seconds; the attempt of 2026-11-23 06:18:58Z exited 1 on an
+unreachable gateway while one started, and its retry passed (the exact call is not logged). Like any code change, it reaches the job when `catalog_sync_image` moves.
 
 The OpenRouter exact-row job uses the same image and service account. Its
 command is `python -m ge_core.adapters.provider_sync_cli` with

@@ -492,10 +492,14 @@ async def test_the_sync_clis_wait_out_a_starting_gateway_instance(
     seen: list[float] = []
 
     class Proxy:
+        """Record the timeout passed by the CLI."""
+
         def __init__(self, **kwargs):
+            """Capture the requested gateway timeout."""
             seen.append(kwargs["timeout_seconds"])
 
     async def fake_sync(*args, **kwargs):
+        """Skip catalog writes while checking CLI setup."""
         return SimpleNamespace()
 
     monkeypatch.setattr(cli, "LiteLlmProxyClient", Proxy)
@@ -512,6 +516,31 @@ async def test_the_sync_clis_wait_out_a_starting_gateway_instance(
 
     assert seen == [SYNC_GATEWAY_TIMEOUT_SECONDS]
     assert SYNC_GATEWAY_TIMEOUT_SECONDS >= 90.0
+
+
+async def test_a_proxy_request_carries_the_client_timeout_on_a_shared_http_client() -> (
+    None
+):
+    """A shared client's own default is overridden per request by the proxy timeout."""
+    seen: list[float | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Record the read timeout the request carries."""
+        seen.append(request.extensions["timeout"]["read"])
+        return httpx.Response(200, json={})
+
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(handler), timeout=30.0
+    ) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://management.example",
+            master_key="[redacted:openai-api-key]",
+            http=http,
+            timeout_seconds=120.0,
+        )
+        await proxy._request("GET", "/health/readiness")  # noqa: SLF001
+
+    assert seen == [120.0]
 
 
 async def test_a_claude_model_registers_with_cache_markers() -> None:
