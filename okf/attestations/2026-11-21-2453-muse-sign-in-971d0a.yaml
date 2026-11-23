@@ -109,3 +109,29 @@
   status: pass
   method: "Re-read the 0.25 pin paragraph against both pyproject pins and the fork's git log ac78d9da..326c62a9 (the four patches #106, #109, #107, #108 are all named); re-read the Muse Code section against the muse ModelProvider row, harbor_roster._credential_kinds and the launcher's free-text model field (agent-selector.tsx, run-setup.tsx). Did not re-read other harness sections."
   details: "Pin is 326c62a9; paragraph now names #109; Muse section merges the sign-in wording with main's agent-card detail after the rebase."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:25:40.487070Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because uv.lock changed again; only the harbor and harbor-rewardkit rev lines moved (a054db56 -> 326c62a9, same versions). Searched pants-pilot.md for harbor-patches, 326c62a9, a054db56, ac78d9da, harbor-rewardkit and muse: no hits. The note records a past Pants experiment and a historical uv.lock hash. Did not read the whole note."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:25:42.703073Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Meta passage (lines 116-136) against env_for's META api_key and oauth_subscription cases, reject_wrong_muse_login, SIGN_IN_EXPIRY and the muse_login import in credential.py, _row_expiry and the CredentialSelectionAmbiguous refusal in services/credentials.py, and the meta descriptor in web credential-catalog.ts. Did not re-read the rest of the note."
+  details: "After the rebase onto main and the review round: the passage matches the code; expiry at save, the file's expires_at over a stated one, is the behavior it states."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:25:45.309736Z"
+  kind: reread
+  status: pass
+  method: "Wrote the harbor-patches#109 paragraph from git show bab01ce6 (trial.py _aggregate_step_rewards: count is max of the configured steps and the recorded step results) and checked GE's own reader, reward_dimensions.py, which takes each step's stored rewards and computes no mean. Ran no multi-step trial. Did not re-read the rest of the note."
+  details: "New paragraph: since pin 326c62a9 a step with no verifier result counts 0 against the configured step count, so a multi-step score with a fatal, refused-step or min_reward stop reads lower."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T14:30:08.237022Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because its source okf/architectures/run-outcome-classification.md gained a paragraph on harbor-patches#109 (a multi-step trial's mean over the configured step count). Searched the note for multi-step, step count, configured step, harbor-patches#109, min_reward and the word step: no hits. Did not read the rest of the note."
