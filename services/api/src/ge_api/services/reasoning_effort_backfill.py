@@ -240,7 +240,7 @@ async def _store(session: AsyncSession, row: Any, levels: list[str]) -> None:
     trial = await session.get(Trial, row.trial_id)
     if trial is None:
         return
-    # Digest row first, as receipt replay writes it, so they never lock oppositely.
+    # Trial row first, as ingest and receipt replay write them, so none lock oppositely.
+    await patch_payload(session, trial, {RETAINED_REASONING_EFFORTS_KEY: levels})
     if levels and row.evaluation_config_digest:
         await record_observed_efforts(session, row.evaluation_config_digest, levels)
-    await patch_payload(session, trial, {RETAINED_REASONING_EFFORTS_KEY: levels})

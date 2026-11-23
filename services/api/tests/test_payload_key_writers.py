@@ -149,11 +149,11 @@ async def test_patch_payload_sets_and_clears_by_key_on_a_row_read_before_a_commi
     assert stored[RETAINED_METRICS_KEY] == {"n": 1}
 
 
-async def test_the_effort_backfill_writes_the_digest_row_before_the_trial_row(
+async def test_the_effort_backfill_writes_the_trial_row_before_the_digest_row(
     isolated_engine,
 ) -> None:
-    """Receipt replay records a level under its digest before it patches the trial, so
-    the backfill writes in that order too and the two never lock the rows oppositely."""
+    """Ingest writes a trial before its digest row, so the backfill does too and the two
+    never lock the rows in opposite orders."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     trial = _trial(412)
     config = {
@@ -195,7 +195,7 @@ async def test_the_effort_backfill_writes_the_digest_row_before_the_trial_row(
     finally:
         sa.event.remove(sync_engine, "before_cursor_execute", record)
 
-    assert written == ["configuration_observed_efforts", "trials"]
+    assert written == ["trials", "configuration_observed_efforts"]
 
 
 @pytest.mark.parametrize("model", [Trial, Job])

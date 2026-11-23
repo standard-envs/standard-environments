@@ -1138,13 +1138,15 @@ async def _backfill_replayed_usage(
             owned[RETAINED_REASONING_EFFORTS_KEY] = list(
                 candidate.evidence.reasoning_efforts
             )
+        # Trial row first, as ingest writes them, so the digest row never locks first.
+        await patch_payload(session, trial, owned)
+        if candidate.evidence.reasoning_efforts:
             await record_default_efforts(
                 session,
                 trial.evaluation_config,
                 trial.evaluation_config_digest,
                 candidate.evidence.reasoning_efforts,
             )
-        await patch_payload(session, trial, owned)
         attribution = await session.get(CostAttribution, trial.trial_id)
         preserve_routed_null = (
             attribution is not None

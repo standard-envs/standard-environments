@@ -1150,8 +1150,8 @@ reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing defaul
 a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each trial's levels, fills the
 digest rows, then marks every stored page that shows a default effort for a rebuild. A trial that
 already holds levels is not read again; they are copied to its digest. A replay records a trial's
-levels under its digest the same way, and both write the digest row before the trial's own, so
-the two never lock the rows in opposite orders.
+levels under its digest the same way, and both write the trial's row before its digest row, as
+ingest does, so no two of them lock the rows in opposite orders.
 
 The run list (`list_runs`, `GET /runs`) leaves out a run whose files an admin
 purged (`job_submissions.purged_at`, ticket 455) unless `include_purged=true`.
