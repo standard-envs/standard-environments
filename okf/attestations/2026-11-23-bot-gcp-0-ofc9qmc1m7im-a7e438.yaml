@@ -1,5 +1,3 @@
-# Record 1 retracts the 13:53 reread: ge-okf writes a retraction as its own record (status unknown, --retract-at).
-# Record 2, at 14:08, is the current reread; ge-okf validate reports no error for this file.
 - note: "okf/runbooks/main-vm.md"
   by: "claude/watch-takeover-2655"
   at: "2026-11-23T13:53:39.145397Z"
