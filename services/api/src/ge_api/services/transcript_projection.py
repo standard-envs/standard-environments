@@ -92,10 +92,13 @@ async def record_projection(
         statement = statement.on_conflict_do_update(
             index_elements=["trial_id"],
             set_={"version": statement.excluded.version},
-            where=sa.func.coalesce(
-                sa.func.jsonb_typeof(TrialTranscriptProjection.document), "null"
-            )
-            == "null",
+            where=sa.and_(
+                TrialTranscriptProjection.version < statement.excluded.version,
+                sa.func.coalesce(
+                    sa.func.jsonb_typeof(TrialTranscriptProjection.document), "null"
+                )
+                == "null",
+            ),
         )
     else:
         statement = statement.on_conflict_do_update(

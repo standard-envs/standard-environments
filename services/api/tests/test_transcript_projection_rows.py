@@ -352,3 +352,4 @@ async def test_a_null_projection_never_replaces_a_stored_document(
     await session.refresh(row)
     assert row.document is not None
     assert row.document["steps"][0]["message"] == "kept"
+    assert row.version == 1
