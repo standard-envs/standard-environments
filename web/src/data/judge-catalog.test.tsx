@@ -7,7 +7,7 @@ import { LISTING_DEADLINE_MS } from "@/lib/harness-versions";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 import * as api from "./client";
 import type { JudgeSourceCatalog } from "./client";
-import { queryKeys, useAgentRoster, useJudgeCatalog, useVault } from "./hooks";
+import { queryKeys, useAgentRoster, useJudgeCatalog, usePickerRoster, useVault } from "./hooks";
 import { judgeConfigurationRefusal } from "./run-setup";
 
 const pending: JudgeSourceCatalog = {
@@ -243,6 +243,41 @@ it("re-reads a passive same-owner roster and judge catalog on its credential eve
     expect(roster).toHaveBeenCalledTimes(2);
     expect(view.result.current.roster.data?.verdicts[0]?.name).toBe("fresh-agent");
     expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("fresh-model");
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
+it("refreshes selected agent and judge models when their credential changes", async () => {
+  vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  const agentRow = (choice: string) => ({
+    name: "codex", state: "available" as const, credentialKinds: [],
+    routing: { classification: "subscription-cli", acceptedProviders: [], credentialChannel: "undetermined", evidenceFreshness: "fresh" },
+    modelCatalog: { state: "credential_derived" as const, choices: [choice] },
+  });
+  const agents = vi.spyOn(api, "fetchAgentModels")
+    .mockResolvedValueOnce(agentRow("old-agent-model") as never)
+    .mockResolvedValueOnce(agentRow("new-agent-model") as never);
+  const judges = vi.spyOn(api, "fetchJudgeCatalog")
+    .mockResolvedValueOnce([{ ...live, models: [{ slug: "old-judge-model", efforts: [] }] }])
+    .mockResolvedValueOnce([{ ...live, models: [{ slug: "new-judge-model", efforts: [] }] }]);
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => ({
+    agents: usePickerRoster("contributor", [{ harness: "codex", credentialId: "key-1" }]),
+    judges: useJudgeCatalog("contributor", "key-1"),
+  }), { wrapper: Wrapper });
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.agents.rows.get("codex")?.modelCatalog.choices).toEqual(["old-agent-model"]);
+    expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("old-judge-model");
+    expect(agents.mock.calls[0]?.[4]).toEqual(["key-1"]);
+    expect(judges.mock.calls[0]?.[1]).toBe("key-1");
+    await act(async () => { emitChange(["credentials:contributor"]); await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.agents.rows.get("codex")?.modelCatalog.choices).toEqual(["new-agent-model"]);
+    expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("new-judge-model");
+    expect(agents).toHaveBeenCalledTimes(2);
+    expect(judges).toHaveBeenCalledTimes(2);
   } finally {
     view.unmount();
     client.clear();

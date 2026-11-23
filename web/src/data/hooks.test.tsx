@@ -1167,7 +1167,7 @@ describe("useVault", () => {
 
     try {
       await waitFor(() => expect(mounted.result.current.resources.credentials).toEqual([active]));
-      await waitFor(() => expect(streamSubjects()).toContain("endpoints:dev-contributor"));
+      await waitFor(() => expect(streamSubjects()).toContain("credentials:dev-contributor"));
 
       await act(async () => {
         emitChange(["credentials:dev-reviewer"]);
