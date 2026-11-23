@@ -342,6 +342,10 @@ async def cancel_unpaired_jobs(
     )
     # A join binds its jobs under a key share on the benchmark row, which a member edit
     # holds FOR UPDATE, so no job binds to a dropped tile after this.
+    # Review finding shown invalid (a Batch agent starting between this read and the
+    # stamp): `request_group_cancel` has the same window between its check and its
+    # stamp, and the provider has no compare-and-cancel; an unstarted job at the
+    # decision is stopped, and a later start is the end's race on both paths.
     jobs = list(
         await session.scalars(
             _current_jobs(JobSubmission)

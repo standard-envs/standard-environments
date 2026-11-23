@@ -535,6 +535,40 @@ async def test_removing_a_task_spares_an_agent_the_durable_handle_shows_running(
     assert await _stamped(session, {job_id}) == set()
 
 
+def _grader_handle() -> str:
+    """A GCP Batch handle whose job has moved to its grader."""
+    return GcpBatchHandle(
+        job_id=uuid4(),
+        project="p",
+        region="us-east1",
+        bucket="b",
+        phase=BatchPhase.GRADER,
+        agent=PhaseRecord(job_name="ge-x-agent", state="SUCCEEDED"),
+        grader=PhaseRecord(job_name="ge-x-grader", state="RUNNING"),
+    ).model_dump_json()
+
+
+async def test_removing_a_task_spares_a_grader_the_durable_handle_shows_running(
+    client, session, users, fake_catalogs
+) -> None:
+    """A Batch job that moved to its grader stores that handle before the reference, so
+    removing the task spares a score already being graded."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    job_id = (await _cells(session, started["campaign_id"]))[0].job_id
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status, job.environment, job.external_ref = RunStatus.RUNNING, "gcpbatch", None
+    session.add(
+        RunnerHandle(job_id=job_id, provider="gcpbatch", handle=_grader_handle())
+    )
+    await session.commit()
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, {job_id}) == set()
+
+
 async def test_removing_a_task_cancels_a_retry_an_earlier_group_queued(
     client, session, users, fake_catalogs
 ) -> None:

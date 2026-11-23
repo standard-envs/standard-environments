@@ -138,3 +138,10 @@
   status: pass
   method: "Reread the Pinned tasks on Community bullet against cancel_unpaired_jobs: every campaign group that ran a departed task is read (RunGroupAttemptExecution.task_id == the tile's task), so a retry an earlier group queued is found even while another join holds the tile, and started_jobs classifies from the durable Batch handle (agent or grader) as well as the projected reference."
   details: "Named every group that ran the departed task and the durable handle's agent stage."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-23T22:35:41.803124Z"
+  kind: reread
+  status: pass
+  method: "Reread the Returning a fork's runs paragraph against return_removed_forks' refusal branch: it now calls revalidate_returns, which deletes a row whose fork and parent bind different images, so a refused drop clears a stale credit."
+  details: "Named the stale row a refused return drops."

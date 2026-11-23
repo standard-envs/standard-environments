@@ -326,6 +326,25 @@ async def test_a_dropped_fork_whose_status_read_fails_still_lets_the_others_retu
     ]
 
 
+async def test_dropping_a_fork_whose_images_changed_drops_its_stale_return(
+    client, session, library
+) -> None:
+    """A re-import that changed one side's bindings and stopped before its recheck
+    leaves a stale return; the drop removes it and the edit still answers 200."""
+    fork_id = library.fork.task_id
+    url = f"/forks/{fork_id}/return-runs"
+    returned = await client.post(url, headers=as_user(CURATOR))
+    assert returned.status_code == 200, returned.text
+    image = await _image(session, "python:3.12-slim", "1")
+    session.add(
+        TaskEnvironmentImage(task_id=library.parent.task_id, image_id=image.image_id)
+    )
+    await session.commit()
+
+    assert await _drop_members(client, session, CURATOR, library.fork) == []
+    assert await session.get(TaskRunReturn, fork_id) is None
+
+
 async def test_a_contributor_dropping_their_fork_keeps_its_runs(
     client, session, library
 ) -> None:

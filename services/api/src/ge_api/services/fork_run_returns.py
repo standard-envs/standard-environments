@@ -158,6 +158,10 @@ async def return_removed_forks(
             await return_runs(session, principal, storage, fork_task_id)
         except ForkRunReturnRefused as refused:
             await session.rollback()
+            # An image change a stopped re-import left unrechecked drops its
+            # stale row here, as that import's next pass would.
+            await revalidate_returns(session, [fork_task_id])
+            await session.commit()
             logger.info("dropped fork %s kept its runs: %s", fork_task_id, refused)
         except Exception as exc:
             # The edit has committed, so one fork's failure must not answer 500 for it.
