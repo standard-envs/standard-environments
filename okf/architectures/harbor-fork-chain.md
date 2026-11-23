@@ -958,6 +958,9 @@ with two tests. RewardKit and every other harness are unchanged.
   on a fatal failure or `min_reward`) counts as 0 instead of leaving the denominator. A chain that
   passes 2 of 8 steps and stops no longer records 1.0. A regrade shares the function. It rides
   this pin move because it sits under #107 on the fork; it is not part of the Muse change.
+  `packages/ge-core/tests/test_harbor_pin_multistep.py` runs the installed Harbor's mean on a
+  chain stopped after 2 of 8 steps and on one step without a verifier result, so a later pin that
+  loses the change fails there.
 
 - **#106.** With no `META_API_KEY`, muse-code reads `MUSE_AUTH_JSON_PATH`, the host path of a
   `muse login` auth.json. `check_model_credentials` accepts that path in place of a key. `run()`

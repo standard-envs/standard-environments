@@ -186,3 +186,10 @@
   status: pass
   method: "Re-read the TM-05 row against nested_secrets in ge_core/scrubber.py (a key is read when is_sensitive_key or its lowercase name holds token) and the parametrized test_nested_secrets_reads_every_token_named_key_of_a_sign_in_file in test_scrub_materials.py. Did not re-read the rest of the note."
   details: "TM-05 says nested_secrets reads every string under a sensitive or token-named key, so a sign-in file's bare token field is masked on all three scrubber paths."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:18:35.546769Z"
+  kind: reread
+  status: pass
+  method: "Re-read the #109 entry against Trial._aggregate_step_rewards in the installed Harbor (harbor/trial/trial.py) and the new test_harbor_pin_multistep.py, which runs it on a 2-of-8 chain and a step without a verifier result. Did not re-read the rest of the note."
+  details: "The #109 entry names test_harbor_pin_multistep.py, which fails when the mean stops dividing by the configured steps."
