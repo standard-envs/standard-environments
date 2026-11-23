@@ -2164,7 +2164,8 @@ async def test_operator_rerun_uses_accurate_sum_for_unequal_replacement_estimate
 async def test_initial_run_group_submission_uses_accurate_aggregate_estimate(
     client, api_app, session, users, fake_catalogs, monkeypatch, submission_kind
 ) -> None:
-    """A rounded child sum cannot admit a launch above the spend ceiling."""
+    """An over-limit child sum refuses and rolls back the request."""
+    from ge_api.deps import get_session
     from ge_core.adapters.noop_meter import NoopCostMeter
     from ge_core.config import MeterSettings
 
@@ -2206,20 +2207,20 @@ async def test_initial_run_group_submission_uses_accurate_aggregate_estimate(
         body = _comparison(request, "initial-comparison-fsum-ceiling", *versions)
         endpoint = "/run-groups/comparisons"
 
-    await session.commit()
     groups_before = await session.scalar(
         sa.select(sa.func.count()).select_from(RunGroup)
     )
     jobs_before = await session.scalar(
         sa.select(sa.func.count()).select_from(JobSubmission)
     )
+    await session.commit()
 
-    response = await client.post(endpoint, json=body, headers=as_user(USER))
+    with monkeypatch.context() as request_patch:
+        request_patch.delitem(api_app.dependency_overrides, get_session)
+        response = await client.post(endpoint, json=body, headers=as_user(USER))
 
     assert response.status_code == 402, response.text
     assert estimated == list(estimates)
-    # The suite session override leaves the rollback to the test on a refusal.
-    await session.rollback()
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(RunGroup))
         == groups_before
