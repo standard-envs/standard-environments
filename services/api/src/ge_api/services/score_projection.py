@@ -1423,8 +1423,8 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
 
 async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue the start-up families (stale sentinels, unstarted receipts, lineage-summed
-    retained usage), project every queue row, backfill pages; returns families done."""
+    """Queue the start-up families (stale sentinels, unstarted receipts, refusal labels,
+    lineage-summed retained usage), project every queue row, backfill pages."""
     # The stored inputs outcomes projected before them lack come from the stored rows,
     # a few hundred at a time, without a re-projection. First: each step below commits
     # queue rows its commit projects, which may start a rebuild or follow reading them.

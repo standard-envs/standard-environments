@@ -155,11 +155,15 @@ async def projected_transcript(
 @overload
 async def masked_off_loop(
     projected: ProjectedTranscriptRead, scrubber: Callable[[str], str]
-) -> ProjectedTranscriptRead: ...
+) -> ProjectedTranscriptRead:
+    """Mask a present projection in a worker thread."""
+    ...
 
 
 @overload
-async def masked_off_loop(projected: None, scrubber: Callable[[str], str]) -> None: ...
+async def masked_off_loop(projected: None, scrubber: Callable[[str], str]) -> None:
+    """Keep an absent projection absent."""
+    ...
 
 
 async def masked_off_loop(
