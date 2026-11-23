@@ -24,6 +24,9 @@ with workflow.unsafe.imports_passed_through():
 _NOT_FOUND = "ExternalWorkflowExecutionNotFound"
 #: The housekeeping method that starts the dispatcher again (signal-with-start).
 _REVIVE = ReconcileRow("dispatcher-wake", 1, "wake_dispatcher")
+#: A `configure` bounds an open run from its next tick (patched 2026-11-23, after
+#: the 2026-11-20 TMPRL1101 history incident; older histories keep the start bound).
+RECONCILE_BOUND_FROM_CONFIGURE = "reconcile-bound-from-configure"
 #: Recorded only when a tick ends the run early, so a routine run adds no marker
 #: and a replay of a tick that did not break stays on the old path.
 ADOPT_ITERATION_BOUND = "reconcile-adopt-iteration-bound"
@@ -116,12 +119,15 @@ class ReconcileWorkflow:
         """Tick until this run reaches its current `iterations_per_run` (a configure
         signal can lower it) or the server suggests it, then continue as new."""
         last = request.last_at or workflow.now()
-        for i in range(request.iterations_per_run):
+        bound, ticks = request.iterations_per_run, 0
+        while ticks < bound:
             if self._configured is not None:
                 request, self._configured = self._configured, None
-            # `range` is fixed when the run starts. The marker is recorded only
-            # when this tick ends the run early, so a routine run adds none.
-            if i >= request.iterations_per_run and workflow.patched(
+                if workflow.patched(RECONCILE_BOUND_FROM_CONFIGURE):
+                    bound = request.iterations_per_run
+            # The marker is recorded only when this tick ends the run early, so a
+            # routine run adds none and a replay of a tick that did not break stays.
+            if ticks >= request.iterations_per_run and workflow.patched(
                 ADOPT_ITERATION_BOUND
             ):
                 break
@@ -138,6 +144,7 @@ class ReconcileWorkflow:
             last = now
             to_next = request.tick_seconds - now.timestamp() % request.tick_seconds
             await workflow.sleep(timedelta(seconds=to_next))
+            ticks += 1
             if workflow.info().is_continue_as_new_suggested():
                 break
         request = self._configured or request

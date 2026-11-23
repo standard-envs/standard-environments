@@ -8,6 +8,7 @@ import gc
 import logging
 import shutil
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -629,3 +630,31 @@ async def test_the_loop_recorded_on_a_local_server_still_replays() -> None:
     history = WorkflowHistory.from_json("reconcile-recorded", recorded.read_text())
 
     await Replayer(workflows=[ReconcileWorkflow]).replay_workflow(history)
+
+
+async def test_a_configure_lowering_the_bound_ends_a_run_already_open() -> None:
+    """A run opened at 180 ticks, then configured to 2, hands over after about 2 ticks
+    of simulated time, not after its 180 (a deploy's configure reaches a live run)."""
+    request = _input(iterations=180)
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=WORKFLOWS,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ),
+    ):
+        started = await env.get_current_time()
+        handle = await env.client.start_workflow(
+            ReconcileWorkflow.run,
+            request,
+            id=f"reconcile.{uuid4()}",
+            task_queue=QUEUE,
+        )
+        await handle.signal(
+            ReconcileWorkflow.configure, replace(request, iterations_per_run=2)
+        )
+        with pytest.raises(WorkflowContinuedAsNewError):
+            await handle.result(follow_runs=False)
+        assert await env.get_current_time() - started < timedelta(seconds=10)

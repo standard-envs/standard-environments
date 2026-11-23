@@ -513,9 +513,12 @@ dispatcher fails `ExternalWorkflowExecutionNotFound`, and the loop then starts t
 `iterations_per_run` (40, about 7 minutes at 10 s, lowered from 180 on 2026-11-23 after the
 2026-11-20 deadlock at event 1577) iterations or when the server suggests it, carrying the last
 tick in its input, so a run's history stays near 560 events (14 per iteration at the default
-rows; it was near 2,500 at 180). A `configure` signal's lower count ends the current run once
-that count is reached (`reconcile-adopt-iteration-bound`, one marker, and only on that tick),
-so a deploy does not leave the loop to finish the range it started with. Startup signal-with-starts it with
+rows; it was near 2,500 at 180). The lower count also ends the run once it is reached
+(`reconcile-adopt-iteration-bound`, one marker, and only on that tick), so a deploy does not
+leave the loop to finish the range it started with. A `configure` signal
+sets the bound from its next tick, so a run already open at 180 ends at the new 40 on its next
+iteration (patch `reconcile-bound-from-configure`; histories recorded before it keep the start
+bound). Startup signal-with-starts it with
 id conflict policy use-existing: the first start creates it, a later one only delivers a
 `configure` signal with the current registry and tick, so a deploy that adds a row reaches the
 running loop without restarting it and a second start is a no-op. A worker restart changes

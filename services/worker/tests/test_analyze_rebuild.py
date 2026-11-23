@@ -279,7 +279,11 @@ async def test_a_run_past_the_history_bound_replays_after_the_hand_over_change(
         Path(__file__).parent / "data" / "analyze_rebuild_past_suggestion_history.json"
     )
     history = WorkflowHistory.from_json("analyze-rebuild", recorded.read_text())
-    await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
+    # Unsandboxed: the sandbox reloads the module and would not see the lowered bound.
+    await Replayer(
+        workflows=[AnalyzeBoardRebuildWorkflow],
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ).replay_workflow(history)
 
 
 async def test_an_ask_during_a_pass_that_runs_out_of_tries_runs_one_more() -> None:

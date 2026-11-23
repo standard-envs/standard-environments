@@ -1,0 +1,7 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/watch-takeover-2660"
+  at: "2026-11-23T15:25:46.683527Z"
+  kind: reread
+  status: pass
+  method: "Reread the reconcile loop paragraph (line 510 onward) against services/worker/src/ge_worker/workflows/reconcile.py run() and configure(): the bound now comes from the configured request from its next tick, under a workflow.patched gate. NOT reread: the rest of temporal-orchestration.md and the other workflow notes."
+  details: "The paragraph says a configure sets the bound from its next tick, so a run open at 180 ends at 40 on its next iteration; histories recorded before the patch keep the start bound."
