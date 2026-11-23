@@ -2,13 +2,19 @@
 
 import threading
 import time
+from argparse import Namespace
+from pathlib import Path
+from textwrap import dedent
 from uuid import uuid4
 
 import psycopg.errors
 import pytest
+from alembic import command
+from alembic.config import Config
 from sqlalchemy import create_engine, event, text
 from sqlalchemy.exc import OperationalError
 
+from ge_api.db import migration_retry
 from ge_api.db.migration_retry import (
     MIGRATION_LOCK_TIMEOUT_SECONDS,
     RETRY_DELAYS_SECONDS,
@@ -18,6 +24,7 @@ from ge_api.db.migration_retry import (
     replay_only_if_nothing_committed,
     upgrade_until_applied,
 )
+from ge_api.testing import temporary_migrated_database
 
 
 def _cancelled(orig: Exception) -> OperationalError:
@@ -35,6 +42,210 @@ def _lock_timeout() -> OperationalError:
     return _cancelled(
         psycopg.errors.LockNotAvailable("canceling statement due to lock timeout")
     )
+
+
+def _tiny_migration_config(tmp_path, database_url):
+    """Copy the production Alembic environment into a temporary script directory."""
+    script = tmp_path / "migrations"
+    versions = script / "versions"
+    versions.mkdir(parents=True)
+    source = Path(__file__).parents[1] / "migrations" / "env.py"
+    (script / "env.py").write_text(source.read_text())
+    config = Config()
+    config.set_main_option("script_location", str(script))
+    config.cmd_opts = Namespace(
+        x=[f"url={database_url.replace('+asyncpg', '+psycopg')}"]
+    )
+    return config, versions
+
+
+def _write_revision(versions: Path, revision: str, source: str) -> None:
+    """Write one small Alembic revision into the isolated script directory."""
+    (versions / f"{revision}.py").write_text(dedent(source))
+
+
+def _use_test_retry_sleep(monkeypatch, sleep) -> None:
+    """Inject a synchronous retry observer into the copied production environment."""
+    real_upgrade = migration_retry.upgrade_until_applied
+
+    def upgrade_with_test_sleep(upgrade, holder=None):
+        """Run production retry logic with the test's no-wait observer."""
+        return real_upgrade(upgrade, sleep=sleep, holder=holder)
+
+    monkeypatch.setattr(
+        migration_retry, "upgrade_until_applied", upgrade_with_test_sleep
+    )
+
+
+def test_next_revision_lock_loss_retries_after_the_previous_stamp(
+    migrated_database: str, tmp_path, monkeypatch
+) -> None:
+    """A later lock loss retries from the stamped revision, which ran once."""
+    with temporary_migrated_database(
+        migrated_database, purpose="migration-replay"
+    ) as database_url:
+        engine = create_engine(database_url.replace("+asyncpg", "+psycopg"))
+        holder = engine.connect()
+        delays: list[float] = []
+        observed: list[str | None] = []
+        try:
+            with engine.begin() as connection:
+                connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
+                connection.execute(
+                    text("CREATE TABLE replay_lock_target (id integer primary key)")
+                )
+            holder.begin()
+            holder.execute(
+                text("LOCK TABLE replay_lock_target IN ACCESS EXCLUSIVE MODE")
+            )
+
+            def release_lock(delay: float) -> None:
+                """Observe the committed revision, then release the test lock."""
+                delays.append(delay)
+                with engine.connect() as observer:
+                    observed.append(
+                        observer.scalar(text("SELECT version_num FROM alembic_version"))
+                    )
+                holder.rollback()
+
+            _use_test_retry_sleep(monkeypatch, release_lock)
+            monkeypatch.setattr(migration_retry, "MIGRATION_LOCK_TIMEOUT_SECONDS", 1)
+            config, versions = _tiny_migration_config(tmp_path, database_url)
+            _write_revision(
+                versions,
+                "first_revision",
+                '''from alembic import op
+import sqlalchemy as sa
+
+revision = "first_revision"
+down_revision = None
+branch_labels = None
+depends_on = None
+
+def upgrade():
+    """Persist an invocation marker before the revision's real autocommit block."""
+    op.create_table(
+        "migration_witness", sa.Column("id", sa.Integer, primary_key=True)
+    )
+    op.execute("INSERT INTO migration_witness (id) VALUES (1)")
+    with op.get_context().autocommit_block():
+        op.execute("CREATE TABLE auto_committed_witness (id integer primary key)")
+        op.execute("INSERT INTO auto_committed_witness (id) VALUES (1)")
+''',
+            )
+            _write_revision(
+                versions,
+                "second_revision",
+                '''from alembic import op
+
+revision = "second_revision"
+down_revision = "first_revision"
+branch_labels = None
+depends_on = None
+
+def upgrade():
+    """Commit one witness, then lose the transaction that stamps this revision."""
+    op.execute("ALTER TABLE replay_lock_target ADD COLUMN changed integer")
+''',
+            )
+
+            command.upgrade(config, "head")
+
+            assert delays == [RETRY_DELAYS_SECONDS[0]]
+            assert observed == ["first_revision"]
+            with engine.connect() as connection:
+                assert (
+                    connection.scalar(text("SELECT count(*) FROM migration_witness"))
+                    == 1
+                )
+                assert (
+                    connection.scalar(
+                        text("SELECT count(*) FROM auto_committed_witness")
+                    )
+                    == 1
+                )
+                assert (
+                    connection.scalar(text("SELECT version_num FROM alembic_version"))
+                    == "second_revision"
+                )
+        finally:
+            if holder.in_transaction():
+                holder.rollback()
+            holder.close()
+            engine.dispose()
+
+
+def test_a_failed_stamp_commit_after_its_own_autocommit_is_fatal(
+    migrated_database: str, tmp_path, monkeypatch
+) -> None:
+    """A deferred lock loss cannot replay work committed earlier in its revision."""
+    with temporary_migrated_database(
+        migrated_database, purpose="migration-final-commit"
+    ) as database_url:
+        engine = create_engine(database_url.replace("+asyncpg", "+psycopg"))
+        try:
+            with engine.begin() as connection:
+                connection.execute(text("DROP TABLE IF EXISTS alembic_version"))
+                connection.execute(
+                    text("CREATE TABLE partial_commit_witness (id integer primary key)")
+                )
+                connection.execute(
+                    text(
+                        "CREATE FUNCTION reject_second_witness() RETURNS trigger "
+                        "LANGUAGE plpgsql AS $$ BEGIN IF NEW.id = 2 THEN "
+                        "RAISE EXCEPTION USING ERRCODE = '55P03'; END IF; "
+                        "RETURN NEW; END $$"
+                    )
+                )
+                connection.execute(
+                    text(
+                        "CREATE CONSTRAINT TRIGGER reject_second_witness "
+                        "AFTER INSERT ON partial_commit_witness "
+                        "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW "
+                        "EXECUTE FUNCTION reject_second_witness()"
+                    )
+                )
+
+            def no_retry(delay: float) -> None:
+                """Fail fast if Alembic replays a partially committed revision."""
+                pytest.fail(f"unexpected migration retry after {delay}s")
+
+            _use_test_retry_sleep(monkeypatch, no_retry)
+            config, versions = _tiny_migration_config(tmp_path, database_url)
+            _write_revision(
+                versions,
+                "partial_revision",
+                '''
+                from alembic import op
+
+                revision = "partial_revision"
+                down_revision = None
+                branch_labels = None
+                depends_on = None
+
+                def upgrade():
+                    """Write one durable witness and one rejected at stamp commit."""
+                    op.execute("INSERT INTO partial_commit_witness (id) VALUES (1)")
+                    with op.get_context().autocommit_block():
+                        op.execute("SELECT 1")
+                    op.execute("INSERT INTO partial_commit_witness (id) VALUES (2)")
+                ''',
+            )
+
+            with pytest.raises(LockLossAfterCommit) as caught:
+                command.upgrade(config, "head")
+
+            assert caught.value.__cause__.orig.sqlstate == "55P03"
+            with engine.connect() as connection:
+                assert connection.scalars(
+                    text("SELECT id FROM partial_commit_witness")
+                ).all() == [1]
+                assert (
+                    connection.scalar(text("SELECT version_num FROM alembic_version"))
+                    is None
+                )
+        finally:
+            engine.dispose()
 
 
 def test_an_upgrade_whose_lock_wait_times_out_runs_again() -> None:

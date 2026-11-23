@@ -80,29 +80,40 @@ def lost_to_live_traffic(exc: OperationalError) -> bool:
 
 
 @contextmanager
-def replay_only_if_nothing_committed(connection: Connection) -> Iterator[None]:
-    """Fail a lost deadlock outright once this attempt committed anything.
-
-    Alembic stamps a revision only at its end, so a replay would redo committed work.
-    """
-    started: list[bool] = []
-    committed: list[bool] = []
-
-    def note_commit(_connection: Connection) -> None:
-        """Note a COMMIT about to run; it fires before the database answers."""
-        started.append(True)
+def replay_only_if_nothing_committed(
+    connection: Connection,
+) -> Iterator[Callable[..., None]]:
+    """Refuse replay after a partial revision commit; yield Alembic's stamp callback."""
+    partial_commit = False
+    pending_stamp: bool | None = None
+    revision_stamped = False
 
     def confirm_commit(*_args: object) -> None:
-        """A statement after the COMMIT means the COMMIT itself succeeded."""
-        if started:
-            committed.append(True)
+        """Confirm the previous COMMIT and clear history only for a stamped revision."""
+        nonlocal partial_commit, pending_stamp
+        if pending_stamp is not None:
+            partial_commit = not pending_stamp
+            pending_stamp = None
+
+    def note_commit(current: Connection) -> None:
+        """Remember a real COMMIT until later connection activity confirms success."""
+        nonlocal pending_stamp, revision_stamped
+        confirm_commit()
+        if current.get_execution_options().get("isolation_level") != "AUTOCOMMIT":
+            pending_stamp = revision_stamped
+            revision_stamped = False
+
+    def revision_applied(**_kwargs: object) -> None:
+        """Tag the next COMMIT after Alembic writes this revision's stamp."""
+        nonlocal revision_stamped
+        revision_stamped = True
 
     event.listen(connection, "commit", note_commit)
     event.listen(connection, "before_cursor_execute", confirm_commit)
     try:
-        yield
+        yield revision_applied
     except OperationalError as exc:
-        if committed and lost_to_live_traffic(exc):
+        if partial_commit and lost_to_live_traffic(exc):
             raise LockLossAfterCommit(
                 "migration lost a lock to live traffic after committing part of a "
                 "revision; replaying it would redo that work, so it is not retried"
@@ -118,10 +129,8 @@ def upgrade_until_applied(
     sleep: Callable[[float], None] = time.sleep,
     holder: Callable[[], str] | None = None,
 ) -> None:
-    """Run `upgrade`, starting it again each time it loses a lock to live traffic.
-
-    A lost attempt rolled back whole and `holder` names its likely winner; others fail.
-    """
+    """Retry a lock loss after the failed revision rolls back in full.
+    `holder` names the likely winner of the failed revision's lock wait."""
     attempt = 1
     # No attempt limit: a deadlock needs live traffic to collide at that moment, every
     # retry prints, the migrate job's 60-minute timeout ends a merge run, and an

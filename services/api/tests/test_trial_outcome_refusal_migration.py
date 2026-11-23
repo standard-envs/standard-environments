@@ -14,7 +14,7 @@ from test_attempt_outcome_backfill import _trial
 from test_migrations import _alembic_config
 from test_replacement_failure_messages_migration import _job
 
-from ge_api.db.tables import Task, User
+from ge_api.db.tables import User
 from ge_api.testing import temporary_migrated_database
 from ge_core.harbor.attempt_outcome import REFUSAL, SCORE_REASON_KEY
 from ge_core.ports.identity import Role
@@ -24,18 +24,15 @@ REVISION = "5e7a1c9d2b4f"
 
 
 def _task(session: Session, name: str) -> UUID:
-    """A saved task of the user `a`, named *name*."""
-    task = Task(
-        org="acme",
-        name=name,
-        version=1,
-        digest="sha256:" + sha256(name.encode()).hexdigest(),
-        contributor_id="a",
-        title=name,
-    )
-    session.add(task)
-    session.flush()
-    return task.task_id
+    """Seed a task using the columns present before the refusal revision."""
+    return session.execute(
+        sa.text(
+            "INSERT INTO tasks (org, name, version, digest, state, provenance, "
+            "visibility, contributor_id, title) VALUES ('acme', :name, 1, :digest, "
+            "'draft', 'contributed', 'benchmark', 'a', :name) RETURNING task_id"
+        ),
+        {"name": name, "digest": "sha256:" + sha256(name.encode()).hexdigest()},
+    ).scalar_one()
 
 
 def _store(

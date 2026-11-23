@@ -83,11 +83,13 @@ def run_migrations_online() -> None:
         with (
             connectable.connect() as connection,
             publication_notifications(connection) as watch_publication,
-            replay_only_if_nothing_committed(connection),
+            replay_only_if_nothing_committed(connection) as revision_applied,
         ):
             context.configure(
                 connection=connection,
                 target_metadata=target_metadata,
+                transaction_per_migration=True,
+                on_version_apply=revision_applied,
                 # Catches a Python-side type change that would otherwise pass
                 # autogenerate silently and diverge from the live schema.
                 compare_type=True,
@@ -98,8 +100,8 @@ def run_migrations_online() -> None:
                     text("SELECT pg_advisory_lock(:lock_id)"),
                     {"lock_id": MIGRATION_LOCK_ID},
                 )
-                # After the advisory lock, so migrators still queue for each other;
-                # `begin` reapplies it once an autocommit block reopens a transaction.
+                # Migrators queue for the advisory lock before setting a timeout.
+                # Every new transaction gets its own timeout.
                 bound_lock_waits(connection)
                 event.listen(connection, "begin", bound_lock_waits)
                 watch_publication()
