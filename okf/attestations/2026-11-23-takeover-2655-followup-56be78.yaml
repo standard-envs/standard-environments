@@ -19,3 +19,10 @@
   status: pass
   method: "Reread the manual digest lookup (line 1056) and the paused-Migrate sentence (line 1138) against infra/main-vm/last-release.sh (schema-sha; payload with a commit reads only that commit's successful production Deployment and exits 1 when there is none), migrate-database.yml's decision (migrate=false when no migration changed since the applied head, lines 81-88), and deploy_decide.py pending_decision. Ran the old and new lookup against a stub that fails schema-sha (scratchpad, not committed). NOT reread: the rest of the runbook and the other workflows."
   details: "The lookup now stops when schema-sha fails instead of letting an empty commit select the latest release, and it says the lookup reads only that commit's release. The re-dispatch advice now applies only while main's tip has no successful release. Design gap (a later release with the same head is not found) is a needs-human residual on PR 2690, not fixed in the runbook."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/watch-takeover-2655-followup"
+  at: "2026-11-23T14:47:32.531300Z"
+  kind: reread
+  status: pass
+  method: "Reread the Migrate-to-Deploy sentence (line 1140) against .github/workflows/deploy.yml (the pending step: workflow_dispatch and workflow_run paths, the retry flag from newest-state) and scripts/deploy_decide.py pending_decision (returns no release when nothing deployable changed since the last successful release, and a release when the newest attempt did not succeed). NOT reread: the rest of the runbook and other workflows."
+  details: "The sentence said Migrate's success releases the tip; it now says Deploy releases the tip only on a deployable change since the last successful release or a failed newest attempt, and otherwise skips it. Re-dispatching Migrate does nothing once the tip is released and its migrations are unchanged."
