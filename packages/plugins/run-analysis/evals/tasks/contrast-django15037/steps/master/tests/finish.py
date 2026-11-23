@@ -21,7 +21,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 #: The report files and folders copied for the judges, as the collect hook laid them out.
-REPORT_FILES = ("SUMMARY.md", "results.csv", "run.json", "recommendations.json")
+REPORT_FILES = ("SUMMARY.md", "results.csv", "run.json", "findings.json")
 EVIDENCE_DIRS = ("raw", "facts", "sections")
 HIDDEN = "hidden-criteria.md"
 

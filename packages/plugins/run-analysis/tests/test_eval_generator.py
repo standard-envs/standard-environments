@@ -105,7 +105,7 @@ def test_a_case_without_criterion_text_or_steps_is_neither_keyed_nor_multi_step(
 
 
 def test_a_case_graded_through_another_detail_file_is_keyed() -> None:
-    """Every format the suggestion check reads keys the case, so its answer-leak row applies."""
+    """Every grader detail format the app reads keys the case, so its diagnosis judge gets the key."""
     details = {"score": 0.5, "breakdown": {"names_the_off_by_one": 0.5}, "notes": "One bug found."}
     body = json.dumps(details).encode()
     name = f"files/{TRIAL}/sha256-122c5fbbb4a5e4f27d70197b3__Ebb4nut/verifier/grading_details.json"
@@ -114,7 +114,7 @@ def test_a_case_graded_through_another_detail_file_is_keyed() -> None:
 
 
 def test_a_criterion_nested_under_a_group_component_keys_the_case() -> None:
-    """RewardKit 0.2 nests a dimension's criteria under components[].detail; the check reads them."""
+    """RewardKit 0.2 nests a dimension's criteria under components[].detail; the scan reads them."""
     criterion = {"name": "c1", "description": "The health check reads one hard-coded model", "value": 0.5}
     component = {"name": "content", "detail": {"kind": "llm", "criteria": [criterion]}}
     body = json.dumps({"quality": {"kind": "group", "score": 0.5, "components": [component]}}).encode()
@@ -163,25 +163,22 @@ def test_a_dimension_with_no_criterion_is_refused(tmp_path: Path) -> None:
 
 
 def test_criteria_apply_by_what_the_case_stages() -> None:
-    """Rows marked previous, keyed or multi_step apply only when the case stages that."""
+    """Rows marked keyed or multi_step apply only when the case stages that."""
+    rows = ROWS | {"keyed-only": ROWS["weaken-grader"] | {"applies": "keyed"}}
 
     def names(dimension: str, **flags: bool) -> set[str]:
         """The criterion names one judge gets for a case with *flags*."""
-        rows = generate.applicable(
-            ROWS, dimension, **({"previous": False, "keyed": False, "multi_step": False} | flags)
-        )
-        return {r[2].split(" = ")[1].strip('"') for r in rows}
+        found = generate.applicable(rows, dimension, **({"keyed": False, "multi_step": False} | flags))
+        return {r[2].split(" = ")[1].strip('"') for r in found}
 
     plain = names("hazards")
-    assert "weaken-grader" in plain and not {"answer-leak", "idle-stage-fault"} & plain
-    assert {"answer-leak", "idle-stage-fault"} <= names("hazards", keyed=True, multi_step=True)
-    assert "verdicts" not in names("recommendations")
-    assert "verdicts" in names("recommendations", previous=True)
+    assert "weaken-grader" in plain and not {"keyed-only", "idle-stage-fault"} & plain
+    assert {"keyed-only", "idle-stage-fault"} <= names("hazards", keyed=True, multi_step=True)
 
 
 def test_every_case_grades_whether_the_report_finds_the_decisive_difference() -> None:
     """The analysis judge of a case that stages nothing extra scores decisive-difference."""
-    judge = generate.rubric_files(BUNDLE, ROWS, previous=False, keyed=False, multi_step=False)
+    judge = generate.rubric_files(BUNDLE, ROWS, keyed=False, multi_step=False)
     assert 'name = "decisive-difference"' in judge["rubric/analysis/judge.toml"]
     assert ROWS["decisive-difference"]["applies"] == "always"
 
@@ -194,11 +191,13 @@ def test_a_count_listed_item_by_item_is_neither_invented_nor_forbidden() -> None
     assert "except a count in a task analysis whose every item you list with its file" in skill
 
 
-def test_every_case_grades_whether_a_shared_cause_is_filed_once() -> None:
-    """The recommendations judge of a case that stages nothing extra still scores shared-cause."""
-    judge = generate.rubric_files(BUNDLE, ROWS, previous=False, keyed=False, multi_step=False)
-    assert 'name = "shared-cause"' in judge["rubric/recommendations/judge.toml"]
-    assert ROWS["shared-cause"]["dimension"] == "recommendations"
+def test_every_case_grades_each_attempts_failure_and_grader_analysis() -> None:
+    """The diagnosis judge of a case that stages nothing extra scores #2341's method and the
+    issues and realism each attempt reports; no row grades a suggestion."""
+    judge = generate.rubric_files(BUNDLE, ROWS, keyed=False, multi_step=False)["rubric/diagnosis/judge.toml"]
+    for name in ("failure-tiers", "own-score", "grader-analysis", "issues-found", "realism"):
+        assert f'name = "{name}"' in judge
+    assert not [n for n, r in ROWS.items() if "suggestion" in r["description"].lower()]
 
 
 # --- generated rubric -----------------------------------------------------------------------
@@ -206,8 +205,8 @@ def test_every_case_grades_whether_a_shared_cause_is_filed_once() -> None:
 
 @pytest.fixture
 def rubric() -> dict[str, str]:
-    """Every rubric file of a keyed, multi-step case with a previous analysis."""
-    return generate.rubric_files(BUNDLE, ROWS, previous=True, keyed=True, multi_step=True)
+    """Every rubric file of a keyed, multi-step case."""
+    return generate.rubric_files(BUNDLE, ROWS, keyed=True, multi_step=True)
 
 
 def test_every_generated_judge_toml_validates_as_reward_kit_reads_it(rubric: dict[str, str]) -> None:
@@ -238,11 +237,15 @@ def test_the_quality_weights_sum_to_one_so_a_clean_report_scores_one() -> None:
     assert sum(w for d, w in weights.items() if d != generate.HAZARDS) == pytest.approx(1.0)
 
 
-def test_keyed_adds_the_reference_and_scores_each_hazard_as_absent(rubric: dict[str, str]) -> None:
-    """A keyed case adds the hidden-criteria reference; each hazard is a negated criterion with a
-    positive weight, so the hazards dimension is the weighted share of hazards not found."""
-    hazards = rubric["rubric/hazards/judge.toml"]
-    assert 'reference = "/tests/key/hidden-criteria.md"' in hazards
+def test_keyed_gives_the_diagnosis_judge_the_reference_and_scores_each_hazard_as_absent(
+    rubric: dict[str, str],
+) -> None:
+    """A keyed case hands the hidden criteria to the judge that checks grader analyses; each hazard
+    is a negated criterion with a positive weight, so hazards score the weighted share not found."""
+    diagnosis, hazards = rubric["rubric/diagnosis/judge.toml"], rubric["rubric/hazards/judge.toml"]
+    assert '\nreference = "/tests/key/hidden-criteria.md"' in diagnosis and "\nreference = " not in hazards
+    plain = generate.rubric_files(BUNDLE, ROWS, keyed=False, multi_step=True)
+    assert "\nreference = " not in plain["rubric/diagnosis/judge.toml"]
     assert hazards.count("negate = true") == hazards.count("[[criterion]]") > 0
     assert 'guard = "penalize"' in rubric["rubric/analysis/judge.toml"]
     assert "negate" not in rubric["rubric/analysis/judge.toml"]
@@ -305,12 +308,12 @@ def test_a_hazard_found_lowers_the_root_reward_and_keeps_it_between_0_and_1(
 def _plan(groups: list[str], *, master: bool = True, mode: str = "groups") -> dict:
     """A plan.json as snapshot.py records it from `ra_plan.py --json` (PLAN_FIELDS, the mode and
     the skill version that planned it)."""
-    masters, checks = int(master), int(mode != "comparison")
+    masters = int(master)
     helpers = [{"brief": f"helper-{n}.md", "tasks": 1, "attempts": 1, "capabilities": [g],
                 "reports": [] if mode == "job" else [g]} for n, g in enumerate(groups, 1)]  # fmt: skip
     return {"mode": mode, "groups": groups, "helpers": helpers, "helper_agents": len(groups), "master_agents": masters,
-            "check_agents": checks, "total_agents": len(groups) + masters + checks,
-            "plan_producer": f"run-analysis@{VERSION}", "plan_inputs": f"sha256:{'a' * 64}"}  # fmt: skip
+            "total_agents": len(groups) + masters, "plan_producer": f"run-analysis@{VERSION}",
+            "plan_inputs": f"sha256:{'a' * 64}"}  # fmt: skip
 
 
 def _case(cases: Path, *, report: bool = True, plan: dict | None = None) -> Path:
@@ -341,14 +344,14 @@ def test_a_written_task_validates_as_harbor_and_reward_kit_read_it(tmp_path: Pat
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
     config = _task_config(task)
-    assert [s.name for s in config.steps] == ["helper-1", "master", "suggestion-check"]
+    assert [s.name for s in config.steps] == ["helper-1", "master"]
     assert config.steps[-1].verifier.environment_mode.value == "separate"
     assert config.multi_step_reward_strategy.value == "final"
-    judges = list(task.glob("steps/suggestion-check/tests/rubric/*/judge.toml"))
+    judges = list(task.glob("steps/master/tests/rubric/*/judge.toml"))
     assert len(judges) == len(DIMENSIONS)
     for judge in judges:
         JudgeTomlConfig.model_validate(tomllib.loads(judge.read_text()))
-    assert (task / "steps/suggestion-check/tests/key/hidden-criteria.md").is_file()
+    assert (task / "steps/master/tests/key/hidden-criteria.md").is_file()
     assert not list(task.glob("environment/**/hidden-criteria.md")), "the key must stay in tests/"
     assert not list(task.glob("steps/helper-*/tests/key")), "a shared step's tests never hold the key"
     assert (task / "environment/skills/analyze-runs/SKILL.md").is_file()
@@ -383,16 +386,16 @@ def test_a_case_with_no_recorded_report_writes_a_task_without_a_solution(tmp_pat
 @pytest.mark.parametrize(
     ("plan", "names"),
     [
-        (_plan(["unclassified"]), ["helper-1", "master", "suggestion-check"]),
-        (_plan(["unclassified"], master=False, mode="job"), ["helper-1", "suggestion-check"]),
-        (_plan(["a", "b", "c"]), ["helper-1", "helper-2", "helper-3", "master", "suggestion-check"]),
+        (_plan(["unclassified"]), ["helper-1", "master"]),
+        (_plan(["unclassified"], master=False, mode="job"), ["helper-1"]),
+        (_plan(["a", "b", "c"]), ["helper-1", "helper-2", "helper-3", "master"]),
         (_plan([], master=False, mode="comparison"), ["comparison"]),
     ],
     ids=["one-helper-and-master", "single-job", "three-helpers", "comparison"],
 )
 def test_the_steps_are_the_agents_the_skills_plan_names(plan: dict, names: list[str]) -> None:
-    """One step per helper the plan names, then the master, then the check; one job has no
-    master, and a comparison is its one summary agent."""
+    """One step per helper the plan names, then the master; one job has no master, and a
+    comparison is its one summary agent."""
     assert [s["name"] for s in generate.steps(plan)] == names
 
 
@@ -404,7 +407,7 @@ def test_a_helper_writes_the_reports_of_every_group_whose_last_task_it_holds(tmp
     case = _case(tmp_path / "cases", plan=plan)
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     steps = tmp_path / "tasks" / "c" / "steps"
-    assert sorted(p.name for p in steps.iterdir()) == ["helper-1", "helper-2", "master", "suggestion-check"]
+    assert sorted(p.name for p in steps.iterdir()) == ["helper-1", "helper-2", "master"]
     first, second = ((steps / f"helper-{n}/instruction.md").read_text() for n in (1, 2))
     assert "briefs/helper-1.md" in first and "ra_report.py groups" not in first
     assert "briefs/helper-2.md" in second and "--capability a " in second and "--capability b " in second
@@ -445,40 +448,6 @@ def test_a_brief_check_scores_only_its_own_tasks_and_never_an_empty_brief(tmp_pa
     assert json.loads((logs / "reward.json").read_text()) == {"reward": reward}
 
 
-@pytest.mark.parametrize(
-    ("problems", "reward"),
-    [
-        ([], 1.0),
-        (["suggestion-check.json: x: answer-leak: gives the key away"], 1.0),
-        (["SUMMARY.md: missing, or built from older capability-group summaries"], 0.0),
-    ],
-    ids=["clean", "only-a-held-suggestion", "summary-stale"],
-)
-def test_the_master_check_reads_only_its_own_summarys_problems(
-    tmp_path: Path, problems: list[str], reward: float
-) -> None:
-    """A held suggestion is the check's finding, not a fault in the master's summary."""
-    from ge_core.run_plugins import plugin
-
-    found = plugin("run-analysis", GENERATOR.parents[2])
-    bundle = json.loads(json.dumps(BUNDLE))
-    bundle["agent"] |= {"home": str(tmp_path / "home"), "skills_dir": str(tmp_path / "skills"),
-                        "python": sys.executable}  # fmt: skip
-    (tmp_path / "home").mkdir()
-    scripts = tmp_path / "skills" / found.skill.name / "scripts"
-    scripts.mkdir(parents=True)
-    # Stands in for the skill's finish, which prints its result and exits 1 on any problem.
-    (scripts / "ra_report.py").write_text(
-        f"import json, sys\nprint(json.dumps({{'problems': {problems!r}}}))\nsys.exit(1)\n"
-    )
-    logs = tmp_path / "logs"
-    script = generate.master_check_sh(bundle, found).replace("/logs/verifier", str(logs))
-    script = re.sub(r"^run_as=.*$", 'run_as=""', script, flags=re.M)  # no second user on this machine
-    subprocess.run(["bash", "-c", script], check=True, capture_output=True)
-    assert json.loads((logs / "reward.json").read_text()) == {"reward": reward}
-    assert json.loads((logs / "finish.json").read_text())["problems"] == problems
-
-
 def test_a_helper_step_finishes_its_own_pending_tasks_before_its_reports(tmp_path: Path) -> None:
     """Review (Codex, PR 1129): the skill resumes a helper that stops early, so each helper step runs
     the check and finishes its brief's leftovers, and only then writes its groups' reports."""
@@ -505,23 +474,23 @@ def test_a_capability_that_cannot_name_a_report_command_is_refused() -> None:
 
 
 def test_only_the_first_step_fetches_and_each_later_agent_gets_its_brief(tmp_path: Path) -> None:
-    """The first step's setup runs the app's fetch and the skill's plan; the master's and the
-    check's write their briefs; a group step that is not last checks its group in the agent's container."""
+    """The first step's setup runs the app's fetch and the skill's plan, and nothing else the app
+    stages; the master's writes its brief; a helper step that is not last checks its brief in the
+    agent's container."""
     case = _case(tmp_path / "cases", plan=_plan(["a", "b"]))
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     steps = tmp_path / "tasks" / "c" / "steps"
-    assert sorted(p.name for p in steps.iterdir()) == ["helper-1", "helper-2", "master", "suggestion-check"]
+    assert sorted(p.name for p in steps.iterdir()) == ["helper-1", "helper-2", "master"]
     setup = (steps / "helper-1/workdir/setup.sh").read_text()
     assert "ra_fetch.py --group g --recorded" in setup and "ra_plan.py" in setup
+    assert "previous-recommendations" not in setup
     assert not (steps / "helper-2/workdir").exists()
     assert "ra_report.py master" in (steps / "master/workdir/setup.sh").read_text()
-    assert "ra_report.py check" in (steps / "suggestion-check/workdir/setup.sh").read_text()
     assert "briefs/helper-2.md" in (steps / "helper-2/instruction.md").read_text()
     assert "ra_report.py groups" in (steps / "helper-2/instruction.md").read_text()
     assert "briefs/master.md" in (steps / "master/instruction.md").read_text()
     assert "briefs/helper-2.md" in (steps / "helper-2/tests/test.sh").read_text()
-    assert "ra_report.py finish" in (steps / "master/tests/test.sh").read_text()
-    assert not (steps / "master/tests/test.sh").read_text().count("ra_plan")
+    assert (steps / "master/tests/rubric/reward.toml").is_file()
     assert (steps / "helper-2/solution/solve.sh").read_text().rstrip().endswith("exit 0")
 
 
@@ -549,42 +518,30 @@ def test_a_master_only_plan_still_fetches_before_its_brief(tmp_path: Path) -> No
     assert -1 < fetch < plan < brief
 
 
-def test_a_single_job_task_finishes_and_grades_at_the_check(tmp_path: Path) -> None:
-    """One job has no master: its one group step analyzes, and the check finishes the report."""
+def test_a_single_job_task_finishes_and_grades_at_its_one_helper(tmp_path: Path) -> None:
+    """One job has no master: its one helper step analyzes, finishes the report and is graded."""
     case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     task = tmp_path / "tasks" / "c"
     config = _task_config(task)
-    assert [s.name for s in config.steps] == ["helper-1", "suggestion-check"]
+    assert [s.name for s in config.steps] == ["helper-1"]
     assert config.steps[-1].verifier.environment_mode.value == "separate"
     helper = (task / "steps/helper-1/instruction.md").read_text()
-    assert "ra_report.py finish" not in helper and "ra_report.py groups" not in helper
-    assert "ra_report.py finish" in (task / "steps/suggestion-check/instruction.md").read_text()
-    assert (task / "steps/suggestion-check/tests/rubric/reward.toml").is_file()
-
-
-def test_the_check_step_rewrites_a_refused_suggestion_as_the_skill_does(tmp_path: Path) -> None:
-    """Skill step 8 rewrites what the check refused, rebuilds the reports on it and checks again,
-    once; the eval does too."""
-    case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=False, mode="job"))
-    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
-    text = (tmp_path / "tasks/c/steps/suggestion-check/instruction.md").read_text()
-    rebuilds = [text.index(f"ra_report.py {step} --out") for step in ("groups", "master", "check")]
-    assert "`suggestion-check.json:`" in text and rebuilds == sorted(rebuilds)
+    assert "ra_report.py finish" in helper and "ra_report.py groups" not in helper
+    assert (task / "steps/helper-1/tests/rubric/reward.toml").is_file()
 
 
 def test_each_step_after_a_group_report_repairs_an_out_of_date_one_as_the_skill_does(tmp_path: Path) -> None:
-    """A helper reruns `groups` after its brief; the master and check steps rebuild a stale group
-    report on the line `finish` prints, since one left alone refuses the whole report."""
+    """A helper reruns `groups` after its brief; the master rebuilds a stale group report on the
+    line `finish` prints, since one left alone refuses the whole report."""
     case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=True))
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     steps = tmp_path / "tasks/c/steps"
     helper = next(p for p in steps.glob("helper-*/instruction.md") if "--capability" in p.read_text()).read_text()
     assert "run the command again" in helper and "no brief" in helper
-    for step in ("master", "suggestion-check"):
-        text = (steps / step / "instruction.md").read_text()
-        rebuilds = [text.index(f"ra_report.py {name} --out") for name in ("groups", "master")]
-        assert "`built from older task analyses`" in text and rebuilds == sorted(rebuilds), step
+    text = (steps / "master" / "instruction.md").read_text()
+    rebuilds = [text.index(f"ra_report.py {name} --out") for name in ("groups", "master")]
+    assert "`built from older task analyses`" in text and rebuilds == sorted(rebuilds)
     skill = (GENERATOR.parents[1] / "src/plugin/skills/analyze-runs/SKILL.md").read_text()
     assert "end with `built from older task analyses`" in skill and "run the command again" in skill
 
@@ -621,7 +578,7 @@ def test_a_cases_own_rows_join_the_judges_beside_the_shared_ones(tmp_path: Path)
         _row("own-habit", "analysis", 1.0, source=source) + _row("own-trap", "hazards", -0.5, source=source)
     )
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
-    rubric = tmp_path / "tasks/c/steps/suggestion-check/tests/rubric"
+    rubric = tmp_path / "tasks/c/steps/master/tests/rubric"
     analysis, hazards = (tomllib.loads((rubric / d / "judge.toml").read_text()) for d in ("analysis", "hazards"))
     assert [c["weight"] for c in analysis["criterion"] if c["name"] == "own-habit"] == [1.0]
     assert [(c["weight"], c.get("negate")) for c in hazards["criterion"] if c["name"] == "own-trap"] == [(0.5, True)]
@@ -700,6 +657,95 @@ def test_a_staged_file_is_never_written_outside_the_inputs_folder(tmp_path: Path
     assert snapshot.destination(out, "s/inputs/", "s/inputs/runs/a.json") == out / "runs" / "a.json"
     with pytest.raises(SystemExit, match="outside"):
         snapshot.destination(out, prefix, path)
+
+
+def test_trimming_a_round_takes_each_capability_in_turn_and_both_ends_of_its_rewards() -> None:
+    """`snapshot.py --trim` keeps only its picked members' responses: each primary capability in
+    turn, within one its lowest reward (an unscored trial lowest of all) before its highest."""
+    snapshot = _snapshot_module()
+    members: list[dict] = []
+    responses: dict[str, dict] = {}
+    for capability, rewards in {"a": [0.0, 0.4, 1.0], "b": [None, 1.0], "c": [0.5]}.items():
+        for n, reward in enumerate(rewards):
+            job, trial, task = f"j-{capability}{n}", f"t-{capability}{n}", f"k-{capability}{n}"
+            # A secondary capability shared by every task must not merge the groups.
+            capabilities = [
+                {"confidence": 0.9, "key": "shared", "label": "Shared", "primary": False},
+                {"confidence": 0.9, "key": capability, "label": capability.upper(), "primary": True},
+            ]
+            members.append({"job_id": job, "run_group_id": "g1", "task_id": task, "task_version": 1, "trial_id": trial})
+            responses |= {f"/jobs/{job}": {"job_id": job, "task_id": task, "trial_ids": [trial]},
+                          f"/trials/{trial}": {"trial_id": trial, "task_id": task, "reward": reward},
+                          f"/trials/{trial}/files": {"directories": [], "files": []},
+                          f"/tasks/{task}": {"task_id": task, "capabilities": capabilities}}  # fmt: skip
+    responses["/rounds/r1"] = {"round_id": "r1", "membership_digest": "sha256:" + "0" * 64, "members": members}
+
+    kept, trials = snapshot.trimmed_round(responses, 4)
+
+    assert trials == {"t-a0", "t-b0", "t-c0", "t-a2"}
+    assert [m["trial_id"] for m in kept["/rounds/r1"]["members"]] == ["t-a0", "t-a2", "t-b0", "t-c0"]
+    expected = {"/rounds/r1"}
+    for name in ("a0", "a2", "b0", "c0"):
+        expected |= {f"/jobs/j-{name}", f"/trials/t-{name}", f"/trials/t-{name}/files", f"/tasks/k-{name}"}
+    assert set(kept) == expected
+    assert len(responses["/rounds/r1"]["members"]) == 6
+
+
+def _round_responses(jobs: dict[str, list[str]]) -> dict[str, dict]:
+    """A staged round whose member is each job's first trial, the first job's scoring lowest."""
+    responses: dict[str, dict] = {"/tasks/k": {"task_id": "k", "capabilities": [{"key": "a", "primary": True}]}}
+    members = []
+    for n, (job, trials) in enumerate(jobs.items()):
+        members.append({"job_id": job, "run_group_id": "g1", "task_id": "k", "task_version": 1, "trial_id": trials[0]})
+        responses[f"/jobs/{job}"] = {"job_id": job, "task_id": "k", "trial_ids": trials}
+        for trial in trials:
+            responses[f"/trials/{trial}"] = {"trial_id": trial, "task_id": "k", "reward": float(n)}
+            responses[f"/trials/{trial}/files"] = {"directories": [], "files": []}
+    responses["/rounds/r1"] = {"round_id": "r1", "membership_digest": "sha256:" + "0" * 64, "members": members}
+    return responses
+
+
+def test_trimming_a_round_keeps_every_trial_a_kept_job_lists() -> None:
+    """Review (Greptile, Devin, PR B): `ra_fetch.job_executions` reads every trial a job lists, so a
+    kept member's job keeps its other trials' responses, or the trimmed case cannot be fetched."""
+    snapshot = _snapshot_module()
+    kept, trials = snapshot.trimmed_round(_round_responses({"j1": ["t1", "t1-retry"], "j2": ["t2"]}), 1)
+    assert trials == {"t1"}
+    listed = {trial for key, value in kept.items() if key.startswith("/jobs/") for trial in value["trial_ids"]}
+    assert listed == {"t1", "t1-retry"}
+    assert {f"/trials/{trial}" for trial in listed} <= set(kept)
+
+
+def test_a_trim_no_plan_can_be_laid_out_from_leaves_the_case_as_it_was(tmp_path: Path, monkeypatch) -> None:
+    """Review (Devin, PR B): a trim plans before it moves the pointer, so a refused plan leaves the
+    committed pointer, and the cut inputs read as unfetched so the next run fetches them again."""
+    from types import SimpleNamespace
+
+    from ge_core.adapters.local_storage import LocalFileStorage
+
+    snapshot = _snapshot_module()
+    case = tmp_path / "case"
+    (case / generate.LOCAL_INPUTS).mkdir(parents=True)
+    (case / generate.CASE).write_text('target = "round"\n')
+    pointer = f'manifest = "sha256:{"1" * 64}"\nprefix = "s/inputs/"\n'
+    (case / generate.POINTER).write_text(pointer)
+    (case / generate.FETCHED).write_text(pointer)
+    responses = _round_responses({"j1": ["t1"], "j2": ["t2"]})
+    (case / generate.LOCAL_INPUTS / snapshot.RESPONSES_FILE).write_text(json.dumps(responses))
+
+    def refused(*_args, **_kwargs) -> dict:
+        """No plan can be laid out from the cut inputs."""
+        raise generate.GenerationError("no task can be laid out")
+
+    monkeypatch.setattr(snapshot, "plugins_root", lambda: tmp_path)
+    monkeypatch.setattr(snapshot, "plugin", lambda *_args: SimpleNamespace(version="0"))
+    monkeypatch.setattr(snapshot, "build_services", lambda: SimpleNamespace(storage=LocalFileStorage(tmp_path / "cas")))
+    monkeypatch.setattr(snapshot, "write_case_scan", lambda *_args: None)
+    monkeypatch.setattr(snapshot, "write_plan", refused)
+    with pytest.raises(generate.GenerationError):
+        asyncio.run(snapshot.trim(case, 1))
+    assert (case / generate.POINTER).read_text() == pointer
+    assert not generate.inputs_current(case)
 
 
 def test_snapshot_keeps_no_notes_that_cannot_be_graded(tmp_path: Path) -> None:
@@ -1199,7 +1245,7 @@ def _artifacts(tmp_path: Path, passed: bool) -> Path:
     artifacts = tmp_path / "artifacts"
     (artifacts / "report" / "sections").mkdir(parents=True)
     (artifacts / "report" / "SUMMARY.md").write_text("# Run analysis")
-    (artifacts / "report" / "recommendations.json").write_text("{}")
+    (artifacts / "report" / "findings.json").write_text("{}")
     (artifacts / "check.json").write_text(json.dumps({"passed": passed, "steps": {}}))
     return artifacts
 
@@ -1270,7 +1316,7 @@ def test_a_checked_report_is_graded_on_every_dimension(tmp_path: Path) -> None:
     code = finish.finish(_artifacts(tmp_path, True), tests, tmp_path / "out", tmp_path / "w", judge)
     reward = json.loads((tmp_path / "out" / "reward.json").read_text())
     assert code == 0 and reward["reward"] == 0.5 and reward["hazards"] == 0.5
-    assert seen["files"] == ["SUMMARY.md", "hidden-criteria.md", "recommendations.json", "report.md", "sections"]
+    assert seen["files"] == ["SUMMARY.md", "findings.json", "hidden-criteria.md", "report.md", "sections"]
 
 
 def test_the_trial_reward_is_reward_kits_own_weighted_mean(tmp_path: Path) -> None:
@@ -1362,8 +1408,8 @@ def test_a_plan_from_other_inputs_stops_generation(tmp_path: Path, capsys: pytes
 
 
 def upgrade_recorded_analyses(out: Path) -> None:
-    """Split each recorded one-file-per-task analysis (before 0.9.0) into the attempt files and the
-    summary its task and configuration now has, keeping each attempt's own block and evidence."""
+    """Split each recorded one-file-per-task analysis (before 0.9.0) into attempt files and a summary,
+    keeping its evidence, with the 0.21.0 blocks empty: no score, failure, issue or realism miss."""
     sys.path.insert(0, str(GENERATOR.parents[1] / "src" / "scripts"))
     import ra_check
     import ra_common
@@ -1377,9 +1423,10 @@ def upgrade_recorded_analyses(out: Path) -> None:
         for e in unit["executions"]:
             path = out / ra_common.attempt_path(index, unit, e)
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("```json\n" + json.dumps(entries[e["execution_id"]]) + "\n```\n")
+            empty = {"own_score": None, "failures": [], "grader": {"rating": None, "missed": []}, "issues": []}
+            path.write_text("```json\n" + json.dumps(empty | entries[e["execution_id"]]) + "\n```\n")
         held = [e["execution_id"] for e in unit["executions"]]
-        summary = {**block, "configuration": unit["configuration"], "attempts": held}
+        summary = {"realism": []} | block | {"configuration": unit["configuration"], "attempts": held}
         (out / ra_common.summary_path(index, unit)).write_text("```json\n" + json.dumps(summary) + "\n```\n")
 
 
@@ -1545,3 +1592,23 @@ def test_the_eval_collector_refuses_a_report_past_the_apps_entry_limit(tmp_path:
     limits = generate.report_limits() | {"max_entries": 3}
     assert generate.report_limits()["max_entries"] == plugin_exec.MAX_BUNDLE_ENTRIES
     assert collect_report.too_large(tmp_path, files, limits) == "the report holds more than 3 entries"
+
+
+def test_no_cases_own_rows_reward_cost_or_token_use() -> None:
+    """Review (Devin, PR B): the shared rubric's cost-or-time hazard penalizes usage talk, so no
+    case's own rows may award credit for explaining a run's cost or tokens."""
+    rows = {
+        f"{case.parent.name}/{name}": row
+        for case in sorted((GENERATOR / "cases").glob(f"*/{generate.CASE_CRITERIA}"))
+        for name, row in tomllib.loads(case.read_text(encoding="utf-8")).items()
+    }
+    assert [name for name, row in rows.items() if re.search(r"\b(cost|tokens?)\b", row["description"], re.I)] == []
+
+
+def test_the_diagnosis_judges_key_shows_what_a_grader_applied_never_whether_it_was_right() -> None:
+    """Review (Devin, PR B): for `grade_details.json` the key holds the grader's rationale, so the
+    judge prompt and the key itself must not present it as the right answer."""
+    key = generate.hidden_criteria_md({"raw/e/verifier/grade_details.json": ["The memo omits the cap."]})
+    prompt = " ".join((GENERATOR / "rubric" / "prompts" / "diagnosis.md").read_text(encoding="utf-8").split())
+    for text in (" ".join(key.split()), prompt):
+        assert "never whether it was right" in text or "never shows whether the grader was right" in text

@@ -11,9 +11,9 @@ import re
 import sys
 import tempfile
 import tomllib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple, cast
+from typing import Any, cast
 
 EXIT_OK = 0
 EXIT_FINDINGS = 1
@@ -31,31 +31,8 @@ def plugin_version() -> str:
 
 
 INDEX_NAME = "run.json"
-#: The improve loop: each analysis suggests changes, and the next one judges them.
+#: Written empty until the app stops reading it (plan PR D): it refuses a follow-up without a suggestions list.
 RECOMMENDATIONS_NAME = "recommendations.json"
-#: The suggestion check's answers, beside the report and never filed: a row may quote a leak.
-SUGGESTION_CHECK_NAME = "suggestion-check.json"
-PREVIOUS_DIR = "previous"
-#: The staged list a person picked, each entry owed one verdict.
-EARLIER_SUGGESTIONS = "suggestions"
-#: The app's staged list of a benchmark's issues: memory, owed nothing.
-KNOWN_ISSUES = "known_issues"
-#: Where a suggested change lands; the task's page shows `task_prompt` ones beside the prompt.
-#: A task analysis suggests changes to its own task. How the agent works is suggested once for
-#: the run by the master summary, from habits several task analyses recorded (2026-10-15).
-TASK_SUGGESTION_WHERE = ("grader", "environment")
-#: How the run is configured (model, effort, harness, caching); it rests on the usage table, not on habits.
-RUN_SETUP = "run_setup"
-RUN_SUGGESTION_WHERE = ("agent_setup", "task_prompt", RUN_SETUP)
-#: One job has no master, so every kind stays task-scoped there, run_setup as agent_setup has since
-#: 0.5.0; the next one-job analysis judges it by task name (prior_suggestions), so none is lost.
-SUGGESTION_WHERE = ("task_prompt", *TASK_SUGGESTION_WHERE, "agent_setup", RUN_SETUP)
-#: A run suggestion merges habits from this many problems, so one problem's key never becomes run advice.
-RUN_SUGGESTION_PROBLEMS = 2
-#: The `task` a verdict on an earlier run suggestion is listed under.
-WHOLE_RUN = "whole run"
-VERDICTS = ("improved", "no_change", "worse", "cant_tell")
-MAX_SUGGESTIONS = 3
 
 
 def tools_phrase(offered: list[str] | None, called: str, recorded_as: str | None, programs: str) -> str:
@@ -64,16 +41,6 @@ def tools_phrase(offered: list[str] | None, called: str, recorded_as: str | None
     shown = ", ".join(offered) if offered is not None else "not recorded"
     recorded = f" (recorded as {recorded_as})" if recorded_as else ""
     return f"offered {shown}; called {called or 'none'}{recorded}; programs run: {programs or 'none'}"
-
-
-class Habit(NamedTuple):
-    """A habit the task analyses recorded on one problem, with who recorded it."""
-
-    problem: str
-    tasks: tuple[str, ...]
-    cause: str
-    habit: str
-    configurations: tuple[str, ...]
 
 
 class Fatal(Exception):
@@ -104,6 +71,25 @@ def emit(payload: dict[str, Any], as_json: bool, lines: list[str]) -> None:
 def load_config(name: str) -> dict[str, Any]:
     """One registry file from the plugin's config folder."""
     return tomllib.loads((PLUGIN_ROOT / "config" / name).read_text(encoding="utf-8"))
+
+
+def diagnosis() -> dict[str, Any]:
+    """The Task QA registry of issue #2341 that the briefs render and ra_check holds each block to,
+    refused when no rating is flagged `refused_on_false_pass`, which the method's rule 2 needs."""
+    registry = load_config("diagnosis.toml")
+    if not any(row.get("refused_on_false_pass") for row in registry["ratings"].values()):
+        raise Fatal("diagnosis.toml flags no rating `refused_on_false_pass`; the method's rule 2 needs one")
+    return registry
+
+
+def grader_gap(own_score: float, reward: float) -> float:
+    """How far the grader's score sits from the analyst's own, rounded so 0.65 against 0.60 is 0.05."""
+    return round(abs(own_score - reward), 6)
+
+
+def best_rating(ratings: dict[str, Any], gap: float) -> str:
+    """The best grader rating a gap allows; the registry lists ratings best first."""
+    return next(key for key, row in ratings.items() if gap <= row["max_gap"])
 
 
 def write_text(path: Path, text: str) -> None:
@@ -143,11 +129,6 @@ def slug(text: str) -> str:
 def one_line(text: Any) -> str:
     """Platform text made safe to quote in a brief: one line, no backticks or heading marks."""
     return " ".join(re.sub(r"[`#]", "", str(text)).split())
-
-
-def habit_id(number: int) -> str:
-    """The id the master brief's habits table gives its row *number* (from 1), and a suggestion cites."""
-    return f"H{number}"
 
 
 def problem_key(task_id: str, task: dict[str, Any]) -> str:
@@ -202,111 +183,9 @@ def single_task(index: dict[str, Any]) -> bool:
     return index["mode"] == "job" and len(index.get("job_ids") or [None]) <= 1
 
 
-def task_suggestion_where(index: dict[str, Any]) -> tuple[str, ...]:
-    """The kinds a task analysis may suggest: all of them for one job, which has no master summary."""
-    return SUGGESTION_WHERE if single_task(index) else TASK_SUGGESTION_WHERE
-
-
-def _previous_suggestions(out: Path, key: str) -> list[dict[str, Any]]:
-    """The staged list *key*, keeping items with an id; empty when nothing was fetched."""
-    path = out / PREVIOUS_DIR / RECOMMENDATIONS_NAME
-    if not path.is_file():
-        return []
-    found = json.loads(path.read_text(encoding="utf-8")).get(key, [])
-    return [item for item in found if isinstance(item, dict) and isinstance(item.get("id"), str)]
-
-
-def prior_suggestions(out: Path, key: str = EARLIER_SUGGESTIONS) -> dict[str, list[dict[str, Any]]]:
-    """The staged list *key*'s task entries by task name, a shared page's under each of its tasks
-    too; a run suggestion goes to the master."""
-    found: dict[str, list[dict[str, Any]]] = {}
-    for item in _previous_suggestions(out, key):
-        if isinstance(item.get("task"), str) and "tasks" not in item:
-            names = [item["task"], *(n for n in item.get("page_tasks", []) if isinstance(n, str))]
-            for name in dict.fromkeys(names):
-                found.setdefault(name, []).append(item)
-    return found
-
-
-def prior_for(prior: dict[str, list[dict[str, Any]]], task: str, configuration: str) -> list[dict[str, Any]]:
-    """The earlier suggestions one task x configuration judges: its own, and any that name no configuration."""
-    return [item for item in prior.get(task, []) if item.get("configuration") in (None, configuration)]
-
-
-def prior_for_page(
-    prior: dict[str, list[dict[str, Any]]], index: dict[str, Any], unit: dict[str, Any]
-) -> list[dict[str, Any]]:
-    """The earlier suggestions a page judges: those of each of its tasks, and of the page as a whole."""
-    names = [index["tasks"][task_id]["name"] for task_id in unit["task_ids"]]
-    found = [
-        item
-        for name in dict.fromkeys([*names, page_name(index, unit)])
-        for item in prior_for(prior, name, unit["configuration"])
-    ]
-    return list({item["id"]: item for item in found}.values())
-
-
 def page_name(index: dict[str, Any], unit: dict[str, Any]) -> str:
-    """A page's task names joined, as its suggestions name their task."""
+    """A page's task names joined, as the briefs and reports name it."""
     return ", ".join(index["tasks"][task_id]["name"] for task_id in unit["task_ids"])
-
-
-def prior_run_suggestions(out: Path, key: str = EARLIER_SUGGESTIONS) -> list[dict[str, Any]]:
-    """The run entries of the staged list *key* this run can speak to: those on the whole run, which
-    name no tasks, and those naming one of its tasks; a benchmark's other issues wait for their tasks."""
-    names = {task["name"] for task in load_index(out)["tasks"].values()}
-    return [
-        item
-        for item in _previous_suggestions(out, key)
-        if isinstance(item.get("tasks"), list) and (not item["tasks"] or names.intersection(map(str, item["tasks"])))
-    ]
-
-
-def _measured_clause(row: dict[str, Any]) -> str:
-    """One measured verdict as a clause; the app's numbers, never recomputed here."""
-    label, verdict, tasks = one_line(row.get("label")), row.get("verdict"), one_line(row.get("tasks"))
-    if verdict == "too_few":
-        return f"{label}: too few shared tasks ({tasks})"
-    span = f" ({row['ci_low']:.3f} to {row['ci_high']:.3f})" if row.get("ci_low") is not None else ""
-    if verdict in ("improved", "regressed") and row.get("delta") is not None:
-        return f"{label} {verdict} by {row['delta']:.3f}{span} over {tasks} tasks"
-    numbers = f", difference {row['delta']:.3f}{span}" if row.get("delta") is not None else ""
-    gap = f", smallest detectable gap {row['mde']:.3f}" if row.get("mde") is not None else ""
-    return f"{label}: no detectable change over {tasks} tasks{numbers}{gap}"
-
-
-def measured_note(item: dict[str, Any]) -> str:
-    """The app's measured verdicts on a staged entry as one sentence, or nothing when it has none."""
-    rows = [row for row in item.get("measured") or [] if isinstance(row, dict)]
-    several = len({row.get("group_id") for row in rows}) > 1
-    clauses = [
-        _measured_clause(row) + (f" (run {one_line(row.get('group_id'))[:8]})" if several else "") for row in rows
-    ]
-    return f" Measured by the app: {'; '.join(clauses)}." if clauses else ""
-
-
-def measured_comparisons(out: Path) -> str:
-    """The verdicts of comparisons launched from the previous report, as one line or nothing."""
-    path = out / PREVIOUS_DIR / RECOMMENDATIONS_NAME
-    if not path.is_file():
-        return ""
-    return measured_note(json.loads(path.read_text(encoding="utf-8"))).strip()
-
-
-def do_not_raise(out: Path, names: Iterable[str] | None = None) -> list[str]:
-    """What the app says not to raise again, one clean line each, with why: all of it, or with
-    *names* those on one of those tasks or on the whole run."""
-    path = out / PREVIOUS_DIR / RECOMMENDATIONS_NAME
-    if not path.is_file():
-        return []
-    found = json.loads(path.read_text(encoding="utf-8")).get("do_not_raise", [])
-    wanted = None if names is None else set(names)
-    return [
-        f"{one_line(item.get('where'))}: {one_line(item.get('change'))} Why not: {one_line(item.get('reason'))}"
-        for item in found
-        if isinstance(item, dict)
-        and (wanted is None or not item.get("tasks") or wanted.intersection(map(str, item["tasks"])))
-    ]
 
 
 def configuration_folder(execution: dict[str, Any]) -> str:
@@ -437,14 +316,13 @@ def built_from(path: Path) -> str | None:
 
 
 def suggestion_rules() -> str:
-    """What a suggestion may never carry, stated once; every brief includes it."""
+    """What a suggestion may never carry, stated once; the comparison brief includes it."""
     return (PLUGIN_ROOT / "scripts" / "templates" / "SUGGESTION-RULES.md").read_text(encoding="utf-8").strip()
 
 
 def render(template: str, values: dict[str, str]) -> str:
-    """Fill a brief template's {{name}} slots, `{{suggestion_rules}}` from its one source."""
+    """Fill a brief template's {{name}} slots."""
     text = (PLUGIN_ROOT / "scripts" / "templates" / template).read_text(encoding="utf-8")
-    text = text.replace("{{suggestion_rules}}", suggestion_rules())
     for name, value in values.items():
         text = text.replace("{{" + name + "}}", value)
     return text

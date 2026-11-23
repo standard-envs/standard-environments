@@ -85,6 +85,21 @@ def test_the_comparison_brief_keeps_the_graders_answers_out_of_prompt_changes(tm
     assert " ".join(ra_common.suggestion_rules().split()) in brief
 
 
+def test_the_comparison_brief_asks_for_no_changes_verdicts_or_efficiency(tmp_path):
+    """Review (Sonnet, PR B): 0.21.0 reports suggest no changes and weigh no cost or time, and their
+    `recommendations.json` is empty, so the comparison asks for neither changes nor verdicts."""
+    inputs, out = tmp_path / "inputs", tmp_path / "out"
+    inputs.mkdir()
+    snapshot = {
+        "baseline_analysis_id": "a",
+        "sources": [source("a", [entry("one", 0)]), source("b", [entry("one", 1)])],
+    }
+    (inputs / "comparison.json").write_text(json.dumps(snapshot))
+    assert ra_fetch.main(["--comparison", "id", "--recorded", str(inputs), "--out", str(out), "--json"]) == 0
+    brief = (out / "briefs" / "comparison.md").read_text()
+    assert [w for w in ("Propose", "verdict", "efficiency", "recommendations.json") if w in brief] == []
+
+
 def test_draft_lineage_pairs_preserve_the_changed_revisions():
     """Edited-versus-committed experiments pair recorded lineage with explicit draft provenance."""
     before = {**entry("one", 0), "draft_revision_id": "old"}

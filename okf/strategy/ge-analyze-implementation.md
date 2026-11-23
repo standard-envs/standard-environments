@@ -75,6 +75,12 @@ declares which report files hold them in a `[findings]` table, so another analys
 `attempts` (run-analysis: `results.csv`), `misses` (`findings.json`, written by `ra_report finish`
 from the blocks it already parses) and `suggestions` (`recommendations.json`).
 
+Run-analysis 0.21.0 (2026-11-21, Analyze rework PR B) drops `suggestions` from its `[findings]`:
+each attempt carries a failure and grader analysis and the issues it met instead (issue #2341,
+`okf/architectures/run-analysis-plugin.md`). Its `findings.json` keeps `misses` empty and adds
+`issues` and `realism` rows the app does not read yet (plan PR C), so a 0.21.0 run fills
+`analysis_attempts` only, and the Analyze panel gets no new improvement issue or verdict from it.
+
 | Table | One row per | Read by |
 | --- | --- | --- |
 | `analysis_attempts` | Attempt the report read | Later coverage reads; nothing shows it yet |

@@ -123,25 +123,31 @@ def fetch(out, *groups):
     return ra_common.load_index(out)
 
 
+def attempt_for(execution):
+    """The typed fields a correct analysis of one attempt carries: the grader's score agreed with
+    when it passes the output, and left unscored otherwise, so no failure needs evidence."""
+    reward = execution["reward"]
+    line = ra_common.diagnosis()["pass_line"]
+    score = round(reward, 2) if reward is not None and reward > line else None
+    return {
+        "execution_id": execution["execution_id"],
+        "error_type": None if execution["passed"] else "infra_error",
+        "error_reason": "",
+        "failure_mode": "" if execution["passed"] else "image pull failed before the agent started",
+        "own_score": score,
+        "failures": [],
+        "grader": {"rating": "great" if score is not None else None, "missed": []},
+        "issues": [],
+    }
+
+
 def block_for(index, task_id):
     """The typed fields a correct analysis of a task carries."""
     return {
         "task_id": task_id,
-        "executions": [
-            {
-                "execution_id": e["execution_id"],
-                "error_type": None if e["passed"] else "infra_error",
-                "error_reason": "",
-                "failure_mode": "" if e["passed"] else "image pull failed before the agent started",
-                "strengths": ["cited each source"] if e["passed"] else [],
-                "weaknesses": [] if e["passed"] else ["never started"],
-            }
-            for e in index["executions"]
-            if e["task_id"] == task_id
-        ],
+        "executions": [attempt_for(e) for e in index["executions"] if e["task_id"] == task_id],
         "what_changed": "The rerun pulled the image and the agent finished.",
-        "improvement": "Retry image pulls before failing the job.",
-        "misses": [],
+        "realism": [],
     }
 
 

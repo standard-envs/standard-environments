@@ -11,7 +11,8 @@ files (`inputs.cas.toml`), what they hold (`scan.json`), the skill's plan for th
 which agents run, so the task's steps) and `case.toml`, all committed, plus the files themselves
 in `inputs/` for local runs (gitignored). `--criteria` adds the principal's notes on the recorded
 report as the case's own rubric rows (`criteria.toml`); `--replan <case>` records the plan of a
-case snapshotted before plans were recorded.
+case snapshotted before plans were recorded. `--trim <case> --keep <n>` cuts a round case to n of
+its members, each capability in turn, and stores them as the case's new inputs.
 
     uv run python packages/plugins/run-analysis/evals/generator/snapshot.py \
         --analysis 183ea869 --out packages/plugins/run-analysis/evals/generator/cases/<slug>
@@ -38,7 +39,7 @@ import sqlalchemy as sa
 from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.session import dispose_engine, get_sessionmaker
 from ge_api.db.tables import Analysis, JobSubmission, RunGroup, User
-from ge_api.plugin_inputs import StagingTarget, run_reads, stage_plugin_run, staging_target
+from ge_api.plugin_inputs import RESPONSES_FILE, StagingTarget, run_reads, stage_plugin_run, staging_target
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.settings import get_api_settings
 from ge_core.adapters.factory import build_services
@@ -57,7 +58,7 @@ FIXED_MTIME = 946684800
 #: Where the skill runs its fetch and plan on a case's inputs; throwaway, outside the repository.
 PLAN_WORK = Path.home() / ".cache" / "run-analysis-evals" / "plans"
 #: The plan's agent counts and groups a case records; the rest of ra_plan's output is per run.
-PLAN_FIELDS = ("groups", "helpers", "helper_agents", "master_agents", "check_agents", "total_agents")
+PLAN_FIELDS = ("groups", "helpers", "helper_agents", "master_agents", "total_agents")
 
 
 async def _one(model, column, prefix: str):
@@ -144,8 +145,8 @@ def _script(skill: Path, name: str, *args: str) -> dict:
 
 
 def plan_facts(found: Plugin, case: dict, inputs: Path) -> dict:
-    """The skill's own plan for a case's staged *inputs*: the app's fetch (and earlier
-    recommendations, when staged), then the skill's step 2, run in a throwaway folder."""
+    """The skill's own plan for a case's staged *inputs*: the app's fetch, then the skill's step 2,
+    run in a throwaway folder."""
     PLAN_WORK.mkdir(parents=True, exist_ok=True)
     forms = found.manifest.instruction.target
     target = [arg for item in case["target_ids"] for arg in forms[case["target"]].format(id=item).split()]
@@ -156,18 +157,18 @@ def plan_facts(found: Plugin, case: dict, inputs: Path) -> dict:
         if fetched.get("mode") == "comparison":
             # The comparison step is one agent; the skill's plan never runs for it.
             return {"mode": "comparison", "groups": [], "helpers": [], "helper_agents": 0, "master_agents": 0,
-                    "check_agents": 0, "total_agents": 1}  # fmt: skip
-        if (inputs / "previous-recommendations.json").is_file():
-            _script(skill, "ra_previous.py", "--file", str(inputs / "previous-recommendations.json"), "--out", out)
+                    "total_agents": 1}  # fmt: skip
         planned = _script(skill, "ra_plan.py", "--out", out)
         mode = json.loads((Path(out) / "run.json").read_text(encoding="utf-8"))["mode"]
     return {"mode": mode, **{name: planned[name] for name in PLAN_FIELDS}}
 
 
-def write_plan(found: Plugin, folder: Path) -> dict:
-    """Record the skill's plan for a case's local inputs as its plan.json; returns it."""
+def write_plan(found: Plugin, folder: Path, manifest: str | None = None) -> dict:
+    """Record the skill's plan for a case's local inputs as its plan.json, stamped with *manifest*
+    or else the pointer's; returns it."""
     case = generate.case_facts(folder)
-    stamps = {"plan_producer": f"run-analysis@{found.version}", "plan_inputs": generate.pointer_manifest(folder)}
+    inputs = manifest or generate.pointer_manifest(folder)
+    stamps = {"plan_producer": f"run-analysis@{found.version}", "plan_inputs": inputs}
     plan = plan_facts(found, case, folder / generate.LOCAL_INPUTS) | stamps
     generate.steps(plan)  # refuse a plan no task could be laid out from
     (folder / generate.PLAN).write_text(json.dumps(plan, indent=1, sort_keys=True) + "\n", encoding="utf-8")
@@ -241,6 +242,48 @@ def destination(out: Path, prefix: str, path: str) -> Path:
     return target
 
 
+def _ends_first(members: list[dict]) -> list[dict]:
+    """*members*, sorted by reward, taken from both ends in turn: lowest, highest, next lowest."""
+    taken, left, right = [], 0, len(members) - 1
+    while left <= right:
+        taken.append(members[left])
+        if left < right:
+            taken.append(members[right])
+        left, right = left + 1, right - 1
+    return taken
+
+
+def trimmed_round(responses: dict[str, dict], keep: int) -> tuple[dict[str, dict], set[str]]:
+    """A staged round's *responses* cut to *keep* members, each capability in turn and within one
+    its rewards' two ends first, so both outcomes stay; also the kept members' trial ids."""
+    (round_key,) = [key for key in responses if key.startswith("/rounds/")]
+    found = responses[round_key]
+
+    def reward(member: dict) -> float:
+        """The member trial's reward, an unscored trial below every score."""
+        value = responses[f"/trials/{member['trial_id']}"].get("reward")
+        return -1.0 if value is None else value
+
+    by_capability: dict[str, list[dict]] = {}
+    for member in sorted(found["members"], key=lambda m: (reward(m), m["trial_id"])):
+        # The primary capability, as `ra_fetch.task_identity` groups a task's attempts.
+        capabilities = responses[f"/tasks/{member['task_id']}"].get("capabilities") or []
+        primary = next((c["key"] for c in capabilities if c.get("primary")), "")
+        by_capability.setdefault(primary, []).append(member)
+    queues = [_ends_first(group) for _, group in sorted(by_capability.items())]
+    picked: list[dict] = []
+    while len(picked) < keep and any(queues):
+        for queue in queues:
+            if queue and len(picked) < keep:
+                picked.append(queue.pop(0))
+    ids = {member[name] for member in picked for name in ("job_id", "trial_id", "task_id")}
+    # A kept job's other trials stay too: `ra_fetch.job_executions` reads every trial a job lists.
+    ids |= {trial for member in picked for trial in responses[f"/jobs/{member['job_id']}"].get("trial_ids", [])}
+    kept = {key: value for key, value in responses.items() if key.split("/")[2] in ids}
+    kept[round_key] = {**found, "members": [member for member in found["members"] if member in picked]}
+    return kept, {member["trial_id"] for member in picked}
+
+
 async def _write_files(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:
     """Stream every file under *prefix* of a layer manifest into the folder *out*, emptied
     first; (files, bytes)."""
@@ -274,12 +317,33 @@ async def _stored_inputs(storage: ObjectStorage, manifest_digest: str, prefix: s
         return manifest_digest
     leaves = {entry.path: entry for entry in entries if entry.path != listed}
     for file in sorted(path for path in local.rglob("*") if path.is_file()):
-        name, size = f"{prefix}{file.relative_to(local).as_posix()}", file.stat().st_size
+        name = f"{prefix}{file.relative_to(local).as_posix()}"
         if name not in leaves:
-            with file.open("rb") as reader:
-                stored = await storage.put_stream(reader, size=size)
-            leaves[name] = LayerEntry(name, stored.digest, size)
+            leaves[name] = await _stored_leaf(storage, prefix, local, file)
     return (await storage.put_bytes(encode_layer_manifest(tuple(leaves.values())))).digest
+
+
+async def _stored_leaf(storage: ObjectStorage, prefix: str, local: Path, file: Path) -> LayerEntry:
+    """*file*, inside the folder *local*, put in the content store as a manifest leaf under *prefix*."""
+    size = file.stat().st_size
+    with file.open("rb") as reader:
+        stored = await storage.put_stream(reader, size=size)
+    return LayerEntry(f"{prefix}{file.relative_to(local).as_posix()}", stored.digest, size)
+
+
+def write_pointer(out: Path, manifest: str, prefix: str) -> None:
+    """Commit the content-store manifest naming a case's staged files, then mark them fetched."""
+    (out / generate.POINTER).write_text(f'manifest = "{manifest}"\nprefix = "{prefix}"\n', encoding="utf-8")
+    generate.mark_fetched(out)
+
+
+def write_case_scan(found: Plugin, out: Path, kind: str) -> None:
+    """Record what a case's local inputs hold (`scan.json`), with the digest the app takes of them."""
+    local = out / generate.LOCAL_INPUTS
+    files = sorted(p for p in local.rglob("*") if p.is_file())
+    generate.write_scan(out, *generate.scan_files(
+        (f.relative_to(local).as_posix(), f.stat().st_size, _reader(f)) for f in files),
+        input_digest=input_digest(found, kind, local))  # fmt: skip
 
 
 async def _write_tar(storage: ObjectStorage, manifest_digest: str, prefix: str, out: Path) -> tuple[int, int]:
@@ -335,13 +399,8 @@ async def snapshot(
     # The pointer names the staged files in the content store; the local copy serves runs here.
     local = out / generate.LOCAL_INPUTS
     count, size = await _write_files(services.storage, parts[0], prefix, local)
-    manifest = await _stored_inputs(services.storage, parts[0], prefix, local)
-    (out / generate.POINTER).write_text(f'manifest = "{manifest}"\nprefix = "{prefix}"\n', encoding="utf-8")
-    generate.mark_fetched(out)
-    files = sorted(p for p in local.rglob("*") if p.is_file())
-    generate.write_scan(out, *generate.scan_files(
-        (f.relative_to(local).as_posix(), f.stat().st_size, _reader(f)) for f in files),
-        input_digest=input_digest(found, target.spec.kind.value, local))  # fmt: skip
+    write_pointer(out, await _stored_inputs(services.storage, parts[0], prefix, local), prefix)
+    write_case_scan(found, out, target.spec.kind.value)
     found_report = await _one(Analysis, Analysis.analysis_id, report) if report else None
     if found_report is not None:
         async with get_sessionmaker()() as session:
@@ -385,11 +444,49 @@ async def replan(folder: Path) -> None:
     print(f"{folder.name}: {plan['total_agents']} agents, groups {plan['groups']}")
 
 
+async def trim(folder: Path, keep: int) -> None:
+    """Cut a round case's staged inputs to *keep* members (`trimmed_round`) and record them as its
+    new pointer, scan and plan; a later snapshot of the round stages every member again."""
+    root = plugins_root()
+    if root is None:
+        raise SystemExit("no plugins root: run from the repository with its .env")
+    found = plugin("run-analysis", root)
+    kind = generate.case_facts(folder)["target"]
+    if kind != AnalysisTarget.ROUND.value:
+        raise SystemExit(f"{folder.name}: --trim cuts a round's members, and this case stages a {kind}")
+    if not generate.inputs_current(folder):
+        await fetch_inputs(folder)
+    # The inputs stop matching the committed pointer here, so a failure below fetches them again.
+    (folder / generate.FETCHED).unlink()
+    local = folder / generate.LOCAL_INPUTS
+    staged = json.loads((local / RESPONSES_FILE).read_text(encoding="utf-8"))
+    responses, trials = trimmed_round(staged, keep)
+    (local / RESPONSES_FILE).write_text(json.dumps(responses, sort_keys=True), encoding="utf-8")
+    every = {m["trial_id"] for key, value in staged.items() if key.startswith("/rounds/") for m in value["members"]}
+    for run in [path for path in local.rglob("*") if path.is_dir() and path.name in every - trials]:
+        shutil.rmtree(run)
+    storage = build_services().storage
+    prefix = tomllib.loads((folder / generate.POINTER).read_text(encoding="utf-8"))["prefix"]
+    files = sorted(path for path in local.rglob("*") if path.is_file())
+    leaves = tuple([await _stored_leaf(storage, prefix, local, file) for file in files])
+    manifest = (await storage.put_bytes(encode_layer_manifest(leaves))).digest
+    # Planned before the pointer moves: a cut no plan can be laid out from leaves the case as it was.
+    plan = write_plan(found, folder, manifest)
+    write_case_scan(found, folder, kind)
+    write_pointer(folder, manifest, prefix)
+    print(f"{folder.name}: {len(trials)} of {len(every)} members kept; {plan['total_agents']} agents")
+
+
 async def _main(args: argparse.Namespace) -> None:
     """Resolve the target the arguments name, then snapshot it."""
     if args.replan:
         for folder in args.replan:
             await replan(folder)
+        return
+    if args.trim:
+        if args.keep is None or args.keep < 1:
+            raise SystemExit("--trim needs --keep, how many of the round's members the case keeps")
+        await trim(args.trim, args.keep)
         return
     if args.out is None or not (args.group or args.analysis or args.jobs):
         raise SystemExit("--out and --group, --jobs or --analysis are required, unless --replan")
@@ -411,6 +508,8 @@ def main() -> None:
     source.add_argument("--jobs", nargs="+", help="job ids or unique prefixes, all from one submitter")
     source.add_argument("--analysis", help="a recorded analysis whose target to reuse")
     source.add_argument("--replan", type=Path, nargs="+", help="case folders whose plan.json to record")
+    source.add_argument("--trim", type=Path, help="a round case folder to cut to --keep of its members")
+    parser.add_argument("--keep", type=int, help="with --trim: how many of the round's members the case keeps")
     parser.add_argument("--previous", help="stage this earlier analysis's recommendations")
     parser.add_argument("--report", help="with --group: a recorded analysis of the group to replay")
     parser.add_argument("--criteria", type=Path, help="the principal's notes on the report, as criteria rows")

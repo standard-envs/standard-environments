@@ -6,7 +6,7 @@ multi_step_reward_strategy = "final"
 
 [task]
 name = "run-analysis/ra-e105ef95"
-version = "0.17.0"
+version = "0.18.0"
 description = "GE Analyze explains one recorded benchmark run; the report is graded on the run-analysis quality rubric."
 keywords = ["run-analysis", "rubric", "rewardkit", "judge-grading", "ge-analyze"]
 
@@ -17,7 +17,7 @@ target_ids = ["ef9b980f-9589-49f0-803c-2d5ed338d6f0"]
 reference_analysis = "e105ef95-e790-4c0e-a34a-53d5e772e987"
 keyed = true
 multi_step = true
-agents = 3
+agents = 2
 difficulty = "hard"
 category = "run-analysis"
 
@@ -62,12 +62,7 @@ name = "master"
 [steps.agent]
 timeout_sec = 21600.0
 
-[[steps]]
-name = "suggestion-check"
-[steps.agent]
-timeout_sec = 21600.0
-
-# Harbor builds the grader from steps/suggestion-check/tests/ only, so the hidden criteria never reach
+# Harbor builds the grader from steps/master/tests/ only, so the hidden criteria never reach
 # the analyst's container. The run picks the judge; its network reaches the judge endpoints only.
 [steps.verifier]
 timeout_sec = 3600.0

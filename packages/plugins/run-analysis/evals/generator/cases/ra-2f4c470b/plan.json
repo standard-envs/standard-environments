@@ -1,89 +1,61 @@
 {
- "check_agents": 1,
  "groups": [
-  "data_analysis_modeling",
   "analysis_reasoning",
-  "research_information_retrieval",
-  "knowledge_question_answering",
   "content_transformation",
+  "data_analysis_modeling",
   "communication_support",
+  "knowledge_question_answering",
+  "research_information_retrieval",
   "safety_robustness"
  ],
- "helper_agents": 6,
+ "helper_agents": 3,
  "helpers": [
   {
-   "attempts": 40,
+   "attempts": 3,
    "brief": "helper-1.md",
    "capabilities": [
-    "data_analysis_modeling"
+    "analysis_reasoning",
+    "content_transformation"
    ],
-   "reports": [],
-   "tasks": 40
+   "reports": [
+    "analysis_reasoning"
+   ],
+   "tasks": 3
   },
   {
-   "attempts": 40,
+   "attempts": 3,
    "brief": "helper-2.md",
    "capabilities": [
+    "content_transformation",
     "data_analysis_modeling"
    ],
-   "reports": [],
-   "tasks": 40
+   "reports": [
+    "content_transformation",
+    "data_analysis_modeling"
+   ],
+   "tasks": 3
   },
   {
-   "attempts": 40,
+   "attempts": 4,
    "brief": "helper-3.md",
    "capabilities": [
-    "data_analysis_modeling"
-   ],
-   "reports": [],
-   "tasks": 40
-  },
-  {
-   "attempts": 40,
-   "brief": "helper-4.md",
-   "capabilities": [
-    "data_analysis_modeling",
-    "analysis_reasoning"
-   ],
-   "reports": [
-    "data_analysis_modeling"
-   ],
-   "tasks": 40
-  },
-  {
-   "attempts": 40,
-   "brief": "helper-5.md",
-   "capabilities": [
-    "analysis_reasoning"
-   ],
-   "reports": [],
-   "tasks": 40
-  },
-  {
-   "attempts": 40,
-   "brief": "helper-6.md",
-   "capabilities": [
-    "analysis_reasoning",
-    "research_information_retrieval",
-    "knowledge_question_answering",
-    "content_transformation",
     "communication_support",
+    "knowledge_question_answering",
+    "research_information_retrieval",
     "safety_robustness"
    ],
    "reports": [
-    "analysis_reasoning",
-    "research_information_retrieval",
-    "knowledge_question_answering",
-    "content_transformation",
     "communication_support",
+    "knowledge_question_answering",
+    "research_information_retrieval",
     "safety_robustness"
    ],
-   "tasks": 40
+   "tasks": 4
   }
  ],
  "master_agents": 1,
  "mode": "round",
- "plan_inputs": "sha256:015b3becfe7bf7413ee20149a4ced1e75f4fd96272ed612fcd6531c0eb5fa448",
- "plan_producer": "run-analysis@0.20.0",
- "total_agents": 8
+ "plan_inputs": "sha256:f690343d9587bd72d1888f4ed1dc3dff2536915933f8b5f818c3ef8be6c9b0a4",
+ "plan_producer": "run-analysis@0.21.0",
+ "total_agents": 4
 }
