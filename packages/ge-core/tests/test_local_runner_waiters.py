@@ -1058,6 +1058,9 @@ def test_handle_without_a_launch_nonce_retires_nothing_at_once(
 def test_handle_files_load_across_the_launch_nonce_change(tmp_path: Path) -> None:
     """A handle without `launch_nonce` loads with None, and one carrying a field
     this code does not know still loads, as the released reader needs."""
+    # Review finding declined (local-start-pass-intent): this pins the handle file
+    # contract across the deploy, not the retire; it fails if the field turns required
+    # or extras are forbidden, and the own-launch and relaunch tests hold the retire.
     runner = LocalHarborRunner(tmp_path / "runs")
     job_id = uuid4()
     runner.job_dir(job_id).mkdir(parents=True)

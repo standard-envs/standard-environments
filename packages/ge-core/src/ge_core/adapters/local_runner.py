@@ -526,8 +526,11 @@ class LocalHarborRunner:
             )
             if state is RuntimeState.UNKNOWN and supervisor_exited:
                 staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
-                # A caller that saw a stage passes its nonce or skips this proof, so a
-                # None *nonce* means no stage was seen; `staged_runtime` still guards.
+                # A caller that saw a stage passes its nonce or skips this proof; with
+                # no stage seen, a None *nonce* falls back to the handle's launch.
+                # Review finding declined (local-start-pass-intent): the launcher arms
+                # its reaper only after `_write_handle`, so its exit proof sees this
+                # nonce; an older handle beside a relaunch's intent is what this fences.
                 run_id = nonce or self._handle_launch_nonce(job_id)
                 if (
                     run_id is not None
@@ -536,11 +539,8 @@ class LocalHarborRunner:
                 ):
                     return RuntimeState.INACTIVE
             elif state is RuntimeState.UNKNOWN:
-                # A test-double or supervisor that died before claiming the
-                # nonce can leave launcher-owned intent beside a durable dead
-                # supervisor handle. Only the exact owner process may retire
-                # that state immediately, and only for the launch the handle
-                # names; every restart and nonce-less handle uses bounded expiry.
+                # Only the owner process retires an unclaimed intent beside a dead
+                # supervisor's handle, for the launch it names; others wait for expiry.
                 try:
                     handle = self.read_handle(job_id)
                 except Exception:  # noqa: BLE001 -- corrupt state fails closed

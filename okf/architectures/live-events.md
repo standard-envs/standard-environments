@@ -919,12 +919,12 @@ authorization and durable evidence rules.
    relaunch writes its own intent before its launch epoch exists. When the stage was
    gone or unreadable by the time its nonce was read, neither look uses that proof: the
    waiter only wakes the job, and the no-wait path re-reads runtime liveness without
-   that proof, so a stage that committed in between is watched as a live runtime. With
-   no observed nonce, the look retires only an intent whose nonce matches the handle's
-   `launch_nonce` (the launcher and the supervisor both write it), never one a relaunch
-   published after that handle. That path then runs the checks a
+   that proof and without retiring a launch intent this worker wrote, so a stage that
+   committed in between is watched as a live runtime. That path then runs the checks a
    look that saw no stage runs (a remaining stage waits for the next look and a launch
-   intent gets its deadline).
+   intent gets its deadline). A look that saw no stage retires only an intent whose nonce
+   matches the handle's `launch_nonce` (the launcher and the supervisor both write it),
+   never one a relaunch published after that handle.
    In-group members with an unreadable start identity remain armed as wake-hint-only
    subscriptions (no `waitpid`, supervisor-exit proof or retirement authority), proven
    mismatches or lost membership close without permanently consuming the bare PID, and

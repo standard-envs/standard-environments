@@ -41,3 +41,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because live-events.md changed two passages on local launch-intent retirement. Searched this note for launch intent, launch_nonce, RunHandle and supervisor with no hits; it makes no claim about local runtime recovery. Body not reread."
+- note: "okf/architectures/live-events.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T16:26:42.613697Z"
+  kind: reread
+  status: pass
+  method: "Reread the LocalSupervisorWaiters paragraph after the review: checked watch_surviving_runtime's stage-gone branch (probe_runtime_state, no retire) and _runtime_state_sync's no-stage branch (handle launch_nonce fallback)."
+  details: "The stage-gone sentence is restored to 'without retiring a launch intent this worker wrote', and the handle-nonce rule now sits on looks that saw no stage, which is where the code applies it."
