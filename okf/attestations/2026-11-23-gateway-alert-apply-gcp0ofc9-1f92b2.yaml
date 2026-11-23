@@ -1,0 +1,35 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:34:53.242657Z"
+  kind: reread
+  status: pass
+  method: "Read the new GE Cloud Run error log line paragraph in the Alerts section against infra/litellm/gcp/main.tf (cpu_idle = false), the gateway runbook's sections 1 and 5, and .github/workflows (only ci.yml mentions infra/litellm/gcp, running terraform test with -backend=false). The 2026-11-23 firing details come from the triage log search and were not re-read; whether the apply has run was not checked. The rest of the runbook was not re-read."
+  details: "Alerts section says the gateway ConnectTimeout firing matches the throttled-CPU failure #1892 targets, that its setting needs the manual apply, and how to check whether it ran."
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:40:23.165587Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gateway-alert paragraph after review against the gateway runbook section 1's serving-revision block (project, region, traffic query) and the cpu-throttling annotation the 2026-11-14 attestation read. The revision-level command was not run."
+  details: "The check names the project and reads each serving revision's cpu-throttling annotation."
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:42:13.427141Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gateway-alert paragraph's first sentence against the triage log search times (alert opened 00:26:52Z, ConnectTimeout 00:29:59Z)."
+  details: "The note no longer says the ConnectTimeout line opened the alert."
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:53:33.594333Z"
+  kind: reread
+  status: pass
+  method: "Re-read the revision-check sentence after review: a missing cpu-throttling annotation is treated like true, and traffic is re-read after the apply. Against Cloud Run's documented default as quoted in the review, not run live."
+  details: "A missing annotation counts as needing the apply; traffic is checked again after it."
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:59:42.918419Z"
+  kind: reread
+  status: pass
+  method: "Re-read the post-apply traffic sentence after review: it now names the update-traffic --to-latest command for the gateway service. Checked that gcloud run services update-traffic documents --to-latest at https://cloud.google.com/sdk/gcloud/reference/run/services/update-traffic (fetched 2026-11-23); the command was not run against the live service."
+  details: "The note says how to move pinned traffic to the newest revision."
