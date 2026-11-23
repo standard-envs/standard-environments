@@ -2885,7 +2885,8 @@ async def _rounds_owners(
     owners = (
         await session.execute(
             sa.select(CustomBenchmark.benchmark_id, CustomBenchmark.owner_id).where(
-                CustomBenchmark.benchmark_id == sa.any_(uuid_array(ran))
+                CustomBenchmark.benchmark_id
+                == sa.any_(uuid_array(b for b in ran if b is not None))
             )
         )
     ).all()
