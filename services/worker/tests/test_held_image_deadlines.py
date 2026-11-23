@@ -503,6 +503,160 @@ async def test_delivered_deadline_authorizes_one_probe(lane, sessions) -> None:
     )
 
 
+async def test_early_head_check_restores_an_uncleared_future_authorization(
+    lane, sessions
+) -> None:
+    """A future retry with no due time is restored before the head returns early."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(due_at=None, look_at=None)
+        )
+        await session.commit()
+    attempts = len(lane.runner.inspections)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    [row] = await _rows(sessions, [job_id])
+    assert row.runner_image_retry_at is not None
+    assert row.due_at == row.runner_image_retry_at
+    assert len(lane.runner.inspections) == attempts
+
+
+async def test_delivered_wake_rearms_even_for_legacy_prepare(lane, sessions) -> None:
+    """The old prepare activity restores the deadline after dispatcher delivery."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(
+                look_at=None,
+                due_at=sa.func.now() - timedelta(seconds=1),
+                runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+            )
+        )
+        await session.commit()
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    await activities.wake_due()
+    [delivered] = await _rows(sessions, [job_id])
+    assert delivered.look_at is None and delivered.due_at is None
+    assert client.woken == [f"job-{job_id}"]
+    assert await lane.service.prepare(job_id, "run-1") == 10
+    [retried] = await _rows(sessions, [job_id])
+    assert retried.runner_image_retry_at is not None
+    assert retried.due_at == retried.runner_image_retry_at
+
+
+async def test_interrupted_head_rehold_preserves_a_new_look(lane, sessions) -> None:
+    """A lost worker after re-hold leaves a dispatcher wake before registration."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(
+                look_at=None,
+                due_at=sa.func.now() - timedelta(seconds=1),
+                runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+            )
+        )
+        await session.commit()
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    await activities.wake_due()
+    [delivered] = await _rows(sessions, [job_id])
+    assert delivered.due_at is None and delivered.look_at is None
+    register = lane.service._held_preparation_token
+    calls = 0
+
+    async def lose_after_commit(*args, **kwargs):
+        """Let the preflight succeed, then lose the post-commit registration."""
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise RuntimeError("lost")
+        return await register(*args, **kwargs)
+
+    lane.service._held_preparation_token = lose_after_commit
+    with pytest.raises(RuntimeError, match="lost"):
+        await lane.service.prepare_wait(job_id, "run-1")
+    lane.service._held_preparation_token = register
+    [interrupted] = await _rows(sessions, [job_id])
+    assert interrupted.runner_image_retry_at is not None
+    assert interrupted.due_at is None and interrupted.look_at is not None
+    client.woken.clear()
+    await activities.wake_due()
+    assert client.woken == [f"job-{job_id}"]
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    [recovered] = await _rows(sessions, [job_id])
+    assert recovered.due_at == recovered.runner_image_retry_at
+
+
+async def test_relock_miss_after_delivery_does_not_strand_replacement(
+    lane, sessions
+) -> None:
+    """A replacement bind clears the old retry before the old look can re-lock."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    [job_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(
+                look_at=None,
+                due_at=sa.func.now() - timedelta(seconds=1),
+                runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+            )
+        )
+        await session.commit()
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    await activities.wake_due()
+    [delivered] = await _rows(sessions, [job_id])
+    assert delivered.due_at is None and delivered.look_at is None
+    take_token = lane.service._held_preparation_token
+
+    async def replace_after_check(*args, **kwargs):
+        """Release the old owner and bind the new one after the token check."""
+        token = await take_token(*args, **kwargs)
+        async with sessions() as session:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == job_id)
+                .values(workflow_run_id=None)
+            )
+            await session.commit()
+        assert await lane.service.bind(job_id, "run-2") is True
+        return token
+
+    lane.service._held_preparation_token = replace_after_check
+    attempts = len(lane.runner.inspections)
+    assert await lane.service.prepare_wait(job_id, "run-1") is True
+    [replacement] = await _rows(sessions, [job_id])
+    assert replacement.workflow_run_id == "run-2"
+    assert replacement.runner_image_held_at is None
+    assert replacement.runner_image_retry_at is None and replacement.due_at is None
+    assert len(lane.runner.inspections) == attempts
+
+
 async def test_old_sweep_and_deadline_consume_only_one_probe(lane, sessions) -> None:
     """Concurrent old and new wakes authorize only one inspection of a head."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]

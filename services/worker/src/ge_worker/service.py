@@ -6438,6 +6438,8 @@ class JobService:
                         )
                 if held and row is not None:
                     group = _held_image_group_of(row)
+                    # Review: a re-hold commits this new look before registration;
+                    # its delivered wake restores a future retry's due time.
                     row.look_at = sa.func.clock_timestamp()
                     wake_dispatcher_on_commit(session.sync_session)
             await session.commit()
