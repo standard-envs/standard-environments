@@ -1135,11 +1135,32 @@ class JobService:
                     raise CredentialUnusable(
                         f"{name} price expired before gateway launch"
                     )
+                estimated_usd = pledge_quote.estimated_usd
+                if pledge_quote.child_count > 1:
+                    sibling_estimated_usd = await session.scalar(
+                        sa.select(sa.func.sum(JobSubmission.estimated_usd))
+                        .select_from(RunGroupJob)
+                        .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
+                        .outerjoin(
+                            JobGatewayRoute,
+                            JobGatewayRoute.job_id == RunGroupJob.job_id,
+                        )
+                        .where(
+                            RunGroupJob.group_id == pledge_quote.group_id,
+                            RunGroupJob.job_id != job.job_id,
+                            JobGatewayRoute.token_id.is_(None),
+                        )
+                    )
+                    estimated_usd += sibling_estimated_usd or 0.0
+                    if not math.isfinite(estimated_usd):
+                        raise CredentialUnusable(
+                            f"{name} price expired before gateway launch"
+                        )
                 try:
                     await enforce_ceiling(
                         self._services.meter,
                         user_id=job.submitted_by,
-                        estimated_usd=pledge_quote.estimated_usd,
+                        estimated_usd=estimated_usd,
                     )
                 except SpendRefused as exc:
                     raise CredentialUnusable(

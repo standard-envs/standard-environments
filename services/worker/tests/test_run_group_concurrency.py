@@ -45,6 +45,7 @@ from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
+from ge_core.ports.meter import CostRecord
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
@@ -380,6 +381,9 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
         "legacy-cache-write-higher",
         "multi-higher",
         "multi-within",
+        "multi-ceiling-over",
+        "multi-ceiling-within",
+        "additional-over-ceiling",
     ],
 )
 async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
@@ -387,7 +391,12 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
 ) -> None:
     """Refresh only an unminted quote that expired while its campaign filled."""
     user_id = users["contributor"]
-    multiple_children = case in {"multi-higher", "multi-within"}
+    multiple_children = case in {
+        "multi-higher",
+        "multi-within",
+        "multi-ceiling-over",
+        "multi-ceiling-within",
+    }
     task_count = 2 if multiple_children else 1
     task_artifacts = []
     for ordinal in range(task_count):
@@ -426,7 +435,14 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
 
     lifecycle = PerJobGateway()
     runner = FakeRunner()
-    meter = NoopCostMeter(MeterSettings(default_max_job_usd=2.0))
+    meter = NoopCostMeter(
+        MeterSettings(
+            default_max_job_usd=2.0,
+            default_balance_usd=(
+                2.0 if case in {"multi-ceiling-over", "multi-ceiling-within"} else None
+            ),
+        )
+    )
     service = make_service(
         session,
         runner,
@@ -460,6 +476,19 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     upstream = model if case == "borrowed" else f"openai/{model_id}"
     endpoint = f"https://api.{provider.value}.com/v1/models"
     original_estimate = 0.5 if multiple_children else 1.5
+    additional_estimated_usd = 0.3 if case == "additional-over-ceiling" else 0.0
+    original_base_estimate = (
+        0.9
+        if case == "additional-over-ceiling"
+        else 0.4
+        if case == "multi-ceiling-within"
+        else original_estimate
+    )
+    if additional_estimated_usd:
+        original_estimate = original_base_estimate + additional_estimated_usd
+    original_model_rates = (
+        (1e-6, 4e-6) if case == "multi-ceiling-within" else (1e-6, 3e-6)
+    )
     original_cache_rates = (0.2e-6, 0.4e-6)
     initial_observed_at = (
         pledged_at - PRICE_MAX_AGE - timedelta(seconds=1)
@@ -478,9 +507,9 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         legacy = case.startswith("legacy-")
         if not legacy:
             job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] = {
-                "base_estimated_usd": original_estimate,
+                "base_estimated_usd": original_base_estimate,
                 "estimated_tokens": 100_000,
-                "additional_estimated_usd": 0.0,
+                "additional_estimated_usd": additional_estimated_usd,
             }
         route = JobGatewayRoute(
             job_id=job.job_id,
@@ -495,8 +524,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
             provider=credential.provider,
             upstream_model=upstream,
             deployment_alias=login_deployment_alias(credential.credential_id, upstream),
-            input_cost_per_token=1e-6,
-            output_cost_per_token=3e-6,
+            input_cost_per_token=original_model_rates[0],
+            output_cost_per_token=original_model_rates[1],
             cache_read_input_token_cost=original_cache_rates[0],
             cache_creation_input_token_cost=original_cache_rates[1],
             catalog_endpoint=endpoint,
@@ -554,6 +583,40 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     elif case == "legacy-cache-write-higher":
         refreshed_rates = (0.5e-6, 2.5e-6)
         refreshed_cache_rates = (0.1e-6, 0.5e-6)
+    elif case == "multi-ceiling-over":
+        refreshed_rates = (2e-6, 3e-6)
+    elif case == "multi-ceiling-within":
+        refreshed_rates = (0.5e-6, 3.5e-6)
+
+    if case in {"multi-ceiling-over", "multi-ceiling-within"}:
+        single_candidate = 0.5 if case == "multi-ceiling-over" else 0.4
+        group_candidate = single_candidate * len(jobs)
+        other_spend = 1.25 if case == "multi-ceiling-over" else 1.05
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.0)).allowed
+        await meter.record(
+            CostRecord(trial_id=uuid4(), user_id=user_id, cost_usd=other_spend)
+        )
+        single_decision = await meter.check_ceiling(
+            user_id=user_id, estimated_usd=single_candidate
+        )
+        group_decision = await meter.check_ceiling(
+            user_id=user_id, estimated_usd=group_candidate
+        )
+        remaining_at_fire = 0.75 if case == "multi-ceiling-over" else 0.95
+        assert single_decision.allowed
+        assert single_decision.remaining_usd == pytest.approx(remaining_at_fire)
+        assert group_decision.allowed is (case == "multi-ceiling-within")
+        assert group_decision.remaining_usd == pytest.approx(remaining_at_fire)
+        if case == "multi-ceiling-within":
+            assert not (
+                await meter.check_ceiling(user_id=user_id, estimated_usd=1.0)
+            ).allowed
+
+    if case == "additional-over-ceiling":
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.8)).allowed
+        assert not (
+            await meter.check_ceiling(user_id=user_id, estimated_usd=2.1)
+        ).allowed
 
     class AccountListing:
         """Return the current price when the worker asks the saved account."""
@@ -672,16 +735,44 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     await session.commit()
 
     assert set(await service.admit()) == {job.job_id for job in jobs}
-    for job, route in zip(jobs, routes, strict=True):
+    for ordinal, (job, route) in enumerate(zip(jobs, routes, strict=True)):
         assert job.workflow_run_id is not None
         await service.launch(job.job_id, job.workflow_run_id)
         await session.refresh(job)
         await session.refresh(route)
+        if case == "multi-ceiling-within" and ordinal == 0:
+            assert route.token_id is not None
+            await meter.record(
+                CostRecord(
+                    trial_id=uuid4(),
+                    job_id=job.job_id,
+                    user_id=user_id,
+                    cost_usd=0.4,
+                )
+            )
+            single_decision = await meter.check_ceiling(
+                user_id=user_id, estimated_usd=0.4
+            )
+            group_decision = await meter.check_ceiling(
+                user_id=user_id, estimated_usd=0.8
+            )
+            assert single_decision.allowed
+            assert single_decision.remaining_usd == pytest.approx(0.55)
+            assert not group_decision.allowed
+            assert group_decision.remaining_usd == pytest.approx(0.55)
 
     should_read = (
         legacy
         or multiple_children
-        or case in {"expired", "unavailable", "unpriced", "over-ceiling", "borrowed"}
+        or case
+        in {
+            "expired",
+            "unavailable",
+            "unpriced",
+            "over-ceiling",
+            "borrowed",
+            "additional-over-ceiling",
+        }
     )
     assert account_calls == (
         [(credential.credential_id, False)] * len(jobs) if should_read else []
@@ -691,12 +782,22 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         if case == "borrowed"
         else []
     )
-    repriced = case in {"expired", "borrowed", "legacy-lower", "multi-within"}
+    repriced = case in {
+        "expired",
+        "borrowed",
+        "legacy-lower",
+        "multi-within",
+        "multi-ceiling-within",
+    }
     expected_launches = len(jobs) if repriced or case == "fresh" else 0
     assert len(runner.submissions) == len(lifecycle.prepared) == expected_launches
     assert all(call.model == model for call in lifecycle.prepared)
     if not expected_launches:
         assert lifecycle.registered == []
+    if case == "multi-ceiling-over":
+        assert all(route.token_id is None for route in routes)
+    if case == "multi-ceiling-within":
+        assert all(route.token_id is not None for route in routes)
     for job, route in zip(jobs, routes, strict=True):
         assert route.credential_secret_ref == admitted_ref
         if expected_launches:
@@ -716,13 +817,16 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         ) == (
             (*refreshed_rates, *refreshed_cache_rates)
             if repriced
-            else (1e-6, 3e-6, *original_cache_rates)
+            else (*original_model_rates, *original_cache_rates)
         )
-        assert job.estimated_usd == pytest.approx(
-            1.8
+        expected_estimate = (
+            0.4
+            if case == "multi-ceiling-within"
+            else 1.8
             if repriced and not legacy and not multiple_children
             else original_estimate
         )
+        assert job.estimated_usd == pytest.approx(expected_estimate)
 
 
 @pytest.mark.parametrize("max_concurrency", [None, 1])

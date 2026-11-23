@@ -91,7 +91,8 @@ store estimate inputs in `ge_own_key_budget` inside the existing
 recomputes the estimate, and checks the account ceiling before minting. On
 acceptance it stores the fresh route prices and revised estimate together.
 Each child of a multi-task pledge stays at or below its admitted estimate,
-preserving the original total across concurrent refreshes.
+preserving the original total across concurrent refreshes. The ceiling check
+includes the estimate for each task whose gateway key is still unminted.
 Legacy pledges without those inputs can refresh only when every refreshed price
 component is no higher than its stored counterpart; the worker checks their
 original estimate against the account ceiling as the upper bound. A failed or

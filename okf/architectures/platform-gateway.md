@@ -452,13 +452,14 @@ unreleased. New jobs store `ge_own_key_budget` in the existing
 additional estimate. The worker closes its read transaction before fetching a
 fresh quote from the original account. When that account lists an eligible model
 without a fresh price, admission can borrow its matching public OpenRouter rate.
-Before minting, the worker rechecks the route and credential, recomputes the
-estimate from those inputs, and calls the same account-ceiling check as
-submission. On acceptance it stores refreshed route prices and revised
-`JobSubmission.estimated_usd` together. Each child of a
-multi-child pledge is limited to its admitted estimate even when siblings
-refresh concurrently. A legacy job without
-saved inputs can refresh only when each input, output, cache-read and cache-write
+Before minting, the worker rechecks the route and credential and recomputes the
+estimate from those inputs. The submission ceiling check takes this estimate
+plus the recorded estimates of siblings whose gateway keys are still unminted.
+The meter accounts for recorded spend from activated siblings. On acceptance it
+stores refreshed route prices and revised `JobSubmission.estimated_usd`
+together. Each child of a multi-child pledge is limited to its admitted estimate
+even when siblings refresh concurrently. A legacy job without saved inputs can
+refresh only when each input, output, cache-read and cache-write
 price is no higher than its stored counterpart; the existing estimate remains
 the upper bound checked against the same account ceiling before minting. A
 failed or unpriced lookup, ceiling refusal, higher legacy rate, missing,

@@ -61,3 +61,24 @@
   status: pass
   method: "Read the held-pledge paragraph against worker quote preparation, admit_own_key_price and ModelCatalogService.own_key_catalog."
   details: "Documented the existing public OpenRouter fallback for an eligible account listing missing a fresh price."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T03:55:56.980963Z"
+  kind: reread
+  status: pass
+  method: "Read the quote refresh sections against gateway activation and the meter call, including the original child membership query."
+  details: "Verified the same ceiling check now sums the refreshed child estimate and the stored estimates of unminted siblings."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T03:55:56.980963Z"
+  kind: reread
+  status: pass
+  method: "Read the quote refresh sections against gateway activation and the meter call, including the original child membership query."
+  details: "Verified the same ceiling check now sums the refreshed child estimate and the stored estimates of unminted siblings."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T03:55:57.835795Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaigns guide and its authoring note against the pending-sibling estimate in worker launch."
+  details: "The guide names which tasks count toward the launch ceiling before their gateway keys are issued."
