@@ -595,6 +595,10 @@ async def resolve_regrade_roots(
                 trial_count=root_counts.get(root.trial.job_id)
                 if root.trial.job_id is not None
                 else None,
+                # Review finding shown invalid (source count untested): a source-only
+                # regrade's walk stops at its own trial, whose job names the source, so
+                # test_regrade_evidence_counts_a_source_only_regrades_jobs_once reads
+                # this field; set to None, the source job's count drops and it fails.
                 source_trial_count=root_counts.get(root.source_agent_job_id)
                 if root.source_agent_job_id is not None
                 else None,
