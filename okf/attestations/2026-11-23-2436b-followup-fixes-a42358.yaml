@@ -70,3 +70,9 @@
   kind: reread
   status: pass
   method: "Read both notes against the changed ingest: the shared source-count read and the source-proof paragraph; both directly cover results.py."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T03:28:53.675157Z"
+  kind: reread
+  status: pass
+  method: "Re-read for the preload note: the count is passed to the failure check and the proof; decided provenance is excluded."
