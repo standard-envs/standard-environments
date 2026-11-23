@@ -131,3 +131,10 @@
   status: pass
   method: "Reread the Pinned tasks on Community bullet against cancel_unpaired_jobs' union: a tile with no group finds the campaign's groups that ran its task through RunGroupAttemptExecution before locking them FOR KEY SHARE; the started_jobs check spares a started job and stops an admitted one."
   details: "Named the reopened tile's queued retry, found by exact task id through the campaign's groups."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-23T22:30:03.097397Z"
+  kind: reread
+  status: pass
+  method: "Reread the Pinned tasks on Community bullet against cancel_unpaired_jobs: every campaign group that ran a departed task is read (RunGroupAttemptExecution.task_id == the tile's task), so a retry an earlier group queued is found even while another join holds the tile, and started_jobs classifies from the durable Batch handle (agent or grader) as well as the projected reference."
+  details: "Named every group that ran the departed task and the durable handle's agent stage."

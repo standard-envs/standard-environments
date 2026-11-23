@@ -36,6 +36,7 @@ from ge_api.db.tables import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
+    RunnerHandle,
     Task,
 )
 from ge_api.deps import get_session
@@ -508,6 +509,79 @@ async def test_removing_a_reopened_task_cancels_the_retry_its_group_queued(
     await _order(client, benchmark_id, tasks[1:], tasks)
 
     assert await _stamped(session, {replacement}) == {replacement}
+
+
+async def test_removing_a_task_spares_an_agent_the_durable_handle_shows_running(
+    client, session, users, fake_catalogs
+) -> None:
+    """Batch stores a RUNNING agent before the worker projects its reference, so the
+    edit reads the durable handle and lets that run finish."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    job_id = (await _cells(session, started["campaign_id"]))[0].job_id
+    job = await session.get(JobSubmission, job_id)
+    assert job is not None
+    job.status, job.environment = RunStatus.RUNNING, "gcpbatch"
+    job.external_ref = _batch_handle("SCHEDULED")
+    session.add(
+        RunnerHandle(
+            job_id=job_id, provider="gcpbatch", handle=_batch_handle("RUNNING")
+        )
+    )
+    await session.commit()
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, {job_id}) == set()
+
+
+async def test_removing_a_task_cancels_a_retry_an_earlier_group_queued(
+    client, session, users, fake_catalogs
+) -> None:
+    """A retry its owner queued after the campaign gave the task back is cancelled even
+    once another join holds the reopened tile."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=3)
+    started = await _start(client, benchmark_id, run)
+    group_id = UUID(started["group_id"])
+    [failed] = await _task_jobs(session, started, tasks[0])
+    job = await session.get(JobSubmission, failed)
+    assert job is not None
+    await _finish(session, job, RunStatus.FAILED, **RETRYABLE)
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.job_id == failed)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    await reconcile_campaigns(session)
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry",
+        headers=as_user(USER),
+        json={"idempotency_key": "reopened-retry", "max_replacements": 2},
+    )
+    assert retried.status_code == 202, retried.text
+    [replacement] = await _task_jobs(session, started, tasks[0])
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(await _other_run(client, session, run), 0, 0, "join"),
+        headers=as_user(OTHER),
+    )
+    assert joined.status_code == 202, joined.text
+    claim = (await _cells(session, started["campaign_id"]))[0]
+    assert (claim.task_id, str(claim.group_id)) == (
+        tasks[0],
+        joined.json()["group_id"],
+    )
+
+    await _order(client, benchmark_id, tasks[1:], tasks)
+
+    assert await _stamped(session, {replacement, claim.job_id}) == {
+        replacement,
+        claim.job_id,
+    }
 
 
 async def test_removing_a_task_while_its_retry_is_queued_cancels_the_retry(

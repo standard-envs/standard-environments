@@ -317,8 +317,8 @@ async def cancel_unpaired_jobs(
         return
     _, tiles, _, paired = _pairing(uuid_array(listing))
     unpaired = ~sa.exists().where(paired)
-    # A tile the campaign gave back holds no group, so a retry its group queued for the
-    # task is found through the campaign's groups that ran it, by exact task id.
+    # A task's earlier group may still hold a retry while another join holds the tile,
+    # and a tile the campaign gave back names none, so every group that ran it is read.
     departing = sa.union(
         sa.select(tiles.c.group_id, tiles.c.task_id).where(
             unpaired, tiles.c.group_id.is_not(None)
@@ -327,7 +327,7 @@ async def cancel_unpaired_jobs(
         .join(RunGroup, RunGroup.group_id == RunGroupAttemptExecution.group_id)
         .where(
             unpaired,
-            tiles.c.group_id.is_(None),
+            RunGroupAttemptExecution.task_id == tiles.c.task_id,
             RunGroup.campaign_id == tiles.c.campaign_id,
         ),
     ).subquery()

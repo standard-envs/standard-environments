@@ -21,7 +21,6 @@ from ge_api.db.tables import (
 )
 from ge_api.services.sandbox_stage import job_started
 from ge_core.config import RunnerEnvironment
-from ge_core.gcp_batch.handle import BatchPhase
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
 
@@ -138,8 +137,8 @@ def started_job(job: JobSubmission) -> bool:
 async def started_jobs(
     session: AsyncSession, jobs: Sequence[JobSubmission]
 ) -> set[UUID]:
-    """The ids of *jobs* whose work has started, a Batch job whose durable handle
-    already names its grader counting as started before its projection does."""
+    """The ids of *jobs* whose work has started, a Batch job whose durable handle is
+    ahead of its projection counting as started, its agent's or its grader's."""
     started = {job.job_id for job in jobs if started_job(job)}
     running_batch = [
         job.job_id
@@ -149,12 +148,16 @@ async def started_jobs(
         and job.environment == RunnerEnvironment.GCPBATCH.value
     ]
     if running_batch:
+        durable = await session.execute(
+            sa.select(
+                JobSubmission.job_id,
+                sa.cast(durable_batch_handle(), sa.Text),
+            ).where(JobSubmission.job_id.in_(running_batch))
+        )
         started.update(
-            await session.scalars(
-                sa.select(JobSubmission.job_id).where(
-                    JobSubmission.job_id.in_(running_batch),
-                    durable_batch_handle()["phase"].astext == BatchPhase.GRADER.value,
-                )
-            )
+            job_id
+            for job_id, handle in durable
+            if handle is not None
+            and job_started(RunnerEnvironment.GCPBATCH.value, RunStatus.RUNNING, handle)
         )
     return started

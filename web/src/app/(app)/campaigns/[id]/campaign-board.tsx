@@ -167,7 +167,10 @@ export function CampaignBoard({
     identity.userId,
     campaignId,
     liveStatus ?? stored.data?.status,
-    tiles.map((tile) => `${tile.ordinal}:${tile.taskId}`).join(","),
+    // A Library campaign's ordinals never move, so only a Community list keys the read.
+    stored.data?.customBenchmarkId
+      ? tiles.map((tile) => `${tile.ordinal}:${tile.taskId}`).join(",")
+      : "",
   );
   const rows = comparison.data?.rows;
   const standing = useMemo(() => campaignStanding(tiles, rows ?? []), [tiles, rows]);

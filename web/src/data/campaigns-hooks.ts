@@ -50,8 +50,8 @@ export function useCampaignTasks(userId: string, campaignId: string, enabled: bo
   });
 }
 
-/** The run groups a ladder ranks against, read per status and tile order, so a finish
- *  ranks on current rows and a member edit on current ordinals. */
+/** The run groups a ladder ranks against, read per status and the tiles' order, so a
+ *  finish ranks on current rows and a Community member edit on current ordinals. */
 export function useCampaignComparison(
   userId: string,
   campaignId: string,

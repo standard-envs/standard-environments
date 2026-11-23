@@ -771,7 +771,11 @@ describe("the finish", () => {
   it("rereads the ladder when a member edit moves the tiles' ordinals", async () => {
     const first = finished(0, 0.5, { taskId: "aaaaaaaa-4444-4444-8444-444444444444" });
     const second = finished(1, 0.25, { taskId: "bbbbbbbb-4444-4444-8444-444444444444" });
-    const { rerender, client } = renderBoard(campaign(), [first, second], [run("other", 2, 0.5)]);
+    const { rerender, client } = renderBoard(
+      campaign({ customBenchmarkId: "33333333-3333-4333-8333-333333333333" }),
+      [first, second],
+      [run("other", 2, 0.5)],
+    );
     await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1));
 
     zero.tiles = [
@@ -785,6 +789,21 @@ describe("the finish", () => {
     );
 
     await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps a Library campaign's ladder when a pledge adds a tile", async () => {
+    const { rerender, client } = renderBoard(campaign(), [finished(0, 0.5)]);
+    await waitFor(() => expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1));
+
+    zero.tiles = [finished(0, 0.5), tile(1, { state: "claimed" })];
+    rerender(
+      <QueryClientProvider client={client}>
+        <CampaignBoard campaignId={ID} duplicateOf={null} />
+      </QueryClientProvider>,
+    );
+
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(campaignsApi.fetchCampaignComparison).toHaveBeenCalledTimes(1);
   });
 
   it("moves to the replica's status with no second read", async () => {
