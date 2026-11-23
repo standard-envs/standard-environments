@@ -674,6 +674,14 @@ async def test_sweep_skips_cancel_requested_head(lane, sessions, already_due) ->
     )
     assert await activities.retry_held_preparation() == 1
     assert client.woken == [f"job-{successor.job_id}"]
+    probes = len(lane.runner.inspections)
+    assert await lane.service.prepare_wait(successor.job_id, "run-1") is True
+    assert len(lane.runner.inspections) == probes + 1
+    [old_head] = await _rows(sessions, [head.job_id])
+    assert (
+        old_head.status is RunStatus.PENDING
+        and old_head.cancel_requested_at is not None
+    )
 
 
 async def test_settlement_authorizes_head_when_only_follower_is_waiting(
