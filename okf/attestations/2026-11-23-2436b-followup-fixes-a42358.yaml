@@ -1,0 +1,24 @@
+- note: "okf/architectures/live-events.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T01:38:01.888743Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events for the two new retry update triggers; run-outcome-classification for the shared count read in ingest; pre-push-reviews for the run()/review surface."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T01:38:01.888743Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events for the two new retry update triggers; run-outcome-classification for the shared count read in ingest; pre-push-reviews for the run()/review surface."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T01:38:01.888743Z"
+  kind: reread
+  status: pass
+  method: "Re-read live-events for the two new retry update triggers; run-outcome-classification for the shared count read in ingest; pre-push-reviews for the run()/review surface."
+- note: "okf/architectures/in-app-docs.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T01:39:04.730460Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by live-events' requires after the trigger sentence was added; not re-read."

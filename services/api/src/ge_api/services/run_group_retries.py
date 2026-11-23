@@ -944,6 +944,9 @@ class _RegradeEvidence:
                     if source_trial.job_id is not None
                     else None
                 )
+                # `trial_payloads` holds only source-only candidates' jobs, which the
+                # branch above answers; here `own_payloads` is empty, so no payload
+                # length can stand in for a count the calculator validated.
                 refusal = source_agent_refusal(
                     source_trial.harbor_payload,
                     source_agent_requests(source_trial.harbor_payload, count),

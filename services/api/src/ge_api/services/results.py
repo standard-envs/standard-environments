@@ -1692,8 +1692,10 @@ async def _regrade_source_failure(
     trial_result: Mapping[str, Any],
     reward_errors: Mapping[str, Any] | None,
     scored_error: bool,
+    source_counts: Mapping[UUID, int] | None = None,
 ) -> AttemptFailure | None:
-    """Resolve the retained source failure before classifying a new grade."""
+    """Resolve the retained source failure before classifying a new grade; the caller
+    may pass the validated counts it already read for the same source."""
     if has_provenance_decision(provenance):
         if failure := provenance_failure(provenance):
             return failure
@@ -1730,8 +1732,12 @@ async def _regrade_source_failure(
         if proof_job_id is None and retry_of_trial_id is not None:
             parent = await session.get(Trial, retry_of_trial_id)
             proof_job_id = parent.job_id if parent is not None else None
-        counts = await source_job_trial_counts(
-            session, [proof_job_id] if proof_job_id is not None else []
+        counts = (
+            source_counts
+            if source_counts is not None
+            else await source_job_trial_counts(
+                session, [proof_job_id] if proof_job_id is not None else []
+            )
         )
         if source_agent_refusal(
             source_payload,
@@ -2027,6 +2033,20 @@ async def ingest_trial_result(
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
     )
+    # One count read for the source, shared by the failure check and the proof below.
+    reused_counts: Mapping[UUID, int] = {}
+    if lineage is not None and grading_only:
+        proof_job_id = lineage.source_agent_job_id
+        if proof_job_id is None and lineage.retry_of_trial_id is not None:
+            parent = await session.get(Trial, lineage.retry_of_trial_id)
+            proof_job_id = parent.job_id if parent is not None else None
+        counted = [
+            job_id
+            for job_id in (proof_job_id, lineage.source_job_id)
+            if job_id is not None
+        ]
+        if counted:
+            reused_counts = await source_job_trial_counts(session, counted)
     source_failure = (
         await _regrade_source_failure(
             session,
@@ -2038,6 +2058,7 @@ async def ingest_trial_result(
             trial_result=scrubbed_trial,
             reward_errors=reward_errors,
             scored_error=scored_error,
+            source_counts=reused_counts or None,
         )
         if grading_only and lineage is not None
         else None
@@ -2051,23 +2072,17 @@ async def ingest_trial_result(
                     session, {lineage.source_agent_job_id}
                 )
             ).get(lineage.source_agent_job_id, [])
-            source_counts = await source_job_trial_counts(
-                session, [lineage.source_agent_job_id]
-            )
             source_requests = (
                 source_agent_requests(
                     source_payloads[0],
-                    source_counts.get(lineage.source_agent_job_id),
+                    reused_counts.get(lineage.source_agent_job_id),
                 )
                 if len(source_payloads) == 1
                 else None
             )
         elif lineage.source_payload is not None and lineage.source_job_id is not None:
-            source_counts = await source_job_trial_counts(
-                session, [lineage.source_job_id]
-            )
             source_requests = source_agent_requests(
-                lineage.source_payload, source_counts.get(lineage.source_job_id)
+                lineage.source_payload, reused_counts.get(lineage.source_job_id)
             )
     if not source_requests:
         # Zero answered calls prove nothing; the recorded counts decide.
