@@ -165,11 +165,7 @@ export function credentialListingRefusal(
     // A row that cannot list (488) is not a launch problem; the roster catalog decides.
     if (listing.freshness === "unavailable" && listing.reason === "listing_unsupported") continue;
     if (listing.freshness === "unavailable") {
-      const reason =
-        catalogUnavailableReasonLabel(listing.reason, route?.provider) ??
-        listing.reason ??
-        "catalog unavailable";
-      return `${label}: ${reason}`;
+      return `${label}: ${catalogUnavailableText(listing.reason, route?.provider)}`;
     }
     // A fresh listing is the whole account (Codex r3): the selected model
     // must still be in it and available.
@@ -443,6 +439,24 @@ export function agentOffersByokModel(
       candidate.catalog.freshness !== "unavailable",
   );
   return route !== undefined && routeListsModel(route, providerModelId);
+}
+
+/** True when the own-key route on `credentialId` read its catalog and lacks the model;
+ *  an unreadable catalog proves no absence (PR 2688 r5). */
+export function ownKeyRouteLacksModel(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+  credentialId: string | undefined,
+): boolean {
+  if (!agent || !providerModelId || !credentialId) return false;
+  const route = (agent.modelRoutes ?? []).find(
+    (candidate) => isByokRoute(candidate) && candidate.credentialId === credentialId,
+  );
+  return (
+    route !== undefined &&
+    route.catalog.freshness !== "unavailable" &&
+    !routeListsModel(route, providerModelId)
+  );
 }
 
 /** Whether an own-key route's catalog lists this model as available. */
@@ -721,4 +735,12 @@ export function catalogUnavailableReasonLabel(
   }
   if (!Object.hasOwn(CATALOG_UNAVAILABLE_REASON_LABEL, reason)) return undefined;
   return CATALOG_UNAVAILABLE_REASON_LABEL[reason as CatalogUnavailableReason];
+}
+
+/** Why a key's catalog could not be read, as a launch refusal shows it after the key's label. */
+export function catalogUnavailableText(
+  reason: CatalogUnavailableReason | string | undefined,
+  provider?: CredentialProvider,
+): string {
+  return catalogUnavailableReasonLabel(reason, provider) ?? reason ?? "catalog unavailable";
 }

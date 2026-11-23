@@ -51,6 +51,7 @@ import {
   gatewayPickPastPage,
   agentForCredential,
   catalogUnavailableReasonLabel,
+  catalogUnavailableText,
   credentialChoicesCap,
   credentialListingRefusal,
   isByokRoute,
@@ -116,13 +117,34 @@ function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
   };
 }
 
-/** Why a gateway target cannot run: its key, by label, or the platform gateway does not
- *  offer the picked model (T14b). */
+/** Why a gateway target cannot run its pick: its key is gone or its catalog unreadable, or the key
+ *  (by label) or the platform gateway does not offer the model (T14b). */
 function routeLacksModelRefusal(agent: AgentRosterEntry, target: RunTargetSelection): string {
   if (!target.providerModelId) return "The selected model is no longer offered on this route.";
   const route = ownKeyRoute(agent, target);
-  const name = route ? (route.credentialLabel ?? "This key") : "The platform gateway";
-  return `${name} does not offer ${target.providerModelId}; pick a model it lists or another key.`;
+  if (credentialRemoved(agent, target)) return "The selected credential is no longer available.";
+  const lacks = `does not offer ${target.providerModelId}; pick a model it lists or another key.`;
+  if (!route) return `The platform gateway ${lacks}`;
+  const label = route.credentialLabel ?? "This key";
+  if (route.catalog.freshness === "unavailable") {
+    return `${label}: ${catalogUnavailableText(route.catalog.reason, route.provider)}`;
+  }
+  return `${label} ${lacks}`;
+}
+
+/** True when the target's key is one the roster no longer carries as an own-key route, native
+ *  sign-in or the credential withSatisfyingCredential puts on a native pick (PR 2688 r3, r5). */
+function credentialRemoved(agent: AgentRosterEntry, target: RunTargetSelection): boolean {
+  const id = target.credentialId;
+  if (id === undefined || ownKeyRoute(agent, target)) return false;
+  return id !== agent.satisfyingCredentialId && !agent.credentialChoices?.some((choice) => choice.credentialId === id);
+}
+
+/** A gateway-routed target's key refusal, or null when it names no key or its key lists the pick. */
+function gatewayCredentialRefusal(agent: AgentRosterEntry, target: RunTargetSelection): string | null {
+  if (target.credentialId === undefined) return null;
+  if (agentOffersByokModel(agent, target.providerModelId, target.credentialId)) return null;
+  return routeLacksModelRefusal(agent, target);
 }
 
 /** The own-key route a gateway target's credential names, or undefined on the platform gateway. */
@@ -449,18 +471,7 @@ export function runTargetRefusal(
       return NO_LONGER_OFFERED_REFUSAL;
     }
     const credentialRefusal = gatewayRouted
-      ? target.credentialId !== undefined
-        ? agentOffersByokModel(
-            agent,
-            target.providerModelId,
-            target.credentialId,
-          )
-          ? null
-          : ownKeyRoute(agent, target)
-            ? routeLacksModelRefusal(agent, target)
-            : // withSatisfyingCredential skips gateway routes, so this id was a key now removed (PR 2688 r3).
-              "The selected credential is no longer available."
-        : null
+      ? gatewayCredentialRefusal(agent, target)
       : nativeCredentialRefusal(agent, target, vaultCredentials);
     if (credentialRefusal) {
       return credentialRefusal;

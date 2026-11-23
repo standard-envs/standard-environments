@@ -291,6 +291,19 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     expect(screen.getByRole("status", { name: "goose model selection" })).toHaveTextContent("✓ Selected model");
   });
 
+  it("does not mark a pick not offered when the key's catalog could not be read (PR 2688 r5)", () => {
+    const row = routedAt();
+    const unread = {
+      ...row,
+      modelRoutes: row.modelRoutes?.map((route) => ({
+        ...route,
+        catalog: { state: "gateway_proven" as const, choices: [], freshness: "unavailable" as const, reason: "provider_timeout" as const },
+      })),
+    };
+    render(<AgentSelector {...selectorRoster([unread])} targets={[OWN_KEY_TARGET]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
+  });
+
   it("asks each key again when a later roster row lands", async () => {
     const load = vi.fn<LoadCredentialModels>(async () => ({
       items: BOTH.map((id) => model(id)),

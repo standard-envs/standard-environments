@@ -15,7 +15,7 @@ import type {
   UnreadableAgent,
 } from "@/contracts";
 import {
-  agentOffersByokModel,
+  ownKeyRouteLacksModel,
   agentOffersGatewayModel,
   agentOffersModel,
   agentOffersSelfHostedModel,
@@ -1802,11 +1802,7 @@ export function AgentSelector({
                       source={pickerSource}
                       devUserId={devUserId}
                       credentialListings={credentialListings}
-                      notOffered={
-                        Boolean(target.providerModelId) &&
-                        byokRoutes.some((route) => route.credentialId === target.credentialId) &&
-                        !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
-                      }
+                      notOffered={ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId)}
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
                         // so catalog-bound controls still render (Devin, PR 388).

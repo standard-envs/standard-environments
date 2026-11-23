@@ -1120,6 +1120,24 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
       "The selected credential is no longer available.",
     );
   });
+
+  it("says the key is gone, not the platform, when a removed key's model is on no route (PR 2688 r5)", () => {
+    expect(runTargetRefusal([goose], [{ ...pick("cred-removed"), providerModelId: "vendor/c" }])).toBe(
+      "The selected credential is no longer available.",
+    );
+  });
+
+  it("gives an unreadable key catalog's reason instead of a missing model (PR 2688 r5)", () => {
+    const unread = {
+      ...goose,
+      modelRoutes: goose.modelRoutes?.map((route) =>
+        route.credentialId === "cred-second"
+          ? { ...route, catalog: { state: "gateway_proven" as const, choices: [], freshness: "unavailable" as const, reason: "provider_timeout" as const } }
+          : route,
+      ),
+    };
+    expect(runTargetRefusal([unread], [pick("cred-second")])).toBe("Second: The provider timed out.");
+  });
 });
 
 describe("runTargetRefusal for a gateway pick past the roster's embedded page", () => {

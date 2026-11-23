@@ -574,7 +574,7 @@ it("names the model a saved pick's key does not list", async () => {
     roles: [{ role: "triage", clis: ["langgraph"], ...triage, gateway: "litellm" }],
   };
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
-  vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(roled);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(roled);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
   vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
   stubAgentRoster({ items: [LANGGRAPH_ROSTER] });
@@ -591,6 +591,11 @@ it("names the model a saved pick's key does not list", async () => {
       "anthropic_api_key_main does not offer anthropic/claude-opus-5-5; pick a model it lists or another key.",
     ),
   ).toBeInTheDocument();
+  // The refused pick also blocks Save, so it cannot be stored again (PR 2688 r5).
+  const button = screen.getByRole("button", { name: "Save" });
+  expect(button).toBeDisabled();
+  await userEvent.click(button);
+  expect(save).not.toHaveBeenCalled();
 });
 
 /** An admin opens a run under recent runs and saves one of its kept files. */

@@ -5029,7 +5029,7 @@ describe("stored CLI lists (main VM)", () => {
   const renderCard = (
     row: AgentRosterEntry,
     target: RunTargetSelection = card,
-    onTargetsChange = vi.fn(),
+    onTargetsChange = vi.fn<(targets: readonly RunTargetSelection[]) => void>(),
   ) => {
     render(
       <AgentSelector
@@ -5074,7 +5074,12 @@ describe("stored CLI lists (main VM)", () => {
       harness: "codex", harnessVersion: "0.158.0", credentialId: CREDENTIAL_ID, credentialSource: "byo_oauth",
     };
     const row = codex(
-      { freshness: "fresh", listedRelease: "0.159.3", models: [listed("gpt-6.1-sol"), listed("gpt-5.4")] },
+      {
+        freshness: "fresh",
+        listedRelease: "0.159.3",
+        models: [listed("gpt-6.1-sol"), listed("gpt-5.4")],
+        choices: ["gpt-6.1-sol", "gpt-5.4"],
+      },
       { listedVersion: "0.158.0" },
     );
     const onTargetsChange = vi.fn();
@@ -5097,7 +5102,7 @@ describe("stored CLI lists (main VM)", () => {
       codex({ freshness: "fresh", models: [listed("gpt-5.4")], choices: ["gpt-5.4"] }),
     );
     const picks = onTargetsChange.mock.calls.flatMap(([targets]) =>
-      (targets as RunTargetSelection[]).map((target) => target.providerModelId),
+      targets.map((target) => target.providerModelId),
     );
     expect(picks).not.toContain("gpt-5.4");
   });
