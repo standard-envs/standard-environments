@@ -287,6 +287,47 @@ def test_checkpoint_encoding_and_retry_marking_live_in_one_place():
     )
 
 
+def test_a_refused_put_lands_in_the_failed_file(tmp_path, monkeypatch):
+    """main() records a refused group with retry=1, so the next deploy retries it."""
+    checkpoint_file = tmp_path / "checkpoint"
+    checkpoint_file.write_text(encode_checkpoint([GROUP], 0, False))
+    failed = tmp_path / "failed"
+    monkeypatch.setenv("GE_ERROR_REPORTING_TOKEN", "token")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Read the group, then refuse its update."""
+        if request.method == "GET":
+            return httpx.Response(200, json={"name": GROUP, "resolutionStatus": "OPEN"})
+        return httpx.Response(403, json={"error": {"message": "denied"}})
+
+    real = httpx.Client
+
+    def client(**options):
+        """The client main() builds, over the recording transport."""
+        return real(
+            base_url=options["base_url"],
+            headers=options["headers"],
+            timeout=options["timeout"],
+            transport=httpx.MockTransport(handler),
+        )
+
+    monkeypatch.setattr("scripts.resolve_error_groups.httpx.Client", client)
+    assert (
+        main(
+            [
+                "--checkpoint",
+                str(checkpoint_file),
+                "--failed-file",
+                str(failed),
+                "--base",
+                "https://e.test",
+            ]
+        )
+        == 0
+    )
+    assert failed.read_text() == f"{GROUP}\t0\t1"
+
+
 def test_a_refused_put_is_a_retryable_failure():
     """A PUT refusal raises, so the checkpoint keeps the group for the next deploy."""
 

@@ -192,11 +192,10 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
     last = Outcome.model_validate_json(path.read_text()) if path.exists() else Outcome(state="needs_you")
     if state == "ready" and last.pr_url is None:
         raise ValueError("ready needs a published pull request: run `finish publish` first")
-    if state == "ready" and last.state == "needs_you" and not last.marker_failed:
+    if state == "ready" and last.state == "needs_you":
+        if last.marker_failed:
+            raise ValueError("the last publish's Error-Group marker was not updated: republish to record it")
         raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
-    if last.marker_failed and state == "ready":
-        # Keep the marker failure beside the round note; the fix is up, its group is not.
-        note = f"{note}\n{last.note}".strip()
     return _write(
         out,
         last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note), "marker_failed": False}),

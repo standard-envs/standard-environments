@@ -470,8 +470,8 @@ def test_a_failed_pr_create_after_the_push_ends_needs_you(repo, run_dir, target,
     assert Outcome.model_validate_json((run_dir / "out" / OUTCOME).read_text()).state == "needs_you"
 
 
-def test_a_marker_only_failure_still_reports_ready(repo, run_dir, target, signed_in, gh):
-    """The branch and PR went up; only the marker edit failed, so the fix is up."""
+def test_a_marker_only_failure_refuses_ready(repo, run_dir, target, signed_in, gh):
+    """The fix is up but its group is not recorded, so ready waits for a republish."""
     evidence = run_dir / "out" / "evidence"
     evidence.mkdir(parents=True)
     (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
@@ -479,8 +479,8 @@ def test_a_marker_only_failure_still_reports_ready(repo, run_dir, target, signed
     gh.open_url = URL
     gh.edit_fail = "HTTP 422"
     assert publish_in(repo, run_dir, target).state == "needs_you"
-    outcome = report(run_dir / "out", state="ready", rounds=1, note="")
-    assert outcome.state == "ready" and outcome.pr_url == URL
+    with pytest.raises(ValueError, match="marker was not updated"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
 
 
 def test_ready_is_refused_after_a_failed_publish(repo, run_dir, target, gh, signed_in):
