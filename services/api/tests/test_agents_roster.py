@@ -3057,6 +3057,8 @@ async def test_a_saved_meta_sign_in_makes_muse_code_available(
     muse = next(e for e in response.json()["items"] if e["name"] == "muse-code")
     assert muse["state"] == "available"
     assert muse["model_catalog"]["state"] == "runtime_default"
+    assert muse["model_catalog"]["choices"] == []
+    assert muse["model_catalog"]["prefix"] == "meta"
 
 
 def test_every_harness_the_runner_hands_a_sign_in_file_offers_a_sign_in() -> None:
