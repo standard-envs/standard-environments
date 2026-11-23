@@ -2037,8 +2037,8 @@ async def ingest_trial_result(
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
     )
-    # One count read: passed to `_regrade_source_failure` for its legacy branch, and
-    # used by the proof below; decided provenance is excluded by the gate.
+    # One count read for both consumers; a decided provenance is excluded by the gate
+    # unless an agent record still needs the proof below.
     reused_counts: Mapping[UUID, int] | None = None
     if (
         lineage is not None

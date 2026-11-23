@@ -72,7 +72,7 @@ def _tables(
     )
 
 
-#: Each table's watched columns after this migration (its key, then the new fact).
+#: Each table's newly watched columns; `_function` pairs old and new rows by `job_id`.
 WATCHED = (
     ("jobs", ("n_total_trials",)),
     ("job_gateway_routes", ("judge_model",)),

@@ -2651,6 +2651,7 @@ async def test_a_source_only_regrade_ingest_reads_its_source_count_once(
 ) -> None:
     """Ingesting a source-only regrade counts its source's trials once for both
     consumers: the failure check and the proof decision share the preloaded count."""
+    from ge_api.db.tables import TrialReward
     from ge_api.services.results import _TrialEvidence, ingest_trial_result
 
     group_id, tasks, jobs = await _group(
@@ -2702,10 +2703,24 @@ async def test_a_source_only_regrade_ingest_reads_its_source_count_once(
             submitted_by=USER,
             _evidence=_TrialEvidence(
                 authority="batch_attested",
-                agent_record={"n_input_tokens": 10},
+                agent_record={
+                    "agent_result": {
+                        "n_input_tokens": 0,
+                        "n_cache_tokens": 0,
+                        "n_output_tokens": 0,
+                    },
+                    "agent_execution": {"finished_at": "2026-11-21T06:01:00Z"},
+                },
             ),
         )
     finally:
         sa.event.remove(connection.sync_connection, "before_cursor_execute", count)
 
     assert len(counts_sent) == 1, counts_sent
+    # The proof saw the shared count: without it the zero-counter agent would be an
+    # unanswered one and the reward would be errored.
+    assert set(
+        await session.scalars(
+            sa.select(TrialReward.status).where(TrialReward.trial_id == graded.trial_id)
+        )
+    ) == {"scored"}

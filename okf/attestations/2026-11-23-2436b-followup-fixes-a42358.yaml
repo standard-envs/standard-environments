@@ -76,3 +76,9 @@
   kind: reread
   status: pass
   method: "Re-read for the preload note: the count is passed to the failure check and the proof; decided provenance is excluded."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T06:19:09.698703Z"
+  kind: reread
+  status: pass
+  method: "Re-read for the preload exception: a decided provenance still preloads when an agent record needs the proof; the note's source-proof rule is unchanged."
