@@ -245,6 +245,9 @@ def test_an_open_pr_with_no_new_marker_leaves_its_body_alone(repo, run_dir, targ
 
 def test_an_open_pr_read_failure_keeps_the_url(repo, run_dir, target, signed_in, gh):
     """A body that cannot be read leaves the run needing the user, but the PR URL is known."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
     (repo / "a.txt").write_text("fixed\n")
     gh.open_url = URL
     gh.body_fail = "HTTP 502"
@@ -460,6 +463,19 @@ def test_a_failed_pr_create_after_the_push_ends_needs_you(repo, run_dir, target,
     assert (done.state, done.branch, done.pr_url) == ("needs_you", BRANCH, None)
     assert "502" in (done.note or "")
     assert Outcome.model_validate_json((run_dir / "out" / OUTCOME).read_text()).state == "needs_you"
+
+
+def test_a_marker_only_failure_still_reports_ready(repo, run_dir, target, signed_in, gh):
+    """The branch and PR went up; only the marker edit failed, so the fix is up."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "fix.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.edit_fail = "HTTP 422"
+    assert publish_in(repo, run_dir, target).state == "needs_you"
+    outcome = report(run_dir / "out", state="ready", rounds=1, note="")
+    assert outcome.state == "ready" and outcome.pr_url == URL
 
 
 def test_ready_is_refused_after_a_failed_publish(repo, run_dir, target, gh, signed_in):

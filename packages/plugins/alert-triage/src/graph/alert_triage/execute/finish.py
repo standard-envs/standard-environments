@@ -32,6 +32,8 @@ class Outcome(BaseModel):
     pr_url: str | None = None
     rounds: int = 0
     note: str = ""
+    #: The branch and PR went up; only the marker update failed, so `report` may still be ready.
+    marker_failed: bool = False
 
 
 def _child_env() -> dict[str, str]:
@@ -88,15 +90,19 @@ class OpenPullRequestRefused(RuntimeError):
 
 
 def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body: str) -> str:
-    """The branch's open pull request, opened now when it has none; its URL."""
+    """The branch's pull request URL, opened when it has none; an open one gets its marker
+    rewritten, and a failed read or edit raises `OpenPullRequestRefused` with that URL."""
     found = _gh(
         repo, "pr", "view", branch, "--repo", target.repo, "--json", "url,state", "-q", 'select(.state=="OPEN").url'
     )
     if found.returncode == 0 and found.stdout.strip():
+        marker = re.search(r"(?m)^Error-Group:.*$", body)
+        if marker is None:
+            # A run that names no group leaves the open PR's body as it stands.
+            return found.stdout.strip()
         current = _gh(repo, "pr", "view", branch, "--repo", target.repo, "--json", "body", "-q", ".body")
         if current.returncode != 0:
             raise OpenPullRequestRefused(f"gh pr view body failed: {current.stderr.strip()}", found.stdout.strip())
-        marker = re.search(r"(?m)^Error-Group:.*$", body)
         existing = current.stdout
         if marker is None:
             # A run that names no group leaves the open PR's body as it stands.
@@ -168,8 +174,17 @@ def publish(
     try:
         url = _open_pull_request(repo, target, branch, title, body)
     except OpenPullRequestRefused as error:
-        # The branch is pushed and the PR exists; keep its URL for the next Run again.
-        return _write(out, Outcome(state="needs_you", branch=branch, pr_url=error.url, note=redact(str(error))))
+        # The branch is pushed and the PR exists; only the marker update failed.
+        return _write(
+            out,
+            Outcome(
+                state="needs_you",
+                branch=branch,
+                pr_url=error.url,
+                note=redact(str(error)),
+                marker_failed=True,
+            ),
+        )
     except RuntimeError as error:
         # The branch is pushed, so Run again continues it and opens the pull request then.
         return _write(out, Outcome(state="needs_you", branch=branch, note=redact(str(error))))
@@ -182,7 +197,7 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
     last = Outcome.model_validate_json(path.read_text()) if path.exists() else Outcome(state="needs_you")
     if state == "ready" and last.pr_url is None:
         raise ValueError("ready needs a published pull request: run `finish publish` first")
-    if state == "ready" and last.state == "needs_you":
+    if state == "ready" and last.state == "needs_you" and not last.marker_failed:
         raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
     return _write(out, last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note)}))
 

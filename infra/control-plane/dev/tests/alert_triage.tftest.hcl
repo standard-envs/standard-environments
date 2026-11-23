@@ -58,6 +58,10 @@ override_resource {
 run "the_job_reads_exactly_the_five_secrets_the_step_names" {
   command = plan
 
+  variables {
+    main_vm_enabled = true
+  }
+
   assert {
     condition = (
       toset([for grant in google_secret_manager_secret_iam_member.plugin_run_reads_alert_triage_secrets : grant.secret_id]) == toset([
