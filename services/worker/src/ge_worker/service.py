@@ -44,7 +44,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 from uuid import UUID
 
 import httpx
@@ -116,6 +116,11 @@ from ge_api.services.gate import (
     record_gate_result,
 )
 from ge_api.services.gateway_cleanup import request_gateway_cleanup
+from ge_api.services.gateway_cleanup_selection import (
+    cleanup_selected,
+    cleanup_version,
+    retained_cleanup_versions,
+)
 from ge_api.services.gateway_login_models import (
     ensure_login_model,
     sweep_stale_login_models,
@@ -283,6 +288,7 @@ from ge_core.models.model_shapes import (
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugin_trigger import google_token
+from ge_core.ports.gateway_cleanup import CleanupRequest, CleanupResult, CleanupVersion
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoute,
@@ -1455,13 +1461,18 @@ class JobService:
             )
 
     async def _release_job_routes(
-        self, session: AsyncSession, tried: set[UUID], refused: list[UUID]
+        self,
+        session: AsyncSession,
+        tried: set[UUID],
+        refused: list[UUID],
+        *,
+        request: CleanupRequest | None = None,
+        attempted: set[CleanupVersion] | None = None,
+        refused_versions: list[CleanupVersion] | None = None,
+        successful_versions: set[CleanupVersion] | None = None,
     ) -> int:
         """Release one page of the keys of finished jobs, skipping those *tried* this
         pass; a refused release joins *refused*."""
-        # Review (the per-route release backoff is gone) does not hold: it was a rate
-        # cap with no incident (c8195fa87, 2026-08-30), removed under rule 12; an ask is
-        # an event that ends the failure wait, and `release_attempts` counts each try.
         jobs = list(
             await session.scalars(
                 sa.select(JobSubmission)
@@ -1469,7 +1480,13 @@ class JobService:
                 .where(
                     JobSubmission.deployment == self.deployment,
                     JobGatewayRoute.released_at.is_(None),
-                    sa.not_(JobGatewayRoute.job_id == sa.any_(uuid_array(tried))),
+                    (
+                        cleanup_selected(JobGatewayRoute, request, attempted or ())
+                        if request is not None
+                        else sa.not_(
+                            JobGatewayRoute.job_id == sa.any_(uuid_array(tried))
+                        )
+                    ),
                     # A running job keeps its key and its login's entry: an entry gone
                     # under a live key falls through to the operator's key.
                     JobSubmission.status.in_(
@@ -1484,6 +1501,14 @@ class JobService:
                 .with_for_update(of=JobGatewayRoute, skip_locked=True)
             )
         )
+        versions = [
+            cleanup_version(job.gateway_route)
+            if job.gateway_route is not None
+            else None
+            for job in jobs
+        ]
+        if attempted is not None:
+            attempted.update(version for version in versions if version is not None)
         released = await asyncio.gather(
             *(self._release_gateway_route(job) for job in jobs)
         )
@@ -1496,6 +1521,13 @@ class JobService:
         refused.extend(
             job.job_id for job, ok in zip(jobs, released, strict=True) if not ok
         )
+        for version, ok in zip(versions, released, strict=True):
+            if version is None:
+                continue
+            if ok and successful_versions is not None:
+                successful_versions.add(version)
+            elif not ok and refused_versions is not None:
+                refused_versions.append(version)
         return len(jobs)
 
     # -- run -------------------------------------------------------------
@@ -6953,6 +6985,11 @@ class JobService:
         lifecycle: GatewayRouteLifecycle,
         tried: set[UUID],
         refused: list[UUID],
+        *,
+        request: CleanupRequest | None = None,
+        attempted: set[CleanupVersion] | None = None,
+        refused_versions: list[CleanupVersion] | None = None,
+        successful_versions: set[CleanupVersion] | None = None,
     ) -> int:
         """Revoke one page of ended plugin keys, skipping those *tried* this pass; a
         refusal joins *refused*."""
@@ -6963,8 +7000,14 @@ class JobService:
                 .where(
                     PluginRunGatewayRoute.released_at.is_(None),
                     PluginRunGatewayRoute.ended_at.is_not(None),
-                    sa.not_(
-                        PluginRunGatewayRoute.route_id == sa.any_(uuid_array(tried))
+                    (
+                        cleanup_selected(
+                            PluginRunGatewayRoute, request, attempted or ()
+                        )
+                        if request is not None
+                        else sa.not_(
+                            PluginRunGatewayRoute.route_id == sa.any_(uuid_array(tried))
+                        )
                     ),
                 )
                 .order_by(PluginRunGatewayRoute.created_at)
@@ -6972,6 +7015,9 @@ class JobService:
                 .with_for_update(of=PluginRunGatewayRoute, skip_locked=True)
             )
         )
+        versions = [cleanup_version(route) for route in routes]
+        if attempted is not None:
+            attempted.update(versions)
         revoked = await asyncio.gather(
             *(self._revoke_plugin_route(lifecycle, route) for route in routes)
         )
@@ -6980,21 +7026,41 @@ class JobService:
         refused.extend(
             route.route_id for route, ok in zip(routes, revoked, strict=True) if not ok
         )
+        for version, ok in zip(versions, revoked, strict=True):
+            if ok and successful_versions is not None:
+                successful_versions.add(version)
+            elif not ok and refused_versions is not None:
+                refused_versions.append(version)
         return len(routes)
 
     # Review (PR 2305, split bulk gateway cleanup out of JobService) stands: main's
     # `sweep_gateway_routes`, `_sweep_ended_plugin_routes` and `purge_log_contexts`
     # already lived here beside `_release_gateway_route` and `_revoke_plugin_route`,
     # and CLAUDE.md sets no file-size limit; moving the release family is its own PR.
-    async def run_gateway_cleanup(self) -> int:
-        """Release the keys of finished runs, then delete stale login entries and
-        revoked log contexts; a refusal raises once the rest is done."""
+    @overload
+    async def run_gateway_cleanup(self, request: None = None) -> int:
+        """Keep the legacy pass's count and generic refusal contract."""
+        ...
+
+    @overload
+    async def run_gateway_cleanup(self, request: CleanupRequest) -> CleanupResult:
+        """Return exact cleanup outcomes for workflow-held retry versions."""
+        ...
+
+    async def run_gateway_cleanup(
+        self, request: CleanupRequest | None = None
+    ) -> int | CleanupResult:
+        """Clean keys before entries and contexts, returning versioned outcomes or
+        the legacy count and refusal."""
         lifecycle = self._services.gateway_route_lifecycle
         jobs_tried: set[UUID] = set()
         plugins_tried: set[UUID] = set()
         refused_routes: list[UUID] = []
         refused_entries: list[str] = []
         refused_contexts: list[UUID] = []
+        attempted: set[CleanupVersion] = set()
+        refused_versions: list[CleanupVersion] = []
+        successful_versions: set[CleanupVersion] = set()
         done = 0
 
         async def pages(
@@ -7022,10 +7088,17 @@ class JobService:
             return 0
 
         # Keys before entries: an entry a live key still names must outlive that key.
-        await pages(end_judges)
+        if request is None or request.include_new:
+            await pages(end_judges)
         await pages(
             functools.partial(
-                self._release_job_routes, tried=jobs_tried, refused=refused_routes
+                self._release_job_routes,
+                tried=jobs_tried,
+                refused=refused_routes,
+                request=request,
+                attempted=attempted,
+                refused_versions=refused_versions,
+                successful_versions=successful_versions,
             )
         )
         if lifecycle is not None:
@@ -7035,6 +7108,10 @@ class JobService:
                     lifecycle=lifecycle,
                     tried=plugins_tried,
                     refused=refused_routes,
+                    request=request,
+                    attempted=attempted,
+                    refused_versions=refused_versions,
+                    successful_versions=successful_versions,
                 )
             )
             await pages(
@@ -7042,6 +7119,10 @@ class JobService:
                     sweep_stale_login_models,
                     lifecycle=lifecycle,
                     refused=refused_entries,
+                    request=request,
+                    attempted=attempted,
+                    refused_versions=refused_versions,
+                    successful_versions=successful_versions,
                 ),
                 refused_entries,
             )
@@ -7050,9 +7131,35 @@ class JobService:
                 purge_revoked_job_log_contexts,
                 secret_store=self._services.secrets,
                 refused=refused_contexts,
+                request=request,
+                attempted=attempted,
+                refused_versions=refused_versions,
+                successful_versions=successful_versions,
             ),
             refused_contexts,
         )
+        if request is not None:
+            held = set(request.held)
+            known = (held | set(refused_versions)) - successful_versions
+            async with self._sessionmaker() as session:
+                pending = set(
+                    await retained_cleanup_versions(
+                        session,
+                        known,
+                        deployment=self.deployment,
+                        gateway_id=lifecycle.gateway_id
+                        if lifecycle is not None
+                        else None,
+                    )
+                )
+            refused_versions = [
+                version for version in refused_versions if version in pending
+            ]
+            return CleanupResult(
+                refused=refused_versions,
+                retained=list((held & pending) - set(refused_versions)),
+                completed=len(successful_versions),
+            )
         left = len(refused_routes) + len(refused_entries) + len(refused_contexts)
         if left:
             raise GatewayCleanupRefused(left)

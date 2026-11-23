@@ -4,19 +4,26 @@ more pass per ask in a pass, a refused pass rerun after a wait, a short history.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any, cast
 from unittest.mock import AsyncMock
+from uuid import NAMESPACE_URL, uuid5
 
 import pytest
 from temporalio import activity, workflow
-from temporalio.client import Client, WorkflowFailureError, WorkflowHandle
+from temporalio.client import (
+    Client,
+    WorkflowContinuedAsNewError,
+    WorkflowFailureError,
+    WorkflowHandle,
+)
 from temporalio.exceptions import ApplicationError, CancelledError
 from temporalio.testing import ActivityEnvironment, WorkflowEnvironment
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
@@ -50,7 +57,7 @@ class Passes:
         self.arrived = asyncio.Event()
 
     @activity.defn(name="gateway_cleanup_pass")
-    async def run(self) -> None:
+    async def run(self, request: dict[str, Any] | None = None) -> dict[str, Any] | None:
         """Record the pass, wait for the gate, and answer the next scripted value."""
         self.calls += 1
         self.runs.append(activity.info().workflow_run_id)
@@ -63,12 +70,269 @@ class Passes:
             raise RuntimeError("the database is restarting")
         if (self.answers.pop(0) if self.answers else True) is REFUSED:
             raise ApplicationError("the gateway refused", non_retryable=True)
+        if request is not None:
+            return {"refused": [], "retained": [], "completed": 0}
+        return None
 
     def waits(self) -> list[float]:
         """Seconds between one pass's start and the next, on the workflow's clock."""
         return [
             round(b - a) for a, b in zip(self.started, self.started[1:], strict=False)
         ]
+
+
+def _version(
+    kind: str,
+    name: str,
+    *,
+    token_id: str | None = None,
+) -> dict[str, str | None]:
+    """Build a cleanup version in the same shape as the activity payload."""
+    return {
+        "kind": kind,
+        "row_id": name if kind == "login" else str(uuid5(NAMESPACE_URL, name)),
+        "gateway_id": None if kind == "context" else "gateway-1",
+        "token_fingerprint": (
+            hashlib.sha256(token_id.encode()).hexdigest() if token_id else None
+        ),
+        "generation_at": (
+            "2026-11-23T12:00:00+00:00" if kind in ("login", "route") else None
+        ),
+    }
+
+
+class VersionedCleanupPass:
+    """Temporal activity seam exposing provider attempts for individual versions."""
+
+    def __init__(self, initial_refusals: list[dict[str, Any]]) -> None:
+        """Record individual target attempts from the workflow timeout seam."""
+        self.refused: list[dict[str, Any]] = []
+        self.pending_refusals = list(initial_refusals)
+        self.pending_successes: list[dict[str, Any]] = []
+        self.provider_attempts: list[tuple[dict[str, Any], float, str | None]] = []
+        self.successful_new: list[dict[str, Any]] = []
+        self.requests: list[dict[str, Any] | None] = []
+        self.run_ids: list[str | None] = []
+        self.calls = 0
+        self.completed = 0
+        self.changed = asyncio.Event()
+
+    def queue_refusal(self, version: dict[str, Any]) -> None:
+        """Make a second refused target visible to the next pass."""
+        self.pending_refusals.append(version)
+
+    def queue_success(self, version: dict[str, Any]) -> None:
+        """Make one successful target visible to the next scan."""
+        self.pending_successes.append(version)
+
+    @activity.defn(name="gateway_cleanup_pass")
+    async def run(self, request: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Refuse held or newly found versions, and clear newly cleanable work."""
+        self.calls += 1
+        self.requests.append(request)
+        now = activity.info().started_time.timestamp()
+        run_id = activity.info().workflow_run_id
+        self.run_ids.append(run_id)
+        try:
+            if request is None:
+                # The old no-argument contract tries every visible refusal each pass.
+                due = list(self.refused)
+                include_new = True
+            else:
+                include_new = request["include_new"]
+                due = [version for version in self.refused if version in request["due"]]
+
+            completed = 0
+            if include_new:
+                due.extend(self.pending_refusals)
+                self.refused.extend(self.pending_refusals)
+                self.pending_refusals.clear()
+                completed = len(self.pending_successes)
+                self.successful_new.extend(self.pending_successes)
+                self.pending_successes.clear()
+            self.provider_attempts.extend((version, now, run_id) for version in due)
+            if request is None:
+                raise ApplicationError(
+                    "gateway cleanup versions remain refused",
+                    type="GatewayCleanupRefused",
+                    non_retryable=True,
+                )
+
+            retained = [version for version in request["held"] if version not in due]
+            return {
+                "refused": due,
+                "retained": retained,
+                "completed": completed,
+            }
+        finally:
+            self.completed += 1
+            self.changed.set()
+
+
+async def _versioned_passes_reach(passes: VersionedCleanupPass, count: int) -> None:
+    """Wait for an activity to return, then let Temporal apply its result."""
+    async with asyncio.timeout(10):
+        while passes.completed < count:
+            passes.changed.clear()
+            await passes.changed.wait()
+    await asyncio.sleep(0.02)
+
+
+def _attempts_for(
+    passes: VersionedCleanupPass, version: dict[str, Any]
+) -> list[tuple[dict[str, Any], float, str | None]]:
+    """Read the recorded provider attempts for this exact version."""
+    return [attempt for attempt in passes.provider_attempts if attempt[0] == version]
+
+
+async def _ten_serial_asks(
+    client: Client,
+    passes: VersionedCleanupPass,
+    work: list[dict[str, Any]],
+    *,
+    expected_refusal_attempts: int,
+    refused: list[dict[str, Any]],
+) -> None:
+    """Ask for ten newly cleanable items while every held refusal is not due."""
+    for version in work:
+        calls_after_ask = passes.calls + 1
+        passes.queue_success(version)
+        await _ask(client)
+        await _versioned_passes_reach(passes, calls_after_ask)
+        assert [len(_attempts_for(passes, item)) for item in refused] == [
+            expected_refusal_attempts
+        ] * len(refused)
+    assert len(passes.successful_new) >= len(work)
+
+
+async def test_sequential_asks_do_not_retry_a_refused_gateway_generation_early() -> (
+    None
+):
+    """Ten asks clean new work while four refused generations keep 30/60/120 s waits."""
+    old = [
+        _version("job", "job-1", token_id="job-key-v1"),
+        _version("route", "route-1", token_id="route-key-v1"),
+        _version("login", "alias-1"),
+        _version("context", "context-1"),
+    ]
+    work = [
+        _version("job", "job-1", token_id="job-key-v2"),
+        *[_version("context", f"context-{i}") for i in range(2, 11)],
+    ]
+    passes = VersionedCleanupPass(old)
+
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=SETTINGS.control_task_queue,
+            workflows=[GatewayCleanupWorkflow],
+            activities=[passes.run],
+        ),
+    ):
+        run = await _ask(env.client)
+        await _versioned_passes_reach(passes, 1)
+        assert [len(_attempts_for(passes, item)) for item in old] == [1] * 4
+        first_attempt_at = passes.provider_attempts[0][1]
+
+        await _ten_serial_asks(
+            env.client,
+            passes,
+            work,
+            expected_refusal_attempts=1,
+            refused=old,
+        )
+
+        for expected_count, seconds in enumerate((30, 60, 120), start=2):
+            calls_before = passes.calls
+            await env.sleep(timedelta(seconds=seconds))
+            await _versioned_passes_reach(passes, calls_before + 1)
+            assert passes.requests[-1]["include_new"] is False
+            for version in old:
+                times = [item[1] for item in _attempts_for(passes, version)]
+                assert len(times) == expected_count
+                expected_offsets = (0, 30, 90, 210)[:expected_count]
+                assert [round(at - first_attempt_at) for at in times] == list(
+                    expected_offsets
+                )
+        await run.terminate()
+
+    assert passes.successful_new == work
+
+
+async def test_a_new_refusal_gets_its_own_first_wait(monkeypatch) -> None:
+    """A later refusal keeps its first deadline through rollover and restart."""
+    first = _version("job", "job-first", token_id="first-key")
+    second = _version("route", "route-second", token_id="second-key")
+    third = _version("context", "context-after-restart")
+    passes = VersionedCleanupPass([first])
+
+    def suggest_mid_wait(info: workflow.Info) -> bool:
+        """Suggest rollover after the second refusal enters the first run's history."""
+        return info.continued_run_id is None and info.get_current_history_length() >= 20
+
+    monkeypatch.setattr(workflow.Info, "is_continue_as_new_suggested", suggest_mid_wait)
+
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        async with Worker(
+            env.client,
+            task_queue=SETTINGS.control_task_queue,
+            workflows=[GatewayCleanupWorkflow],
+            activities=[passes.run],
+            max_cached_workflows=0,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            run = await _ask(env.client)
+            await _versioned_passes_reach(passes, 1)
+            first_attempt_at = _attempts_for(passes, first)[0][1]
+            await env.sleep(timedelta(seconds=10))
+            passes.queue_refusal(second)
+            calls_before = passes.calls
+            await _ask(env.client)
+            await _versioned_passes_reach(passes, calls_before + 1)
+            assert len(_attempts_for(passes, first)) == 1
+            assert len(_attempts_for(passes, second)) == 1
+            second_attempt_at = _attempts_for(passes, second)[0][1]
+            assert round(second_attempt_at - first_attempt_at) == 10
+
+            old = env.client.get_workflow_handle(run.id, run_id=passes.run_ids[0])
+            with (
+                env.auto_time_skipping_disabled(),
+                pytest.raises(WorkflowContinuedAsNewError),
+            ):
+                await asyncio.wait_for(old.result(follow_runs=False), 10)
+
+        # The replacement worker resumes the continued execution with both deadlines.
+        await env.sleep(timedelta(seconds=5))
+        async with Worker(
+            env.client,
+            task_queue=SETTINGS.control_task_queue,
+            workflows=[GatewayCleanupWorkflow],
+            activities=[passes.run],
+            max_cached_workflows=0,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            passes.queue_success(third)
+            calls_before = passes.calls
+            await _ask(env.client)
+            await _versioned_passes_reach(passes, calls_before + 1)
+            assert len(_attempts_for(passes, first)) == 1
+            assert len(_attempts_for(passes, second)) == 1
+
+            calls_before = passes.calls
+            await env.sleep(timedelta(seconds=15))
+            await _versioned_passes_reach(passes, calls_before + 1)
+            assert len(_attempts_for(passes, first)) == 2
+            assert len(_attempts_for(passes, second)) == 1
+            assert round(_attempts_for(passes, first)[1][1] - first_attempt_at) == 30
+
+            calls_before = passes.calls
+            await env.sleep(timedelta(seconds=10))
+            await _versioned_passes_reach(passes, calls_before + 1)
+            assert len(_attempts_for(passes, second)) == 2
+            assert round(_attempts_for(passes, second)[1][1] - second_attempt_at) == 30
+            assert len(set(passes.run_ids)) == 2
+            await env.client.get_workflow_handle(run.id).terminate()
 
 
 @asynccontextmanager
@@ -203,8 +467,9 @@ async def test_an_ask_ends_the_wait_after_a_refused_pass_at_once() -> None:
     assert len(set(passes.runs)) == 1
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["versioned", "legacy-replay"])
 async def test_the_refused_passes_in_a_row_survive_a_continue_as_new(
-    monkeypatch,
+    monkeypatch, legacy: bool
 ) -> None:
     """A run that hands over mid-refusal keeps its count, so the next wait doubles on
     from where the last run stopped."""
@@ -216,10 +481,28 @@ async def test_the_refused_passes_in_a_row_survive_a_continue_as_new(
         ),
     )
     passes = Passes([REFUSED, REFUSED, REFUSED, True])
-    async with _running(passes, unsandboxed=True) as client:
-        await _result(await _ask(client))
+    with monkeypatch.context() as history_code:
+        if legacy:
+            history_code.setattr(workflow, "patched", lambda _: False)
+        async with _running(passes, unsandboxed=True) as client:
+            run = await _ask(client)
+            await _result(run)
+            if legacy:
+                histories = [
+                    await client.get_workflow_handle(
+                        run.id, run_id=run_id
+                    ).fetch_history()
+                    for run_id in dict.fromkeys(passes.runs)
+                ]
     assert passes.waits() == [30, 60, 120]
     assert len(set(passes.runs)) == 2
+    if legacy:
+        replayer = Replayer(
+            workflows=[GatewayCleanupWorkflow],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        )
+        for history in histories:
+            await replayer.replay_workflow(history)
 
 
 async def test_asks_arriving_during_passes_end_the_run_on_the_servers_suggestion() -> (
@@ -227,7 +510,6 @@ async def test_asks_arriving_during_passes_end_the_run_on_the_servers_suggestion
 ):
     """Repeated asks during cleanup passes hand over when Temporal suggests it."""
     import test_analyze_rebuild as rebuild_tests
-    from temporalio.worker import Replayer
 
     passes = Passes([])
     passes.gate.clear()

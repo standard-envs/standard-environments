@@ -3346,9 +3346,10 @@ Readers union all attempts, extracting sensitive JSON leaves as well as masking
 recognizable token formats. Original credential rotation or gateway-key deletion
 therefore does not remove those masking inputs. Explicit credential revocation
 immediately invalidates associated contexts, including inherited regrade copies.
-User erasure nulls credential associations instead of blocking deletion. A worker
-pass deletes at most 32 invalidated copies, recording attempts and completion;
-failed deletes rotate behind unattempted work. Physical cleanup is asynchronous,
+User erasure nulls credential associations instead of blocking deletion. Each cleanup
+page can delete up to 32 invalidated copies, recording attempts and completion.
+A refused delete waits on its context ID's own retry deadline while new copies
+can be purged. Physical cleanup is asynchronous,
 while reads immediately refuse incomplete masking. Missing or corrupt recorded
 contexts refuse access. Job deletion releases the references
 for the existing serialized secret garbage collector. A capture exceeding the

@@ -18,8 +18,10 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_api.services.gateway_cleanup_selection import cleanup_selected, cleanup_version
 from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.models.provider_upstreams import provider_upstream
+from ge_core.ports.gateway_cleanup import CleanupRequest, CleanupVersion
 from ge_core.ports.gateway_route import GatewayRouteLifecycle, LoginModelRegistration
 from ge_core.scrubber import scrub as shape_scrub
 
@@ -185,6 +187,10 @@ async def sweep_stale_login_models(
     lifecycle: GatewayRouteLifecycle,
     *,
     refused: list[str] | None = None,
+    request: CleanupRequest | None = None,
+    attempted: set[CleanupVersion] | None = None,
+    refused_versions: list[CleanupVersion] | None = None,
+    successful_versions: set[CleanupVersion] | None = None,
 ) -> int:
     """Delete the entries of revoked logins and of replaced keys no run on their gateway
     still uses; a refused delete joins *refused*, which a paging caller passes back."""
@@ -229,8 +235,13 @@ async def sweep_stale_login_models(
             # Review (PR 737): entries on a retired gateway are not swept; a cutover
             # removes `ge-own-*` entries there by hand (platform-gateway-cloud-run.md).
             GatewayLoginModel.gateway_id == lifecycle.gateway_id,
-            sa.not_(
-                GatewayLoginModel.deployment_alias == sa.any_(text_array(refused or []))
+            (
+                cleanup_selected(GatewayLoginModel, request, attempted or ())
+                if request is not None
+                else sa.not_(
+                    GatewayLoginModel.deployment_alias
+                    == sa.any_(text_array(refused or []))
+                )
             ),
         )
         .order_by(GatewayLoginModel.deployment_alias)
@@ -239,6 +250,9 @@ async def sweep_stale_login_models(
     )
     removed = 0
     for row in pending:
+        version = cleanup_version(row)
+        if attempted is not None:
+            attempted.add(version)
         try:
             await lifecycle.forget_login_model(row.deployment_alias)
         except Exception as exc:  # noqa: BLE001 -- retried next pass; never blocks the loop
@@ -251,8 +265,12 @@ async def sweep_stale_login_models(
             )
             if refused is not None:
                 refused.append(row.deployment_alias)
+            if refused_versions is not None:
+                refused_versions.append(version)
             continue
         row.removed_at = datetime.now(UTC)
+        if successful_versions is not None:
+            successful_versions.add(version)
         removed += 1
     await session.flush()
     return removed
