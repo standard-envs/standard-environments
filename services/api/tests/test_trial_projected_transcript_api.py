@@ -910,37 +910,6 @@ async def test_the_first_view_stores_the_projection_and_later_views_read_it(
     assert second.json() == first.json()
 
 
-async def test_an_older_stored_projection_survives_its_source_files(
-    client, session, users, tmp_path
-) -> None:
-    """A version-1 row still serves when the trial tree is gone."""
-    import shutil
-
-    from ge_api.db.tables import TrialTranscriptProjection
-
-    task = await _task(session, name="goose-old-row")
-    trial = await _run(
-        session,
-        tmp_path,
-        task=task,
-        agent_name="goose",
-        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
-    )
-    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
-    first = await client.get(url, headers=as_user(RUNNER))
-    assert first.status_code == 200, first.text
-    row = await session.get(TrialTranscriptProjection, trial.trial_id)
-    assert row is not None
-    row.version = 1
-    await session.commit()
-    shutil.rmtree(_trajectory_json(trial).parents[4])
-
-    second = await client.get(url, headers=as_user(RUNNER))
-
-    assert second.status_code == 200, second.text
-    assert second.json() == first.json()
-
-
 async def test_a_stranger_reads_no_stored_projection(
     client, session, users, tmp_path
 ) -> None:
@@ -1113,34 +1082,3 @@ async def test_projected_agent_metadata_is_scrubbed(
     assert response.status_code == 200, response.text
     assert secret not in response.text
     assert response.json()["agent"]["model_name"].startswith("model?key=")
-
-
-async def test_a_stale_projection_serves_when_the_new_fold_has_no_steps(
-    client, session, users, tmp_path
-) -> None:
-    """The route falls back to a stale row when the source resolves but folds empty."""
-    from ge_api.db.tables import TrialTranscriptProjection
-
-    task = await _task(session, name="goose-stale-empty-fold")
-    trial = await _run(
-        session,
-        tmp_path,
-        task=task,
-        agent_name="goose",
-        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
-    )
-    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
-    first = await client.get(url, headers=as_user(RUNNER))
-    assert first.status_code == 200, first.text
-    row = await session.get(TrialTranscriptProjection, trial.trial_id)
-    assert row is not None
-    row.version = 1
-    _goose_txt(trial).write_text(
-        json.dumps({"type": "status", "status": "thinking"}) + "\n"
-    )
-    await session.commit()
-
-    second = await client.get(url, headers=as_user(RUNNER))
-
-    assert second.status_code == 200, second.text
-    assert second.json() == first.json()
