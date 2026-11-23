@@ -89,7 +89,11 @@ from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.run_group_lanes import remote_lane_reasons
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.runs import viewer_owns
-from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
+from ge_api.services.sandbox import (
+    ImagePublishPending,
+    gateway_when_reachable,
+    resolve_sandbox,
+)
 from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
@@ -404,6 +408,11 @@ async def create_job(
             model_gateway=services.model_gateway,
             platform_gateway=(
                 services.gateway_route_lifecycle if body.gateway == "litellm" else None
+            ),
+            gateway_lifecycle=gateway_when_reachable(
+                services.gateway_route_lifecycle,
+                services.settings.meter,
+                environment,
             ),
             harness_registry=harness_registry,
             catalogs=catalogs,

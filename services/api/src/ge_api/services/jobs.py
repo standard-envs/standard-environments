@@ -166,11 +166,13 @@ from ge_core.harbor.launch_options import (
     Scalar,
     admit_launch_options,
     catalog_choices_for,
+    spelled_scalar,
     user_facing_launch_options,
 )
 from ge_core.harbor.provider_support import (
     compaction_lands,
     compaction_setting_for,
+    direct_route_records_no_provider,
 )
 from ge_core.harbor.regrade_policy import (
     agent_outputs_recorded,
@@ -1270,6 +1272,72 @@ def _byok_launch_row(
         # A gateway-only key has no other use, so its own row judges the target.
         return litellm_byok_provider(provider)
     return None
+
+
+def _own_key_gateway_model(
+    targets: Sequence[ModelTarget],
+    credential: UserCredential | None,
+    registry: HarnessRegistryView,
+    *,
+    submitted_by: str,
+    model_effort: str | None = None,
+    agent_options: Mapping[str, Any] | None = None,
+) -> str | None:
+    """The gateway model exact targets that are installed CLIs on the submitter's
+    OpenRouter key would route to (one model, one plan, options it names); else None."""
+    row = litellm_byok_provider(CredentialProvider.OPENROUTER)
+    if (
+        row is None
+        or not targets
+        or credential is None
+        or credential.user_id != submitted_by
+        or credential.provider is not CredentialProvider.OPENROUTER
+        or not all(direct_route_records_no_provider(t.harness) for t in targets)
+    ):
+        return None
+    named = {own_key_model(row, target.provider_model_id) for target in targets}
+    model = named.pop() if len(named) == 1 else None
+    if model is None:
+        return None
+    try:
+        registry.platform_litellm_plan(
+            tuple(dict.fromkeys(target.harness for target in targets)), model
+        )
+    except ValueError:
+        return None
+    if model_effort is not None:
+        return None
+    try:
+        carried = {
+            option.name
+            for option in user_facing_launch_options(targets[0].harness)
+            if CredentialProvider.OPENROUTER.value in option.gateway_providers
+        }
+    except (LaunchOptionRefused, ImportError, ValueError):
+        return None
+    return model if set(agent_options or ()) <= carried else None
+
+
+async def _gateway_lists_the_options(
+    session: AsyncSession,
+    catalogs: ModelCatalogService,
+    harness: str,
+    gateway_model: str,
+    agent_options: Mapping[str, Any] | None,
+    admission: ModelAdmission | None,
+) -> bool:
+    """Whether the gateway's fresh catalog offers the model every named launch option
+    value, which direct never checked; a miss leaves the order on the direct route."""
+    if not agent_options:
+        return True
+    try:
+        served = await gateway_option_models(
+            catalogs, harness, gateway_model, session=session, admission=admission
+        )
+    except JobSubmissionRefused:
+        return False
+    efforts = catalog_choices_for(served)[CATALOG_EFFORTS]
+    return all(spelled_scalar(value) in efforts for value in agent_options.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -4282,6 +4350,7 @@ async def submit_task_job(
     max_attempts: int = 3,
     litellm_key: str | None = None,
     platform_gateway: GatewayRouteLifecycle | None = None,
+    gateway_lifecycle: GatewayRouteLifecycle | None = None,
     harness_registry: HarnessRegistryView | None = None,
     credential_id: UUID | None = None,
     judge_credential_id: UUID | None = None,
@@ -4372,6 +4441,34 @@ async def submit_task_job(
         else None
     )
     key_provider = selected_key.provider if selected_key is not None else None
+    if (
+        platform_gateway is None
+        and gateway_lifecycle is not None
+        and cheaperinference_byok_enabled
+        and harness_registry is not None
+        and catalogs is not None
+        and submitted_by is not None
+        and (
+            redirect_model := _own_key_gateway_model(
+                normalized_targets,
+                selected_key,
+                harness_registry,
+                submitted_by=submitted_by,
+                model_effort=model_effort,
+                agent_options=agent_options,
+            )
+        )
+        and await _gateway_lists_the_options(
+            session,
+            catalogs,
+            normalized_targets[0].harness,
+            redirect_model,
+            agent_options,
+            model_admission,
+        )
+    ):
+        # 1610: only the gateway records which provider served a CLI's calls.
+        platform_gateway = gateway_lifecycle
     byok_row = _byok_launch_row(
         normalized_targets, key_provider, via_gateway=platform_gateway is not None
     )

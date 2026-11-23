@@ -116,6 +116,7 @@ from ge_api.services.sandbox import (
     ImagePublishPending,
     ImagePublishStarter,
     SandboxPreflightPending,
+    gateway_when_reachable,
     resolve_run_group_sandboxes,
 )
 from ge_api.services.skill_overlays import (
@@ -430,6 +431,11 @@ async def _fan_out_group(
                 services.gateway_route_lifecycle
                 if launch.gateway == "litellm"
                 else None
+            ),
+            gateway_lifecycle=gateway_when_reachable(
+                services.gateway_route_lifecycle,
+                services.settings.meter,
+                child_environment,
             ),
             harness_registry=harness_registry,
             catalogs=catalogs,

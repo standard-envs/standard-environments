@@ -80,6 +80,7 @@ from ge_core.harbor.source_approval import (
 from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.models.review import ReviewState
+from ge_core.ports.gateway_route import GatewayRouteLifecycle
 from ge_core.ports.storage import ObjectStorage
 from ge_core.process_logging import info_line
 from ge_core.storage_stream import TooLarge
@@ -361,6 +362,14 @@ def gateway_reach_reasons(meter: MeterSettings, environment: str) -> list[str]:
         f"gateway address {host} is not reachable from {environment} VMs; set "
         f"GE_METER__LITELLM_RUNTIME_BASE_URLS for {environment}"
     ]
+
+
+def gateway_when_reachable(
+    lifecycle: GatewayRouteLifecycle | None, meter: MeterSettings, environment: str
+) -> GatewayRouteLifecycle | None:
+    """*lifecycle* when a container on `environment` can dial the gateway, else None,
+    which leaves an order that did not ask for the gateway on the direct route."""
+    return None if gateway_reach_reasons(meter, environment) else lifecycle
 
 
 def _trusted_runtime(task: StoredRunSubject, trusted_ids: set[UUID]) -> bool:

@@ -1,0 +1,69 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:26.447783Z"
+  kind: reread
+  status: pass
+  method: "Read the Serving provider passage of platform-gateway.md, the own-key intent and run-submission 'run that never reached the gateway' passages of run-submission.md, and the provider_support accessors of harbor-harness-matrix.md against submit_task_job, _own_key_gateway_model, gateway_when_reachable and provider_support.py after this change. Did not re-read the rest of each note."
+  details: "Direct OpenRouter CLIs now take the own-key gateway route unasked when the order qualifies; the left-out cases are named."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:26.447783Z"
+  kind: reread
+  status: pass
+  method: "Read the Serving provider passage of platform-gateway.md, the own-key intent and run-submission 'run that never reached the gateway' passages of run-submission.md, and the provider_support accessors of harbor-harness-matrix.md against submit_task_job, _own_key_gateway_model, gateway_when_reachable and provider_support.py after this change. Did not re-read the rest of each note."
+  details: "Direct OpenRouter CLIs now take the own-key gateway route unasked when the order qualifies; the left-out cases are named."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:26.447783Z"
+  kind: reread
+  status: pass
+  method: "Read the Serving provider passage of platform-gateway.md, the own-key intent and run-submission 'run that never reached the gateway' passages of run-submission.md, and the provider_support accessors of harbor-harness-matrix.md against submit_task_job, _own_key_gateway_model, gateway_when_reachable and provider_support.py after this change. Did not re-read the rest of each note."
+  details: "Direct OpenRouter CLIs now take the own-key gateway route unasked when the order qualifies; the left-out cases are named."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:28.062301Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for direct OpenRouter, submit_task_job, gateway_lifecycle, platform_gateway, own-key route, nine CLI, harness_accepts_provider, direct_route and served_by. The only hits are the unrelated attestation text in temporal-orchestration.md and worker-loop.md and the provider_support source line in the two research notes. Did not read the notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:28.062301Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for direct OpenRouter, submit_task_job, gateway_lifecycle, platform_gateway, own-key route, nine CLI, harness_accepts_provider, direct_route and served_by. The only hits are the unrelated attestation text in temporal-orchestration.md and worker-loop.md and the provider_support source line in the two research notes. Did not read the notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:28.062301Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for direct OpenRouter, submit_task_job, gateway_lifecycle, platform_gateway, own-key route, nine CLI, harness_accepts_provider, direct_route and served_by. The only hits are the unrelated attestation text in temporal-orchestration.md and worker-loop.md and the provider_support source line in the two research notes. Did not read the notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:28.062301Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for direct OpenRouter, submit_task_job, gateway_lifecycle, platform_gateway, own-key route, nine CLI, harness_accepts_provider, direct_route and served_by. The only hits are the unrelated attestation text in temporal-orchestration.md and worker-loop.md and the provider_support source line in the two research notes. Did not read the notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:28.062301Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for direct OpenRouter, submit_task_job, gateway_lifecycle, platform_gateway, own-key route, nine CLI, harness_accepts_provider, direct_route and served_by. The only hits are the unrelated attestation text in temporal-orchestration.md and worker-loop.md and the provider_support source line in the two research notes. Did not read the notes."
+- note: "okf/research/harbor-gateway-route-matrix.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:28.062301Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for direct OpenRouter, submit_task_job, gateway_lifecycle, platform_gateway, own-key route, nine CLI, harness_accepts_provider, direct_route and served_by. The only hits are the unrelated attestation text in temporal-orchestration.md and worker-loop.md and the provider_support source line in the two research notes. Did not read the notes."
+- note: "okf/research/wheel-104d81c8-evidence/README.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:28.062301Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for direct OpenRouter, submit_task_job, gateway_lifecycle, platform_gateway, own-key route, nine CLI, harness_accepts_provider, direct_route and served_by. The only hits are the unrelated attestation text in temporal-orchestration.md and worker-loop.md and the provider_support source line in the two research notes. Did not read the notes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1610-cli-gateway"
+  at: "2026-11-23T13:33:28.062301Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for direct OpenRouter, submit_task_job, gateway_lifecycle, platform_gateway, own-key route, nine CLI, harness_accepts_provider, direct_route and served_by. The only hits are the unrelated attestation text in temporal-orchestration.md and worker-loop.md and the provider_support source line in the two research notes. Did not read the notes."

@@ -1,0 +1,280 @@
+# ruff: noqa: F811  (task is an imported fixture, named as a test argument)
+"""1610: an installed CLI on an OpenRouter key takes the own-key gateway route."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime
+from decimal import Decimal
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from test_jobs_api import (  # noqa: F401  (task is a fixture)
+    _PreparedOpenRouterGateway,
+    _RecordingGatewayRouteLifecycle,
+    _store_openrouter_list,
+    _with_gateway_registry,
+    _with_meter,
+    task,
+)
+
+from ge_api.db.tables import JobGatewayRoute, JobModelRoute, UserCredential
+from ge_api.deps import get_harness_registry
+from ge_api.services.credentials import register_credential
+from ge_api.services.jobs import _own_key_gateway_model
+from ge_api.services.sandbox import gateway_when_reachable
+from ge_api.testing import as_user
+from ge_core.adapters.model_catalogs import GatewayCatalogSource, ModelCatalogService
+from ge_core.config import MeterSettings
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.model_providers import MODEL_PROVIDERS
+from ge_core.ports.model_gateway import (
+    CatalogFreshness,
+    CatalogModel,
+    ModelCatalog,
+    ModelPrice,
+    ModelTarget,
+)
+
+MODEL = "openai/gpt-4.1"
+
+
+class _KeyScopedGateway:
+    """OpenRouter's catalog as the key's own listing, which prices the own-key route."""
+
+    def __init__(self, efforts: tuple[str, ...]) -> None:
+        """Name the levels the listed model offers."""
+        self.efforts = efforts
+
+    async def list_models(self, selected, freshness) -> ModelCatalog:
+        """One priced model, carrying the key it was listed with."""
+        now = datetime.now(UTC)
+        return ModelCatalog(
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=None if selected is None else selected.credential_id,
+            endpoint="https://openrouter.ai/api/v1/models",
+            freshness=CatalogFreshness.FRESH,
+            models=(
+                CatalogModel(
+                    provider_model_id=MODEL,
+                    harbor_model_name=f"openrouter/{MODEL}",
+                    display_name="OpenAI: GPT-4.1",
+                    efforts=self.efforts,
+                    price=ModelPrice(
+                        input_usd_per_token=Decimal("0.000001"),
+                        output_usd_per_token=Decimal("0.000002"),
+                        input_cache_read_usd_per_token=None,
+                        input_cache_write_usd_per_token=None,
+                        observed_at=now,
+                    ),
+                ),
+            ),
+            observed_at=now,
+            fresh_until=None,
+            stale_until=None,
+            provider_total=1,
+        )
+
+
+async def _own_key(
+    api_app, session, tmp_path, *, switch: bool = True, efforts=("low", "high")
+):
+    """An OpenRouter key, the own-key gateway wired (goose carries the smoke proof),
+    and the direct route's double beside it, so either route can answer a launch."""
+    _with_meter(api_app, tmp_path, max_job_usd=10.0)
+    api_app.state.services = replace(
+        api_app.state.services,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": switch}
+        ),
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+        model_gateway=_PreparedOpenRouterGateway(),
+    )
+    _with_gateway_registry(api_app, smoke_proven=True)
+    await _store_openrouter_list(session)
+    row = MODEL_PROVIDERS["openrouter"]
+    api_app.state.model_catalogs = ModelCatalogService(
+        {"openrouter": GatewayCatalogSource(row, _KeyScopedGateway(efforts))},
+        {"openrouter": row},
+    )
+    return await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="openrouter",
+        secret="sk-or-v1-own-key-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="direct-cli-gateway",
+    )
+
+
+async def _routes(
+    session, response
+) -> tuple[JobGatewayRoute | None, JobModelRoute | None]:
+    """The gateway route and the direct route a submitted job stored."""
+    job_id = UUID(response.json()["job_id"])
+    return (
+        await session.get(JobGatewayRoute, job_id),
+        await session.scalar(
+            sa.select(JobModelRoute).where(JobModelRoute.job_id == job_id)
+        ),
+    )
+
+
+async def _submit(client, task, credential, targets: list[tuple[str, str]], **extra):
+    """POST /jobs for exact targets on this key, naming no gateway."""
+    return await client.post(
+        "/jobs",
+        json={
+            "task_id": str(task.task_id),
+            "targets": [
+                {"harness": harness, "provider_model_id": model}
+                for harness, model in targets
+            ],
+            "credential_id": str(credential.credential_id),
+            "n_attempts": 1,
+            **extra,
+        },
+        headers=as_user("dev-contributor"),
+    )
+
+
+async def test_an_installed_cli_on_an_openrouter_key_takes_the_gateway_route(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """goose names no gateway and still runs on the own-key route, so its serving
+    provider is recorded and the user's key stays off the runner."""
+    credential = await _own_key(api_app, session, tmp_path)
+
+    response = await _submit(
+        client,
+        task,
+        credential,
+        [("goose", MODEL)],
+        agent_options={"reasoning_effort": "high"},
+    )
+
+    assert response.status_code == 202, response.text
+    gateway, direct = await _routes(session, response)
+    assert direct is None
+    assert gateway is not None
+    assert gateway.provider is CredentialProvider.OPENROUTER
+    assert gateway.funding_route == "byo_api_key"
+
+
+@pytest.mark.parametrize(
+    ("harness", "why"),
+    [
+        ("junie", "junie has no base-URL seam, so no gateway route can carry it"),
+        ("hermes", "hermes has no retained gateway proof in this registry"),
+        ("archipelago-react-toolbelt", "a port records its provider itself"),
+    ],
+)
+async def test_a_harness_the_gateway_cannot_carry_stays_direct(
+    client, api_app, session, task, tmp_path, harness: str, why: str
+) -> None:
+    """The redirect adds no refusal: whatever cannot ride the route runs as before."""
+    credential = await _own_key(api_app, session, tmp_path)
+
+    response = await _submit(client, task, credential, [(harness, MODEL)])
+
+    assert response.status_code == 202, f"{why}: {response.text}"
+    gateway, direct = await _routes(session, response)
+    assert gateway is None, why
+    assert direct is not None, why
+
+
+async def test_only_an_order_one_gateway_job_can_carry_is_taken(
+    api_app, session, users, tmp_path
+) -> None:
+    """One gateway job names one model and one plan; any other order stays direct."""
+    await _own_key(api_app, session, tmp_path)
+    credential = UserCredential(
+        user_id="dev-contributor", provider=CredentialProvider.OPENROUTER
+    )
+    registry = await api_app.dependency_overrides[get_harness_registry]()
+
+    def takes(*targets: tuple[str, str]) -> bool:
+        return None is not _own_key_gateway_model(
+            [ModelTarget(harness, model) for harness, model in targets],
+            credential,
+            registry,
+            submitted_by="dev-contributor",
+        )
+
+    assert takes(("goose", MODEL))
+    assert not takes(("goose", MODEL), ("goose", "openai/gpt-4.1-mini"))
+    assert not takes(("goose", MODEL), ("hermes", MODEL))
+    assert not takes()
+
+
+async def test_with_own_key_routing_off_the_cli_stays_direct(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """The own-key lane is dark behind its switch, so the run goes as it did."""
+    credential = await _own_key(api_app, session, tmp_path, switch=False)
+
+    response = await _submit(
+        client,
+        task,
+        credential,
+        [("goose", MODEL)],
+        agent_options={"reasoning_effort": "high"},
+    )
+
+    assert response.status_code == 202, response.text
+    gateway, direct = await _routes(session, response)
+    assert gateway is None
+    assert direct is not None
+
+
+async def test_a_level_named_the_direct_way_carries_over_to_the_gateway(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A launch valid direct stays valid after the redirect, never refused for it."""
+    credential = await _own_key(api_app, session, tmp_path)
+
+    response = await _submit(
+        client,
+        task,
+        credential,
+        [("goose", MODEL)],
+        agent_options={"reasoning_effort": "high"},
+    )
+
+    assert response.status_code == 202, response.text
+    gateway, direct = await _routes(session, response)
+    assert direct is None
+    assert gateway is not None
+
+
+async def test_a_level_the_gateway_catalog_does_not_list_stays_direct(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Direct never checked a level against a catalog, so a miss never refuses."""
+    credential = await _own_key(api_app, session, tmp_path, efforts=())
+
+    response = await _submit(
+        client,
+        task,
+        credential,
+        [("goose", MODEL)],
+        agent_options={"reasoning_effort": "high"},
+    )
+
+    assert response.status_code == 202, response.text
+    gateway, direct = await _routes(session, response)
+    assert gateway is None
+    assert direct is not None
+
+
+def test_a_gateway_a_vm_cannot_dial_is_not_taken_unasked() -> None:
+    """An order that did not ask for the gateway stays direct where unreachable."""
+    lifecycle = _RecordingGatewayRouteLifecycle()
+    loopback = MeterSettings(litellm_runtime_base_url="http://127.0.0.1:4000")
+    public = MeterSettings(litellm_runtime_base_url="http://34.1.2.3")
+
+    assert gateway_when_reachable(lifecycle, loopback, "gcpbatch") is None
+    assert gateway_when_reachable(lifecycle, public, "gcpbatch") is lifecycle
