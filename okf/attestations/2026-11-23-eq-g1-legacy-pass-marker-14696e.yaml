@@ -1,0 +1,7 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/g1-legacy-pass-marker"
+  at: "2026-11-23T14:07:49.465435Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway cleanup passage against the no-input activity and its Temporal activity logger; versioned input returns before the marker."
+  details: "Document the INFO marker emitted when a legacy no-input gateway cleanup activity starts."

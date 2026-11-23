@@ -1423,7 +1423,9 @@ idempotent, while transient secret-read failures propagate. A plugin with roles 
 gateway key and writes a secret per role at launch, and finish releases each role's route on its own and
 deletes every role's secret (`Launched.extra_secrets` and the run's `analysis_role_picks` name them); a
 failed revoke leaves only that route ended and unreleased. Gateway cleanup retries
-the route's exact mint version, including its role-specific `route_id`. Deleted
+the route's exact mint version, including its role-specific `route_id`. Each legacy
+no-input cleanup activity logs `gateway cleanup legacy pass (no input)` at INFO;
+versioned passes do not. Deleted
 analyses retain deployment and execution in
 `deleted_analysis_runs`, so a lost launch activity result does not lose shutdown
 authority. A launch completing after deletion commits its handle before requesting

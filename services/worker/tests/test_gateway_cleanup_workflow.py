@@ -636,6 +636,28 @@ async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     assert passes.heartbeat_timeouts == [timedelta(seconds=120)]
 
 
+async def test_only_a_no_input_cleanup_pass_logs_the_legacy_marker(caplog) -> None:
+    """The legacy activity emits one marker; the versioned activity emits none."""
+    import logging
+
+    service = SimpleNamespace(run_gateway_cleanup=AsyncMock())
+    activities = GatewayCleanupActivities(cast(JobService, service))
+    request = CleanupRequest()
+    marker = "gateway cleanup legacy pass (no input)"
+
+    with caplog.at_level(logging.INFO, logger="temporalio.activity"):
+        await ActivityEnvironment().run(activities.clean)
+        legacy_logs = [record.getMessage() for record in caplog.records]
+        caplog.clear()
+        await ActivityEnvironment().run(activities.clean, request)
+        versioned_logs = [record.getMessage() for record in caplog.records]
+
+    assert sum(message.startswith(marker) for message in legacy_logs) == 1
+    assert all(not message.startswith(marker) for message in versioned_logs)
+    assert service.run_gateway_cleanup.await_args_list[0].args == ()
+    assert service.run_gateway_cleanup.await_args_list[1].args == (request,)
+
+
 async def test_a_refusal_in_the_real_pass_fails_it_without_a_retry() -> None:
     """The service's refusal reaches Temporal as a non-retryable error, so the
     workflow's wait answers it and the three tries are not spent on a refusal."""
