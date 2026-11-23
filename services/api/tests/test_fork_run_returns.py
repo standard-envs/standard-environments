@@ -310,7 +310,7 @@ async def test_deleting_a_returned_fork_refreshes_the_parents_boards(
 async def test_deleting_a_returned_fork_in_a_batch_marks_the_parents_boards(
     client, session, library, monkeypatch
 ) -> None:
-    """A draft's deletion marks the parent once, after it has removed every version."""
+    """With a removed list, remove_version defers the parent's mark to mark_removed."""
     parent = await _member(session, library.dataset, ordinal=1, seed="second")
     fork = await _fork(session, parent, seed="deleted")
     fork_id = fork.task_id
