@@ -68,8 +68,9 @@ Each rule holds on every lane.
 
 - **Ending.** An admin can end any campaign. While it fills, the starter can cancel it whoever has pledged, since nothing has run. After it fires, the starter can end it only while they are its only contributor; whoever ran a converted round's tasks never joined, so their carried tiles do not count. An End waits out a join's key share on the campaign row; when that join's group committed after End read the campaign's groups, End first rechecks who may end (a starter the join left no longer alone gets 403), then answers 409 "a join landed while this ended; end it again", and the second End cancels it. An ended campaign never publishes, and its scored trials stay public; one cancelled while it filled has no `fired_at` and ran nothing.
 
-Starts and joins prepare any borrowed own-key price before the campaign reserves
-tiles. The child jobs share that request's [price snapshot](platform-gateway.md).
+Starts and joins prepare the account listing and any borrowed own-key price
+before the campaign reserves tiles. The child jobs share that request's
+[price snapshot and credential listing](platform-gateway.md).
 A duplicate start checks for the existing campaign before preparing prices. The
 unique index still decides between concurrent starts. When a provider lookup
 ends a conversion's read transaction, the start rereads the round before

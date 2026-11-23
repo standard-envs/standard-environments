@@ -766,10 +766,10 @@ class _AccountListingRequests(list):
 
 
 @pytest.mark.parametrize(
-    "refresh", [False, True], ids=["stored-price", "missing-price"]
+    "catalog_state", ["stored-price", "missing-price", "missing-row", "expired-row"]
 )
 async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
-    client, api_app, session, users, tmp_path, refresh: bool
+    client, api_app, session, users, tmp_path, catalog_state: str
 ) -> None:
     """Four children keep a stored price or share one public refresh on a miss."""
     account_requests = _AccountListingRequests(session)
@@ -777,16 +777,21 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         api_app, session, tmp_path, seen=account_requests
     )
     now = await database_now(session)
-    observed_at = now if refresh else now - timedelta(hours=1)
-    stored_model = "acme/alpha" if refresh else "anthropic/claude-haiku-5.5"
-    await store_platform_catalog(
-        session, "openrouter", _catalog(observed_at, stored_model)
-    )
+    model = "anthropic/claude-haiku-5.5"
+    refresh = catalog_state != "stored-price"
+    observed_at = now - timedelta(hours=1)
+    if catalog_state == "expired-row":
+        observed_at = now - PRICE_MAX_AGE
+    if catalog_state != "missing-row":
+        stored_model = "acme/alpha" if catalog_state == "missing-price" else model
+        await store_platform_catalog(
+            session, "openrouter", _catalog(observed_at, stored_model)
+        )
     await session.commit()
     gateway = _Gateway(
         _catalog(
             await database_now(session),
-            "anthropic/claude-haiku-5.5",
+            model,
             price="0.000007",
         )
         if refresh
@@ -798,7 +803,7 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
     )
     dataset_id, tasks = await _benchmark(session, count=4)
-    body = _request(dataset_id, tasks, key=f"eq-37-own-key-four-{refresh}")
+    body = _request(dataset_id, tasks, key=f"eq-37-own-key-four-{catalog_state}")
     run = {
         "targets": [
             {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
@@ -814,13 +819,13 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         )
 
     assert response.status_code == 202, response.text
+    assert account_requests.open_transactions == [False]
     assert len(gateway.asked) == int(refresh)
     stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
     assert stored is not None
     rate = 0.000007 if refresh else 0.000002
     if refresh:
         assert stored.observed_at > now
-        assert account_requests and account_requests.open_transactions[0] is False
         writes = [
             match[1]
             for statement in statements
@@ -1071,3 +1076,8 @@ async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
         assert route.input_cost_per_token == 0.000007
         assert route.output_cost_per_token == 0.000007
         assert route.cache_read_input_token_cost == 0.0000002
+        replay = await client.post("/jobs", json=body, headers=headers)
+        assert replay.status_code == 202, replay.text
+        assert replay.json()["job_id"] == response.json()["job_id"]
+        assert account_requests.open_transactions == [False]
+        assert len(gateway.asked) == 1

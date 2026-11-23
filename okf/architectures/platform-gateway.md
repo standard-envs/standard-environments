@@ -482,13 +482,17 @@ Harbor check routes and all four plugin-run callers. On a miss their fetch holds
 opened, as it did before ticket 37. Own-key task and run-group
 pricing borrows from the same stored snapshot when the credential's listing has no
 launch-fresh price for the exact model. A price keeps its own observation time and
-must be under 24 hours old both at admission and at launch. If the row is fresh and
-missing that price, a job checks its task or draft and a group or comparison
-checks its runnable selection before admission asks the credential's provider.
-An existing group launch key skips that price preflight and goes to the locked
-idempotency checks. Admission closes its read transaction before the account
-lookup. If the credential needs a borrowed price,
-admission fetches the public list once before writing any job, group or campaign.
+must be under 24 hours old both at admission and at launch. A job checks its task
+or draft and a group or comparison checks its runnable selection before admission
+asks the credential's provider. Admission closes its read transaction before
+each distinct account lookup, regardless of the public row's age or presence.
+Children share the listing for the same credential within that request. Each
+child still checks the credential's health and secret reference before enqueue.
+An existing group launch key goes to the locked idempotency checks without an
+account lookup. A standalone task or draft with a matching fresh retained quote
+skips account preparation and goes to the existing intent checks. On a fresh
+public row with a missing price, admission refreshes the list once before
+writing any job, group or campaign if the credential needs to borrow that price.
 An unsuccessful public fetch keeps the current row and the launch refuses
 when the selected key still has no fresh price. A new pledge that can wait in a
 filling campaign uses that same lookup even with a valid stored price, so its

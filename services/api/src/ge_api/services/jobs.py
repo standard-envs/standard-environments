@@ -898,6 +898,29 @@ def _gateway_judge_intent(
     return alias, judge_facts.quantization
 
 
+def _can_reuse_own_key_quote(
+    route: JobGatewayRoute,
+    credential: UserCredential,
+    *,
+    gateway_id: str,
+    model: str,
+) -> bool:
+    """Whether an active route holds current price evidence for this key and model."""
+    return (
+        route.is_byok
+        and route.gateway_id == gateway_id
+        and route.provider is credential.provider
+        and route.credential_id == credential.credential_id
+        and route.credential_secret_ref == credential.secret_ref
+        and route.model == model
+        and route.input_cost_per_token is not None
+        and route.output_cost_per_token is not None
+        and route.catalog_endpoint is not None
+        and route.catalog_observed_at is not None
+        and cheaperinference_price_is_fresh(route.catalog_observed_at)
+    )
+
+
 async def _litellm_byok_intent(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -980,20 +1003,15 @@ async def _litellm_byok_intent(
     alias = login_deployment_alias(credential.credential_id, upstream_model)
     if (
         replay_route is not None
-        and replay_route.is_byok
-        and replay_route.gateway_id == lifecycle.gateway_id
-        and replay_route.provider is credential.provider
-        and replay_route.credential_id == credential.credential_id
-        and replay_route.credential_secret_ref == credential.secret_ref
+        and _can_reuse_own_key_quote(
+            replay_route,
+            credential,
+            gateway_id=lifecycle.gateway_id,
+            model=canonical_model,
+        )
         and replay_route.upstream_model == upstream_model
-        and replay_route.model == canonical_model
         and replay_route.deployment_alias == alias
         and replay_route.protocol == proof.protocol.value
-        and replay_route.input_cost_per_token is not None
-        and replay_route.output_cost_per_token is not None
-        and replay_route.catalog_endpoint is not None
-        and replay_route.catalog_observed_at is not None
-        and cheaperinference_price_is_fresh(replay_route.catalog_observed_at)
     ):
         channel = proof.delivery()
         return PlatformGatewayIntent(
@@ -1093,7 +1111,7 @@ async def admit_own_key_price(
         row.id,
         credential=ref,
         freshness=FreshnessRequirement.ADMISSION_FRESH,
-        listed=admission.take_own_key_listing(row.id, ref) if admission else None,
+        listed=admission.own_key_listing(row.id, ref) if admission else None,
         read_public=partial(admission.own_key_public_catalog, session, catalogs)
         if admission is not None
         else None,
@@ -3129,22 +3147,24 @@ class ModelAdmission:
         # failure time stored on the row, as one held in memory breaks Code rule 13.
         for provider_id in _public_stored_ids(catalogs):
             snapshot = await admission_snapshot(session, provider_id)
+            had_snapshot = snapshot is not None
             if snapshot is None:
                 snapshot, _ = await refresh_stored_catalog(
                     session, catalogs, provider_id
                 )
-            elif (
+            if (
                 provider_id == OPENROUTER_PROVIDER_ID
                 and services is not None
                 and services.settings.cheaperinference_byok_enabled
                 and services.gateway_route_lifecycle is not None
                 and user_id is not None
-                and await self._own_key_price_miss(
+                and await self._prime_own_key_listings(
                     session,
                     catalogs,
-                    snapshot,
+                    snapshot if had_snapshot else None,
                     user_id,
                     runs,
+                    gateway_id=services.gateway_route_lifecycle.gateway_id,
                     can_be_held=can_be_held,
                     before_own_key_read=before_own_key_read,
                 )
@@ -3157,18 +3177,20 @@ class ModelAdmission:
             self._public[provider_id] = snapshot
         return self
 
-    async def _own_key_price_miss(
+    async def _prime_own_key_listings(
         self,
         session: AsyncSession,
         catalogs: ModelCatalogService,
-        snapshot: ModelCatalog,
+        snapshot: ModelCatalog | None,
         user_id: str,
         runs: Sequence[JobSubmitRequest | RunGroupLaunchRequest],
         *,
+        gateway_id: str,
         can_be_held: bool,
         before_own_key_read: Callable[[], Awaitable[bool]] | None,
     ) -> bool:
-        """Whether a selected own-key model needs a public refresh before writes."""
+        """Read each selected account once and report a public price miss."""
+        refresh_own_key_price = False
         for run in runs:
             if run.credential_id is None or run.gateway != "litellm":
                 continue
@@ -3188,20 +3210,12 @@ class ModelAdmission:
             named = {target.provider_model_id for target in targets} or set(
                 run.models or ()
             )
-            if (
-                row is None
-                or row.upstream is None
-                or row.upstream.openrouter_namespace is None
-                or len(named) != 1
-            ):
+            if row is None or row.upstream is None or len(named) != 1:
                 continue
             model = own_key_model(row, next(iter(named)))
             if model is None:
                 continue
             model_id = model.removeprefix(f"{row.harbor_model_prefix}/")
-            price = catalogs.openrouter_price_for(row.id, model_id, snapshot)
-            if not _borrowed_price_is_missing(price, can_be_held=can_be_held):
-                continue
             ref = credential_ref(credential)
             key = (row.id, ref)
             if key not in self._own_key_listings:
@@ -3209,6 +3223,18 @@ class ModelAdmission:
                     if not await before_own_key_read():
                         return False
                     before_own_key_read = None
+                if isinstance(run, JobSubmitRequest):
+                    active = await _active_subject_job(
+                        session,
+                        submitted_by=user_id,
+                        task_id=run.task_id,
+                        revision_id=run.expected_revision_id,
+                    )
+                    route = active.gateway_route if active is not None else None
+                    if route is not None and _can_reuse_own_key_quote(
+                        route, credential, gateway_id=gateway_id, model=model
+                    ):
+                        continue
                 # Preflight has only read rows. Release the connection before I/O.
                 await session.commit()
                 self._own_key_listings[key] = await catalogs.own_key_listing(
@@ -3216,18 +3242,24 @@ class ModelAdmission:
                     credential=ref,
                     freshness=FreshnessRequirement.ADMISSION_FRESH,
                 )
-            if catalogs.own_key_price_needs_openrouter(
-                row.id, self._own_key_listings[key], model_id
+            if (
+                snapshot is not None
+                and not refresh_own_key_price
+                and catalogs.own_key_price_needs_openrouter(
+                    row.id, self._own_key_listings[key], model_id
+                )
             ):
-                return True
-        return False
+                price = catalogs.openrouter_price_for(row.id, model_id, snapshot)
+                refresh_own_key_price = _borrowed_price_is_missing(
+                    price, can_be_held=can_be_held
+                )
+        return refresh_own_key_price
 
-    def take_own_key_listing(
+    def own_key_listing(
         self, provider_id: str, ref: ModelCredentialRef
     ) -> ModelCatalog | None:
-        """Supply one account listing to the same credential used in preflight."""
-        # Later children use the existing per-job account admission and key check.
-        return self._own_key_listings.pop((provider_id, ref), None)
+        """Reuse the listing for children admitted on the same credential."""
+        return self._own_key_listings.get((provider_id, ref))
 
     async def own_key_public_catalog(
         self, session: AsyncSession, catalogs: ModelCatalogService
@@ -3720,6 +3752,23 @@ async def active_draft_job(
             "multiple active jobs exist for this principal and draft revision"
         )
     return active[0] if active else None
+
+
+async def _active_subject_job(
+    session: AsyncSession,
+    *,
+    submitted_by: str | None,
+    task_id: UUID | None,
+    revision_id: UUID | None,
+) -> JobSubmission | None:
+    """Read the caller's active standalone launch for the requested task or draft."""
+    if task_id is not None:
+        return await active_task_job(
+            session, submitted_by=submitted_by, task_id=task_id
+        )
+    return await active_draft_job(
+        session, submitted_by=submitted_by, revision_id=cast(UUID, revision_id)
+    )
 
 
 async def _lock_submission_scope(
@@ -4260,17 +4309,11 @@ async def submit_task_job(
         and run_group_id is None
         and submitted_by is not None
     ):
-        draft_revision_id = getattr(task, "draft_revision_id", None)
-        replay_active = (
-            await active_task_job(
-                session, submitted_by=submitted_by, task_id=task.task_id
-            )
-            if task.task_id is not None
-            else await active_draft_job(
-                session,
-                submitted_by=submitted_by,
-                revision_id=cast(UUID, draft_revision_id),
-            )
+        replay_active = await _active_subject_job(
+            session,
+            submitted_by=submitted_by,
+            task_id=task.task_id,
+            revision_id=getattr(task, "draft_revision_id", None),
         )
     if (
         byok_selected
@@ -4664,16 +4707,11 @@ async def submit_task_job(
         raise
     active = None
     if run_group_id is None:
-        active = (
-            await active_task_job(
-                session, submitted_by=submitted_by, task_id=task.task_id
-            )
-            if task.task_id is not None
-            else await active_draft_job(
-                session,
-                submitted_by=submitted_by,
-                revision_id=cast(UUID, draft_revision_id),
-            )
+        active = await _active_subject_job(
+            session,
+            submitted_by=submitted_by,
+            task_id=task.task_id,
+            revision_id=draft_revision_id,
         )
     if (
         (replay_active.job_id if replay_active is not None else None)

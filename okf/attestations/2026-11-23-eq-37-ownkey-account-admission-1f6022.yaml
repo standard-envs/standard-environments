@@ -1,0 +1,28 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/37-ownkey-account-admission"
+  at: "2026-11-23T00:12:43.431839Z"
+  kind: reread
+  status: pass
+  method: "Read the changed own-key submission and campaign paragraphs against ModelAdmission, the credential recheck and the launch and replay callers."
+  details: "The submit request prepares and reuses an account listing per credential before job writes. The replay and per-child credential checks still apply."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/37-ownkey-account-admission"
+  at: "2026-11-23T00:12:43.431839Z"
+  kind: reread
+  status: pass
+  method: "Read the changed own-key submission and campaign paragraphs against ModelAdmission, the credential recheck and the launch and replay callers."
+  details: "The submit request prepares and reuses an account listing per credential before job writes. The replay and per-child credential checks still apply."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/37-ownkey-account-admission"
+  at: "2026-11-23T00:12:43.431839Z"
+  kind: reread
+  status: pass
+  method: "Read the changed own-key submission and campaign paragraphs against ModelAdmission, the credential recheck and the launch and replay callers."
+  details: "The submit request prepares and reuses an account listing per credential before job writes. The replay and per-child credential checks still apply."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/37-ownkey-account-admission"
+  at: "2026-11-23T00:12:44.322959Z"
+  kind: reread
+  status: pass
+  method: "Read the Run setup guide paragraph against the launch request credential checks and request-local listings."
+  details: "The guide explains how tasks in a launch share their key\u2019s model list."
