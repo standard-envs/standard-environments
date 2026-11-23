@@ -2640,6 +2640,22 @@ def test_review_receipt_reads_past_a_stray_object(
     assert report == {"status": "complete", "findings": []}
 
 
+def test_review_receipt_reads_no_array_nested_in_another() -> None:
+    """A `[]` on its own line inside a quoted `[[]]` belongs to that array, which holds
+    no findings, so it is no clean report (PR 2712 r2)."""
+    text = f"The parser returned:\n\n{json.dumps([[]], indent=2)}\n\nas expected."
+
+    assert _load_review_receipt()._findings_array(text) is None
+
+
+def test_review_receipt_refuses_a_bare_empty_object_result() -> None:
+    """A result that is exactly `{}` is JSON, not prose, so the session's own messages
+    are not read for a report, as for any other non-report JSON (PR 2712 r2)."""
+    events = _session_receipt([(None, "`[]`\n\nClean.")], "{}")
+
+    assert _load_review_receipt()._report(events[-1], events, HEAD[:9]) is None
+
+
 def test_review_receipt_takes_the_array_from_pr_2711_messages_under_a_prose_recap(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

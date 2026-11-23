@@ -306,17 +306,30 @@ def _findings_array(text: str) -> list | None:
             spans.append((fence.end(), json.loads(fence[1])))
         except ValueError:
             continue
+    read_to = 0
     for start in _ARRAY_START.finditer(text):
+        if start.start() < read_to:  # inside an array already read, so part of it
+            continue
         try:
             value, end = _DECODER.raw_decode(text, start.end() - 1)
         except ValueError:
             continue
+        read_to = end
         if text[end:].split("\n", 1)[0].strip(" \t\r") == start[1]:
             spans.append((end, value))
     for _, value in sorted(spans, key=lambda span: span[0], reverse=True):
         if (findings := _as_findings(value)) is not None:  # a later `[1]` hides nothing
             return findings
     return None
+
+
+def _is_json(text: str) -> bool:
+    """True when all of text is one JSON value, so it is no prose (PR 2712 r2)."""
+    try:
+        json.loads(text)
+    except ValueError:
+        return False
+    return True
 
 
 def _as_findings(value: object) -> list | None:
@@ -383,8 +396,8 @@ def _report(final: dict, events: list, name: str) -> dict | None:
         return stated
     if (findings := _findings_array(result)) is not None:
         return {"status": "complete", "findings": findings}
-    if stated is not _NOT_JSON and stated != {}:  # else prose: read the session's own
-        return stated if isinstance(stated, dict) else None
+    if stated is not _NOT_JSON and (stated != {} or _is_json(result)):  # else prose
+        return stated if isinstance(stated, dict) and stated else None
     texts = [
         str(block.get("text") or "")
         for event in reversed(events)

@@ -12,3 +12,10 @@
   status: pass
   method: "reread"
   details: "Reread the Claude receipt paragraph against _findings_array and _report after PR 2712 round 1: line-bounded arrays over several lines, and a {} in prose no longer counts as a report."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-prose"
+  at: "2026-11-23T19:55:15.738123Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Claude receipt shapes against _findings_array, _is_json and _report after PR 2712 r2: a nested array is part of its outer array, and a whole-JSON non-report result is refused."
