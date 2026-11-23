@@ -566,7 +566,7 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
     beast: dict[str, object],
 ) -> None:
     """A failed read inside the listing aborts on this Mac's bash.
-    It must not continue and treat the queue as empty."""
+    Dying at startup, or treating the queue as empty, is not that abort."""
     root: Path = beast["root"]  # type: ignore[assignment]
     sed = root / "bin" / "sed"
     sed.write_text(
@@ -584,3 +584,4 @@ def test_a_failed_listing_aborts_instead_of_reading_as_nothing_open(
     )
 
     assert done.returncode != 0, done.stdout + done.stderr
+    assert "inherit_errexit" not in done.stdout + done.stderr

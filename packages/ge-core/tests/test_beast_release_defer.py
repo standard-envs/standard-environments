@@ -4,7 +4,6 @@ a release waits for open dataset runs, then applies the newest commit."""
 from __future__ import annotations
 
 import ast
-import functools
 import os
 import re
 import subprocess
@@ -20,26 +19,9 @@ OLD = "a" * 40
 NEW = "b" * 40
 
 
-@functools.cache
-def _capable() -> bool:
-    """Whether the unit's bash can run the script, which sets `inherit_errexit` (bash
-    4.4+): beast's does, the 3.2 macOS ships refuses it before the script's first step.
-    """
-    probe = subprocess.run(
-        ["bash", "-c", "shopt -s inherit_errexit"],
-        capture_output=True,
-        check=False,
-        env={"PATH": "/usr/bin:/bin"},
-    )
-    return not probe.returncode
-
-
 def _bash() -> str:
-    """The shell that runs the script; a host whose bash cannot has nothing to judge."""
-    if not _capable():
-        pytest.skip(
-            "release.sh needs bash 4.4+ (inherit_errexit); this host's is older"
-        )
+    """The shell that runs the script.
+    Bash 3.2 runs it; each substitution checks its own status."""
     return "bash"
 
 
@@ -100,6 +82,8 @@ echo "TAILSCALE-OUT $1"
 echo "systemd-run $*" >>"$HOME/fake/calls"
 [[ ! -e "$HOME/fake/systemd-run-fails" ]]
 """,
+    # The script locks with flock. These tests take no second holder.
+    "flock": "#!/usr/bin/env bash\nexit 0\n",
     "systemctl": """#!/usr/bin/env bash
 echo "systemctl $*" >>"$HOME/fake/calls"
 case "$2" in
