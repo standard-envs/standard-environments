@@ -2539,6 +2539,185 @@ def test_review_receipt_accepts_pr_2325_findings_with_braces_in_prose(
     assert _load_review_receipt().reviewed_head(receipt, main) == (reviewed, "")
 
 
+# Review finding declined (PR 2712 r3): these sit beside main's 31 receipt tests in this
+# module; moving only the new ones splits them, and moving all is its own change.
+@pytest.mark.parametrize("shape", ["inline", "prose"])
+def test_review_receipt_accepts_pr_2711_arrays_on_a_line_of_their_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
+) -> None:
+    """PR 2711's d3a6629536 receipts, trimmed to the events the parser reads: `[]` in
+    inline code before or after the prose, which Git rule 6 allows, was refused."""
+    fixture = Path(__file__).parent / "data" / f"review_receipt_d3a6629536_{shape}.json"
+    main, reviewed = _two_commit_repo(tmp_path)
+    review = tmp_path / ".review"
+    review.mkdir()
+    receipt = review / f"{reviewed[:9]}.json"
+    receipt.write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+
+    assert module.reviewed_head(receipt, main) == (reviewed, "")
+    # The array names no commit, so the file name binds it: never another commit.
+    for name, reason in ((main[:9], "reviews no change"), ("feedface1", "full commit")):
+        other = review / f"{name}.json"
+        other.write_text(fixture.read_text(encoding="utf-8"), encoding="utf-8")
+        assert reason in module.reviewed_head(other, main)[1]
+
+
+def _session_receipt(messages: list[tuple[str | None, str]], result: str) -> list:
+    """A built-in review's events with these (parent tool use, text) messages and
+    result, in the order `claude -p` writes them."""
+    events = json.loads(_built_in_review_receipt(result))
+    said = [
+        {
+            "type": "assistant",
+            "parent_tool_use_id": parent,
+            "message": {"content": [{"type": "text", "text": text}]},
+        }
+        for parent, text in messages
+    ]
+    return events[:2] + said + events[-2:]
+
+
+def test_review_receipt_takes_the_last_findings_array_the_session_wrote() -> None:
+    """An early `[]` never hides the findings a later message of the session reports."""
+    finding = {"file": "a.py", "line": 3, "summary": "The lock is taken late."}
+    events = _session_receipt(
+        [
+            (None, "`[]`\n\nNothing yet."),
+            (None, f"Found one:\n\n{json.dumps([finding])}"),
+        ],
+        "Done.",
+    )
+
+    report = _load_review_receipt()._report(events[-1], events, HEAD[:9])
+
+    assert report == {"status": "complete", "findings": [finding]}
+
+
+_FINDING = {"file": "a.py", "line": 3, "summary": "The lock is taken late."}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"```json\n{json.dumps([_FINDING])}\n```\n\n[see above]",
+        f"`{json.dumps([_FINDING])}`\n\n```text\nnot json\n```",
+        f"`{json.dumps([_FINDING])}`\r\nDone.",
+        f"`{json.dumps([_FINDING])}`\n\n[1]",
+    ],
+    ids=["later-bracket-line", "later-text-fence", "crlf", "later-non-findings-array"],
+)
+def test_review_receipt_finds_the_array_a_later_line_or_fence_follows(
+    text: str,
+) -> None:
+    """The newest span holding findings counts; a later bracket line, fence of prose,
+    valid non-findings array or CRLF line end never hides it (PR 2711, PR 2712 r3)."""
+    assert _load_review_receipt()._findings_array(text) == [_FINDING]
+
+
+def test_review_receipt_reads_a_bare_array_over_several_lines() -> None:
+    """A pretty-printed array between prose, which Git rule 6 allows bare (PR 2712)."""
+    text = f"Found one:\n\n{json.dumps([_FINDING], indent=2)}\n\nThat is all."
+
+    assert _load_review_receipt()._findings_array(text) == [_FINDING]
+
+
+@pytest.mark.parametrize(
+    "messages, result",
+    [
+        ([(None, "`[]`\n\nClean."), (None, "Returned `{}` for the cache.")], "Done."),
+        ([(None, "`[]`\n\nClean.")], "Returned `{}` for the cache."),
+    ],
+    ids=["newest-message", "final-recap"],
+)
+def test_review_receipt_reads_past_a_stray_object(
+    messages: list[tuple[str | None, str]], result: str
+) -> None:
+    """A `{}` in prose, the newest message's or the recap's, is no report; an older
+    array counts (PR 2712)."""
+    events = _session_receipt(messages, result)
+
+    report = _load_review_receipt()._report(events[-1], events, HEAD[:9])
+
+    assert report == {"status": "complete", "findings": []}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"The parser returned:\n\n{json.dumps([[]], indent=2)}\n\nas expected.",
+        "The parser returned [\n  []\n]\nas expected.",
+        'The draft was:\n[\nnot json\n[{"file": "a.py", "line": 3, "summary": "x"}]\n]'
+        "\nas noted.",
+    ],
+    ids=["outer-on-its-own-line", "outer-mid-sentence", "outer-not-json"],
+)
+def test_review_receipt_reads_no_array_nested_in_another(text: str) -> None:
+    """An array on its own line inside another, even one opened mid-sentence or one that
+    is not JSON, belongs to that one and is no report (PR 2712 r2, r4, r5)."""
+    assert _load_review_receipt()._findings_array(text) is None
+
+
+def test_review_receipt_refuses_a_bare_empty_object_result() -> None:
+    """A result that is exactly `{}` is JSON, not prose, so the session's own messages
+    are not read for a report, as for any other non-report JSON (PR 2712 r2)."""
+    events = _session_receipt([(None, "`[]`\n\nClean.")], "{}")
+
+    assert _load_review_receipt()._report(events[-1], events, HEAD[:9]) is None
+
+
+def test_review_receipt_reads_no_older_report_past_a_whole_empty_message() -> None:
+    """Under a prose result, a newest message that is exactly `{}` is the session's
+    last report, so an older complete one never clears the push (PR 2712 r4)."""
+    older = json.dumps({"status": "complete", "findings": []})
+    events = _session_receipt([(None, older), (None, "{}")], "Done.")
+
+    assert _load_review_receipt()._report(events[-1], events, HEAD[:9]) in (None, {})
+
+
+def test_review_receipt_takes_the_array_from_pr_2711_messages_under_a_prose_recap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR 2711's prose receipt with only its opening line as the recap: the array is
+    then in the session's own message alone (PR 2712)."""
+    fixture = Path(__file__).parent / "data" / "review_receipt_d3a6629536_prose.json"
+    events = json.loads(fixture.read_text(encoding="utf-8"))
+    events[-1]["result"] = "I found no bugs in this change."
+    main, reviewed = _two_commit_repo(tmp_path)
+    (tmp_path / ".review").mkdir()
+    receipt = tmp_path / ".review" / f"{reviewed[:9]}.json"
+    receipt.write_text(json.dumps(events), encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    assert _load_review_receipt().reviewed_head(receipt, main) == (reviewed, "")
+
+
+@pytest.mark.parametrize(
+    "messages, result",
+    [
+        ([(None, "It returns `[]` when empty.")], "It returns `[]` when empty."),
+        ([("toolu_1", "`[]`")], "Done."),
+        (
+            [(None, "I found no bugs in this change.")],
+            "I found no bugs in this change.",
+        ),
+    ],
+    ids=["mid-sentence", "subagent", "no-array"],
+)
+def test_review_receipt_refuses_a_prose_report_with_no_array_of_its_own(
+    tmp_path: Path, messages: list, result: str
+) -> None:
+    """An array only mid-sentence, only in a subagent's message, or nowhere is no
+    report, so the receipt stays refused as not JSON."""
+    path = tmp_path / f"{HEAD}.json"
+    path.write_text(json.dumps(_session_receipt(messages, result)))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "not JSON" in refused
+
+
 @pytest.mark.parametrize(
     "result",
     [

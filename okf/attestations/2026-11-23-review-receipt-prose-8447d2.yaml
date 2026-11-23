@@ -1,0 +1,35 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-prose"
+  at: "2026-11-23T19:14:50.741142Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Claude receipt paragraph against review_receipt.py _findings_array and _report after accepting an array on a line of its own and the newest own-message array."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-prose"
+  at: "2026-11-23T19:35:22.641826Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Claude receipt paragraph against _findings_array and _report after PR 2712 round 1: line-bounded arrays over several lines, and a {} in prose no longer counts as a report."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-prose"
+  at: "2026-11-23T19:55:15.738123Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Claude receipt shapes against _findings_array, _is_json and _report after PR 2712 r2: a nested array is part of its outer array, and a whole-JSON non-report result is refused."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-prose"
+  at: "2026-11-23T20:38:25.535781Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Claude receipt paragraph against _findings_array and _report after PR 2712 r4: any decodable [ marks its span read, and a whole {} message is the session's report."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-receipt-prose"
+  at: "2026-11-23T22:27:48.830996Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "PR 2712 r5 finding (round 4 push): reread the receipt-parsing paragraph against _findings_array and _span_end in scripts/review_receipt.py; an array inside a balanced span that is not JSON is part of that span."

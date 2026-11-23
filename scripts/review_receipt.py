@@ -28,6 +28,10 @@ _PATH = re.compile(r"/[\w.@/-]+")
 _FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
 # The built-in review's array may follow a fence in any language; only it reads these.
 _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
+# Or it opens a line and ends one, maybe over several, maybe in inline code; an
+# array mid-sentence is prose.
+_ARRAY_START = re.compile(r"^[ \t]*(`?)\[", re.M)
+_DECODER = json.JSONDecoder()
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -52,12 +56,10 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     used = [str(m) for m in final.get("modelUsage") or {}]
     if not any(m.startswith(REVIEW_MODELS) for m in used):
         return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
-    report = _report(final, events, receipt.stem)
     # A findings array names no base and `[]` is a clean review; a failed run is refused
     # above. A receipt catches a forgotten review and is no lock (--no-verify exists),
     # and a stale local main only widens the diff reviewed, so no base is required here.
-    if not report and _findings_array(str(final.get("result") or "")):
-        report = {"status": "complete"}
+    report = _report(final, events, receipt.stem)
     if report is None:
         return None, "the review report is not JSON"
     if not _completed(report):
@@ -291,18 +293,79 @@ def _completed(report: dict) -> bool:
     return status == "complete" or (status == "ok" and report.get("findings") == [])
 
 
-def _findings_array(text: str) -> bool:
-    """Whether text is the built-in `/review` report: an array of findings, maybe empty,
-    bare or fenced. It has no status or scope, so the receipt's file name binds it."""
-    fences = _ANY_FENCE.findall(text)
+def _span_end(text: str, start: int) -> int | None:
+    """Where the `[` at *start* closes, skipping double-quoted strings; None when the
+    text never closes it, so an unclosed `[` in prose hides nothing after it."""
+    depth, quoted, index = 0, False, start
+    while index < len(text):
+        char = text[index]
+        if quoted:
+            index += char == "\\"  # an escaped character never closes the string
+            quoted = char != '"'
+        elif char == '"':
+            quoted = True
+        elif char in "[]":
+            depth += 1 if char == "[" else -1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return None
+
+
+def _findings_array(text: str) -> list | None:
+    """The built-in `/review` findings array in text, maybe empty: all of it, else the
+    newest fence or line-bounded array holding one. The receipt's name binds it."""
     try:
-        value = json.loads(fences[-1] if fences else text)
+        return _as_findings(json.loads(text))
+    except ValueError:
+        pass
+    spans: list[tuple[int, object]] = []
+    for fence in _ANY_FENCE.finditer(text):
+        try:
+            spans.append((fence.end(), json.loads(fence[1])))
+        except ValueError:
+            continue
+    # Review finding shown invalid (PR 2712 r5): an example array in prose reads as
+    # a report, since Git rule 6 allows prose around one and text cannot tell the two
+    # apart; the newest array wins, so a real report after an example is the one read.
+    starts = {start.end() - 1: start[1] for start in _ARRAY_START.finditer(text)}
+    read_to = 0
+    for bracket in re.finditer(r"\[", text):  # each that decodes marks its span read
+        if bracket.start() < read_to:  # inside an array already read, so part of it
+            continue
+        try:
+            value, end = _DECODER.raw_decode(text, bracket.start())
+        except (
+            ValueError
+        ):  # a bracketed span that is not JSON still holds what it holds
+            read_to = _span_end(text, bracket.start()) or read_to
+            continue
+        read_to = end
+        tick = starts.get(bracket.start())
+        if tick is not None and text[end:].split("\n", 1)[0].strip(" \t\r") == tick:
+            spans.append((end, value))
+    for _, value in sorted(spans, key=lambda span: span[0], reverse=True):
+        if (findings := _as_findings(value)) is not None:  # a later `[1]` hides nothing
+            return findings
+    return None
+
+
+def _is_json(text: str) -> bool:
+    """True when all of text is one JSON value, so it is no prose (PR 2712 r2)."""
+    try:
+        json.loads(text)
     except ValueError:
         return False
-    return isinstance(value, list) and all(
+    return True
+
+
+def _as_findings(value: object) -> list | None:
+    """The value when it is a list of findings, each with a file, line and summary."""
+    findings = isinstance(value, list) and all(
         isinstance(item, dict) and {"file", "line", "summary"} <= item.keys()
         for item in value
     )
+    return value if findings and isinstance(value, list) else None
 
 
 def _json(text: str) -> object:
@@ -354,9 +417,14 @@ def _bare_objects(text: str) -> list[dict]:
 def _report(final: dict, events: list, name: str) -> dict | None:
     """The result's JSON report, else the session's own latest JSON message, else its
     run folder's review.json (a review can end on prose); never a subagent's."""
-    stated = _json(str(final.get("result") or ""))
-    if stated is not _NOT_JSON:  # else a prose summary: read the session's own messages
-        return stated if isinstance(stated, dict) else None
+    result = str(final.get("result") or "")
+    stated = _json(result)
+    if isinstance(stated, dict) and stated:  # a `{}` in prose (PR 2325) is no report
+        return stated
+    if (findings := _findings_array(result)) is not None:
+        return {"status": "complete", "findings": findings}
+    if stated is not _NOT_JSON and (stated != {} or _is_json(result)):  # else prose
+        return stated if isinstance(stated, dict) and stated else None
     texts = [
         str(block.get("text") or "")
         for event in reversed(events)
@@ -366,10 +434,13 @@ def _report(final: dict, events: list, name: str) -> dict | None:
         for block in reversed((event.get("message") or {}).get("content") or [])
         if isinstance(block, dict) and block.get("type") == "text"
     ]
-    for text in texts:
+    for text in texts:  # newest first, so an earlier `[]` never hides later findings
         report = _json(text)
-        if isinstance(report, dict):
+        # A `{}` in prose hides no older array; a message of only `{}` is the report.
+        if isinstance(report, dict) and (report or _is_json(text)):
             return report
+        if (findings := _findings_array(text)) is not None:
+            return {"status": "complete", "findings": findings}
     return _run_folder_report(events, name)
 
 
