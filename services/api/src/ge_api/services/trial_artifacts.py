@@ -1422,6 +1422,7 @@ def project_single_step_transcript(
     tree: StoredTree | None = None,
     *,
     max_bytes: int | None = None,
+    raise_on_limit: bool = False,
 ) -> ProjectedTranscriptRead | None:
     """Fold and scrub native playback for the retained-artifact response."""
     try:
@@ -1429,6 +1430,8 @@ def project_single_step_transcript(
             trial_dir, agent_name, tree, max_bytes=max_bytes
         )
     except TooLarge:
+        if raise_on_limit:
+            raise
         return None
     if document is None:
         return None

@@ -2078,7 +2078,9 @@ def test_combined_download_masks_a_registered_json_credential_whole():
 
 def test_a_blank_heavy_transcript_is_bounded_before_it_is_retained(tmp_path):
     """A source alternating prose and blanks cannot expand into unbounded steps."""
+    import pytest
     from ge_api.services.trial_artifacts import project_single_step_transcript
+    from ge_core.storage_stream import TooLarge
 
     log = tmp_path / "trial" / "agent" / "cline.txt"
     log.parent.mkdir(parents=True)
@@ -2090,6 +2092,13 @@ def test_a_blank_heavy_transcript_is_bounded_before_it_is_retained(tmp_path):
         project_single_step_transcript(tmp_path / "trial", "cline-cli", max_bytes=1024)
         is None
     )
+    with pytest.raises(TooLarge, match="display_limit"):
+        project_single_step_transcript(
+            tmp_path / "trial",
+            "cline-cli",
+            max_bytes=1024,
+            raise_on_limit=True,
+        )
     assert (
         project_single_step_transcript(
             tmp_path / "trial", "cline-cli", max_bytes=100_000

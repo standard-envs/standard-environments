@@ -76,3 +76,29 @@ async def test_a_stale_projection_serves_when_the_new_fold_has_no_steps(
 
     assert second.status_code == 200, second.text
     assert second.json() == first.json()
+
+
+async def test_an_invisible_trial_with_a_stale_projection_is_still_404(
+    client, session, users, tmp_path
+) -> None:
+    """The fallback cannot expose a stale row to a stranger."""
+    from ge_api.db.tables import TrialTranscriptProjection
+
+    task = await _task(session, name="goose-stale-private")
+    trial = await _run(
+        session,
+        tmp_path,
+        task=task,
+        agent_name="goose",
+        trajectory_step_bytes=MAX_ARTIFACT_BYTES + 1,
+    )
+    url = f"/trials/{trial.trial_id}/artifacts/projected-transcript"
+    assert (await client.get(url, headers=as_user(RUNNER))).status_code == 200
+    row = await session.get(TrialTranscriptProjection, trial.trial_id)
+    assert row is not None
+    row.version = 1
+    await session.commit()
+
+    response = await client.get(url, headers=as_user("dev-reviewer"))
+
+    assert response.status_code == 404
