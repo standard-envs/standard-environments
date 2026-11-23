@@ -367,7 +367,7 @@ release, whether its login was revoked or its key replaced; until 2026-11-19 a r
 entry went at the first release that touched it, so a run still using it fell through to the
 operator's key (below). The pass leaves a running run its key at its login's revoke, since an
 entry deleted under a live key falls through; the run's own release asks for the pass, which
-then deletes the entry. A refused release fails the pass and reruns it after a wait. A route
+then deletes the entry. Each refused key version keeps its own retry deadline. A route
 counts only on the entry's own gateway: the alias omits the gateway, and
 until 2026-11-19 an unreleased route on a retired gateway held a replaced key's current entry.
 The revoke asks each job whose agent route or live judge route spends the login to cancel, and
@@ -390,8 +390,8 @@ Neither a gateway with several pods nor the real OpenRouter was measured.
 deletes the same two kinds of entry once no unreleased run on its gateway still names it,
 marking each row removed: those of revoked logins, and those whose key was replaced in Stored
 Credentials. An unreleased job route holds the entry with no time bound, a plugin run's only
-while its key could still live (`VIRTUAL_KEY_DAYS`). A failed delete is skipped for the rest of
-the pass and fails the pass once the rest is done; the workflow runs it again after a wait
+while its key could still live (`VIRTUAL_KEY_DAYS`). A refused delete keeps a retry deadline
+for that gateway and registration. An ask can clean other eligible work during the wait
 (`okf/architectures/temporal-orchestration.md`, Gateway cleanup). The login's next run on that
 model writes the entry with the new
 key and price, and any of its runs still in flight then finish on them: the entry is one

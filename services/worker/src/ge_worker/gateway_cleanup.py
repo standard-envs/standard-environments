@@ -8,25 +8,29 @@ from typing import Any
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
+from ge_core.ports.gateway_cleanup import CleanupRequest, CleanupResult
 from ge_worker.activity_heartbeat import heartbeating
 from ge_worker.service import GatewayCleanupRefused, JobService
 
 
 class GatewayCleanupActivities:
-    """One pass over the keys, login entries and log contexts left to clean; a refusal
-    fails the pass once the rest is done, and the workflow reruns it after a wait."""
+    """The deployment's cleanup activity, with legacy and versioned outcomes."""
 
     def __init__(self, service: JobService) -> None:
         """The deployment's job service, which holds its gateway and secret store."""
         self.service = service
 
     @activity.defn(name="gateway_cleanup_pass")
-    async def clean(self) -> None:
-        """Clean until nothing is left; a refused revoke or delete raises a
-        non-retryable error, which the workflow's wait answers."""
+    async def clean(
+        self, request: CleanupRequest | None = None
+    ) -> CleanupResult | None:
+        """Return exact outcomes, preserving the old no-input refusal behavior."""
         async with heartbeating():
             try:
+                if request is not None:
+                    return await self.service.run_gateway_cleanup(request)
                 await self.service.run_gateway_cleanup()
+                return None
             except GatewayCleanupRefused as refused:
                 raise ApplicationError(
                     str(refused), type="GatewayCleanupRefused", non_retryable=True

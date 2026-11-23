@@ -18,6 +18,8 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.credentials import lock_secret_registry
+from ge_api.services.gateway_cleanup_selection import cleanup_selected, cleanup_version
+from ge_core.ports.gateway_cleanup import CleanupRequest, CleanupVersion
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 MAX_CONTEXT_BYTES = 1024 * 1024
@@ -216,6 +218,10 @@ async def purge_revoked_job_log_contexts(
     *,
     limit: int = 32,
     refused: list[UUID] | None = None,
+    request: CleanupRequest | None = None,
+    attempted: set[CleanupVersion] | None = None,
+    refused_versions: list[CleanupVersion] | None = None,
+    successful_versions: set[CleanupVersion] | None = None,
 ) -> int:
     """Delete a bounded batch; failed refs rotate behind unattempted work and join
     *refused*, which a caller paging through the rows passes back to skip them."""
@@ -224,9 +230,13 @@ async def purge_revoked_job_log_contexts(
             sa.select(JobLogRedactionContext)
             .where(
                 JobLogRedactionContext.purged_at.is_(None),
-                sa.not_(
-                    JobLogRedactionContext.context_id
-                    == sa.any_(uuid_array(refused or []))
+                (
+                    cleanup_selected(JobLogRedactionContext, request, attempted or ())
+                    if request is not None
+                    else sa.not_(
+                        JobLogRedactionContext.context_id
+                        == sa.any_(uuid_array(refused or []))
+                    )
                 ),
                 sa.or_(
                     JobLogRedactionContext.invalidated_at.is_not(None),
@@ -243,6 +253,9 @@ async def purge_revoked_job_log_contexts(
     )
     purged = 0
     for context in contexts:
+        version = cleanup_version(context)
+        if attempted is not None:
+            attempted.add(version)
         moment = datetime.now(UTC)
         context.invalidated_at = context.invalidated_at or moment
         context.purge_attempted_at = moment
@@ -251,8 +264,12 @@ async def purge_revoked_job_log_contexts(
         except Exception:
             if refused is not None:
                 refused.append(context.context_id)
+            if refused_versions is not None:
+                refused_versions.append(version)
             continue
         context.purged_at = moment
+        if successful_versions is not None:
+            successful_versions.add(version)
         purged += 1
     await session.flush()
     return purged

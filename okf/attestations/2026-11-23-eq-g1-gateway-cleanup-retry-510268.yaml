@@ -1,0 +1,49 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/g1-gateway-cleanup-retry"
+  at: "2026-11-23T09:56:03.668365Z"
+  kind: reread
+  status: pass
+  method: "Read the GatewayCleanupWorkflow passage against the versioned request, signal/timer loop, patched legacy continuation and Temporal test histories. Scoped reread."
+  details: "A gateway refusal now sets a version-specific deadline. An ask admits new work and due versions, and a continuation carries pending deadlines."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/g1-gateway-cleanup-retry"
+  at: "2026-11-23T09:56:04.550511Z"
+  kind: reread
+  status: pass
+  method: "Read terminal release and stale entry cleanup against JobService.run_gateway_cleanup, sweep_stale_login_models and the PostgreSQL version witnesses. Scoped reread."
+  details: "The sweep keeps its existing eligibility and keys-before-entry order while distinguishing exact token or registration versions."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/g1-gateway-cleanup-retry"
+  at: "2026-11-23T09:56:05.437061Z"
+  kind: reread
+  status: pass
+  method: "Read the recorded redaction-context passage against purge_revoked_job_log_contexts and the PostgreSQL refusal and skip-locked cases. Scoped reread."
+  details: "Page size and attempt recording stay in the context reader, and a refused purge gets its own context deadline."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/g1-gateway-cleanup-retry"
+  at: "2026-11-23T09:56:06.311145Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin role release paragraph against _release_plugin_routes, cleanup_version and the PostgreSQL mint replacement witness. Scoped reread."
+  details: "The cleanup wait names the exact mint including the role-specific route ID."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/g1-gateway-cleanup-retry"
+  at: "2026-11-23T09:56:07.194084Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for gateway cleanup, retry, failure waits and Temporal. The relevant sizing and control queue passages do not model gateway cleanup. The full note was not reread."
+  details: "Temporal orchestration now describes per-version waits on the existing control queue. Queue limits and capacity model inputs are unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/g1-gateway-cleanup-retry"
+  at: "2026-11-23T10:11:20.772659Z"
+  kind: reread
+  status: pass
+  method: "Read the gateway cleanup passage and the login sweep query against the headless-review PostgreSQL regressions for job and judge route releases. Scoped reread."
+  details: "A due pass can clean a stale entry its key release made eligible while leaving unrelated work for an ask."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/g1-gateway-cleanup-retry"
+  at: "2026-11-23T10:40:18.949710Z"
+  kind: reread
+  status: pass
+  method: "Read the Gateway cleanup passage against the disjoint request and the typed request, result, and continuation witnesses. Scoped reread."
+  details: "A known version is sent in one request set. Temporal fixture replays the pre-G1 main commands."

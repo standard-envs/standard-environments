@@ -39,15 +39,18 @@ FIRST_FAILURE_WAIT = timedelta(seconds=30)
 LONGEST_TIMER = timedelta(seconds=315_576_000_000)
 
 
-async def wait_after_failure(failed: int, asked: Callable[[], bool]) -> None:
-    """Wait `FIRST_FAILURE_WAIT`, doubled for each earlier failed pass in a row, before
-    the pass runs again; an ask ends it, and past the longest timer only an ask does."""
+def failure_wait(failed: int) -> timedelta | None:
+    """Double the failure wait until it exceeds Temporal's timer range."""
     doubled = 2 ** (failed - 1)
-    endless = doubled > LONGEST_TIMER / FIRST_FAILURE_WAIT
+    if doubled > LONGEST_TIMER / FIRST_FAILURE_WAIT:
+        return None
+    return FIRST_FAILURE_WAIT * doubled
+
+
+async def wait_after_failure(failed: int, asked: Callable[[], bool]) -> None:
+    """Wait the failure delay or until asked, with an ask alone beyond timer range."""
     with suppress(TimeoutError):
-        await workflow.wait_condition(
-            asked, timeout=None if endless else FIRST_FAILURE_WAIT * doubled
-        )
+        await workflow.wait_condition(asked, timeout=failure_wait(failed))
 
 
 def attempts_to_ceiling(policy: RetryPolicy) -> int:
@@ -111,5 +114,6 @@ __all__ = [
     "STEP_RETRY",
     "THREE_ATTEMPTS",
     "attempts_to_ceiling",
+    "failure_wait",
     "wait_after_failure",
 ]
