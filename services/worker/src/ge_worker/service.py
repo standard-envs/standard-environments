@@ -40,11 +40,12 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
+from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, overload
+from typing import Any, cast, overload
 from uuid import UUID
 
 import httpx
@@ -396,6 +397,7 @@ from ge_worker.run_group_concurrency import (
     run_group_concurrency_for_tick,
 )
 from ge_worker.runner_policy import RUNNER_IMAGE_POLICY_KEY, preparation_identity
+from ge_worker.schedules import HELD_PREPARATION_RETRY
 from ge_worker.schema_gate import (
     WorkerRestartRequired,
     assert_database_schema_current,
@@ -819,15 +821,30 @@ def _pledge_price_identity(route: JobGatewayRoute) -> tuple[object, ...]:
     )
 
 
+def _eligible_held_preparation(deployment: str) -> sa.ColumnElement[bool]:
+    """Select owned pending rows still eligible for an image retry."""
+    return sa.and_(
+        JobSubmission.deployment == deployment,
+        JobSubmission.workflow_run_id.is_not(None),
+        JobSubmission.status == RunStatus.PENDING,
+        JobSubmission.cancel_requested_at.is_(None),
+    )
+
+
 def _held_image_group() -> sa.ColumnElement[str]:
-    """A held runner-image row's group: its image identity, or one group for rows still
-    waiting on worker policy before they have one."""
-    return sa.func.coalesce(JobSubmission.runner_image_workflow_id, "")
+    """Group holds by selected image identity and exact pinned digest."""
+    return sa.func.concat(
+        sa.func.coalesce(JobSubmission.runner_image_workflow_id, ""),
+        "/digest/",
+        sa.func.coalesce(JobSubmission.runner_image_digest, ""),
+    )
 
 
 def _held_image_group_of(job: JobSubmission) -> str:
     """`_held_image_group` for one loaded row."""
-    return job.runner_image_workflow_id or ""
+    return (
+        f"{job.runner_image_workflow_id or ''}/digest/{job.runner_image_digest or ''}"
+    )
 
 
 class JobService:
@@ -3053,6 +3070,7 @@ class JobService:
         if await self._control_lease.publish_runner_policy(
             self.deployment, requests, retain=retained
         ):
+            await self._authorize_held_preparations()
             await self.mark_looks(await self.held_preparation_heads())
 
     async def _selected_runner_policy(
@@ -3522,17 +3540,30 @@ class JobService:
         if row.state == "failed":
             job.runner_image_error = row.error or "runner image preparation failed"
             raise RunnerPreparationFailed(job.runner_image_error)
+        self._adopt_ready_runner_image(job, runner, request, row)
+        await session.flush()
+        return None
+
+    def _adopt_ready_runner_image(
+        self,
+        job: JobSubmission,
+        runner: Any,
+        request: RunnerImageRequest,
+        row: PreparationBuild,
+        *,
+        preserve_run: bool = False,
+    ) -> None:
+        """Apply a verified shared verdict to one job's preparation state."""
         assert row.digest is not None
         self._check_runner_digest(row.digest, request)
         runner.select_runner_image(row.digest)
         job.runner_image_digest = row.digest
-        job.runner_image_run_id = row.run_id
+        if not preserve_run:
+            job.runner_image_run_id = row.run_id
         job.runner_image_started_at = None
         if job.wait_reason == "runner_image":
             job.wait_reason = None
         job.last_error = None
-        await session.flush()
-        return None
 
     def _waiting_on(self, row: PreparationBuild) -> tuple[sa.ColumnElement[bool], ...]:
         """This deployment's queued rows that wait on *row*'s build."""
@@ -3628,7 +3659,8 @@ class JobService:
                 )
             ).all()
             await session.commit()
-            return list(woken)
+        await self._authorize_held_preparations(list(woken))
+        return list(woken)
 
     async def _verified_build(
         self, session: AsyncSession, row: PreparationBuild, digest: str
@@ -3702,6 +3734,7 @@ class JobService:
     async def prepare_runner_images(self) -> None:
         """At worker start, record each runner lane's verdict for the deployed contract:
         ready, or a build started before any job asks. A failed verdict is retried."""
+        await self.recover_held_preparations()
         for environment in sorted(RUNNER_IMAGE_LANES & set(self._services.runners)):
             runner = self._services.runner_for(environment)
             if isinstance(runner, RunnerImageProfiles):
@@ -6153,6 +6186,13 @@ class JobService:
                 return False
             if row.workflow_run_id is None:
                 row.workflow_run_id = run_id
+                if (
+                    row.runner_image_held_at is not None
+                    or row.runner_image_retry_at is not None
+                ):
+                    row.runner_image_held_at = None
+                    row.runner_image_retry_at = None
+                    row.due_at = None
                 # A dead chain's `capacity` would admit this row before the new chain's
                 # ADMIT step; only `mark_waiting` makes a row admissible again.
                 if (
@@ -6353,11 +6393,35 @@ class JobService:
         return await self._prepare(job_id, run_id, arm=True) is not None
 
     async def _prepare(self, job_id: UUID, run_id: str, *, arm: bool) -> float | None:
-        """Run the hold's step; with *arm*, write a waiting row's next `due_at`."""
+        """Run the hold's step and arm its wait; a committed look recovers a worker
+        lost between the failed hold and its group registration."""
         async with self._owned_session(job_id, run_id) as session:
             row = await self._relock_owned(session, job_id, run_id)
             delay = None
             held_in = None
+            held_stamp = None
+            released_count = None
+            if row is not None and (
+                row.runner_image_held_at is not None
+                or row.runner_image_retry_at is not None
+            ):
+                group = _held_image_group_of(row)
+                await session.commit()
+                token = await self._held_preparation_token(job_id, run_id, group)
+                if token is None:
+                    if await self._consume_ready_held_verdict(job_id, run_id, group):
+                        return None
+                    return HOLD_RETRY
+                row = await self._relock_owned(session, job_id, run_id)
+                if (
+                    row is None
+                    or _held_image_group_of(row) != group
+                    or (row.runner_image_held_at, row.runner_image_retry_at) != token
+                ):
+                    return HOLD_RETRY
+            if row is not None and row.runner_image_held_at is not None:
+                held_in = _held_image_group_of(row)
+                held_stamp = row.runner_image_held_at
             if (
                 row is not None
                 and row.status is RunStatus.PENDING
@@ -6365,20 +6429,16 @@ class JobService:
                 and row.wait_reason is not None
                 and row.wait_reason in PREPARE_WAIT_REASONS
             ):
-                held_in = (
-                    _held_image_group_of(row) if row.runner_image_held_at else None
-                )
                 step = getattr(self, PREPARE_STEPS[row.wait_reason])
                 delay = await step(session, row)
-            if arm and row is not None:
-                # A runner-image look that must try again holds the row with no due
-                # time; one row per image identity retries (`held_preparation_heads`).
+            held = False
+            if row is not None:
                 held = (
                     delay == HOLD_RETRY
                     and row.wait_reason == "runner_image"
                     and row.status is RunStatus.PENDING
                 )
-                if delay is not None:
+                if arm and delay is not None:
                     row.due_at = (
                         None
                         if delay == AWAIT_RELEASE or held
@@ -6389,53 +6449,417 @@ class JobService:
                             else delay
                         )
                     )
-                if not held:
+                if held:
+                    row.runner_image_retry_at = (
+                        sa.func.clock_timestamp() + HELD_PREPARATION_RETRY
+                    )
+                elif arm and held_in is None:
                     row.runner_image_held_at = None
-                elif row.runner_image_held_at is None:
-                    row.runner_image_held_at = datetime.now(UTC)
+                    row.runner_image_retry_at = None
                 if held_in is not None and not held:
-                    await self._release_held_group(session, row.job_id, held_in)
+                    completed_identity = row.runner_image_workflow_id
+                    completed_digest = row.runner_image_digest
+                    await session.commit()
+                    await self._lock_held_preparation_group(session, held_in)
+                    row = await self._relock_owned(session, job_id, run_id)
+                    if row is not None and (
+                        row.runner_image_held_at == held_stamp
+                        or (
+                            row.runner_image_held_at is None
+                            and row.status is RunStatus.PENDING
+                            and row.cancel_requested_at is None
+                            and row.wait_reason is None
+                            and row.runner_image_workflow_id == completed_identity
+                            and row.runner_image_digest == completed_digest
+                        )
+                    ):
+                        row.runner_image_held_at = None
+                        row.runner_image_retry_at = None
+                        row.due_at = None
+                        released_count = await self._release_held_group(
+                            session, row.job_id, held_in
+                        )
+                if held and row is not None:
+                    group = _held_image_group_of(row)
+                    # Review: a re-hold commits this new look before registration;
+                    # its delivered wake restores a future retry's due time.
+                    row.look_at = sa.func.clock_timestamp()
+                    wake_dispatcher_on_commit(session.sync_session)
             await session.commit()
+            if released_count is not None:
+                logger.info(
+                    "held runner image group released head=%s followers=%d",
+                    job_id,
+                    released_count,
+                )
+            if row is not None and held:
+                await self._held_preparation_token(job_id, run_id, group)
             return delay
 
-    async def held_preparation_heads(self) -> list[UUID]:
-        """The oldest held runner-image row of each identity: the one row per group
-        the awaiter pass retries, since a registry coming back sends no event."""
-        group = _held_image_group()
+    async def _consume_ready_held_verdict(
+        self, job_id: UUID, run_id: str, group: str
+    ) -> bool:
+        """Adopt a stored ready verdict without granting a follower a probe."""
+        async with self._owned_session(job_id, run_id) as session:
+            observed = await session.get(JobSubmission, job_id)
+            if (
+                observed is None
+                or observed.deployment != self.deployment
+                or observed.workflow_run_id != run_id
+                or observed.status is not RunStatus.PENDING
+                or observed.cancel_requested_at is not None
+                or observed.wait_reason != "runner_image"
+                or _held_image_group_of(observed) != group
+            ):
+                return False
+            runner = self._runner_for(observed)
+            if not isinstance(runner, RunnerImagePreparation):
+                return False
+            runner_inputs = (
+                observed.environment,
+                observed.kind,
+                observed.external_ref,
+                deepcopy(observed.harbor_job_config),
+            )
+            try:
+                request = await asyncio.to_thread(
+                    runner.runner_image_request, observed.environment
+                )
+            except RunnerPublicationConfigurationError:
+                return False
+            identity = await self._runner_policy_identity(
+                session, runner, observed.environment, request.workflow_id
+            )
+            if identity is None:
+                return False
+            build = await self._preparation_row(
+                session, request.workflow_id, settled=True
+            )
+            if (
+                build is None
+                or build.kind != "runner_image"
+                or build.state != "ready"
+                or build.digest is None
+            ):
+                return False
+            row = await self._relock_owned(session, job_id, run_id)
+            if (
+                row is None
+                or row.deployment != self.deployment
+                or row.status is not RunStatus.PENDING
+                or row.cancel_requested_at is not None
+                or row.wait_reason != "runner_image"
+                or row.runner_image_held_at is None
+                or _held_image_group_of(row) != group
+                or (
+                    row.runner_image_digest is not None
+                    and row.runner_image_started_at is not None
+                    and build.updated_at <= row.runner_image_started_at
+                )
+                or (
+                    row.environment,
+                    row.kind,
+                    row.external_ref,
+                    row.harbor_job_config,
+                )
+                != runner_inputs
+            ):
+                return False
+            stamp = row.runner_image_held_at
+            # A stale head after an identity re-hold releases only this captured group;
+            # the other identity's follower stayed held in the two-session witness.
+            old_head = await self._held_group_head(session, group)
+            if isinstance(runner, RunnerImageProfiles):
+                row.harbor_job_config = {
+                    **row.harbor_job_config,
+                    RUNNER_IMAGE_POLICY_KEY: runner.runner_image_policy_key,
+                }
+            if row.runner_image_workflow_id != identity:
+                row.runner_image_workflow_id = identity
+                row.runner_image_run_id = None
+                row.runner_image_digest = None
+                row.runner_image_error = None
+            elif (
+                row.runner_image_error
+                or row.runner_image_digest is not None
+                and (
+                    row.runner_image_digest != build.digest
+                    or row.runner_image_run_id == ""
+                )
+            ):
+                return False
+            adopted_digest = build.digest
+            self._adopt_ready_runner_image(
+                row,
+                runner,
+                request,
+                build,
+                preserve_run=row.runner_image_digest is not None,
+            )
+            await session.commit()
+
+            await self._lock_held_preparation_group(session, group)
+            row = await self._relock_owned(session, job_id, run_id)
+            released_count = None
+            if (
+                row is not None
+                and row.status is RunStatus.PENDING
+                and row.cancel_requested_at is None
+                and row.runner_image_held_at == stamp
+                and row.runner_image_workflow_id == identity
+                and row.runner_image_digest == adopted_digest
+                and row.wait_reason is None
+            ):
+                row.runner_image_held_at = None
+                row.runner_image_retry_at = None
+                row.due_at = None
+                if old_head == job_id:
+                    released_count = await self._release_held_group(
+                        session, job_id, group
+                    )
+            await session.commit()
+            if released_count is not None:
+                logger.info(
+                    "held runner image group released head=%s followers=%d",
+                    job_id,
+                    released_count,
+                )
+            return True
+
+    async def _held_preparation_token(
+        self,
+        job_id: UUID | None,
+        run_id: str | None,
+        group: str,
+        *,
+        authorize: bool = False,
+        unarmed_now: bool = False,
+    ) -> tuple[datetime, datetime] | None:
+        """Register a held row and authorize its head only after its deadline."""
         async with self._sessionmaker() as session:
-            return list(
-                await session.scalars(
-                    sa.select(JobSubmission.job_id)
+            await self._lock_held_preparation_group(session, group)
+            query = sa.select(JobSubmission).where(
+                _eligible_held_preparation(self.deployment),
+                _held_image_group() == group,
+                sa.or_(
+                    JobSubmission.runner_image_held_at.is_not(None),
+                    JobSubmission.runner_image_retry_at.is_not(None),
+                ),
+            )
+            if job_id is not None:
+                query = query.where(
+                    JobSubmission.job_id == job_id,
+                    JobSubmission.workflow_run_id == run_id,
+                )
+            row = await session.scalar(
+                query.order_by(
+                    JobSubmission.runner_image_held_at.asc().nulls_last(),
+                    JobSubmission.job_id,
+                )
+                .limit(1)
+                .with_for_update(key_share=True)
+                .execution_options(populate_existing=True)
+            )
+            if row is None:
+                return None
+            now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+            assert now is not None
+            if row.runner_image_held_at is None:
+                latest = await session.scalar(
+                    sa.select(sa.func.max(JobSubmission.runner_image_held_at)).where(
+                        JobSubmission.deployment == self.deployment,
+                        _held_image_group() == group,
+                        JobSubmission.status == RunStatus.PENDING,
+                        JobSubmission.workflow_run_id.is_not(None),
+                    )
+                )
+                row.runner_image_held_at = max(
+                    now, latest + timedelta(microseconds=1) if latest else now
+                )
+                await session.flush()
+            head = await self._held_group_head(session, group)
+            token = None
+            if head == row.job_id:
+                if authorize:
+                    row.runner_image_retry_at = now
+                    row.due_at = now
+                    wake_dispatcher_on_commit(session.sync_session)
+                elif row.runner_image_retry_at is None:
+                    row.runner_image_retry_at = (
+                        now if unarmed_now else now + HELD_PREPARATION_RETRY
+                    )
+                    row.due_at = row.runner_image_retry_at
+                    wake_dispatcher_on_commit(session.sync_session)
+                if row.runner_image_retry_at > now and row.due_at is None:
+                    row.due_at = row.runner_image_retry_at
+                    wake_dispatcher_on_commit(session.sync_session)
+                # Review: two looks can receive the same token, but `_prepare` re-locks
+                # and rechecks it, so a committed re-hold skips the second probe.
+                if row.runner_image_retry_at <= now:
+                    token = (row.runner_image_held_at, row.runner_image_retry_at)
+            else:
+                row.runner_image_retry_at = None
+                row.due_at = None
+            await session.commit()
+            return token
+
+    async def _authorize_held_preparations(
+        self, job_ids: list[UUID] | None = None
+    ) -> None:
+        """Authorize affected held heads when a policy or build verdict changes."""
+        if job_ids == []:
+            return
+        async with self._sessionmaker() as session:
+            query = sa.select(_held_image_group()).where(
+                JobSubmission.deployment == self.deployment,
+                JobSubmission.status == RunStatus.PENDING,
+                JobSubmission.workflow_run_id.is_not(None),
+                sa.or_(
+                    JobSubmission.runner_image_held_at.is_not(None),
+                    JobSubmission.runner_image_retry_at.is_not(None),
+                ),
+            )
+            if job_ids is not None:
+                query = query.where(JobSubmission.job_id.in_(job_ids))
+            groups = list(await session.scalars(query.distinct()))
+        for group in groups:
+            await self._held_preparation_token(None, None, group, authorize=True)
+
+    async def recover_held_preparations(self) -> None:
+        """Arm existing or interrupted held registrations once at worker start."""
+        async with self._sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    sa.select(
+                        JobSubmission.job_id,
+                        JobSubmission.workflow_run_id,
+                        _held_image_group(),
+                    )
                     .where(
                         JobSubmission.deployment == self.deployment,
                         JobSubmission.status == RunStatus.PENDING,
                         JobSubmission.workflow_run_id.is_not(None),
-                        JobSubmission.runner_image_held_at.is_not(None),
+                        sa.or_(
+                            JobSubmission.runner_image_held_at.is_not(None),
+                            JobSubmission.runner_image_retry_at.is_not(None),
+                        ),
                     )
-                    .distinct(group)
                     .order_by(
-                        group, JobSubmission.runner_image_held_at, JobSubmission.job_id
+                        _held_image_group(),
+                        JobSubmission.runner_image_held_at.asc().nulls_last(),
+                        JobSubmission.job_id,
                     )
                 )
+            ).all()
+        for job_id, run_id, group in rows:
+            assert run_id is not None
+            await self._held_preparation_token(job_id, run_id, group)
+
+    async def recover_unarmed_held_heads(self) -> None:
+        """Let the retained sweep repair a successor until handoffs are deployed."""
+        heads = await self.held_preparation_heads()
+        if not heads:
+            return
+        async with self._sessionmaker() as session:
+            rows = (
+                await session.execute(
+                    sa.select(
+                        JobSubmission.job_id,
+                        JobSubmission.workflow_run_id,
+                        _held_image_group(),
+                    ).where(
+                        JobSubmission.job_id.in_(heads),
+                        JobSubmission.deployment == self.deployment,
+                        JobSubmission.workflow_run_id.is_not(None),
+                        JobSubmission.runner_image_retry_at.is_(None),
+                    )
+                )
+            ).all()
+        for job_id, run_id, group in rows:
+            assert run_id is not None
+            await self._held_preparation_token(job_id, run_id, group, unarmed_now=True)
+
+    async def _lock_held_preparation_group(
+        self, session: AsyncSession, group: str
+    ) -> None:
+        """Serialize one deployment's held-image transition before row locks."""
+        await session.execute(
+            sa.text(
+                "SELECT pg_advisory_xact_lock(hashtext(:deployment), hashtext(:group))"
+            ),
+            {"deployment": f"held-image:{self.deployment}", "group": group},
+        )
+
+    async def _held_group_head(self, session: AsyncSession, group: str) -> UUID | None:
+        """Return the oldest owned pending hold in one retry group."""
+        return await session.scalar(
+            sa.select(JobSubmission.job_id)
+            .where(
+                _eligible_held_preparation(self.deployment),
+                _held_image_group() == group,
+                JobSubmission.runner_image_held_at.is_not(None),
             )
+            .order_by(JobSubmission.runner_image_held_at, JobSubmission.job_id)
+            .limit(1)
+        )
+
+    async def held_preparation_heads(self, *, due_only: bool = False) -> list[UUID]:
+        """The oldest held row per image identity and exact pinned digest, which the
+        awaiter pass retries since a registry coming back sends no event."""
+        group = _held_image_group()
+        async with self._sessionmaker() as session:
+            query = (
+                sa.select(
+                    JobSubmission.job_id,
+                    JobSubmission.runner_image_retry_at,
+                    JobSubmission.due_at,
+                )
+                .where(
+                    _eligible_held_preparation(self.deployment),
+                    JobSubmission.runner_image_held_at.is_not(None),
+                )
+                .distinct(group)
+                .order_by(
+                    group, JobSubmission.runner_image_held_at, JobSubmission.job_id
+                )
+            )
+            if due_only:
+                heads = query.subquery()
+                query = sa.select(heads.c.job_id).where(
+                    heads.c.runner_image_retry_at <= sa.func.now(),
+                    heads.c.due_at <= sa.func.now(),
+                )
+            return list(await session.scalars(query))
 
     async def _release_held_group(
         self, session: AsyncSession, head: UUID, group: str
-    ) -> None:
+    ) -> int:
         """A head's look ended its hold: every other held row of its group looks once,
         no longer held, so none of their looks releases the group again."""
-        await session.execute(
+        result = await session.execute(
             sa.update(JobSubmission)
             .where(
                 JobSubmission.deployment == self.deployment,
                 JobSubmission.status == RunStatus.PENDING,
-                JobSubmission.runner_image_held_at.is_not(None),
+                sa.or_(
+                    JobSubmission.runner_image_held_at.is_not(None),
+                    JobSubmission.runner_image_retry_at.is_not(None),
+                ),
                 _held_image_group() == group,
                 JobSubmission.job_id != head,
             )
-            .values(look_at=sa.func.now(), runner_image_held_at=None)
+            .values(
+                look_at=sa.func.now(),
+                runner_image_held_at=None,
+                runner_image_retry_at=None,
+                due_at=sa.case(
+                    (JobSubmission.runner_image_retry_at.is_not(None), None),
+                    else_=JobSubmission.due_at,
+                ),
+            )
             .execution_options(synchronize_session=False)
         )
+        return cast(sa.CursorResult[Any], result).rowcount
 
     async def launch(self, job_id: UUID, run_id: str) -> None:
         """Submit the reservation this run was just admitted for."""

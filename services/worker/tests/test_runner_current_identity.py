@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from sqlalchemy.sql import visitors
 from test_durability import FakeRunner, make_service
 
+from ge_api.db.tables import PreparationBuild
 from ge_core.gcp_batch.testing import FakeImages, Harness, batch_settings
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_contract import worker_runner_contract_digest
@@ -271,6 +272,94 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
     assert [item.image for item in h.batch.requests] == [first]
     assert h.runner._prepared_runner_image is None
     assert await h.runner._runner_image() == second
+
+
+async def test_held_launch_does_not_reset_outage_clock_from_older_verdict(
+    session, tmp_path, monkeypatch
+):
+    """A stored verdict cannot restart a failed launch's inspection deadline."""
+    repository = "us-east1-docker.pkg.dev/proj/ge/runner"
+    digest = repository + "@sha256:" + "a" * 64
+    h = Harness(tmp_path, batch_settings(runner_image=repository + ":main"))
+
+    class UnavailableRegistry(FakeImages):
+        """Fail the immutable lookup made by the actual launch and its retries."""
+
+        async def fresh_digest_for(self, reference):
+            """Report an unavailable registry for the stored digest."""
+            from ge_core.gcp_batch.registry import ImageResolveError
+
+            if reference == digest:
+                raise ImageResolveError("registry unavailable")
+            return await self.digest_for(reference)
+
+    h.images = UnavailableRegistry("sha256:" + "a" * 64)
+    request = RunnerImageRequest(
+        "gcpbatch", repository, worker_runner_contract_digest(), "a" * 40, "c" * 64
+    )
+    monkeypatch.setattr(
+        h.runner, "runner_image_request", lambda _: request, raising=False
+    )
+    spec = h.spec()
+    row = await store.enqueue(
+        session,
+        harbor_job_config={**spec.harbor_job_config, "agents": [{"name": "nop"}]},
+        environment="gcpbatch",
+    )
+    row.sandbox_project_id = spec.environment_kwargs["project_id"]
+    row.sandbox_region = spec.environment_kwargs["region"]
+    row.status = RunStatus.RUNNING
+    row.attempts = 1
+    row.workflow_run_id = "owner"
+    row.runner_image_workflow_id = preparation_identity(
+        request.workflow_id, h.runner.runner_image_reference
+    )
+    row.runner_image_digest = digest
+    row.runner_image_run_id = "retained-run"
+    service = make_service(session, FakeRunner(), WorkerSettings())
+    service._services = replace(service._services, runners={"gcpbatch": h.runner})
+    service._sessionmaker = async_sessionmaker(session.bind, expire_on_commit=False)
+    monkeypatch.setattr(service, "_capture_log_redaction_context", AsyncMock())
+    monkeypatch.setattr(service, "_placement_observer", lambda *_: None)
+    monkeypatch.setattr(service, "_task_secret_names", AsyncMock(return_value=set()))
+    session.add(
+        PreparationBuild(
+            deployment=service.deployment,
+            workflow_id=request.workflow_id,
+            kind="runner_image",
+            environment="gcpbatch",
+            state="ready",
+            digest=digest,
+            run_id="retained-run",
+        )
+    )
+    await select_runner_policy(
+        session, service.deployment, request, h.runner.runner_image_reference
+    )
+    await session.commit()
+    await service.claim_and_launch(session, claimed_job=row, run_id="owner")
+    await session.commit()
+    await session.refresh(row)
+    assert row.status is RunStatus.PENDING and row.runner_image_started_at is not None
+    assert row.runner_image_digest == digest and not h.batch.requests
+    started = row.runner_image_started_at
+    job_id = row.job_id
+    await session.commit()
+    assert await service.prepare_wait(job_id, "owner") is True
+    assert await service.prepare_wait(job_id, "owner") is True
+    await session.refresh(row)
+    assert row.runner_image_started_at == started
+    assert row.runner_image_digest == digest and row.wait_reason == "runner_image"
+    row.runner_image_started_at = started - timedelta(minutes=46)
+    row.runner_image_retry_at = datetime.now(UTC) - timedelta(seconds=1)
+    row.due_at = row.runner_image_retry_at
+    await session.commit()
+    assert await service.prepare_wait(job_id, "owner") is False
+    await session.refresh(row)
+    assert row.status is RunStatus.FAILED
+    assert row.failure_reason == "runner_image_preparation_failed"
+    assert "inspection exceeded 45 minutes" in row.last_error
+    assert not h.batch.requests
 
 
 @pytest.mark.parametrize(

@@ -1,0 +1,175 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:04.756135Z"
+  kind: reread
+  status: pass
+  method: "Read the changed held-preparation and worker-loop passages against service.py, activities.py, schedules.py, and the deadline tests; the rest of each note was not re-read."
+  details: "Document the held-head deadline, retained recovery sweep, and wake logs."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:04.756135Z"
+  kind: reread
+  status: pass
+  method: "Read the changed held-preparation and worker-loop passages against service.py, activities.py, schedules.py, and the deadline tests; the rest of each note was not re-read."
+  details: "Document the held-head deadline, retained recovery sweep, and wake logs."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:04.756135Z"
+  kind: reread
+  status: pass
+  method: "Read the changed held-preparation and worker-loop passages against service.py, activities.py, schedules.py, and the deadline tests; the rest of each note was not re-read."
+  details: "Document the held-head deadline, retained recovery sweep, and wake logs."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:13:12.710944Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "Changed worker and job-table dependencies do not change a named deadline claim here."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:14:21.874689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "The linked note describes a held-head retry deadline, with no changed claim here."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T15:14:21.874689Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note body for held-preparation-retry, retry_held_preparation, runner_image_held_at and runner_image_retry_at; no matches. The note was not otherwise re-read."
+  details: "The linked note describes a held-head retry deadline, with no changed claim here."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:13:50.360249Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ready-verdict and wake-source passages against the held adoption and dispatcher code; the rest of each note was not re-read."
+  details: "Record held ready-verdict parity and distinguish deadline, look, and sweep delivery logs."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:13:50.360249Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ready-verdict and wake-source passages against the held adoption and dispatcher code; the rest of each note was not re-read."
+  details: "Record held ready-verdict parity and distinguish deadline, look, and sweep delivery logs."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:13:50.360249Z"
+  kind: reread
+  status: pass
+  method: "Read the changed ready-verdict and wake-source passages against the held adoption and dispatcher code; the rest of each note was not re-read."
+  details: "Record held ready-verdict parity and distinguish deadline, look, and sweep delivery logs."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:23:14.487099Z"
+  kind: reread
+  status: pass
+  method: "Read the updated held-group, ready-verdict and wake-source passages against the worker paths and digest-specific tests; the remaining note bodies were not re-read."
+  details: "Group retry heads by identity and exact digest, and identify deadline versus look and sweep wakes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:23:14.487099Z"
+  kind: reread
+  status: pass
+  method: "Read the updated held-group, ready-verdict and wake-source passages against the worker paths and digest-specific tests; the remaining note bodies were not re-read."
+  details: "Group retry heads by identity and exact digest, and identify deadline versus look and sweep wakes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T16:23:14.487099Z"
+  kind: reread
+  status: pass
+  method: "Read the updated held-group, ready-verdict and wake-source passages against the worker paths and digest-specific tests; the remaining note bodies were not re-read."
+  details: "Group retry heads by identity and exact digest, and identify deadline versus look and sweep wakes."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T17:28:58.053734Z"
+  kind: reread
+  status: pass
+  method: "Read the revised held-image passage against the token gate, stored verdict freshness check, pinned-image probe and actual-launch outage witness; the rest of the note was not re-read."
+  details: "Clarify the authorized pinned-head probe and prevent an older ready verdict from resetting its inspection window."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T18:04:19.449978Z"
+  kind: reread
+  status: pass
+  method: "Read the revised held-image adoption paragraph against the identity-change branch and exact-run preservation in service.py; the rest of the note was not re-read."
+  details: "Clarify that a tokenless held row keeps its pinned run and digest only while the selected image identity stays the same."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T18:21:46.914846Z"
+  kind: reread
+  status: pass
+  method: "Read the held-image authorization paragraph against the grouped selection, group-then-row lock, and real Postgres follower and head-departure tests; the rest of the note was not re-read."
+  details: "Describe one current head authorized per affected identity and digest group."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-23T18:57:13.096934Z"
+  kind: reread
+  status: pass
+  method: "Reread the runner-image wait section against the shared eligibility predicate, head selection, sweep and cancellation witnesses."
+  details: "A cancel-requested hold cannot be the retry head."

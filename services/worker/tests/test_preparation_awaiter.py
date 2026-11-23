@@ -560,15 +560,15 @@ async def test_a_moved_runner_contract_starts_its_own_build_and_keeps_the_old_ve
 async def test_an_unreadable_registry_holds_a_queued_row_without_failing_it(
     lane, sessions
 ) -> None:
-    """With no verdict yet and the registry down, the row is held with no due time of
-    its own: the awaiter pass retries one row per contract (Code rule 10)."""
+    """With no verdict and the registry down, the held head owns the retry deadline."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     [job_id] = await _jobs(sessions, 1)
     assert await lane.service.prepare_wait(job_id, "run-1") is True
     [row] = await _rows(sessions, [job_id])
     assert row.status is RunStatus.PENDING and row.runner_image_error is None
     assert row.last_error == "Preparing runner image: waiting for registry"
-    assert row.due_at is None and row.runner_image_held_at is not None
+    assert row.runner_image_held_at is not None
+    assert row.due_at is not None and row.runner_image_retry_at == row.due_at
     assert lane.builds.started == []
 
 
@@ -585,6 +585,13 @@ async def test_one_held_row_per_contract_retries_and_its_success_wakes_the_rest(
     probes = len(lane.runner.inspections)
 
     lane.runner.reasons = []
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == heads[0])
+            .values(runner_image_retry_at=sa.func.now(), due_at=sa.func.now())
+        )
+        await session.commit()
     assert await lane.service.prepare_wait(heads[0], "run-1") is False
     assert len(lane.runner.inspections) == probes + 1
     rows = {row.job_id: row for row in await _rows(sessions, ids)}
@@ -644,8 +651,15 @@ async def test_held_runner_image_rows_are_not_retried_by_an_ordinary_dispatcher_
         await activities.start_awaiters()
     assert client.woken == []
 
-    assert await activities.retry_held_preparation() == 1
     [head] = await lane.service.held_preparation_heads()
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head)
+            .values(runner_image_retry_at=sa.func.now(), due_at=sa.func.now())
+        )
+        await session.commit()
+    assert await activities.retry_held_preparation() == 1
     assert client.woken == [job_workflow_id(head)]
 
 
