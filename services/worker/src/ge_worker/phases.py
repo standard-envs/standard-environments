@@ -11,13 +11,13 @@ from ge_worker.workflows.payloads import JobState, Phase
 #: PENDING holds the workflow resolves before the row may wait for capacity.
 PREPARE_WAIT_REASONS = frozenset({"image_publish", "sandbox_preflight", "runner_image"})
 
-_TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+TERMINAL_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
 def phase_of(row: JobSubmission | None, now: datetime) -> JobState:
     """Precedence is the order below: a missing row or terminal status wins, then
     Harbor's own terminal proof, then cancellation: an ended run has no VM to stop."""
-    if row is None or row.status in _TERMINAL:
+    if row is None or row.status in TERMINAL_STATUSES:
         return JobState(Phase.DONE)
     if row.terminal_status is not None:
         return JobState(Phase.TERMINALIZE)
@@ -32,4 +32,10 @@ def phase_of(row: JobSubmission | None, now: datetime) -> JobState:
     return JobState(Phase.ADMIT)
 
 
-__all__ = ["PREPARE_WAIT_REASONS", "JobState", "Phase", "phase_of"]
+__all__ = [
+    "PREPARE_WAIT_REASONS",
+    "TERMINAL_STATUSES",
+    "JobState",
+    "Phase",
+    "phase_of",
+]

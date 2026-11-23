@@ -151,6 +151,7 @@ from ge_api.services.jobs import (
     WORKER_LOCAL_ENVIRONMENTS,
     JobSubmissionRefused,
     OwnKeyBudget,
+    OwnKeyCatalogRetryable,
     OwnKeyPrice,
     admit_own_key_price,
     bounded_tree_digest,
@@ -371,7 +372,12 @@ from ge_worker.metering import (
     close_terminal_attempts,
     measured_grader_peak,
 )
-from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
+from ge_worker.phases import (
+    PREPARE_WAIT_REASONS,
+    TERMINAL_STATUSES,
+    JobState,
+    phase_of,
+)
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.plugin_runs import (
     GatewayActivation,
@@ -1014,6 +1020,8 @@ class JobService:
             price = await admit_own_key_price(
                 session, self._model_catalogs, provider, credential, model_id=model_id
             )
+        except OwnKeyCatalogRetryable:
+            raise
         except JobSubmissionRefused:
             return None
         if budget is None:
@@ -1137,8 +1145,8 @@ class JobService:
                     )
                 estimated_usd = pledge_quote.estimated_usd
                 if pledge_quote.child_count > 1:
-                    sibling_estimated_usd = await session.scalar(
-                        sa.select(sa.func.sum(JobSubmission.estimated_usd))
+                    sibling_estimates = await session.scalars(
+                        sa.select(JobSubmission.estimated_usd)
                         .select_from(RunGroupJob)
                         .join(JobSubmission, JobSubmission.job_id == RunGroupJob.job_id)
                         .outerjoin(
@@ -1149,9 +1157,16 @@ class JobService:
                             RunGroupJob.group_id == pledge_quote.group_id,
                             RunGroupJob.job_id != job.job_id,
                             JobGatewayRoute.token_id.is_(None),
+                            JobSubmission.status.not_in(TERMINAL_STATUSES),
+                            JobSubmission.terminal_status.is_(None),
+                            JobSubmission.cancel_requested_at.is_(None),
                         )
                     )
-                    estimated_usd += sibling_estimated_usd or 0.0
+                    # Use one sum to match submission's arithmetic.
+                    estimated_usd = sum(
+                        estimate or 0.0
+                        for estimate in (pledge_quote.estimated_usd, *sibling_estimates)
+                    )
                     if not math.isfinite(estimated_usd):
                         raise CredentialUnusable(
                             f"{name} price expired before gateway launch"
@@ -2217,7 +2232,27 @@ class JobService:
                 failure_stage=retry_failure_stage(job),
             )
             return job
-        pledge_quote = await self._prepare_pledge_quote(session, job)
+        expected_run_id = run_id if run_id is not None else job.workflow_run_id
+        try:
+            pledge_quote = await self._prepare_pledge_quote(session, job)
+        except OwnKeyCatalogRetryable as exc:
+            if expected_run_id is None:
+                return job
+            current = await self._relock_owned(session, job.job_id, expected_run_id)
+            if (
+                current is None
+                or current.status is not RunStatus.RUNNING
+                or current.external_ref is not None
+                or current.terminal_status is not None
+                or current.cancel_requested_at is not None
+            ):
+                return current if current is not None else job
+            await self._retry_gateway_transport_launch(
+                session,
+                current,
+                error=f"own-key price refresh unavailable: {exc}",
+            )
+            return current
 
         # Image composition shares the durable queue and lease protocol, but it
         # is platform build work, not a Harbor run. It therefore dispatches
@@ -3860,8 +3895,8 @@ class JobService:
     async def _retry_gateway_transport_launch(
         self, session: AsyncSession, job: JobSubmission, *, error: str
     ) -> None:
-        """418 finding 3: bounded, backed-off launch retries for a transient
-        gateway outage, so the trial (never started) waits instead of failing."""
+        """Retry an unstarted launch after a transient gateway or account-listing
+        failure, using its persisted budget and backoff."""
         attempt = job.gateway_launch_retries + 1
         if attempt >= self._GATEWAY_LAUNCH_RETRY_LIMIT:
             logger.error(

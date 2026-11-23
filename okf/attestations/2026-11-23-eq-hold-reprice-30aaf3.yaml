@@ -82,3 +82,66 @@
   status: pass
   method: "Read the Campaigns guide and its authoring note against the pending-sibling estimate in worker launch."
   details: "The guide names which tasks count toward the launch ceiling before their gateway keys are issued."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T04:15:22.473546Z"
+  kind: reread
+  status: pass
+  method: "Read the repricing sections against phase_of, the worker sibling query, the run-group submission sum, and meter and trial attribution writes."
+  details: "The ceiling uses one sum for the refreshed child and launchable unminted siblings. Trial attribution is stored separately from meter spend."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T04:15:22.473546Z"
+  kind: reread
+  status: pass
+  method: "Read the repricing sections against phase_of, the worker sibling query, the run-group submission sum, and meter and trial attribution writes."
+  details: "The ceiling uses one sum for the refreshed child and launchable unminted siblings. Trial attribution is stored separately from meter spend."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T04:15:23.363531Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaigns guide paragraph and its authoring note against the worker phase and gateway key predicates."
+  details: "The guide states which tasks count toward the launch ceiling before the gateway issues keys."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T04:19:44.803113Z"
+  kind: reread
+  status: pass
+  method: "Read the workflow phase and worker campaign-admission paragraphs against phase_of and the worker launch ceiling query."
+  details: "The phase terminal statuses are shared with the pledge ceiling. The runbook points to the gateway quote checks."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T04:19:44.803113Z"
+  kind: reread
+  status: pass
+  method: "Read the workflow phase and worker campaign-admission paragraphs against phase_of and the worker launch ceiling query."
+  details: "The phase terminal statuses are shared with the pledge ceiling. The runbook points to the gateway quote checks."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T04:28:07.588801Z"
+  kind: reread
+  status: pass
+  method: "Read the held-quote guidance against admit_own_key_price, the worker claim fence and the existing gateway transport retry helper."
+  details: "Retryable account errors defer an unstarted launch within the existing backoff budget. Price and credential refusals still prevent minting."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T04:28:07.588801Z"
+  kind: reread
+  status: pass
+  method: "Read the held-quote guidance against admit_own_key_price, the worker claim fence and the existing gateway transport retry helper."
+  details: "Retryable account errors defer an unstarted launch within the existing backoff budget. Price and credential refusals still prevent minting."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T04:28:08.441732Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaigns guide and authoring note against the worker account listing deferral and the expiry refusal path."
+  details: "The guide describes account timeout and throttling retries and when returned tasks become available again."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T04:32:05.815330Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for phase_of, cancellation, terminal, unminted and pledge. The cancellation hits are capacity observations; no passage describes the pledge ceiling. The rest of the note was not reread."
+  details: "The Temporal note now points to the launch ceiling predicate. Neither worker capacity nor activity limits changed."

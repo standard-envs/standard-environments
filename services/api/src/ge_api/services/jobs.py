@@ -318,6 +318,10 @@ class JobSubmissionRefused(RuntimeError):
     """
 
 
+class OwnKeyCatalogRetryable(JobSubmissionRefused):
+    """The original account's listing failed without a permanent credential verdict."""
+
+
 #: How long a held job waits on the publish it started before failing outright,
 #: with the same "resubmit" text the refusal would have used (422).
 IMAGE_PUBLISH_WAIT_CEILING = timedelta(minutes=45)
@@ -1179,10 +1183,11 @@ async def admit_own_key_price(
             f"{name} credential became unusable during admission"
         )
     if catalog.reason is not None and not catalog.models:
-        # A listing the key cannot read is the key's problem, not a missing price.
-        raise JobSubmissionRefused(
-            f"{name} could not list models for this key ({catalog.reason})"
+        # Report the listing error before checking the model's price.
+        refusal = (
+            OwnKeyCatalogRetryable if catalog.reason.retryable else JobSubmissionRefused
         )
+        raise refusal(f"{name} could not list models for this key ({catalog.reason})")
     match = next(
         (model for model in catalog.models if model.provider_model_id == model_id),
         None,

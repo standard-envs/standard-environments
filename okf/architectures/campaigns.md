@@ -92,12 +92,14 @@ recomputes the estimate, and checks the account ceiling before minting. On
 acceptance it stores the fresh route prices and revised estimate together.
 Each child of a multi-task pledge stays at or below its admitted estimate,
 preserving the original total across concurrent refreshes. The ceiling check
-includes the estimate for each task whose gateway key is still unminted.
+includes estimates for tasks that can still launch with unminted keys. It skips
+finished tasks and tasks marked for cancellation.
 Legacy pledges without those inputs can refresh only when every refreshed price
 component is no higher than its stored counterpart; the worker checks their
-original estimate against the account ceiling as the upper bound. A failed or
-unpriced lookup, ceiling refusal, higher legacy price, or missing, unusable or
-replaced key keeps the expiry refusal and returns the tile to the board. See
+original estimate against the account ceiling as the upper bound. A retryable
+account listing failure delays launch. A nonretryable listing failure, missing
+price, ceiling refusal, higher legacy price, or missing, unusable or replaced
+key keeps the expiry refusal and returns the tile to the board. See
 [platform gateway](platform-gateway.md) for the route and price checks.
 
 ## What a campaign shows that other pages hide

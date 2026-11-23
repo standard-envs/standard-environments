@@ -453,17 +453,22 @@ additional estimate. The worker closes its read transaction before fetching a
 fresh quote from the original account. When that account lists an eligible model
 without a fresh price, admission can borrow its matching public OpenRouter rate.
 Before minting, the worker rechecks the route and credential and recomputes the
-estimate from those inputs. The submission ceiling check takes this estimate
-plus the recorded estimates of siblings whose gateway keys are still unminted.
-The meter accounts for recorded spend from activated siblings. On acceptance it
-stores refreshed route prices and revised `JobSubmission.estimated_usd`
-together. Each child of a multi-child pledge is limited to its admitted estimate
-even when siblings refresh concurrently. A legacy job without saved inputs can
+estimate from those inputs. The worker checks the ceiling against that estimate
+plus the stored estimates of siblings that can still launch with unminted keys.
+The balance check uses spend supplied to the configured meter. The worker stores
+trial cost attribution separately. When the check passes, the worker stores the
+refreshed route prices and revised `JobSubmission.estimated_usd` together.
+Each child of a multi-child pledge is limited to its admitted estimate even
+when siblings refresh concurrently. A legacy job without saved inputs can
 refresh only when each input, output, cache-read and cache-write
 price is no higher than its stored counterpart; the existing estimate remains
-the upper bound checked against the same account ceiling before minting. A
-failed or unpriced lookup, ceiling refusal, higher legacy rate, missing,
-replaced or unusable key, or route mismatch keeps the expiry refusal.
+the upper bound checked against the same account ceiling before minting. If the
+account listing returns a retryable error such as throttling or a timeout, the
+worker uses the existing gateway transport backoff and restores the unstarted
+launch attempt. Exhausting that budget records a retryable gateway transport
+failure. A nonretryable listing failure, missing price, ceiling refusal, higher
+legacy rate, missing, replaced or unusable key, or route mismatch keeps the
+expiry refusal.
 
 The public OpenRouter list is one stored row, not a list each API process holds.
 `platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,
