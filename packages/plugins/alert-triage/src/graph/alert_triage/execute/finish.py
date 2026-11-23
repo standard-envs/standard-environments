@@ -103,7 +103,10 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
         existing = current.stdout
         # Only the trailing marker is the deploy's; a body may quote one in prose.
         lines = existing.rstrip("\n").split("\n")
-        if lines and re.fullmatch(r"[ \t]*Error-Group:.*", lines[-1]):
+        if lines and re.fullmatch(
+            r"[ \t]*Error-Group:[ \t]*projects/[^/\s]+/(?:locations/[^/\s]+/)?groups/[^/\s]+",
+            lines[-1],
+        ):
             lines.pop()
             while lines and not lines[-1].strip():
                 lines.pop()

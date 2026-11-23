@@ -28,3 +28,9 @@
   kind: reread
   status: pass
   method: "Re-read the publish section for the trailing-only trailer removal and the numeric-label hostname exemption."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T15:01:37.802937Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section for the group-only trailer rule and its clearing on a run with no group."
