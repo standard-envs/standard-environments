@@ -40,6 +40,7 @@ from array import array
 from collections.abc import Callable, Iterable
 from importlib.resources import files
 from typing import Any, NamedTuple
+from urllib.parse import urlsplit
 
 from ge_core.linear_shapes import LinearShape, linear_shape
 
@@ -709,6 +710,9 @@ def _mask_exact_forms(text: str, forms: list[tuple[str, str, bool]]) -> str:
     # list on each call (33.9 ms), so a length gate would save under 6 percent.
     # Review finding shown invalid: a JWT's marker is written by the shape pass after
     # this one on both paths, so no form meets it; both give the same output.
+    # Review finding shown invalid: a form found only in marker text hides nothing, as
+    # `shape_label` fixes the label and anyone may read it; the plain loop printed
+    # `[[redacted:credential]]` there and the prefilter prints `[redacted:credential]`.
     if len(forms) > _PREFILTER_FORMS * len({_key_size(form) for form, _, _ in forms}):
         held = _forms_in(text, [form for form, _, _ in forms])
         forms = [item for item in forms if item[0] in held]
@@ -823,6 +827,16 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     return masked
 
 
+def _url_carries_secret(value: str) -> bool:
+    """Whether *value* is a URL with a password, query or fragment, which can hold a
+    key; a value that does not parse counts as one."""
+    try:
+        parts = urlsplit(value)
+        return bool(parts.scheme and (parts.password or parts.query or parts.fragment))
+    except ValueError:
+        return True
+
+
 def nested_secrets(material: str) -> list[str]:
     """The credential-shaped strings held directly as the value, or a list item, of a
     sensitive or token-named key in JSON *material*; none for unreadable JSON."""
@@ -843,7 +857,13 @@ def nested_secrets(material: str) -> list[str]:
             and key
             and (
                 is_sensitive_key(key)
-                or ("token" in key.lower() and _normalized_key(key) not in _SAFE_KEYS)
+                or (
+                    "token" in key.lower()
+                    and (
+                        _normalized_key(key) not in _SAFE_KEYS
+                        or _url_carries_secret(value)
+                    )
+                )
             )
             and has_credential_shape(value)
         ):

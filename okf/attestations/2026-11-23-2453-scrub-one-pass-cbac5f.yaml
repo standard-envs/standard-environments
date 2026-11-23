@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the reworded Scrubber mechanics sentence against _key_size, _forms_in and _mask_exact_forms in ge_core/scrubber.py: the 16-character key, one scan per key length, a matching key's bucket added once, the switch at more than 1,000 forms for each key length (_PREFILTER_FORMS) and its 2026-11-23 measurement (28.5 ms plain against 30.7 keyed at 800 forms on 256 KiB), and the unchanged longest-first masking. Did not re-read the rest of the note."
   details: "The note says the keyed scan runs above 1,000 forms for each key length, once per key length, keeps every form that shares a key, and that the plain pass per form runs at or below that count."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2453-scrub"
+  at: "2026-11-23T20:37:50.157311Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 sentence on nested_secrets against nested_secrets and _url_carries_secret in ge_core/scrubber.py (a token_* safe key is read when its URL value carries a password, query or fragment) and ran test_nested_secrets_reads_a_token_url_that_carries_a_credential and test_nested_secrets_skips_a_token_named_key_that_holds_no_secret. Did not re-read the rest of the note."
+  details: "TM-05 says a token_uri, token_url, token_endpoint, token_expiry or token_type value is not read, unless it is a URL with a password, query or fragment."

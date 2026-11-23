@@ -176,9 +176,11 @@ def test_overlapping_and_prefix_secrets_mask_the_same_whatever_their_number(
 @pytest.mark.parametrize(
     "key", ["token", "tokens", "tokenValue", "token_value", "access_token"]
 )
-def test_nested_secrets_reads_every_token_named_key_of_a_sign_in_file(key: str) -> None:
+def test_nested_secrets_reads_every_token_named_credential_key_of_a_sign_in_file(
+    key: str,
+) -> None:
     """A sign-in file may call its token field plain `token`, which the sensitive-key
-    policy alone does not name, so any key holding "token" is read."""
+    policy alone does not name, so any such key is read but a safe `token_*` one."""
     token = "opaque-meta-token-0123456789abcdefghijklmnop"
     blob = json.dumps({"providers": {"meta": {key: token, "token_type": "Bearer"}}})
 
@@ -207,6 +209,40 @@ def test_nested_secrets_skips_a_token_named_key_that_holds_no_secret(
     assert secrets == [token]
     assert Scrubber(secrets)(f"POST {value} with {token}") == (
         f"POST {value} with {_mark(token)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://user:opaque-pass-0123456789abcdef@auth.example.com/token",
+        "https://auth.example.com/token?key=opaque-key-0123456789abcdefghij",
+        "https://auth.example.com/token#opaque-fragment-0123456789abcdefghij",
+    ],
+)
+def test_nested_secrets_reads_a_token_url_that_carries_a_credential(value: str) -> None:
+    """A token URL with a password, query or fragment may hold a key, so it is read
+    and masked as any token is."""
+    blob = json.dumps({"providers": {"meta": {"token_uri": value}}})
+
+    secrets = nested_secrets(blob)
+
+    assert secrets == [value]
+    assert Scrubber(secrets)(f"POST {value}") == f"POST {_mark(value)}"
+
+
+def test_secrets_opening_alike_are_each_masked_among_thousands() -> None:
+    """Two secrets that share their first characters are both masked, so the prefilter
+    keeps every form a shared opening selects, not one."""
+    first = "shared-prefix-xx000001-0123456789abcdefghij"
+    second = "shared-prefix-xx000002-0123456789abcdefghij"
+    text = f"{_PADDING[:500]}{first} then {second} and {first}{_PADDING[500:]}"
+
+    masked = Scrubber([first, second, *_opaque(3_000)])(text)
+
+    assert masked == (
+        f"{_PADDING[:500]}{_mark(first)} then {_mark(second)} and {_mark(first)}"
+        f"{_PADDING[500:]}"
     )
 
 
