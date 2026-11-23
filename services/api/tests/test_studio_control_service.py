@@ -113,77 +113,61 @@ def test_truncate_error_leaves_a_short_message_untouched() -> None:
     assert _truncate_error("short") == "short"
 
 
-def test_registry_cap_evicts_the_oldest_terminal_jobs_first() -> None:
-    from datetime import UTC, datetime, timedelta
-    from uuid import uuid4
-
-    from ge_api.services.studio_control import (
-        _MAX_JOBS,
-        StudioLoadJob,
-        _enforce_registry_cap,
-    )
-
-    t0 = datetime(2026, 9, 16, tzinfo=UTC)
-    oldest_id = uuid4()
-    live_id = uuid4()
-    jobs = {
-        oldest_id: StudioLoadJob("req-0", "a", t0, state="failed"),
-        live_id: StudioLoadJob("req-l", "a", t0, state="loading"),
-    }
-    for i in range(_MAX_JOBS):
-        job = StudioLoadJob(f"req-{i + 1}", "a", t0 + timedelta(seconds=i + 1))
-        job.state = "loaded"
-        jobs[uuid4()] = job
-    _enforce_registry_cap(jobs)
-    assert len(jobs) == _MAX_JOBS
-    assert oldest_id not in jobs
-    assert live_id in jobs
-
-
 async def test_load_reservation_never_waits_on_endpoint_or_target(monkeypatch) -> None:
-    """Global admission is held only for nonblocking endpoint and database work."""
+    """Global admission holds nonblocking database work; network starts after commit."""
     from unittest.mock import AsyncMock, MagicMock
     from uuid import uuid4
+
+    from sqlalchemy.ext.asyncio import AsyncSession
+    from sqlalchemy.orm import Session
 
     from ge_api.services import studio_control as control
     from ge_core.adapters.studio_control import StudioLoadOptions
     from ge_core.models.self_hosted import ServerKind
 
-    session = AsyncMock()
-    session.scalar.return_value = None
+    session = AsyncMock(spec=AsyncSession)
+    session.get.return_value = None
+    session.sync_session = Session()
     endpoint = MagicMock(
-        endpoint_id=uuid4(), revoked_at=None, server_kind=ServerKind.UNSLOTH_STUDIO
+        endpoint_id=uuid4(),
+        user_id="owner",
+        revoked_at=None,
+        studio_load_expires_at=None,
+        server_kind=ServerKind.UNSLOTH_STUDIO,
     )
     model = MagicMock(gateway_alias="alias", disappeared_at=None, model_id="muse")
     endpoint.models = [model]
-    lock = AsyncMock()
-    target = AsyncMock()
+    lock, target = AsyncMock(), AsyncMock()
+    create_task = MagicMock(side_effect=AssertionError("task started before commit"))
     monkeypatch.setattr(control, "_lock", lock)
     monkeypatch.setattr(control, "_target", target)
-    monkeypatch.setattr(control, "probe_target_for_url", target)
-    monkeypatch.setattr(control, "_endpoint_in_use", AsyncMock(return_value=False))
-
-    def defer_task(coroutine):
-        """Keep network execution out of this reservation-only test."""
-        coroutine.close()
-        return MagicMock()
-
-    monkeypatch.setattr(control.asyncio, "create_task", defer_task)
-    await control.begin_load(
-        session,
-        MagicMock(),
-        MagicMock(),
-        None,
-        None,
-        None,
-        endpoint,
-        "alias",
-        StudioLoadOptions(128000, 1),
-        jobs={},
-        sessionmaker=MagicMock(),
-    )
-    lock.assert_awaited_once_with(session, endpoint, wait=False)
-    target.assert_not_awaited()
+    monkeypatch.setattr(control.asyncio, "create_task", create_task)
+    jobs = {}
+    try:
+        snapshot = await control.begin_load(
+            session,
+            MagicMock(),
+            MagicMock(),
+            None,
+            None,
+            None,
+            endpoint,
+            "alias",
+            StudioLoadOptions(128000, 1),
+            jobs=jobs,
+            sessionmaker=MagicMock(),
+        )
+        lock.assert_awaited_once_with(session, endpoint, wait=False)
+        session.refresh.assert_awaited_once_with(
+            endpoint, ["studio_load_expires_at"], with_for_update=True
+        )
+        target.assert_not_awaited()
+        create_task.assert_not_called()
+        assert jobs == {}
+        assert snapshot.state == "loading"
+        assert snapshot.model_id == "muse"
+    finally:
+        session.sync_session.close()
 
 
 def test_saved_options_restore_tuple_extra_arguments() -> None:
@@ -248,95 +232,86 @@ def _backoff_log(monkeypatch) -> list[float]:
     return delays
 
 
-async def _load_whose_clear_fails(monkeypatch, *, failures: int | None):
-    """Start a load that fails before anything is sent, on a session whose clear of the
-    lease fails `failures` times (every time when None); returns the job and writes."""
-    from unittest.mock import AsyncMock, MagicMock
+async def _load_whose_clear_fails(monkeypatch, *, failures: int | None, lease_until):
+    """Run terminal persistence with a controlled number of database failures."""
+    import asyncio
     from uuid import uuid4
 
     from ge_api.services import studio_control as control
-    from ge_core.adapters.studio_control import StudioLoadOptions
-    from ge_core.models.self_hosted import ServerKind
 
-    session = AsyncMock()
-    session.scalar.return_value = None
-    endpoint = MagicMock(
-        endpoint_id=uuid4(), revoked_at=None, server_kind=ServerKind.UNSLOTH_STUDIO
+    endpoint_id, factory = uuid4(), object()
+    clears: list[tuple] = []
+
+    async def finish(*args, **kwargs) -> None:
+        """Record actual persistence attempts and fail before the configured success."""
+        clears.append((args, kwargs))
+        if failures is None or len(clears) <= failures:
+            raise ConnectionError("database went away")
+
+    monkeypatch.setattr(control, "_finish_load", finish)
+    task = asyncio.create_task(
+        control._finish_with_backoff(
+            factory,
+            endpoint_id,
+            "req-failed",
+            lease_until,
+            "failed",
+            "unreachable",
+            clear_loaded=True,
+        )
     )
-    endpoint.models = [
-        MagicMock(gateway_alias="alias", disappeared_at=None, model_id="muse")
-    ]
-    monkeypatch.setattr(control, "_lock", AsyncMock())
-    monkeypatch.setattr(control, "_endpoint_in_use", AsyncMock(return_value=False))
-    # The endpoint cannot be reached, so the load fails before anything is sent.
-    unreachable = AsyncMock(side_effect=ConnectionError("unreachable"))
-    monkeypatch.setattr(control, "probe_target_for_url", unreachable)
-    clears: list[object] = []
-
-    class Session:
-        """A session whose commit fails the way a database blip does."""
-
-        async def __aenter__(self) -> Session:
-            """Open the session."""
-            return self
-
-        async def __aexit__(self, *_: object) -> bool:
-            """Close the session without swallowing an error."""
-            return False
-
-        async def execute(self, statement: object) -> None:
-            """Record each write."""
-            clears.append(statement)
-
-        async def commit(self) -> None:
-            """Fail the first `failures` commits, or every one."""
-            if failures is None or len(clears) <= failures:
-                raise ConnectionError("database went away")
-
-    jobs: dict = {}
-    await control.begin_load(
-        session,
-        MagicMock(),
-        MagicMock(),
-        None,
-        None,
-        None,
-        endpoint,
-        "alias",
-        StudioLoadOptions(128000, 1),
-        jobs=jobs,
-        sessionmaker=Session,  # type: ignore[arg-type]
-    )
-    return jobs[endpoint.endpoint_id], clears
+    return task, clears
 
 
 async def test_a_failed_final_clear_is_retried_with_doubling_delay_until_it_lands(
     monkeypatch,
 ):
-    """A load's last write clears its lease, which is how its page hears it end; when
-    that commit fails the task writes it again after a failure-only backoff, with no
-    clock running once it lands."""
+    """Terminal persistence retries at 1, 2 and 4 seconds and stops once committed."""
     import asyncio
+    from datetime import UTC, datetime, timedelta
 
     delays = _backoff_log(monkeypatch)
-    job, clears = await _load_whose_clear_fails(monkeypatch, failures=3)
-    await asyncio.wait_for(asyncio.gather(job.task, return_exceptions=True), timeout=5)
+    task, clears = await _load_whose_clear_fails(
+        monkeypatch, failures=3, lease_until=datetime.now(UTC) + timedelta(minutes=1)
+    )
+    await asyncio.wait_for(task, timeout=5)
     assert delays == [1.0, 2.0, 4.0]
-    assert job.state == "failed"
     assert len(clears) == 4
+    assert all(
+        args[2] == "req-failed" and args[4:] == ("failed", "unreachable")
+        for args, _kwargs in clears
+    )
+    assert all(
+        kwargs == {"clear_loaded": True, "expected_routing": None}
+        for _args, kwargs in clears
+    )
+    assert task.done()
 
 
 async def test_a_final_clear_stops_retrying_when_its_lease_lapses(monkeypatch):
-    """A failing clear is retried only until its lease lapses, which frees the endpoint
-    on its own, and no wait runs past the lease; the task then ends."""
+    """Failure retries stop at lease expiry and no sleep exceeds its remaining life."""
     import asyncio
+    from datetime import UTC, datetime, timedelta
 
     from ge_api.services import studio_control as control
 
-    monkeypatch.setattr(control, "_SETTINGS_LEASE_SECONDS", 0.2)
+    now = datetime(2026, 11, 23, tzinfo=UTC)
     delays = _backoff_log(monkeypatch)
-    job, clears = await _load_whose_clear_fails(monkeypatch, failures=None)
-    await asyncio.wait_for(asyncio.gather(job.task, return_exceptions=True), timeout=5)
-    assert delays and max(delays) <= 0.2
-    assert job.task.done()
-    assert len(clears) > 3
+
+    class Clock:
+        """Advance time only by the backoff waits the service requested."""
+
+        @staticmethod
+        def now(_timezone):
+            """Return a deterministic clock after the recorded waits."""
+            return now + timedelta(seconds=sum(delays))
+
+    monkeypatch.setattr(control, "datetime", Clock)
+    task, clears = await _load_whose_clear_fails(
+        monkeypatch, failures=None, lease_until=now + timedelta(seconds=0.2)
+    )
+    await asyncio.wait_for(task, timeout=5)
+    assert delays == [0.2]
+    assert max(delays) <= 0.2
+    assert task.done()
+    assert len(clears) == 2

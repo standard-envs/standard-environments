@@ -277,6 +277,7 @@ from ge_api.db.tables.runner_preparation import (
     PreparationBuild,
     RunnerPreparationPolicy,
 )
+from ge_api.db.tables.studio_load_jobs import StudioLoadJob
 from ge_api.db.tables.task_taxonomy import (
     TaskTaxonomyAlias,
     TaskTaxonomyAssignment,
@@ -583,6 +584,7 @@ __all__ = [
     "StoredBenchmarkRoundRow",
     "StoredBenchmarkRounds",
     "StoredCredentialUsage",
+    "StudioLoadJob",
     "UserPluginPick",
     "UserCliModels",
     "GatewayPlatformCatalog",

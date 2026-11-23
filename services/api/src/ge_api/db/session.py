@@ -253,6 +253,24 @@ def _end_rebuild_transaction(session: Session, transaction: SessionTransaction) 
 
 
 @event.listens_for(Session, "after_commit")
+def _start_studio_loads_after_commit(session: Session) -> None:
+    """Merge released savepoints' lifecycle actions, or run them after root commit."""
+    from ge_api.services.studio_control import commit_load_actions
+
+    commit_load_actions(session)
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _end_studio_load_transaction(
+    session: Session, transaction: SessionTransaction
+) -> None:
+    """Discard the ended transaction's uncommitted Studio lifecycle actions."""
+    from ge_api.services.studio_control import discard_load_actions
+
+    discard_load_actions(session, transaction)
+
+
+@event.listens_for(Session, "after_commit")
 def _start_score_drain_after_commit(session: Session) -> None:
     """Start the score drain this transaction asked for, once it has committed."""
     from ge_api.services.score_drain import DRAIN_KEY, start_score_drain

@@ -23,6 +23,7 @@ _create_studio_endpoint = studio_api._create_studio_endpoint
 _refresh = studio_api._refresh
 _load_response = studio_api._load_response
 relay_services = studio_api.relay_services
+session = studio_api.session
 
 
 class _DrippingServer(FakeServer):
@@ -95,13 +96,14 @@ async def test_a_dripping_studio_load_ends_within_the_studio_load_timeout(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
     try:
-        await asyncio.wait_for(asyncio.shield(job.task), timeout=5)
+        await asyncio.wait_for(asyncio.shield(task), timeout=5)
     finally:
-        if not job.task.done():
-            job.task.cancel()
-            await asyncio.gather(job.task, return_exceptions=True)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    job = await studio_api._stored_job(api_app, endpoint_id)
     assert job.state == "failed", job
     lease = await session.scalar(
         sa.select(ModelEndpoint.studio_load_expires_at).where(
@@ -141,13 +143,14 @@ async def test_a_hanging_dns_lookup_ends_a_studio_load_within_its_timeout(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
     try:
-        await asyncio.wait_for(asyncio.shield(job.task), timeout=5)
+        await asyncio.wait_for(asyncio.shield(task), timeout=5)
     finally:
-        if not job.task.done():
-            job.task.cancel()
-            await asyncio.gather(job.task, return_exceptions=True)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    job = await studio_api._stored_job(api_app, endpoint_id)
     assert job.state == "failed", job
 
 
@@ -220,8 +223,9 @@ async def test_a_slow_load_still_has_the_lease_left_for_its_post_load_steps(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
-    await asyncio.wait_for(asyncio.shield(job.task), timeout=10)
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
+    await asyncio.wait_for(asyncio.shield(task), timeout=10)
+    job = await studio_api._stored_job(api_app, endpoint_id)
     assert job.state == "loaded", job.error
 
 
@@ -305,7 +309,7 @@ async def test_a_tracked_load_s_dripping_progress_read_answers_without_numbers(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
     try:
         await asyncio.wait_for(server.asked.wait(), timeout=5)
         progress = await asyncio.wait_for(
@@ -316,8 +320,8 @@ async def test_a_tracked_load_s_dripping_progress_read_answers_without_numbers(
             timeout=5,
         )
     finally:
-        job.task.cancel()
-        await asyncio.gather(job.task, return_exceptions=True)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
     assert progress.status_code == 200, progress.text
     assert progress.json()["state"] == "loading"
     assert progress.json().get("fraction") is None
@@ -390,15 +394,16 @@ async def test_a_dripping_post_load_status_ends_within_the_studio_load_timeout(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
     try:
-        await asyncio.wait_for(asyncio.shield(job.task), timeout=5)
+        await asyncio.wait_for(asyncio.shield(task), timeout=5)
     finally:
-        if not job.task.done():
-            job.task.cancel()
-            await asyncio.gather(job.task, return_exceptions=True)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
     assert server.asked.is_set()
     assert any(call[2] == "/v1/load" for call in server.calls)
+    job = await studio_api._stored_job(api_app, endpoint_id)
     assert job.state == "failed", job
     lease = await session.scalar(
         sa.select(ModelEndpoint.studio_load_expires_at).where(
@@ -470,17 +475,17 @@ async def test_a_dripping_status_after_a_good_post_load_refresh_ends_the_load(
         },
         "/never-asked",
     )
-    real_refresh = studio_control.refresh_endpoint
+    real_probe = studio_control.probe_now
     probes = []
 
-    async def refresh_then_drip(*args, **kwargs):
-        """Run the real refresh, then make Studio drip `/v1/status` from here on."""
-        refreshed, probe = await real_refresh(*args, **kwargs)
-        probes.append(probe)
+    async def probe_then_drip(*args, **kwargs):
+        """Run the real probe, then make the settings status read drip."""
+        result = await real_probe(*args, **kwargs)
+        probes.append(result[2])
         server.path = "/v1/status"
-        return refreshed, probe
+        return result
 
-    monkeypatch.setattr(studio_control, "refresh_endpoint", refresh_then_drip)
+    monkeypatch.setattr(studio_control, "probe_now", probe_then_drip)
     api_app.state.endpoint_transport = server
     load = await client.post(
         f"/settings/endpoints/{endpoint_id}/models/{model['gateway_alias']}/load",
@@ -488,15 +493,16 @@ async def test_a_dripping_status_after_a_good_post_load_refresh_ends_the_load(
         headers=headers,
     )
     assert load.status_code == 202, load.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
     try:
-        await asyncio.wait_for(asyncio.shield(job.task), timeout=5)
+        await asyncio.wait_for(asyncio.shield(task), timeout=5)
     finally:
-        if not job.task.done():
-            job.task.cancel()
-            await asyncio.gather(job.task, return_exceptions=True)
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
     assert [probe.ok for probe in probes] == [True]
     assert server.asked.is_set()
+    job = await studio_api._stored_job(api_app, endpoint_id)
     assert job.state == "failed", job
     assert "did not finish answering" in (job.error or "")
     lease = await session.scalar(
@@ -540,8 +546,9 @@ async def test_a_trial_drain_longer_than_the_studio_timeout_still_loads(
         headers=headers,
     )
     assert accepted.status_code == 202, accepted.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
-    await asyncio.wait_for(job.task, timeout=10)
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
+    await asyncio.wait_for(task, timeout=10)
+    job = await studio_api._stored_job(api_app, endpoint_id)
     assert job.state == "loaded", job.error
 
 
@@ -600,8 +607,9 @@ async def test_a_load_keeps_a_newer_catalog_the_owner_refreshed_meanwhile(
         headers=headers,
     )
     assert accepted.status_code == 202, accepted.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
-    await asyncio.wait_for(job.task, timeout=10)
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
+    await asyncio.wait_for(task, timeout=10)
+    job = await studio_api._stored_job(api_app, endpoint_id)
     assert job.state == "loaded", job.error
     assert "unsloth/Qwen3.5-4B-GGUF" in await _listed(session, endpoint_id)
 
@@ -642,12 +650,13 @@ async def test_a_load_does_not_reconnect_an_endpoint_a_newer_refresh_found_down(
         headers=headers,
     )
     assert accepted.status_code == 202, accepted.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
-    await asyncio.wait_for(job.task, timeout=10)
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
+    await asyncio.wait_for(task, timeout=10)
     endpoint = await session.get(ModelEndpoint, UUID(endpoint_id))
     await session.refresh(endpoint)
     assert endpoint.status is EndpointStatus.DISCONNECTED
     assert endpoint.last_probe_at is None
+    job = await studio_api._stored_job(api_app, endpoint_id)
     assert job.state == "failed", job.error
 
 
@@ -693,8 +702,8 @@ async def test_a_slow_gateway_write_after_a_load_is_not_cut_by_the_lease_deadlin
         headers=headers,
     )
     assert accepted.status_code == 202, accepted.text
-    job = api_app.state.studio_loads[UUID(endpoint_id)]
-    await asyncio.wait_for(job.task, timeout=10)
+    task = api_app.state.studio_loads[UUID(endpoint_id)]
+    await asyncio.wait_for(task, timeout=10)
     assert finished, "the gateway write ran to its end"
     await session.refresh(endpoint)
     assert endpoint.probed_at is not None and endpoint.probed_at > probed_before

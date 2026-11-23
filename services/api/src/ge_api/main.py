@@ -391,6 +391,7 @@ async def _ports_lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         cpu_line.set()
+        await studio_control_router.stop_loads(app)
         set_dispatcher_waker(None)
         set_rebuild_starter(None)
         set_score_drain_starter(None)

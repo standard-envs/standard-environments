@@ -78,6 +78,7 @@ from ge_api.db.tables import (
     RunGroupAttemptSlot,
     RunGroupJob,
     RunnerPreparationPolicy,
+    StudioLoadJob,
     Task,
     Trial,
     User,
@@ -195,7 +196,6 @@ from ge_api.services.skill_refinement import (
     collect_finished,
     uncollected_refinements,
 )
-from ge_api.services.studio_control import StudioLoadJob
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
@@ -874,7 +874,7 @@ class JobService:
         self._studio_wait_logged: dict[UUID, str] = {}
         #: 423: this process's Studio loads, one per endpoint; the API
         #: process keeps its own registry.
-        self._studio_load_jobs: dict[UUID, StudioLoadJob] = {}
+        self._studio_load_jobs: dict[UUID, asyncio.Task[None]] = {}
 
     # -- submit ----------------------------------------------------------
 
@@ -6033,13 +6033,36 @@ class JobService:
         )
 
     async def _fail_studio_load_losses(
-        self, session: AsyncSession, load_failures: dict[UUID, tuple[str, bool]]
+        self,
+        session: AsyncSession,
+        load_failures: dict[UUID, tuple[str, bool]],
+        failure_claims: dict[UUID, tuple[UUID, str]],
     ) -> None:
         """423: fail a PENDING job whose Studio load failed or timed out."""
         for job_id, (error, retryable) in load_failures.items():
-            job = await session.get(JobSubmission, job_id)
+            job = await session.get(
+                JobSubmission, job_id, with_for_update=True, populate_existing=True
+            )
             if job is None or job.status is not RunStatus.PENDING:
                 continue  # cancelled or already resolved between tick reads
+            claim = failure_claims.get(job_id)
+            if claim is not None:
+                endpoint_id, load_request_id = claim
+                load = await session.scalar(
+                    sa.select(StudioLoadJob)
+                    .where(
+                        StudioLoadJob.endpoint_id == endpoint_id,
+                        StudioLoadJob.load_request_id == load_request_id,
+                        StudioLoadJob.state == "failed",
+                        StudioLoadJob.started_by_worker.is_(True),
+                        StudioLoadJob.failure_consumed_by_job_id.is_(None),
+                    )
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+                if load is None:
+                    continue
+                load.failure_consumed_by_job_id = job_id
             logger.warning("job %s failed on a Studio load: %s", job_id, error)
             await store.fail_studio_load(
                 session, job, error=error, failure_retryable=retryable
@@ -7495,7 +7518,10 @@ class JobService:
                     blocked_job_ids,
                 ) = await self._joint_admission(session, candidate_job_ids)
                 self._log_studio_waits(studio.wait_reasons)
-                await self._fail_studio_load_losses(session, studio.load_failures)
+                await self._fail_studio_load_losses(
+                    session, studio.load_failures, studio.failure_claims
+                )
+                blocked_job_ids = list({*blocked_job_ids, *studio.failure_claims})
 
                 def _reserve_admitted_trials(job: JobSubmission) -> None:
                     candidates = [
@@ -7554,11 +7580,11 @@ class JobService:
     async def close(self) -> None:
         """Stop background loads before closing their shared transports."""
         # 423: a load cut off here reads as unloaded, so the next start reloads.
-        for load in list(self._studio_load_jobs.values()):
-            if load.task is not None and not load.task.done():
-                load.task.cancel()
+        for task in list(self._studio_load_jobs.values()):
+            if not task.done():
+                task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
-                    await load.task
+                    await task
         self._studio_load_jobs.clear()
         if self._bundle_sweep_later is not None:
             self._bundle_sweep_later.cancel()

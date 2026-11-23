@@ -894,17 +894,31 @@ async def _studio_owner_endpoint(factory, *, lease=None):
 
 
 async def test_a_loads_lease_clear_wakes_its_owners_page(isolated_engine):
-    """The end of a load reaches the page by the lease write alone: nothing else sends
-    it, so this write is its own guard."""
+    """A load's committed outcome and lease clear wake its owner's page."""
     from datetime import UTC, datetime, timedelta
 
+    from ge_api.db.tables import StudioLoadJob
     from ge_api.services import studio_control
 
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     lease = datetime.now(UTC) + timedelta(minutes=5)
     endpoint = await _studio_owner_endpoint(factory, lease=lease)
+    async with factory() as seed:
+        seed.add(
+            StudioLoadJob(
+                endpoint_id=endpoint.endpoint_id,
+                load_request_id="load-1",
+                gateway_alias="studio-alias",
+                model_id="studio-model",
+                started_at=datetime.now(UTC),
+                state="loading",
+            )
+        )
+        await seed.commit()
     async with _heard(isolated_engine) as heard, factory() as writer:
-        await studio_control._clear_lease(factory, endpoint.endpoint_id, lease)
+        await studio_control._finish_load(
+            factory, endpoint.endpoint_id, "load-1", lease, "loaded", None
+        )
         assert await _sent(writer, heard) == ["endpoints:owner"]
 
 
@@ -938,22 +952,19 @@ async def test_a_progress_read_sends_no_endpoints_notice(isolated_engine, monkey
         studio_load_expires_at=None,
         models=[SimpleNamespace(gateway_alias="a", disappeared_at=None, model_id="m")],
     )
-    jobs: dict = {}
     async with _heard(isolated_engine) as heard, factory() as writer:
         view = await studio_control.progress(
-            None,  # type: ignore[arg-type]
+            writer,
             MagicMock(),
             MagicMock(),
             None,
             object(),  # type: ignore[arg-type]
             endpoint,  # type: ignore[arg-type]
             "a",
-            jobs=jobs,
         )
         assert view.state == "loading"
         assert view.progress == running
         assert await _sent(writer, heard) == []
-    assert jobs == {}
 
 
 async def test_a_queued_analysis_is_heard_by_whoever_may_read_it(session, users):

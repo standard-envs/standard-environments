@@ -1351,22 +1351,26 @@ An inactive creation phase with SQL cancellation intent is cancelled before stat
 API-initiated Studio loads reserve the endpoint before waiting for running trials.
 The worker admission pass holds new jobs on that endpoint until the reservation
 clears or expires. The shared admission transaction lock serializes reservation
-creation with count-and-claim; the model load runs in a background task. Only an
-actively loading local job can bypass the durable hold; terminal jobs cannot.
-Missing live context fields preserve previously observed values. The 15-minute
-load backstop runs before the loaded-model wait branch, so a hung verification
-cannot keep a reached candidate queued indefinitely. Entry and judge context
+creation with count-and-claim; the model load runs in a background task. Its
+identity and outcome are stored in `studio_load_jobs`; API and worker retain
+only task handles locally. An expired lease reads as interrupted and permits a
+new queued request, fenced from the old one; no sweeper restarts it.
+One queued job consumes a worker-started failure in the same transaction as its
+failure; a page-started failure is not consumed by worker admission.
+Missing live context fields preserve previously observed values. Entry and judge context
 snapshots are both compared with the refreshed facts before admission.
 The endpoint row records each reached Studio lane status attempt, including a
 failed or cut read, so a worker restart keeps its existing refresh window; a
 dispatched load that fails, an API change to facts the worker can overwrite, or a
 route/source change advances its version and keeps that timestamp. A worker that
-restarts inside the window after a failed load therefore loads again, once running
-trials on the endpoint drain. A run whose frozen build drifted is never admitted on
-the drifted build. It is refused when that load succeeds, and it gets a retryable load
-failure when that load fails.
+restarts inside the window after a failed load reuses only an unconsumed, worker-started
+failure for the same model alias, refusing the run with that retryable failure; for any
+other stored state it joins the running load or starts one. A run whose frozen build drifted is never admitted on the
+drifted build. It is refused when a load succeeds, and
+it gets a retryable load failure when a load fails.
 The worker briefly checks due rows with a nonblocking lock and releases it before
-probing; a separate publication lock skips busy or changed endpoints.
+probing; a separate publication lock skips busy or changed endpoints. It records a
+reached attempt but rejects facts if the version changed.
 
 A conversion with a supplied project fetches its exact public GitHub commits inside the trusted authoring container before planning. Both creation backends use the same engine. The original checkout is retained with the task provenance through the existing object-storage CAS; the worker does not run repository setup on its host. Acquisition failure terminates creation without substituting a synthetic project.
 

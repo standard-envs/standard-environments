@@ -706,15 +706,16 @@ to subscribe to, so nothing in the API reads Studio's progress on a clock.
 
 A load's start and end reach the page through GE's own writes. `begin_load` sets the endpoint's
 `studio_load_expires_at` lease, the load task clears it when the load ends or fails, and the
-post-load refresh flips `loaded`. The `model_endpoints` and `endpoint_models` triggers send the
-owner's `endpoints:` event for each. `_wait_for_endpoint` also sends it once when the wait text
-"waiting for running trials before applying settings" is set and once when it clears.
+post-load refresh flips `loaded`. The `model_endpoints`, `endpoint_models` and
+`studio_load_jobs` triggers send the owner's `endpoints:` event on committed changes.
+The load waiter reads the in-use fact after its existing private notification and wakes
+the owner when that fact changes; the page derives the wait text on its next read.
 
-The progress route reads Studio when it is asked and writes nothing. For a load this process
-started it reads through the target the load task resolved and merges the job's wait text. Before
-that target exists, or when Studio does not answer, it reports `loading` with no numbers, not a 502
-and not zeros. A load no job here tracks (another process's, or one whose process died) is
-reported from Studio's own `/v1/load-progress` and `/v1/status`, and nothing adopts it. A stored
+The progress route reads Studio when it is asked and writes nothing. It reads the job and lease
+from the database, resolves the target and derives wait text for the current request. When Studio
+does not answer, it reports `loading` with no numbers, not a 502 and not zeros. An expired lease
+reports an interrupted load; a new request may replace it, but nothing restarts the old request.
+A load without a stored job is reported from Studio's own `/v1/load-progress` and `/v1/status`. A stored
 sample would fire the trigger, wake the page and ask for another sample, a loop with no timer in
 it, which is why the read stores none. The four `studio_load_*` progress columns the follower
 filled are dropped (`20261107_drop_studio_progress.py`); the lease column stays watched.
@@ -726,11 +727,10 @@ each reply. Studio exposes progress only as a snapshot, so this is the one sampl
 load. It stops when the load ends, when the tab is hidden and on unmount, and resumes when the tab
 is shown. The sample and the events go through one gate (`readUntil`'s `onReread` and the
 follow's `oneAtATime`), a tick is skipped while a read is under way, and a failed read uses the
-form's failure backoff (1, 2 and 4 s), not the period. Because the sample reads Studio and the
-API, not a stored row, an open visible form learns a load ended even when its API process died
-mid-load and nothing wrote the row; a form that is closed or hidden learns it at its next read,
-and the lease expires on its own. A server-side recovery of that notice would be a row for the
-shared bounded reconcile, not a private timer.
+form's failure backoff (1, 2 and 4 s), not the period. If the load process dies before recording
+an outcome, samples can update progress while its lease is active; after the lease expires the
+request reads as interrupted. A closed or hidden form learns this on its next read; nothing
+restarts the old request.
 
 The load task clears its lease with a failure-only backoff (1 s, doubling) until the write lands
 or the lease has lapsed, and stays alive meanwhile, so a second load is refused as before. The

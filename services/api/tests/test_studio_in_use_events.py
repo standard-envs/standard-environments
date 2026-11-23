@@ -101,6 +101,31 @@ async def _heard(engine):
         yield queue
 
 
+@asynccontextmanager
+async def _wait_listener(engine, monkeypatch):
+    """Deliver committed private notices to real Studio waiters for this scenario."""
+    from ge_api.services import studio_control as control
+    from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
+    from ge_api.services.worker_wakes import WorkerWakes
+
+    wakes = WorkerWakes()
+    listener = TaskShareAuthorizationListener(
+        engine.url.render_as_string(hide_password=False),
+        channels={LIVE_CHANNEL: wakes.receive},
+        on_reconnect=(wakes.resync,),
+        on_disconnect=(wakes.disconnect,),
+    )
+    await listener.start()
+    assert listener.connected
+    wakes.resync()
+    monkeypatch.setattr(control, "worker_wakes", wakes)
+    try:
+        yield
+    finally:
+        await listener.close()
+        wakes.disconnect()
+
+
 async def _sent_messages(session, heard):
     """Commit the writes and collect notifications through a trailing marker."""
     marker = str(uuid4())
@@ -345,20 +370,17 @@ async def test_wait_subscribes_before_read_and_ignores_other_endpoints(monkeypat
 
     monkeypatch.setattr(control, "_endpoint_in_use", busy)
     job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
-    task = asyncio.create_task(control._wait_for_endpoint(Session, endpoint, job))
+    task = asyncio.create_task(control._wait_for_endpoint(Session, endpoint))
     try:
         await asyncio.wait_for(read.wait(), 1)
         await asyncio.sleep(0)
-        assert (
-            closed
-            and job.phase == "waiting for running trials before applying settings"
-        )
+        assert closed and not hasattr(job, "phase")
         wakes.receive(None, 0, LIVE_CHANNEL, f"studio-in-use:{unrelated}")
         await asyncio.sleep(0.05)
         assert calls == 1 and not task.done()
         wakes.receive(None, 0, LIVE_CHANNEL, f"studio-in-use:{endpoint}")
         await asyncio.wait_for(task, 1)
-        assert calls == 2 and job.phase is None and closed
+        assert calls == 2 and not hasattr(job, "phase") and closed
         assert not wakes._waiters
     finally:
         task.cancel()
@@ -397,8 +419,8 @@ async def test_wait_reads_an_event_delivered_during_the_snapshot(monkeypatch):
 
     monkeypatch.setattr(control, "_endpoint_in_use", busy)
     job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
-    await asyncio.wait_for(control._wait_for_endpoint(Session, endpoint, job), 1)
-    assert calls == 2 and job.phase is None
+    await asyncio.wait_for(control._wait_for_endpoint(Session, endpoint), 1)
+    assert calls == 2 and not hasattr(job, "phase")
 
 
 @pytest.mark.parametrize(
@@ -440,7 +462,7 @@ async def test_wait_listener_lifecycle_and_cleanup(monkeypatch, loss):
 
     monkeypatch.setattr(control, "_endpoint_in_use", busy)
     job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
-    task = asyncio.create_task(control._wait_for_endpoint(Session, endpoint, job))
+    task = asyncio.create_task(control._wait_for_endpoint(Session, endpoint))
     try:
         if loss != "initial":
             await asyncio.wait_for(snapshot.wait(), 1)
@@ -451,7 +473,7 @@ async def test_wait_listener_lifecycle_and_cleanup(monkeypatch, loss):
             released = True
             wakes.resync()
             await asyncio.wait_for(task, 1)
-            assert calls == 2 and job.phase is None
+            assert calls == 2 and not hasattr(job, "phase")
         elif loss == "cancel":
             task.cancel()
         if loss in ("initial", "disconnect"):
@@ -504,12 +526,12 @@ async def test_deadline_rechecks_release_before_delayed_notification(monkeypatch
 
     monkeypatch.setattr(control, "_endpoint_in_use", busy)
     job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
-    task = asyncio.create_task(control._wait_for_endpoint(Session, uuid4(), job))
+    task = asyncio.create_task(control._wait_for_endpoint(Session, uuid4()))
     try:
         await asyncio.wait_for(snapshot.wait(), 1)
         released = True
         await asyncio.wait_for(task, 1)
-        assert decisions == [True, False] and job.phase is None
+        assert decisions == [True, False] and not hasattr(job, "phase")
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
@@ -588,7 +610,7 @@ async def test_real_committed_release_wakes_only_the_affected_wait(engine, monke
 
     monkeypatch.setattr(control, "_endpoint_in_use", count)
     job = control.StudioLoadJob("req", alias, datetime.now(UTC))
-    wait = asyncio.create_task(control._wait_for_endpoint(factory, endpoint, job))
+    wait = asyncio.create_task(control._wait_for_endpoint(factory, endpoint))
     try:
         await asyncio.wait_for(first_read.wait(), 2)
         with wakes.subscription([f"studio-in-use:{other}"]) as other_changed:
@@ -611,7 +633,7 @@ async def test_real_committed_release_wakes_only_the_affected_wait(engine, monke
                 .values(status=RunStatus.SUCCEEDED)
             )
         await asyncio.wait_for(wait, 2)
-        assert reads == [True, False] and job.phase is None
+        assert reads == [True, False] and not hasattr(job, "phase")
     finally:
         wait.cancel()
         await asyncio.gather(wait, return_exceptions=True)
@@ -663,8 +685,8 @@ async def test_idle_endpoint_returns_while_listener_is_unavailable(monkeypatch):
         return False
 
     monkeypatch.setattr(control, "_endpoint_in_use", idle)
-    await control._wait_for_endpoint(Session, uuid4(), job)
-    assert job.phase is None and not wakes._waiters
+    await control._wait_for_endpoint(Session, uuid4())
+    assert not hasattr(job, "phase") and not wakes._waiters
 
 
 async def test_shared_job_change_wakes_multiple_endpoint_waits(monkeypatch):
@@ -701,13 +723,7 @@ async def test_shared_job_change_wakes_multiple_endpoint_waits(monkeypatch):
 
     monkeypatch.setattr(control, "_endpoint_in_use", busy)
     waits = [
-        asyncio.create_task(
-            control._wait_for_endpoint(
-                Session,
-                endpoint_id,
-                control.StudioLoadJob("req", "alias", datetime.now(UTC)),
-            )
-        )
+        asyncio.create_task(control._wait_for_endpoint(Session, endpoint_id))
         for endpoint_id in endpoints
     ]
     try:
@@ -725,15 +741,19 @@ async def test_shared_job_change_wakes_multiple_endpoint_waits(monkeypatch):
 
 
 async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
-    engine, monkeypatch
+    isolated_engine, monkeypatch
 ):
     """A terminal write invisible to a rename still wakes after its own commit."""
+    from datetime import timedelta
+
+    from ge_api.db.tables import StudioLoadJob
     from ge_api.services import endpoints
     from ge_api.services import studio_control as control
     from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
     from ge_api.services.worker_wakes import WorkerWakes
     from ge_core.models.self_hosted import gateway_alias
 
+    engine = isolated_engine
     factory = async_sessionmaker(engine, expire_on_commit=False)
     endpoint, anchor_job, race_job = uuid4(), uuid4(), uuid4()
     user = f"studio-race-{uuid4()}"
@@ -753,9 +773,20 @@ async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
                 public_url="https://studio.example.com",
                 status=EndpointStatus.CONNECTED,
                 server_kind=ServerKind.UNSLOTH_STUDIO,
+                studio_load_expires_at=datetime.now(UTC) + timedelta(hours=1),
             )
         )
         await session.flush()
+        session.add(
+            StudioLoadJob(
+                endpoint_id=endpoint,
+                load_request_id="req-race-owner",
+                gateway_alias=old_alias,
+                model_id=race_model,
+                started_at=datetime.now(UTC),
+                state="loading",
+            )
+        )
         for model_id, alias in ((race_model, old_alias), (anchor_model, anchor_alias)):
             session.add(
                 EndpointModel(
@@ -784,11 +815,14 @@ async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
             )
     wakes = WorkerWakes()
     marker = asyncio.Event()
+    owner_events: list[str] = []
 
     def receive(connection, pid, channel, payload):
         """Observe the marker and route actual subjects to the waiter."""
         if payload == "studio-race-marker":
             marker.set()
+        if payload.startswith("endpoints:"):
+            owner_events.append(payload)
         wakes.receive(connection, pid, channel, payload)
 
     listener = TaskShareAuthorizationListener(
@@ -812,7 +846,8 @@ async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
 
     monkeypatch.setattr(control, "_endpoint_in_use", observed)
     job = control.StudioLoadJob("race", old_alias, datetime.now(UTC))
-    waiter = asyncio.create_task(control._wait_for_endpoint(factory, endpoint, job))
+    assert not hasattr(job, "phase")
+    waiter = asyncio.create_task(control._wait_for_endpoint(factory, endpoint))
     try:
         assert await asyncio.wait_for(decisions.get(), 2) is True
         async with factory() as terminal:
@@ -850,16 +885,24 @@ async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
                     .values(terminal_status=RunStatus.SUCCEEDED)
                 )
             assert await asyncio.wait_for(decisions.get(), 2) is True
+            async with factory.begin() as barrier:
+                await barrier.execute(
+                    sa.select(sa.func.pg_notify(LIVE_CHANNEL, "studio-race-marker"))
+                )
+            await asyncio.wait_for(marker.wait(), 2)
+            owner_events.clear()
+            marker.clear()
             await terminal.commit()
-        # A marker after that commit proves all earlier notifications have arrived.
+        await asyncio.wait_for(asyncio.shield(waiter), 2)
+        # The marker follows both the source commit and the waiter's owner wake.
         async with factory.begin() as writer:
             await writer.execute(
                 sa.select(sa.func.pg_notify(LIVE_CHANNEL, "studio-race-marker"))
             )
         await asyncio.wait_for(marker.wait(), 2)
+        assert owner_events == [f"endpoints:{user}"]
         async with factory() as reader:
             assert await original(reader, endpoint) is False
-        await asyncio.wait_for(asyncio.shield(waiter), 0.5)
     finally:
         waiter.cancel()
         await asyncio.gather(waiter, return_exceptions=True)
@@ -867,67 +910,346 @@ async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
 
 
 async def test_waiting_for_trials_wakes_the_page_once_at_start_and_once_at_end(
+    isolated_engine,
+    tmp_path,
     monkeypatch,
 ):
-    """The wait text reaches the owner's page by a wake each time it changes, so the
-    page reads it without a clock: once when it is set, none while it holds, once when
-    it clears."""
-    from ge_api.services import studio_control as control
-    from ge_api.services.worker_wakes import WorkerWakes
+    """Committed use changes wake an owner's open page at both wait edges."""
+    from datetime import timedelta
 
-    endpoint = uuid4()
-    wakes = WorkerWakes()
-    wakes.resync()
-    monkeypatch.setattr(control, "worker_wakes", wakes, raising=False)
-    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
+    from sqlalchemy.orm import selectinload
+    from test_studio_control_api import FakeResolver, FakeServer
+
+    from ge_api.db.tables import StudioLoadJob
+    from ge_api.routers.studio_control import _progress_status
+    from ge_api.services import studio_control as control
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.config import Settings
+
+    fixed_now = datetime.now(UTC)
+
+    class Clock:
+        """Keep the progress reader's clock fixed throughout commit-driven rereads."""
+
+        @staticmethod
+        def now(_timezone):
+            """Return the same time before and after every use transition."""
+            return fixed_now
+
+    monkeypatch.setattr(control, "datetime", Clock)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner, stranger = f"wait-owner-{uuid4()}", f"wait-stranger-{uuid4()}"
+    endpoint, other, job_id = uuid4(), uuid4(), uuid4()
+    alias = f"sh-{uuid4().hex[:8]}-wait"
+    async with factory.begin() as seed:
+        seed.add_all(
+            [
+                User(user_id=owner, role=Role.CONTRIBUTOR),
+                User(user_id=stranger, role=Role.CONTRIBUTOR),
+            ]
+        )
+        await seed.flush()
+        for endpoint_id, user in ((endpoint, owner), (other, stranger)):
+            seed.add(
+                ModelEndpoint(
+                    endpoint_id=endpoint_id,
+                    user_id=user,
+                    label="wait-page",
+                    access=EndpointAccess.PUBLIC_URL,
+                    public_url="https://studio.example.com",
+                    status=EndpointStatus.CONNECTED,
+                    server_kind=ServerKind.UNSLOTH_STUDIO,
+                    studio_load_expires_at=(
+                        fixed_now + timedelta(hours=1)
+                        if endpoint_id == endpoint
+                        else None
+                    ),
+                )
+            )
+        await seed.flush()
+        seed.add(
+            EndpointModel(
+                endpoint_id=endpoint,
+                model_id="test/wait",
+                display_name="Wait",
+                gateway_alias=alias,
+                seen_at=fixed_now,
+                loaded=False,
+            )
+        )
+        seed.add(
+            StudioLoadJob(
+                endpoint_id=endpoint,
+                load_request_id="req-wait-page",
+                gateway_alias=alias,
+                model_id="test/wait",
+                started_at=fixed_now,
+                state="loading",
+            )
+        )
+        seed.add(
+            JobSubmission(
+                job_id=job_id,
+                status=RunStatus.RUNNING,
+                submitted_by=owner,
+                harbor_job_config={},
+                gateway_route=JobGatewayRoute(
+                    gateway_id="https://gateway.example",
+                    key_alias=str(job_id),
+                    model=alias,
+                    secret_ref=f"secret://gateway/{job_id}",
+                ),
+            )
+        )
+    server = FakeServer({("GET", "/v1/load-progress"): (200, {"phase": None})})
+    resolver = FakeResolver({"studio.example.com": ("1.1.1.1",)})
+    settings, store = (
+        Settings(_env_file=None),
+        LocalFileSecretStore(tmp_path / "secrets"),
+    )
+    waiting = "waiting for running trials before applying settings"
     woken: list[str | None] = []
 
-    async def wake(_factory, endpoint_id):
-        """Note the text the page would read when this wake reaches it."""
-        assert endpoint_id == endpoint
-        woken.append(job.phase)
+    async def read_page():
+        """Read the same progress data the open Servers form displays."""
+        async with factory() as reader:
+            current = await reader.scalar(
+                sa.select(ModelEndpoint)
+                .where(ModelEndpoint.endpoint_id == endpoint)
+                .options(
+                    selectinload(ModelEndpoint.models), selectinload(ModelEndpoint.slot)
+                )
+            )
+            view = await control.progress(
+                reader, store, settings, resolver, server, current, alias
+            )
+            return _progress_status(view)
 
-    monkeypatch.setattr(control, "_wake_endpoint_pages", wake, raising=False)
-    reads = 0
+    decisions = asyncio.Queue()
+    waiter = None
+    original_in_use = control._endpoint_in_use
 
-    async def busy(_session, _endpoint):
-        """Stay busy for two reads, then release."""
-        nonlocal reads
-        reads += 1
-        return reads <= 2
+    async def observe_use(reader, endpoint_id):
+        """Record the real waiter's reads without counting independent page reads."""
+        result = await original_in_use(reader, endpoint_id)
+        if asyncio.current_task() is waiter:
+            decisions.put_nowait(result)
+        return result
 
-    monkeypatch.setattr(control, "_endpoint_in_use", busy)
+    monkeypatch.setattr(control, "_endpoint_in_use", observe_use)
+    async with (
+        _wait_listener(isolated_engine, monkeypatch),
+        _heard(isolated_engine) as heard,
+        factory() as writer,
+    ):
 
-    class Session:
-        """Supply the async session context used by the wait."""
+        async def next_page_wake():
+            """Reread the page only after the real waiter's owner notice arrives."""
+            while True:
+                subject = await asyncio.wait_for(heard.get(), 5)
+                if subject.startswith("endpoints:"):
+                    assert subject == f"endpoints:{owner}"
+                    woken.append((await read_page()).phase)
+                    return
 
-        async def __aenter__(self):
-            """Enter the read context."""
-            return self
+        async def commit_and_reread():
+            """Drain notices through a commit marker, retaining owner-scoped rereads."""
+            marker = f"page-marker:{uuid4()}"
+            await writer.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, marker)))
+            await writer.commit()
+            subjects = []
+            while (subject := await asyncio.wait_for(heard.get(), 5)) != marker:
+                subjects.append(subject)
+                if subject.startswith("endpoints:"):
+                    assert subject == f"endpoints:{owner}"
+                    woken.append((await read_page()).phase)
+            return subjects
 
-        async def __aexit__(self, *_args):
-            """Close the read context."""
+        waiter = asyncio.create_task(control._wait_for_endpoint(factory, endpoint))
+        try:
+            assert await asyncio.wait_for(decisions.get(), 5) is True
+            await next_page_wake()
+            assert woken == [waiting]
+            await writer.execute(
+                sa.update(JobGatewayRoute)
+                .where(JobGatewayRoute.job_id == job_id)
+                .values(deployment_alias=alias)
+            )
+            held_subjects = await commit_and_reread()
+            assert "studio-in-use:jobs" in held_subjects
+            assert await asyncio.wait_for(decisions.get(), 5) is True
+            assert woken == [waiting]
+            change = sa.update(JobSubmission).where(JobSubmission.job_id == job_id)
+            await writer.execute(change.values(status=RunStatus.SUCCEEDED))
+            await writer.rollback()
+            assert not any(
+                s.startswith("endpoints:") for s in await commit_and_reread()
+            )
+            assert (await read_page()).phase == waiting
+            await writer.execute(change.values(status=RunStatus.SUCCEEDED))
+            ended_subjects = await commit_and_reread()
+            assert "studio-in-use:jobs" in ended_subjects
+            assert await asyncio.wait_for(decisions.get(), 5) is False
+            await asyncio.wait_for(waiter, 5)
+            if len(woken) == 1:
+                await next_page_wake()
+            await commit_and_reread()
+            assert woken == [waiting, None]
+            assert Clock.now(UTC) == fixed_now
+            assert (await read_page()).state == "loading"
+            row = await writer.get(StudioLoadJob, endpoint)
+            assert row.state == "loading" and row.error is None
+            assert "phase" not in StudioLoadJob.__table__.columns
+        finally:
+            waiter.cancel()
+            await asyncio.gather(waiter, return_exceptions=True)
 
-    async def reads_reach(count: int) -> None:
-        """Wait until the waiter has made this many authoritative reads."""
-        while reads < count:
-            await asyncio.sleep(0)
 
-    task = asyncio.create_task(control._wait_for_endpoint(Session, endpoint, job))
-    try:
-        await asyncio.wait_for(reads_reach(1), 1)
-        waiting = "waiting for running trials before applying settings"
+async def test_use_commit_wakes_a_load_created_after_its_update_statement(
+    isolated_engine, tmp_path, monkeypatch
+):
+    """A use commit wakes a load whose page opened after the update statement ran."""
+    from datetime import timedelta
+
+    from sqlalchemy.orm import selectinload
+    from test_studio_control_api import FakeResolver, FakeServer
+
+    from ge_api.db.tables import StudioLoadJob
+    from ge_api.routers.studio_control import _progress_status
+    from ge_api.services import studio_control as control
+    from ge_core.adapters.local_secrets import LocalFileSecretStore
+    from ge_core.config import Settings
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    owner = f"late-wait-owner-{uuid4()}"
+    endpoint, job_id = uuid4(), uuid4()
+    alias = f"sh-{uuid4().hex[:8]}-late-wait"
+    async with factory.begin() as seed:
+        seed.add(User(user_id=owner, role=Role.CONTRIBUTOR))
+        await seed.flush()
+        seed.add(
+            ModelEndpoint(
+                endpoint_id=endpoint,
+                user_id=owner,
+                label="late-wait-page",
+                access=EndpointAccess.PUBLIC_URL,
+                public_url="https://studio.example.com",
+                status=EndpointStatus.CONNECTED,
+                server_kind=ServerKind.UNSLOTH_STUDIO,
+            )
+        )
+        await seed.flush()
+        seed.add(
+            EndpointModel(
+                endpoint_id=endpoint,
+                model_id="test/late-wait",
+                display_name="Wait",
+                gateway_alias=alias,
+                seen_at=datetime.now(UTC),
+                loaded=False,
+            )
+        )
+        seed.add(
+            JobSubmission(
+                job_id=job_id,
+                status=RunStatus.RUNNING,
+                submitted_by=owner,
+                harbor_job_config={},
+                gateway_route=JobGatewayRoute(
+                    gateway_id="https://gateway.example",
+                    key_alias=str(job_id),
+                    model=alias,
+                    secret_ref=f"secret://gateway/{job_id}",
+                ),
+            )
+        )
+    server = FakeServer({("GET", "/v1/load-progress"): (200, {"phase": None})})
+    resolver = FakeResolver({"studio.example.com": ("1.1.1.1",)})
+    store = LocalFileSecretStore(tmp_path / "secrets")
+    settings = Settings(_env_file=None)
+    woken: list[str | None] = []
+    waiting = "waiting for running trials before applying settings"
+
+    async def read_page():
+        """Read live wait text from the API's authoritative progress service."""
+        async with factory() as reader:
+            current = await reader.scalar(
+                sa.select(ModelEndpoint)
+                .where(ModelEndpoint.endpoint_id == endpoint)
+                .options(
+                    selectinload(ModelEndpoint.models), selectinload(ModelEndpoint.slot)
+                )
+            )
+            view = await control.progress(
+                reader, store, settings, resolver, server, current, alias
+            )
+            return _progress_status(view)
+
+    # begin_load and worker admission share 0x474521, serializing new running jobs.
+    # This witness retains the release race with a running job already present.
+    async with (
+        _wait_listener(isolated_engine, monkeypatch),
+        _heard(isolated_engine) as heard,
+        factory() as original,
+    ):
+
+        async def delivered_page_changes():
+            """Reread only for owner notices committed before an ordered marker."""
+            marker = f"late-page-marker:{uuid4()}"
+            async with factory.begin() as barrier:
+                await barrier.execute(
+                    sa.select(sa.func.pg_notify(LIVE_CHANNEL, marker))
+                )
+            subjects = []
+            while (subject := await asyncio.wait_for(heard.get(), 5)) != marker:
+                subjects.append(subject)
+                if subject == f"endpoints:{owner}":
+                    woken.append((await read_page()).phase)
+            return subjects
+
+        await original.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == job_id)
+            .values(status=RunStatus.SUCCEEDED)
+        )
+        async with factory.begin() as reserve:
+            current = await reserve.get(ModelEndpoint, endpoint)
+            current.studio_load_expires_at = datetime.now(UTC) + timedelta(hours=1)
+            reserve.add(
+                StudioLoadJob(
+                    endpoint_id=endpoint,
+                    load_request_id="req-after-use-statement",
+                    gateway_alias=alias,
+                    model_id="test/late-wait",
+                    started_at=datetime.now(UTC),
+                    state="loading",
+                )
+            )
+        initial = await delivered_page_changes()
+        assert f"endpoints:{owner}" in initial
         assert woken == [waiting]
-        wakes.receive(None, 0, LIVE_CHANNEL, f"studio-in-use:{endpoint}")
-        await asyncio.wait_for(reads_reach(2), 1)
-        await asyncio.sleep(0)
-        assert woken == [waiting]
-        wakes.receive(None, 0, LIVE_CHANNEL, f"studio-in-use:{endpoint}")
-        await asyncio.wait_for(task, 1)
-        assert woken == [waiting, None]
-    finally:
-        task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        assert (await read_page()).phase == waiting
+        woken.clear()
+        waiter = asyncio.create_task(control._wait_for_endpoint(factory, endpoint))
+        try:
+            while (
+                subject := await asyncio.wait_for(heard.get(), 5)
+            ) != f"endpoints:{owner}":
+                assert not subject.startswith("endpoints:")
+            assert (await read_page()).phase == waiting
+            await delivered_page_changes()
+            woken.clear()
+            await original.commit()
+            await asyncio.wait_for(waiter, 5)
+            terminal = await delivered_page_changes()
+            assert (await read_page()).phase is None
+            assert woken == [None]
+            assert {s for s in terminal if s.startswith("endpoints:")} == {
+                f"endpoints:{owner}"
+            }
+        finally:
+            waiter.cancel()
+            await asyncio.gather(waiter, return_exceptions=True)
 
 
 async def test_studio_progress_drop_migration_round_trips(engine):
@@ -950,7 +1272,8 @@ async def test_studio_progress_drop_migration_round_trips(engine):
         columns = sa.text(
             "SELECT column_name, data_type, is_nullable "
             "FROM information_schema.columns "
-            "WHERE table_name = 'model_endpoints' AND column_name LIKE 'studio_load_%'"
+            "WHERE table_name = 'model_endpoints' "
+            "AND left(column_name, length('studio_load_')) = 'studio_load_'"
         )
         watched = sa.text(
             "SELECT lower(pg_get_triggerdef(t.oid)) FROM pg_trigger t "

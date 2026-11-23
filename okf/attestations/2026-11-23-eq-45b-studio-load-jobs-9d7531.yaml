@@ -1,0 +1,119 @@
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/45b-studio-load-jobs"
+  at: "2026-11-23T02:19:19.215612Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio load, admission, event and guide passages against studio_control, studio_admission, the migration and the settings-credentials seed; the rest of each note was not reread."
+  details: "Store load outcomes across processes, retain live progress and document interrupted loads."
+- note: "okf/architectures/live-events.md"
+  by: "codex/45b-studio-load-jobs"
+  at: "2026-11-23T02:19:19.215612Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio load, admission, event and guide passages against studio_control, studio_admission, the migration and the settings-credentials seed; the rest of each note was not reread."
+  details: "Store load outcomes across processes, retain live progress and document interrupted loads."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/45b-studio-load-jobs"
+  at: "2026-11-23T02:19:19.215612Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio load, admission, event and guide passages against studio_control, studio_admission, the migration and the settings-credentials seed; the rest of each note was not reread."
+  details: "Store load outcomes across processes, retain live progress and document interrupted loads."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/45b-studio-load-jobs"
+  at: "2026-11-23T02:19:19.215612Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio load, admission, event and guide passages against studio_control, studio_admission, the migration and the settings-credentials seed; the rest of each note was not reread."
+  details: "Store load outcomes across processes, retain live progress and document interrupted loads."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/45b-studio-load-jobs"
+  at: "2026-11-23T02:19:19.215612Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio load, admission, event and guide passages against studio_control, studio_admission, the migration and the settings-credentials seed; the rest of each note was not reread."
+  details: "Store load outcomes across processes, retain live progress and document interrupted loads."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/45b-studio-load-jobs"
+  at: "2026-11-23T02:19:25.679706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for studio_load, Studio load, load progress, after_commit, nested transactions and settings-credentials; no claim describes these transaction callbacks or the new load table. The notes were not reread otherwise."
+  details: "The changed session and table registry are shared dependencies."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/45b-studio-load-jobs"
+  at: "2026-11-23T02:19:25.679706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for studio_load, Studio load, load progress, after_commit, nested transactions and settings-credentials; no claim describes these transaction callbacks or the new load table. The notes were not reread otherwise."
+  details: "The changed session and table registry are shared dependencies."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/45b-studio-load-jobs"
+  at: "2026-11-23T02:19:25.679706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for studio_load, Studio load, load progress, after_commit, nested transactions and settings-credentials; no claim describes these transaction callbacks or the new load table. The notes were not reread otherwise."
+  details: "The changed session and table registry are shared dependencies."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/45b-studio-load-jobs"
+  at: "2026-11-23T02:19:25.679706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for studio_load, Studio load, load progress, after_commit, nested transactions and settings-credentials; no claim describes these transaction callbacks or the new load table. The notes were not reread otherwise."
+  details: "The changed session and table registry are shared dependencies."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-23T04:59:31.606446Z"
+  kind: reread
+  status: unknown
+  method: "Read Studio load progress section against load_job_snapshot, progress, _wait_for_trials and the Studio load job trigger; compared the interrupted lease and owner-wake behavior with test_studio_in_use_events and test_studio_load_jobs. The rest of the note was not reread."
+  details: "Corrected the process-death and lease-expiry description for durable Studio loads.\nRetraction: Retract the earlier record: it named _wait_for_trials, but the inspected function was _wait_for_endpoint.\nCorrect the named function in the verification record."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-23T05:19:03.051045Z"
+  kind: reread
+  status: pass
+  method: "Read Studio load progress section against load_job_snapshot, progress, _wait_for_endpoint and the Studio load job trigger; compared the interrupted lease and owner-wake behavior with test_studio_in_use_events and test_studio_load_jobs. The rest of the note was not reread."
+  details: "Corrected the process-death and lease-expiry description for durable Studio loads."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-23T05:21:47.788515Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio settings reservation paragraph against studio_control._wait_for_endpoint, _invalidate_studio_lane_facts and the worker refresh and publication paths; the rest of the runbook was not reread."
+  details: "Correct the last-attempt cooldown and version-fenced publication behavior after PR 2661."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/agent5"
+  at: "2026-11-23T06:32:20.899934Z"
+  kind: reread
+  status: pass
+  method: "Read the load-settings section against progress, StudioLoadRequest.settings, load_request_fields and reported_load_settings, and the rejected-clear witness; the rest of the note was not reread."
+  details: "Describe failed-save recovery for the sent settings and empty argument reports."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/eq-45b-studio-load-jobs"
+  at: "2026-11-23T08:48:25.062442Z"
+  kind: reread
+  status: pass
+  method: "Read the added load-cancellation sentence against _watch_load (cancel only on a committed row fact, failed read retried with failure-only backoff) and the four watcher witnesses in test_studio_watch_listener_review.py; the rest of the note was not reread."
+  details: "State that a lost listener or failed read cancels no load and a failed read is retried with backoff."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-45b-studio-load-jobs"
+  at: "2026-11-23T08:56:07.334101Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio refresh-window paragraph against read_load_job consumption in studio_admission._studio_load_outcome and the admission tick, and the restart-in-window witness; the rest of the runbook was not reread."
+  details: "A worker restarted inside the window reads the stored load failure, refuses the run and starts no second load."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-45b-studio-load-jobs"
+  at: "2026-11-23T09:32:03.750818Z"
+  kind: reread
+  status: pass
+  method: "Reread the restart-inside-the-window sentence against studio_admission._studio_load_outcome (same alias, worker-started, unconsumed failure; loading joins; else starts a load) and the tick's in_flight check; the rest of the runbook was not reread."
+  details: "Tightened the restarted-worker sentence to the stored-failure reuse rule."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/eq-45b-studio-load-jobs"
+  at: "2026-11-23T09:38:14.689081Z"
+  kind: reread
+  status: pass
+  method: "Reread the unload and load-progress paragraph against evict_job (clear_loaded, called only by unload; revoke passes nothing) and progress (None load_settings for a failed job); the rest of the note was not reread."
+  details: "Added the unload flag clear and the unreadable-argument-report rule."

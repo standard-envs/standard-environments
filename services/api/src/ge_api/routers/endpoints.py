@@ -357,11 +357,12 @@ async def revoke_user_endpoint(
         await _persist_partial(session)
         raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     body = _read(revoked)
+    studio_loads = getattr(request.app.state, "studio_loads", None)
+    await evict_job(
+        session, studio_loads if studio_loads is not None else {}, endpoint_id
+    )
     await _commit(session)
     await _destroy_material(session, services.secrets, revoked)
-    studio_loads = getattr(request.app.state, "studio_loads", None)
-    if studio_loads is not None:
-        evict_job(studio_loads, endpoint_id)
     return body
 
 

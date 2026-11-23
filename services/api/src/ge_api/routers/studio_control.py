@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from uuid import UUID
 
@@ -29,7 +30,8 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/settings/endpoints", tags=["settings"])
 
 
-def _jobs(request: Request) -> dict[UUID, StudioLoadJob]:
+def _jobs(request: Request) -> dict[UUID, asyncio.Task[None]]:
+    """Return the app's registry of API-owned load task handles, creating it once."""
     jobs = getattr(request.app.state, "studio_loads", None)
     if jobs is None:
         jobs = {}
@@ -37,18 +39,28 @@ def _jobs(request: Request) -> dict[UUID, StudioLoadJob]:
     return jobs
 
 
+async def stop_loads(app) -> None:
+    """Cancel and await API-owned Studio tasks before their dependencies close."""
+    jobs = getattr(app.state, "studio_loads", None)
+    if jobs is None:
+        return
+    tasks = list(jobs.values())
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    jobs.clear()
+
+
 def _job_status(job: StudioLoadJob | None) -> StudioLoadStatus:
     """Return the tracked job status, or idle when none exists."""
     if job is None:
         return StudioLoadStatus(state="idle")
-    return StudioLoadStatus(
-        state=job.state, error=job.error, started_at=job.started_at, phase=job.phase
-    )
+    return StudioLoadStatus(state=job.state, error=job.error, started_at=job.started_at)
 
 
 def _progress_status(view: StudioProgressView) -> StudioLoadStatus:
     """Merge live progress with the tracked job phase."""
-    job_phase = view.job.phase if view.job is not None else None
+    job_phase = view.phase
     body = StudioLoadStatus(
         state=view.state,
         error=view.job.error if view.job is not None else None,
@@ -176,7 +188,6 @@ async def endpoint_model_load_progress(
             getattr(request.app.state, "endpoint_transport", None),
             endpoint,
             gateway_alias,
-            jobs=_jobs(request),
         )
     except EndpointNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc

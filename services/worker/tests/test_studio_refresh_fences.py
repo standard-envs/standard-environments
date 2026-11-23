@@ -12,8 +12,8 @@ import sqlalchemy as sa
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.tables import EndpointModel, ModelEndpoint, User
-from ge_api.services.studio_control import _clear_lease, _clear_loaded_flags
+from ge_api.db.tables import EndpointModel, ModelEndpoint, StudioLoadJob, User
+from ge_api.services.studio_control import _finish_load
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.adapters.self_hosted_probe import HttpResponse
 from ge_core.config import Settings
@@ -62,6 +62,34 @@ class PublicResolver:
         return ("1.1.1.1",)
 
 
+async def _seed_pending_load(factory, endpoint_id):
+    """Commit the request identity and lease required by B's fenced failure cleanup."""
+    request_id = f"req-cleanup-{uuid4().hex}"
+    async with factory.begin() as seed:
+        endpoint = await seed.get(ModelEndpoint, endpoint_id)
+        lease = endpoint.studio_load_expires_at or (
+            datetime.now(UTC) + timedelta(minutes=10)
+        )
+        endpoint.studio_load_expires_at = lease
+        model = await seed.scalar(
+            sa.select(EndpointModel).where(
+                EndpointModel.endpoint_id == endpoint_id,
+                EndpointModel.model_id == "test/model-b",
+            )
+        )
+        seed.add(
+            StudioLoadJob(
+                endpoint_id=endpoint_id,
+                load_request_id=request_id,
+                gateway_alias=model.gateway_alias,
+                model_id=model.model_id,
+                started_at=datetime.now(UTC),
+                state="loading",
+            )
+        )
+    return request_id, lease
+
+
 async def test_stale_worker_refresh_cannot_overwrite_api_load_cleanup(
     isolated_engine, tmp_path
 ) -> None:
@@ -101,6 +129,7 @@ async def test_stale_worker_refresh_cannot_overwrite_api_load_cleanup(
                     parallel_slots=1,
                 )
             )
+    request_id, _ = await _seed_pending_load(factory, endpoint_id)
     transport = HeldStatus()
     store = LocalFileSecretStore(tmp_path / "secrets")
 
@@ -144,9 +173,23 @@ async def test_stale_worker_refresh_cannot_overwrite_api_load_cleanup(
     worker_task = asyncio.create_task(refresh_in_worker())
     try:
         await asyncio.wait_for(transport.reached.wait(), timeout=5)
-        await asyncio.wait_for(_clear_loaded_flags(factory, endpoint_id), timeout=5)
-        await asyncio.wait_for(_clear_lease(factory, endpoint_id, lease), timeout=5)
+        await asyncio.wait_for(
+            _finish_load(
+                factory,
+                endpoint_id,
+                request_id,
+                lease,
+                "failed",
+                "load failed after dispatch",
+                clear_loaded=True,
+            ),
+            timeout=5,
+        )
         assert await stored_facts() == (False, False, before - timedelta(hours=1), None)
+        async with factory() as reader:
+            outcome = await reader.get(StudioLoadJob, endpoint_id)
+            assert outcome.state == "failed"
+            assert outcome.error == "load failed after dispatch"
         transport.release.set()
         await asyncio.wait_for(worker_task, timeout=5)
         assert transport.calls == 1
@@ -217,6 +260,7 @@ async def test_invalidation_fences_a_refresh_that_started_with_null_stamp(
     """Invalidation advances the counter and defeats a delayed probe."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     endpoint_id = await _seed_refresh_endpoint(factory)
+    request_id, lease = await _seed_pending_load(factory, endpoint_id)
     transport = HeldStatus()
     store = LocalFileSecretStore(tmp_path / "secrets")
 
@@ -233,11 +277,23 @@ async def test_invalidation_fences_a_refresh_that_started_with_null_stamp(
             endpoint = await before.get(ModelEndpoint, endpoint_id)
             assert endpoint.studio_lane_refreshed_at is None
             assert endpoint.studio_loaded_facts_version == 0
-        await asyncio.wait_for(_clear_loaded_flags(factory, endpoint_id), timeout=5)
+        await asyncio.wait_for(
+            _finish_load(
+                factory,
+                endpoint_id,
+                request_id,
+                lease,
+                "failed",
+                "load failed after dispatch",
+                clear_loaded=True,
+            ),
+            timeout=5,
+        )
         async with factory() as cleared:
             endpoint = await cleared.get(ModelEndpoint, endpoint_id)
             assert endpoint.studio_lane_refreshed_at is None
             assert endpoint.studio_loaded_facts_version == 1
+            assert endpoint.studio_load_expires_at is None
         transport.release.set()
         await asyncio.wait_for(worker_task, timeout=5)
         async with factory() as reader:

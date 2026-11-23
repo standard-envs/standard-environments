@@ -898,3 +898,42 @@ async def test_a_failed_start_up_still_removes_the_step_timer(
         get_settings.cache_clear()
     assert asyncio.get_running_loop().get_task_factory() is None
     assert _count_gc not in gc.callbacks
+
+
+async def test_lifespan_cancels_studio_loads_before_disposing_the_engine(
+    monkeypatch,
+) -> None:
+    """Shutdown cancels API-owned Studio load tasks before the engine is disposed."""
+    events: list[str] = []
+    loads: dict[object, asyncio.Task[None]] = {}
+
+    class Listener:
+        """A LISTEN connection that never connects."""
+
+        connected = False
+
+        def __init__(self, *_args, **_kwargs) -> None:
+            """Take the real listener's arguments."""
+
+        async def start(self) -> None:
+            """Nothing to start."""
+
+        async def close(self) -> None:
+            """Nothing to close."""
+
+    async def dispose_engine() -> None:
+        """Record whether the load was already finished when the engine went."""
+        events.append(f"engine disposed, load done={loads['endpoint'].done()}")
+
+    monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
+    monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    app = create_app(ApiSettings())
+    try:
+        async with lifespan(app):
+            loads["endpoint"] = asyncio.create_task(asyncio.Event().wait())
+            app.state.studio_loads = {"endpoint": loads["endpoint"]}
+    finally:
+        loads["endpoint"].cancel()
+        await asyncio.gather(loads["endpoint"], return_exceptions=True)
+
+    assert events == ["engine disposed, load done=True"]
