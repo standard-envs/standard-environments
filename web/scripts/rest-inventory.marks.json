@@ -1,0 +1,12 @@
+{
+  "tags": {
+    "blog": "external",
+    "health": "external"
+  },
+  "routes": {
+    "POST /observability/trials": ["read", "Reads observability for an explicit trial set; the POST carries the ids."],
+    "POST /runs/by-tasks": ["read", "Reads bounded pages of graded runs for a task list; the POST carries the ids."],
+    "POST /runs/trial-summaries": ["read", "Returns the readable details for up to 100 trial ids; the POST carries the ids."],
+    "POST /task-qa/benchmarks/{benchmark_id}/analyze-context": ["read", "Previews the Analyze evidence without changing a chat or running compute."]
+  }
+}
