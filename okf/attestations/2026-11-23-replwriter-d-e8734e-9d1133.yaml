@@ -17,5 +17,5 @@
   at: "2026-11-23T02:34:48.541481Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: named only because regrade.py changed. Searched the note for RegradeRoot, resolve_regrade_roots, lineage root, between and the failure it holds: it names regrade.py only as a source and describes retry lineage without those names. regrade.py's RegradeRoot.between now holds the agent failures recorded on the trials between, not the trial rows, and only replacement_failure reads it. The rest of the note was not read."
+  method: "Dependency-only: named only because regrade.py changed. Searched the note for RegradeRoot, resolve_regrade_roots, lineage root, between and the failure it holds: it names regrade.py only as a source and describes retry lineage without those names. regrade.py's RegradeRoot.between now holds the agent failures recorded on the trials between, not the trial rows, and replacement_failure._walk_origin and results._regrade_source_failure (its branch with no provenance decision) read it. The rest of the note was not read."
   details: "RegradeRoot.between holds agent failures, not trials."
