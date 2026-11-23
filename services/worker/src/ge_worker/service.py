@@ -914,6 +914,8 @@ class JobService:
             or not cheaperinference_price_is_fresh(
                 route.catalog_observed_at, now=job.submitted_at
             )
+            # Review finding shown invalid: a cutoff after fire means the quote
+            # was still fresh when the campaign fired. Launch tests cover both cases.
             or route.catalog_observed_at + PRICE_MAX_AGE > fired_at
         ):
             return None

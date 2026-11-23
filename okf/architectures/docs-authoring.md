@@ -55,6 +55,8 @@ distill the cited OKF notes in application navigation order and are maintained m
 Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
+The Campaigns guide explains when an expired pledge quote is checked again
+and when that task returns to the board.
 The Evaluations guide's fork-update section says other benchmark edits can proceed while files
 are prepared and that access and the draft are checked again before the update saves.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
@@ -125,8 +127,6 @@ runs from a checkout with the Python `cli/pyproject.toml` declares.
 The Run setup guide describes when a launch through a saved API key uses a
 stored OpenRouter price and when it refreshes the list before refusing. Tasks in
 one launch share the list for each key and still check that key for each task.
-The Campaigns guide explains when an expired pledge quote is checked again
-and when that task returns to the board.
 The Workbench guide's Harbor checks AI judge paragraph says only a press on the presser's own pick may name a judge key or judge settings, as `harbor_checks.enqueue_harbor_checks` refuses another admin's (SEC-1808, 2026-11-21).
 `test_docs_seed_content.py` checks these against code: the cost rows against `LANES`' `meters_compute`, each
 payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
