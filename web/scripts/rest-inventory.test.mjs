@@ -17,7 +17,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { MARK_KINDS, buildInventory, run } from "./rest-inventory.mjs";
 
 const ROOTS = [];
-const JSON_BODY = { content: { "application/json": { schema: { type: "object" } } } };
+const NO_BODY = { description: "Successful Response" };
+const JSON_BODY = { ...NO_BODY, content: { "application/json": { schema: { type: "object" } } } };
 
 afterEach(() => {
   for (const root of ROOTS.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -34,7 +35,7 @@ function fixtureDocument() {
     paths: {
       "/things": { get: operation("List"), post: operation("Create", { responses: { 201: JSON_BODY } }) },
       "/things/{thing_id}": { get: operation("Read one") },
-      "/things/{thing_id}/download": { get: operation("Download", { responses: { 200: {} } }) },
+      "/things/{thing_id}/download": { get: operation("Download", { responses: { 200: NO_BODY } }) },
       "/things/preview": { post: operation("Preview") },
       "/things/lookup": { post: operation("Lookup") },
       "/other": { get: operation("Other") },
@@ -194,7 +195,7 @@ describe("buildInventory", () => {
   });
 
   it("keeps a GET whose only JSON success has an empty schema as a file or stream", () => {
-    const empty = { content: { "application/json": { schema: {} } } };
+    const empty = { ...NO_BODY, content: { "application/json": { schema: {} } } };
     const document = {
       paths: {
         "/a/stream": { get: operation("Stream", { responses: { 200: empty } }) },
@@ -211,7 +212,7 @@ describe("buildInventory", () => {
   });
 
   it("reads a GET with a typed JSON success as a read even beside a bodyless success", () => {
-    const document = { paths: { "/mixed": { get: operation("Mixed", { responses: { 200: JSON_BODY, 202: {} } }) } } };
+    const document = { paths: { "/mixed": { get: operation("Mixed", { responses: { 200: JSON_BODY, 202: NO_BODY } }) } } };
 
     const rows = byKey(buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources: [] }));
 
@@ -257,7 +258,7 @@ describe("buildInventory", () => {
 
   it("reads a GET that answers 204 as a read, and a GET with no body as a file", () => {
     const document = {
-      paths: { "/probe": { get: operation("Probe", { responses: { 204: {} } }) }, "/blob": { get: operation("Blob", { responses: { 200: {} } }) } },
+      paths: { "/probe": { get: operation("Probe", { responses: { 204: NO_BODY } }) }, "/blob": { get: operation("Blob", { responses: { 200: NO_BODY } }) } },
     };
 
     const rows = byKey(buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources: [] }));
@@ -266,7 +267,7 @@ describe("buildInventory", () => {
   });
 
   it("labels an operation no rule covers unreviewed", () => {
-    const odd = { summary: "No success", responses: { default: {} } };
+    const odd = { summary: "No success", responses: { default: NO_BODY } };
     const document = { paths: { "/odd": { get: odd, options: operation("Options") } } };
 
     const inventory = buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources: [] });
@@ -301,6 +302,7 @@ describe("run", () => {
   it("leaves out test, fixture and test-support files and folders that name a route", () => {
     const sample = {
       "web/src/data/test-support/helper.ts": 'export const route = "/other";',
+      "web/src/data/__fixtures__/sample.ts": 'export const route = "/other";',
       "web/src/data/sample.fixture.ts": 'export const route = "/other";',
       "web/src/data/test-support.ts": 'export const route = "/other";',
       "web/src/data/sample.test.ts": 'export const route = "/other";',
@@ -321,7 +323,7 @@ describe("run", () => {
     expect(run({ ...paths, check: true }).ok).toBe(true);
 
     const document = fixtureDocument();
-    document.paths["/new"] = { get: { summary: "New", responses: { default: {} } } };
+    document.paths["/new"] = { get: { summary: "New", responses: { default: NO_BODY } } };
     writeFileSync(paths.document, JSON.stringify(document));
 
     const stale = run({ ...paths, check: true });
