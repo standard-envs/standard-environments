@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import sys
+import urllib.parse
 from collections.abc import Callable
 from types import FrameType
+from typing import Any
 
 import pytest
 
@@ -218,17 +220,31 @@ def test_nested_secrets_skips_a_token_named_key_that_holds_no_secret(
         "https://user:opaque-pass-0123456789abcdef@auth.example.com/token",
         "https://auth.example.com/token?key=opaque-key-0123456789abcdefghij",
         "https://auth.example.com/token#opaque-fragment-0123456789abcdefghij",
+        "https://[auth.example.com/token-opaque-0123456789abcdefghij",
+        "https://user＠auth.example.com/token-opaque-0123456789abcdefghij",
     ],
 )
 def test_nested_secrets_reads_a_token_url_that_carries_a_credential(value: str) -> None:
-    """A token URL with a password, query or fragment may hold a key, so it is read
-    and masked as any token is."""
+    """A token URL with a password, query or fragment, or one a parser refuses (a bad
+    bracket, a host a client may fold into `@`), may hold a key, so it is masked."""
     blob = json.dumps({"providers": {"meta": {"token_uri": value}}})
 
     secrets = nested_secrets(blob)
 
     assert secrets == [value]
     assert Scrubber(secrets)(f"POST {value}") == f"POST {_mark(value)}"
+
+
+def test_reading_a_token_url_leaves_no_copy_in_the_url_parse_cache() -> None:
+    """A URL parse keeps the whole value, key included, in the standard library's cache
+    of 128 for the life of the process, so the check reads a token URL as text."""
+    value = "https://auth.example.com/token?key=opaque-key-0123456789abcdefghij"
+    parse_cache: Any = urllib.parse.urlsplit
+    parse_cache.cache_clear()
+
+    nested_secrets(json.dumps({"providers": {"meta": {"token_uri": value}}}))
+
+    assert parse_cache.cache_info().currsize == 0
 
 
 def test_secrets_opening_alike_are_each_masked_among_thousands() -> None:

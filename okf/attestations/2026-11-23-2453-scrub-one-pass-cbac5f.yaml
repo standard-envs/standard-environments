@@ -26,3 +26,17 @@
   status: pass
   method: "Re-read the TM-05 sentence on nested_secrets against nested_secrets and _url_carries_secret in ge_core/scrubber.py (a token_* safe key is read when its URL value carries a password, query or fragment) and ran test_nested_secrets_reads_a_token_url_that_carries_a_credential and test_nested_secrets_skips_a_token_named_key_that_holds_no_secret. Did not re-read the rest of the note."
   details: "TM-05 says a token_uri, token_url, token_endpoint, token_expiry or token_type value is not read, unless it is a URL with a password, query or fragment."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2453-scrub-one-pass"
+  at: "2026-11-23T21:04:43.913404Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row's token-key sentence against _url_carries_secret and nested_secrets after the URL check became a text test for ? # or @; did not re-read the other threat rows."
+  details: "TM-05 says a safe token_* value is read as a secret when it holds a ?, # or @, checked as text so no URL parse cache keeps it."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2453-scrub-one-pass"
+  at: "2026-11-23T21:08:37.819623Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 token-key sentence against _url_carries_secret after it also treats a bracket or non-ASCII character as a possible key carrier; did not re-read the other threat rows."
+  details: "TM-05 names the text rule: a safe token_* value is read as a secret when it holds ?, #, @, a bracket or a non-ASCII character."

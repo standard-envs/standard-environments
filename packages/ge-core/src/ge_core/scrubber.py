@@ -40,7 +40,6 @@ from array import array
 from collections.abc import Callable, Iterable
 from importlib.resources import files
 from typing import Any, NamedTuple
-from urllib.parse import urlsplit
 
 from ge_core.linear_shapes import LinearShape, linear_shape
 
@@ -828,13 +827,9 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
 
 
 def _url_carries_secret(value: str) -> bool:
-    """Whether *value* is a URL with a password, query or fragment, which can hold a
-    key; a value that does not parse counts as one."""
-    try:
-        parts = urlsplit(value)
-        return bool(parts.scheme and (parts.password or parts.query or parts.fragment))
-    except ValueError:
-        return True
+    """Whether *value* holds a `?`, `#`, `@` or bracket, or any non-ASCII character a
+    client may fold into one; read as text, as a parse caches the value for good."""
+    return any(mark in value for mark in "?#@[]") or not value.isascii()
 
 
 def nested_secrets(material: str) -> list[str]:
