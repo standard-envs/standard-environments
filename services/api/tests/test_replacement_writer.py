@@ -810,6 +810,34 @@ async def test_a_walk_at_a_replacements_own_failure_keeps_it_with_its_submitter(
     assert shown.get("message") == (own.message if kept else None)
 
 
+@pytest.mark.parametrize("shape", SHAPES)
+@pytest.mark.parametrize(("who", "kept"), [("dev-admin", True), (OTHER, False)])
+async def test_a_walk_from_the_root_past_a_failed_cut_copy_keeps_the_owners_text(
+    isolated_engine, held, shape, who, kept
+) -> None:
+    """B's replacement already holds the source's failure cut, and a scored retry below
+    it, walked from the source, gets the whole failure only if its submitter ran it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (middle_id, last_id) = await _world(
+        factory, shape, retries=2, owner=OTHER
+    )
+    async with factory() as seed:
+        job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert job is not None
+        await _hand_to(seed, who, job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, source_id, SOURCE_FAILURE)
+    cut = inherited_by(SOURCE_FAILURE, OTHER, "dev-admin")
+    await _store_its_own_failure(factory, middle_id, cut)
+
+    await _fail_the_source(factory, source_id)
+
+    shown = await _shown_to(factory, last_id, who)
+    assert shown.get("message") == (SOURCE_FAILURE.message if kept else None)
+
+
 @pytest.mark.parametrize("path", ["ingest", "walk"])
 async def test_a_retry_below_anothers_own_failure_is_not_given_the_roots_text(
     isolated_engine, held, path

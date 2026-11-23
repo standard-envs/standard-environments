@@ -289,6 +289,9 @@ async def _walk_replacements(
                 # One already failed keeps its failure, and ingest of its own retries
                 # reads that stored agent failure before the root's (#2563).
                 own = recorded_agent_failure(payload)
+                if own == inherited_by(carried, None, None):
+                    # The failure carried, cut: it stays that failure for its retries.
+                    own = None
                 pending.append(
                     (
                         replacement,
