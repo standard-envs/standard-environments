@@ -5,3 +5,10 @@
   status: pass
   method: "reread"
   details: "Follow-up to PR 2712 (Devin GjPN): reread the receipt-parsing paragraph against _span_end and _CODE_SPAN in scripts/review_receipt.py; a bracket counts only in the opening bracket's own code span, or outside every code span."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/receipt-parser-brackets"
+  at: "2026-11-23T22:54:38.218695Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the receipt-parsing paragraph after the review fixes: a lone quoted [ or ] on one line pairs with no bracket outside its code span, matching _CODE_SPAN (single-line) and _span_end in scripts/review_receipt.py."

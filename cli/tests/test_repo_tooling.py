@@ -2660,20 +2660,19 @@ def test_review_receipt_reads_no_array_nested_in_another(text: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "report",
-    ["`[]`", "[]"],
-    ids=["quoted-report", "bare-report"],
+    "text",
+    [
+        "The parser handles an unpaired `[` correctly,\n\n`[]`\n\n"
+        "No issues with an unpaired `]` either.",
+        "The parser handles an unpaired `[` correctly,\n\n[]\n\n"
+        "No issues with an unpaired `]` either.",
+        "An unpaired [ opens here,\n\n[]\n\nand a quoted `]` closes nothing.",
+    ],
+    ids=["quoted-report", "bare-report", "bare-open-quoted-close"],
 )
-def test_review_receipt_reads_a_report_between_quoted_lone_brackets(
-    report: str,
-) -> None:
-    """A lone `[` and a lone `]` quoted in prose around a report do not enclose it,
-    so the report counts (Devin, PR 2712 r5)."""
-    text = (
-        "The parser handles an unpaired `[` correctly,\n\n"
-        f"{report}\n\nNo issues with an unpaired `]` either."
-    )
-
+def test_review_receipt_reads_a_report_between_quoted_lone_brackets(text: str) -> None:
+    """A lone `[` or `]` quoted in prose pairs with no bracket outside its own code
+    span, so a report between them counts (Devin, PR 2712 r5)."""
     assert _load_review_receipt()._findings_array(text) == []
 
 

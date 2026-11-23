@@ -5,6 +5,7 @@ Usage: codex [options], or <review-dir> <pushed-sha> <merge-base>; exits 1 with 
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import re
@@ -32,6 +33,8 @@ _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL 
 # array mid-sentence is prose.
 _ARRAY_START = re.compile(r"^[ \t]*(`?)\[", re.M)
 _DECODER = json.JSONDecoder()
+# A code span here sits on one line between equal backtick runs; one that wraps a
+# line reads as prose, so its brackets count as bare ones.
 _CODE_SPAN = re.compile(r"(`+)[^`\n]+?\1")
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
@@ -294,17 +297,17 @@ def _completed(report: dict) -> bool:
     return status == "complete" or (status == "ok" and report.get("findings") == [])
 
 
-def _span_end(text: str, start: int) -> int | None:
-    """Where the `[` at *start* closes, counting brackets only in its own code span and
-    skipping strings; None when nothing closes it, so it hides nothing after it."""
-    spans = [code.span() for code in _CODE_SPAN.finditer(text)]
-    home = next((span for span in spans if span[0] <= start < span[1]), None)
+def _span_end(text: str, start: int, codes: list[tuple[int, int]]) -> int | None:
+    """Where the `[` at *start* closes, counting brackets only in its own span of
+    *codes*, skipping strings; None when nothing closes it, so it hides nothing."""
+    at = bisect.bisect_right(codes, (start, len(text))) - 1
+    home = at >= 0 and start < codes[at][1]
     # A quoted `[` closes inside its own code span; a bare one skips every code span.
-    stop, skips = (home[1], {}) if home else (len(text), dict(spans))
+    stop, skip = (codes[at][1], len(codes)) if home else (len(text), at + 1)
     depth, quoted, index = 0, False, start
     while index < stop:
-        if index in skips:
-            index = skips[index]
+        if skip < len(codes) and index >= codes[skip][0]:
+            index, skip = codes[skip][1], skip + 1
             continue
         char = text[index]
         if quoted:
@@ -337,6 +340,7 @@ def _findings_array(text: str) -> list | None:
     # a report, since Git rule 6 allows prose around one and text cannot tell the two
     # apart; the newest array wins, so a real report after an example is the one read.
     starts = {start.end() - 1: start[1] for start in _ARRAY_START.finditer(text)}
+    codes = [code.span() for code in _CODE_SPAN.finditer(text)]
     read_to = 0
     for bracket in re.finditer(r"\[", text):  # each that decodes marks its span read
         if bracket.start() < read_to:  # inside an array already read, so part of it
@@ -346,7 +350,7 @@ def _findings_array(text: str) -> list | None:
         except (
             ValueError
         ):  # a bracketed span that is not JSON still holds what it holds
-            read_to = _span_end(text, bracket.start()) or read_to
+            read_to = _span_end(text, bracket.start(), codes) or read_to
             continue
         read_to = end
         tick = starts.get(bracket.start())
