@@ -392,9 +392,10 @@ def test_the_logging_client_stops_paging_once_past_the_window():
     late = {"insertId": "late", "timestamp": "2026-11-08T11:00:00Z", "logName": AUDIT, "textPayload": "x"}
 
     def answer(request: httpx.Request) -> httpx.Response:
-        """Answer every page with one entry in the window, one past it, and a token for one more page."""
+        """Answer with one entry in the window, one past it, and a token for a last page, so a regression ends."""
         asked.append(json.loads(request.content))
-        return httpx.Response(200, json={"entries": [inside, late], "nextPageToken": f"p{len(asked)}"})
+        more = {"nextPageToken": "p2"} if len(asked) == 1 else {}
+        return httpx.Response(200, json={"entries": [inside, late], **more})
 
     client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
     start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)

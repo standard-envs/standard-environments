@@ -264,6 +264,8 @@ def read_tools(
         Never changes the group; the link in a Cloud Run alert mail names it."""
         if alert_group is None:
             raise ValueError("this alert names no Error Reporting group")
+        if window is None:
+            raise ValueError("this alert has no receipt time, so Error Reporting reads are refused")
         wanted = group_name(error_reports.project, alert_group)
         if group_name(error_reports.project, group) != wanted:
             raise ValueError("this alert names a different Error Reporting group")

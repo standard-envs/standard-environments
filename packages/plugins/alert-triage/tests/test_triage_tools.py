@@ -59,7 +59,7 @@ def _tools(
     repo_dir: Path = ROOT,
     error_transport: httpx.BaseTransport | None = None,
     alert_group: str | None = "abc123",
-    window: tuple[datetime, datetime] = WINDOW,
+    window: tuple[datetime, datetime] | None = WINDOW,
 ) -> dict:
     """The read tools by name, built over clients that answer from the recorded `routes`."""
     transport = _serve(routes)
@@ -158,6 +158,14 @@ def test_error_group_refuses_a_group_this_alert_does_not_name():
     tools = _tools({})
     result = tools["error_group"].invoke({"group": "projects/p/groups/other"})
     assert "different Error Reporting group" in str(result)
+
+
+def test_error_group_refuses_an_alert_with_no_receipt_time_before_any_request():
+    """With no receipt time there is no window to read events in, so the agent gets a refusal, not a crash."""
+    sent: list[httpx.Request] = []
+    tools = _tools({}, error_transport=httpx.MockTransport(lambda r: sent.append(r)), window=None)
+    result = tools["error_group"].invoke({"group": "abc123"})
+    assert "no receipt time" in str(result) and sent == []
 
 
 def test_error_period_covers_the_window_and_helps_mark_an_old_one(monkeypatch):
