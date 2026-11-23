@@ -1,6 +1,6 @@
 """Version the stored transcript projection so a changed fold refreshes.
 
-Revision ID: 7c2d4e8a1b6f. Revises: 0fe4b2a49b67.
+Revision ID: 7c2d4e8a1b6f. Revises: c54b2a7e190f.
 """
 
 from collections.abc import Sequence

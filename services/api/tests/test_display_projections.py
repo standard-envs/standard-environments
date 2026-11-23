@@ -203,6 +203,7 @@ def test_the_synced_display_query_reads_the_current_scrub_version():
     assert wheres == [str(trial_display.SCRUB_VERSION)]
     projectors = re.findall(r"trialDisplay.*?where\('projectorVersion', (\d+)\)", text)
     assert projectors == [str(trial_display.PROJECTOR_VERSION)]
+    assert "trialDisplay.where('state', 'ready')" in text
 
 
 async def test_trial_display_releases_its_connection_before_waiting_for_a_slot(
