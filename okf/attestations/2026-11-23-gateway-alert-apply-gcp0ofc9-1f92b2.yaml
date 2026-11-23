@@ -19,3 +19,10 @@
   status: pass
   method: "Re-read the gateway-alert paragraph's first sentence against the triage log search times (alert opened 00:26:52Z, ConnectTimeout 00:29:59Z)."
   details: "The note no longer says the ConnectTimeout line opened the alert."
+- note: "okf/runbooks/main-vm.md"
+  by: "alert-triage/gcp-0.ofc9jm9uh739"
+  at: "2026-11-23T00:53:33.594333Z"
+  kind: reread
+  status: pass
+  method: "Re-read the revision-check sentence after review: a missing cpu-throttling annotation is treated like true, and traffic is re-read after the apply. Against Cloud Run's documented default as quoted in the review, not run live."
+  details: "A missing annotation counts as needing the apply; traffic is checked again after it."
