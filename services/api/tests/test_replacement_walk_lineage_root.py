@@ -215,6 +215,8 @@ async def test_a_walk_passes_a_carried_agents_failure_below_its_cut_copy(
     """A replacement that verified the agent whose failure the walk carries holds that
     failure's cut copy, so a retry below it by that agent's owner reads the whole."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    # Rows stored before #397 (2026-09-15) chain each retry to the one it retried;
+    # admission now stores the lineage root, so only those rows nest below a retry.
     source_id, _, (first_id, second_id, last_id) = await _world(
         factory, "retry", retries=3, owner=OTHER
     )
@@ -254,6 +256,55 @@ async def test_a_walk_passes_a_carried_agents_failure_below_its_cut_copy(
         source = await session.get(Trial, source_id)
         assert source is not None
         await fail_stored_attempt(session, source, ROOT_OWN)
+        await session.commit()
+
+    shown = await _shown_to(factory, last_id, "dev-c")
+
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == carried.message
+
+
+async def test_a_recheck_below_a_source_agents_cut_copy_passes_the_agents_whole_failure(
+    isolated_engine,
+    held,  # noqa: F811
+) -> None:
+    """A recheck of a replacement holding its verified agent's cut failure restores the
+    whole one, which a failed retry of that agent passes on to the agent's owner."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    # A chain stored before #397 again: the last retry nests below the second.
+    agent_id, agent_job, (first_id, second_id, last_id) = await _world(
+        factory, "verified", retries=3, owner=OTHER
+    )
+    carried = AttemptFailure(
+        "agent", SOURCE_FAILURE.code, "RuntimeError: carried", False
+    )
+    async with factory() as seed:
+        await _hand_to(seed, "dev-c", agent_job, agent_id)
+        jobs = {
+            trial_id: await seed.scalar(
+                sa.select(Trial.job_id).where(Trial.trial_id == trial_id)
+            )
+            for trial_id in (second_id, last_id)
+        }
+        await seed.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == jobs[second_id])
+            .values(
+                source_agent_job_id=agent_job,
+                source_agent_provenance={
+                    "outcome": "succeeded",
+                    "trial_id": str(agent_id),
+                },
+            )
+        )
+        await _hand_to(seed, "dev-c", jobs[last_id], last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, agent_id, carried)
+    cut = inherited_by(carried, OTHER, "dev-c")
+    await _store_its_own_failure(factory, first_id, cut)
+    await _store_its_own_failure(factory, second_id, cut)
+    async with factory() as session:
+        await replacement_failure.recheck_replacements(session, trial_id=first_id)
         await session.commit()
 
     shown = await _shown_to(factory, last_id, "dev-c")

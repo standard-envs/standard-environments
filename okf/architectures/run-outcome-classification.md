@@ -1431,6 +1431,9 @@ from a replacement whose provenance verified another agent, whose copy it is eve
 reads like the carried failure cut. "Another" means an agent other than the one whose
 failure the walk carries: after it passes a replacement that verified agent C, a later
 replacement that also verified C holds C's cut copy, which counts as the carried failure.
+A walk that starts on a replacement holding its verified agent C's failure, restored whole,
+carries C the same way, so a failed retry of that start which verified C passes the whole
+failure on to C's owner.
 
 Every other writer of a stored trial or job `harbor_payload` patches it by key the same
 way, in one UPDATE (`patch_payload`, which takes a `Trial` or a `Job`; `patched` for an

@@ -40,3 +40,10 @@
   status: pass
   method: "Read the _agent_submitter paragraph (root-stored text, equal-text exception) against _agent_submitter in replacement_failure.py and the tests in test_replacement_source_evidence_owner.py."
   details: "States that a failed source holding the same text as the root's own stored text keeps it with the source job's submitter."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-f"
+  at: "2026-11-23T06:54:38.727846Z"
+  kind: reread
+  status: pass
+  method: "Read the walk paragraph (carried agent, restored-whole start) against _walk_origin and _walk_replacements in replacement_failure.py and test_a_recheck_below_a_source_agents_cut_copy_passes_the_agents_whole_failure."
+  details: "States that a walk starting on a replacement holding its verified agent's whole failure carries that agent like a later replacement does."
