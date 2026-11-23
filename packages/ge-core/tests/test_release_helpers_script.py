@@ -40,6 +40,10 @@ if [[ "$path" == */contents/* ]]; then
   exit 0
 fi
 file="$FAKE_API/$(printf '%s' "$path" | tr '/' '_').json"
+if [[ -f "${file}.err" ]]; then
+  cat "${file}.err" >&2
+  exit 1
+fi
 [[ -f "$file" ]] || { echo "gh: HTTP 404 $path" >&2; exit 1; }
 task=""
 [[ "$url" == *task=* ]] && task="${url##*task=}" && task="${task%%&*}"
@@ -118,21 +122,35 @@ def test_a_rollback_target_reads_that_commits_recorded_payload(
 def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
     github: dict[str, str], tmp_path: Path
 ) -> None:
-    """A migration commit whose release failed still yields the digest of a later
-    success that recorded the same alembic head."""
-    migrated = "a" * 40
+    """A failed release yields the digest of a later success with the same head.
+    A newer success recorded under a different head is not that digest."""
+    migrated, newer = "a" * 40, "b" * 40
     repo = "repos/davidbzyk/general-environments"
     release = "main-vm-release"
     _api(
         tmp_path,
         f"{repo}/deployments",
         [
+            {"id": 6, "sha": newer, "task": release},
             {"id": 5, "sha": migrated, "task": release},
             {"id": 2, "sha": NEW, "task": release},
             {"id": 1, "sha": OLD, "task": release},
         ],
     )
+    _api(tmp_path, f"{repo}/deployments/6/statuses", [{"state": "success"}])
     _api(tmp_path, f"{repo}/deployments/5/statuses", [{"state": "failure"}])
+    _api(
+        tmp_path,
+        f"{repo}/deployments/6",
+        {
+            "id": 6,
+            "payload": {
+                "commit": newer,
+                "alembic_head": "head-9",
+                "billing_job": "sha256:other",
+            },
+        },
+    )
     _api(
         tmp_path,
         f"{repo}/deployments/5",
@@ -145,6 +163,18 @@ def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
             },
         },
     )
+    _api(
+        tmp_path,
+        f"{repo}/deployments/2",
+        {
+            "id": 2,
+            "payload": {
+                "commit": NEW,
+                "alembic_head": "head-2",
+                "billing_job": "sha256:matched",
+            },
+        },
+    )
 
     rollback = _last(github, "payload", migrated)
     digest = _last(github, "billing-digest", migrated)
@@ -152,7 +182,11 @@ def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
     assert rollback.returncode == 1
     assert "no successful production release" in rollback.stderr
     assert digest.returncode == 0, digest.stderr
-    assert json.loads(digest.stdout) == {"commit": NEW, "alembic_head": "head-2"}
+    assert json.loads(digest.stdout) == {
+        "commit": NEW,
+        "alembic_head": "head-2",
+        "billing_job": "sha256:matched",
+    }
 
 
 def test_a_commit_never_released_successfully_is_refused(
@@ -162,6 +196,32 @@ def test_a_commit_never_released_successfully_is_refused(
 
     assert done.returncode == 1
     assert "no successful production release" in done.stderr
+
+
+def test_a_release_with_no_payload_file_records_no_head(
+    github: dict[str, str],
+) -> None:
+    """A deployment with no payload file is an empty head, not an error."""
+    done = _last(github, "billing-digest", FAILED)
+
+    assert done.returncode == 1
+    assert "no successful production release" in done.stderr
+
+
+def test_a_payload_lookup_error_is_not_an_empty_head(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A failed payload read stays a lookup error.
+    It is not reported as no release on record."""
+    repo = "repos/davidbzyk/general-environments"
+    name = f"{repo.replace('/', '_')}_deployments_3.json.err"
+    (tmp_path / "api" / name).write_text("gh: HTTP 500\n")
+
+    done = _last(github, "billing-digest", FAILED)
+
+    assert done.returncode != 0
+    assert "HTTP 500" in done.stderr
+    assert "no successful production release" not in done.stderr
 
 
 def test_a_github_api_error_is_not_read_as_no_release(

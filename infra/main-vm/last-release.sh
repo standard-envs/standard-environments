@@ -39,17 +39,27 @@ newest_success() {
   done
 }
 
-# The alembic head $1's own release recorded, successful or not. Empty when that
-# commit never recorded one.
+# The alembic head $1's own release recorded, successful or not. A 404 is empty
+# (nothing recorded); any other read error returns 1.
 commit_head() {
-  local listed deployment head
+  local listed deployment head err
   listed="$(gh api --paginate \
     "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=100" \
     --jq '.[] | "\(.id):\(.sha)"')" || return 1
   for deployment in ${listed}; do
     [[ "${deployment#*:}" == "$1" ]] || continue
-    head="$(gh api "repos/${repo}/deployments/${deployment%%:*}" \
-      --jq '.payload.alembic_head // empty')" || head=""
+    err="$(mktemp)"
+    if head="$(gh api "repos/${repo}/deployments/${deployment%%:*}" \
+      --jq '.payload.alembic_head // empty' 2>"${err}")"; then
+      :
+    elif grep -q 'HTTP 404' "${err}"; then
+      head=""
+    else
+      cat "${err}" >&2
+      rm -f "${err}"
+      return 1
+    fi
+    rm -f "${err}"
     if [[ -n "${head}" ]]; then
       echo "${head}"
       return 0
