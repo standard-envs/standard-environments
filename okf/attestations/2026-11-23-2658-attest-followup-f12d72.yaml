@@ -22,3 +22,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched okf/ for notes naming results.py's ingest counts; did not read dataset-loading-pipeline (reached through results.py's requires)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "lane8/2658-attest-followup"
+  at: "2026-11-23T09:15:21.205327Z"
+  kind: reread
+  status: pass
+  method: "Read the note's ingest source list against results.py's count reuse; its dataset ingest section still matches the changed path."
