@@ -3234,6 +3234,9 @@ class ModelAdmission:
                     if route is not None and _can_reuse_own_key_quote(
                         route, credential, gateway_id=gateway_id, model=model
                     ):
+                        # Review finding shown invalid: when the active job ends
+                        # under the submit lock, main and this path each make one
+                        # in-transaction account lookup for the successor.
                         continue
                 # Preflight has only read rows. Release the connection before I/O.
                 await session.commit()
