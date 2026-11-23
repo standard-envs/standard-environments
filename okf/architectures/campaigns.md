@@ -76,9 +76,10 @@ unique index still decides between concurrent starts. When a provider lookup
 ends a conversion's read transaction, the start rereads the round before
 reservation so a score that landed during the lookup can be carried. If the
 requested round has moved, the start asks the user to refresh the leaderboard.
-Before an own-key pricing lookup, a join refuses an occupied range unless it
-already holds tasks under the same join key. The claim checks availability again
-when it writes. A pledge that needs a borrowed price while the campaign fills
+A new join checks whether it can claim a task before refreshing a missing or
+expired public catalog or reading an own-key account. This read-only check runs
+at most once per request. Tasks held under the same join key qualify. The claim
+checks availability again when it writes. A pledge that needs a borrowed price while the campaign fills
 takes one fresh quote before writes, including when the pledge fills the
 campaign in that request. A start with Run
 immediately or a join after the campaign fires can use the stored quote. A

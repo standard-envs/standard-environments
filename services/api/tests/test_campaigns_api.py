@@ -64,7 +64,10 @@ from ge_api.services.platform_catalogs import (
 from ge_api.services.trial_stream import _may_read_job_stream
 from ge_api.settings import get_api_settings
 from ge_api.testing import as_user, statement_log, worker_sessions
-from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.cheaperinference_catalog import (
+    PRICE_MAX_AGE,
+    cheaperinference_price_is_fresh,
+)
 from ge_core.adapters.model_catalogs import GatewayCatalogSource, unavailable_catalog
 from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -78,6 +81,16 @@ from ge_worker.store import held_from_admission
 
 race_database = concurrency.race_database
 ADMIN = "dev-admin"
+CAMPAIGN_LAUNCH_WRITE_PREFIXES = tuple(
+    f"{operation} {table} "
+    for operation in ("insert into", "update", "delete from")
+    for table in (
+        "campaign_tasks",
+        "run_groups",
+        "run_group_jobs",
+        "job_submissions",
+    )
+)
 #: A named judge other than the task default a plain launch keeps.
 OWN_JUDGE = {
     "REWARDKIT_JUDGE": "claude-code",
@@ -173,6 +186,40 @@ async def _cells(session, campaign_id) -> list[CampaignTask]:
         .execution_options(populate_existing=True)
     )
     return list(rows)
+
+
+async def _campaign_launch_state(session, campaign_id: UUID) -> tuple[object, ...]:
+    """Read campaign claims, groups, and their jobs without stale ORM state."""
+    session.expire_all()
+    group_ids = sa.select(RunGroup.group_id).where(RunGroup.campaign_id == campaign_id)
+    campaign = await session.get(Campaign, campaign_id)
+    assert campaign is not None
+    return (
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(CampaignTask)
+            .where(CampaignTask.campaign_id == campaign_id)
+        ),
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(RunGroup)
+            .where(RunGroup.campaign_id == campaign_id)
+        ),
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(RunGroupJob)
+            .where(RunGroupJob.group_id.in_(group_ids))
+        ),
+        await session.scalar(
+            sa.select(sa.func.count())
+            .select_from(JobSubmission)
+            .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+            .where(RunGroupJob.group_id.in_(group_ids))
+        ),
+        campaign.status,
+        campaign.claimed_count,
+        campaign.fired_at,
+    )
 
 
 async def test_start_launches_the_range_and_locks_what_resolved(
@@ -1696,31 +1743,232 @@ async def test_a_duplicate_own_key_campaign_start_returns_before_pricing(
     assert len(case.account_requests) == account_count
 
 
+@pytest.mark.parametrize(
+    ("catalog_state", "provider_available"),
+    [
+        pytest.param("fresh", True, id="fresh"),
+        pytest.param("expired", True, id="expired-provider-available"),
+        pytest.param("expired", False, id="expired-provider-unavailable"),
+        pytest.param("missing", True, id="missing-provider-available"),
+        pytest.param("missing", False, id="missing-provider-unavailable"),
+    ],
+)
 async def test_a_fully_claimed_range_needs_no_own_key_pricing(
-    client, api_app, session, users, fake_catalogs, tmp_path
+    client,
+    api_app,
+    session,
+    users,
+    fake_catalogs,
+    tmp_path,
+    catalog_state: str,
+    provider_available: bool,
 ) -> None:
-    """A held join with an empty range refuses before either provider lookup."""
+    """An occupied range refuses before a cold catalog refresh or key listing."""
     case = await _aged_anthropic_campaign(
         client, api_app, session, fake_catalogs, tmp_path
     )
     started = await _start(client, case.dataset_id, case.run, last=0)
-    assert len(case.gateway.asked) == len(case.account_requests) == 1
-    await session.execute(
-        sa.update(PlatformCatalog)
-        .where(PlatformCatalog.provider_id == "openrouter")
-        .values(observed_at=case.aged)
-    )
+    public_count = len(case.gateway.asked)
+    account_count = len(case.account_requests)
+    assert public_count == account_count == 1
+    if catalog_state == "missing":
+        await session.execute(
+            sa.delete(PlatformCatalog).where(
+                PlatformCatalog.provider_id == "openrouter"
+            )
+        )
+    elif catalog_state == "expired":
+        expired_at = (
+            (await database_now(session)) - PRICE_MAX_AGE - timedelta(seconds=1)
+        )
+        await session.execute(
+            sa.update(PlatformCatalog)
+            .where(PlatformCatalog.provider_id == "openrouter")
+            .values(observed_at=expired_at)
+        )
+    else:
+        stored = await session.get(PlatformCatalog, "openrouter")
+        assert stored is not None
+        assert cheaperinference_price_is_fresh(
+            stored.observed_at, now=await database_now(session)
+        )
+    if not provider_available:
+        case.gateway.catalog = unavailable_catalog(
+            MODEL_PROVIDERS["openrouter"],
+            "openrouter",
+            CatalogUnavailableReason.PROVIDER_UNAVAILABLE,
+        )
     await session.commit()
 
-    refused = await client.post(
-        f"/campaigns/{started['campaign_id']}/joins",
-        json=_range(case.run, 0, 0, "occupied-range"),
+    campaign_id = UUID(started["campaign_id"])
+    before = await _campaign_launch_state(session, campaign_id)
+
+    with statement_log(session) as statements:
+        refused = []
+        for key in ("occupied-range-first", "occupied-range-second"):
+            refused.append(
+                await client.post(
+                    f"/campaigns/{started['campaign_id']}/joins",
+                    json=_range(case.run, 0, 0, key),
+                    headers=as_user(USER),
+                )
+            )
+
+    assert [response.status_code for response in refused] == [409, 409]
+    assert [response.json()["detail"] for response in refused] == [
+        "no open task in this range; 2 still open",
+        "no open task in this range; 2 still open",
+    ]
+    provider_call_deltas = (
+        len(case.gateway.asked) - public_count,
+        len(case.account_requests) - account_count,
+    )
+    assert provider_call_deltas == (0, 0), (
+        f"unexpected public/account listing calls after start: {provider_call_deltas}"
+    )
+    sql = [statement.lower().lstrip() for statement in statements]
+    launch_writes = [
+        statement
+        for statement in sql
+        if statement.startswith(CAMPAIGN_LAUNCH_WRITE_PREFIXES)
+    ]
+    assert launch_writes == []
+    assert await _campaign_launch_state(session, campaign_id) == before
+
+
+async def test_a_cold_open_join_refreshes_before_claim_and_replay_keeps_its_quote(
+    client, api_app, session, users, fake_catalogs, tmp_path, monkeypatch
+) -> None:
+    """A valid cold join refreshes before claim; its replay keeps the first quote."""
+    case = await _aged_anthropic_campaign(
+        client, api_app, session, fake_catalogs, tmp_path
+    )
+    started_response = await client.post(
+        "/campaigns",
+        json=_range(
+            case.run,
+            0,
+            0,
+            "immediate-start",
+            dataset_id=case.dataset_id,
+            run_immediately=True,
+        ),
         headers=as_user(USER),
     )
+    assert started_response.status_code == 202, started_response.text
+    started = started_response.json()
+    assert (await _campaign_row(session, started)).status == "open"
+    assert len(case.gateway.asked) == 0
+    assert len(case.account_requests) == 1
 
-    assert refused.status_code == 409, refused.text
-    assert refused.json()["detail"] == "no open task in this range; 2 still open"
-    assert len(case.gateway.asked) == len(case.account_requests) == 1
+    from ge_api.services.jobs import ModelAdmission
+
+    preflight_results = []
+    original_prime = ModelAdmission.prime
+
+    async def observe_prime(self, *args, **kwargs):
+        """Count the join's can-price check without changing its result."""
+        before_own_key_read = kwargs.get("before_own_key_read")
+        if before_own_key_read is not None:
+
+            async def observed_check():
+                result = await before_own_key_read()
+                preflight_results.append(result)
+                return result
+
+            kwargs["before_own_key_read"] = observed_check
+        return await original_prime(self, *args, **kwargs)
+
+    monkeypatch.setattr(ModelAdmission, "prime", observe_prime)
+
+    await session.execute(
+        sa.delete(PlatformCatalog).where(PlatformCatalog.provider_id == "openrouter")
+    )
+    await session.commit()
+    join_url = f"/campaigns/{started['campaign_id']}/joins"
+    join_body = _range(case.run, 1, 1, "cold-open-join")
+    with statement_log(session) as statements:
+        joined = await client.post(join_url, json=join_body, headers=as_user(USER))
+
+    assert joined.status_code == 202, joined.text
+    assert len(case.gateway.asked) == 1
+    assert len(case.account_requests) == 2
+    assert case.transactions == [False]
+    assert preflight_results == [True]
+    sql = [statement.lower().lstrip() for statement in statements]
+    refresh = next(
+        i
+        for i, statement in enumerate(sql)
+        if statement.startswith(
+            ("insert into platform_catalogs", "update platform_catalogs")
+        )
+    )
+    claim = next(
+        i
+        for i, statement in enumerate(sql)
+        if statement.startswith("insert into campaign_tasks")
+    )
+    assert refresh < claim
+
+    campaign_id = UUID(started["campaign_id"])
+    joined_group_id = UUID(joined.json()["group_id"])
+    cells = await _cells(session, campaign_id)
+    assert len(cells) == 2
+    joined_cell = next(cell for cell in cells if cell.group_id == joined_group_id)
+    assert joined_cell.job_id is not None
+    joined_job_id = joined_cell.job_id
+    route = await session.get(JobGatewayRoute, joined_job_id)
+    job = await session.get(JobSubmission, joined_job_id)
+    assert route is not None and job is not None
+    original_quote = (
+        route.catalog_observed_at,
+        route.input_cost_per_token,
+        route.output_cost_per_token,
+        route.cache_read_input_token_cost,
+        route.cache_creation_input_token_cost,
+        job.estimated_usd,
+    )
+
+    before_replay = await _campaign_launch_state(session, campaign_id)
+    await session.execute(
+        sa.delete(PlatformCatalog).where(PlatformCatalog.provider_id == "openrouter")
+    )
+    await session.commit()
+    public_count = len(case.gateway.asked)
+    account_count = len(case.account_requests)
+    with statement_log(session) as replay_statements:
+        replayed = await client.post(
+            join_url,
+            json=_range(case.run, 2, 2, "cold-open-join"),
+            headers=as_user(USER),
+        )
+
+    assert replayed.status_code == 202, replayed.text
+    assert replayed.json() == joined.json()
+    assert len(case.gateway.asked) == public_count + 1
+    assert len(case.account_requests) == account_count
+    assert case.transactions == [False, False]
+    assert preflight_results == [True]
+    replay_sql = [statement.lower().lstrip() for statement in replay_statements]
+    replay_writes = [
+        statement
+        for statement in replay_sql
+        if statement.startswith(CAMPAIGN_LAUNCH_WRITE_PREFIXES)
+    ]
+    assert replay_writes == []
+    assert await _campaign_launch_state(session, campaign_id) == before_replay
+    session.expire_all()
+    replayed_route = await session.get(JobGatewayRoute, joined_job_id)
+    replayed_job = await session.get(JobSubmission, joined_job_id)
+    assert replayed_route is not None and replayed_job is not None
+    assert (
+        replayed_route.catalog_observed_at,
+        replayed_route.input_cost_per_token,
+        replayed_route.output_cost_per_token,
+        replayed_route.cache_read_input_token_cost,
+        replayed_route.cache_creation_input_token_cost,
+        replayed_job.estimated_usd,
+    ) == original_quote
 
 
 async def test_held_own_key_campaign_pledges_refresh_before_waiting_twenty_minutes(
