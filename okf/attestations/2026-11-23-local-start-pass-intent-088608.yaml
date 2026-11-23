@@ -48,3 +48,10 @@
   status: pass
   method: "Reread the LocalSupervisorWaiters paragraph after the review: checked watch_surviving_runtime's stage-gone branch (probe_runtime_state, no retire) and _runtime_state_sync's no-stage branch (handle launch_nonce fallback)."
   details: "The stage-gone sentence is restored to 'without retiring a launch intent this worker wrote', and the handle-nonce rule now sits on looks that saw no stage, which is where the code applies it."
+- note: "okf/architectures/live-events.md"
+  by: "claude/local-start-pass-intent"
+  at: "2026-11-23T17:03:37.546401Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the gcp_batch runner paragraph against local_runner._runtime_state_sync, _status_sync, waiters.adopt_or_exited and harbor_runtime.runtime_state after PR 2702 r1: nonce from the exit proof's handle, deadline retires only once the owner is gone."

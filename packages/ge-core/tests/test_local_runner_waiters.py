@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -1004,6 +1005,60 @@ async def test_status_after_a_recorded_exit_leaves_a_relaunchs_intent(
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
 
 
+def _land_relaunch(runner: LocalHarborRunner, job_id: UUID, runtime_path: Path) -> str:
+    """Write launch B's handle and intent, as a relaunch does after an exit proof."""
+    run_b = str(uuid4())
+    write_launch_intent(runtime_path, run_b)
+    runner._write_handle(
+        RunHandle(
+            job_id=job_id,
+            status=RunStatus.RUNNING,
+            external_ref=str(os.getpid()),
+            launch_nonce=run_b,
+        )
+    )
+    return run_b
+
+
+def test_reaper_proof_for_a_leaves_a_relaunch_written_after_it(tmp_path: Path) -> None:
+    """A status look holding A's reaped exit leaves B's intent when B's handle landed
+    after the proof (PR 2702 r1)."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    job_id, runtime_path, _ = _relaunch(
+        runner, old_pid=_reaped_pid(), old_nonce=str(uuid4())
+    )
+    handle_a = runner.read_handle(job_id)
+    assert handle_a is not None
+    run_b = _land_relaunch(runner, job_id, runtime_path)
+
+    runner._status_sync(handle_a, supervisor_exited=True)
+
+    assert harbor_runtime._intent_run_id(runtime_path) == run_b
+
+
+async def test_start_pass_proof_for_a_leaves_a_relaunch_written_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The start pass's exit proof for A leaves B's intent when B's handle landed just
+    after A's exit was recorded (PR 2702 r1)."""
+    runner = LocalHarborRunner(tmp_path / "runs")
+    _wakes(runner)
+    job_id, runtime_path, _ = _relaunch(
+        runner, old_pid=_reaped_pid(), old_nonce=str(uuid4())
+    )
+    landed: list[str] = []
+
+    def arm_then_relaunch() -> Callable[[int], None]:
+        """An exit waiter that finds A gone, as B's relaunch lands."""
+        return lambda _pid: landed.append(_land_relaunch(runner, job_id, runtime_path))
+
+    monkeypatch.setattr(runner._waiters, "_arm_wait", arm_then_relaunch)
+
+    await asyncio.to_thread(runner.adopt_or_exited, job_id)
+
+    assert harbor_runtime._intent_run_id(runtime_path) == landed[0]
+
+
 def test_dead_handle_check_leaves_a_relaunchs_intent(tmp_path: Path) -> None:
     """The dead-supervisor check on A's stale handle leaves launch B's intent."""
     runner = LocalHarborRunner(tmp_path / "runs")
@@ -1023,18 +1078,19 @@ def test_own_launchs_unclaimed_intent_is_still_retired_at_once(
     intent retired at once, with or without the reaper's exit proof."""
     runner = LocalHarborRunner(tmp_path / "runs")
     job_id, runtime_path, run_b = _relaunch(runner, old_pid=None, old_nonce=None)
-    runner._write_handle(
-        RunHandle(
-            job_id=job_id,
-            status=RunStatus.RUNNING,
-            external_ref=str(_reaped_pid()),
-            launch_nonce=run_b,
-        )
+    own = RunHandle(
+        job_id=job_id,
+        status=RunStatus.RUNNING,
+        external_ref=str(_reaped_pid()),
+        launch_nonce=run_b,
     )
+    runner._write_handle(own)
 
-    state = runner._runtime_state_sync(job_id, supervisor_exited=exit_proof)
+    if exit_proof:
+        runner._status_sync(own, supervisor_exited=True)
+    else:
+        assert runner._runtime_state_sync(job_id) is RuntimeState.INACTIVE
 
-    assert state is RuntimeState.INACTIVE
     assert not runtime_path.exists()
 
 
@@ -1047,11 +1103,11 @@ def test_handle_without_a_launch_nonce_retires_nothing_at_once(
     job_id, runtime_path, run_b = _relaunch(
         runner, old_pid=_reaped_pid(), old_nonce=None
     )
+    old = runner.read_handle(job_id)
+    assert old is not None
 
-    assert (
-        runner._runtime_state_sync(job_id, supervisor_exited=True)
-        is RuntimeState.UNKNOWN
-    )
+    runner._status_sync(old, supervisor_exited=True)
+
     assert harbor_runtime._intent_run_id(runtime_path) == run_b
 
 

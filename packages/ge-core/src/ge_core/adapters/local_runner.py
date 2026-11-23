@@ -526,16 +526,12 @@ class LocalHarborRunner:
             )
             if state is RuntimeState.UNKNOWN and supervisor_exited:
                 staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
-                # A caller that saw a stage passes its nonce or skips this proof; with
-                # no stage seen, a None *nonce* falls back to the handle's launch.
-                # Review finding declined (local-start-pass-intent): the launcher arms
-                # its reaper only after `_write_handle`, so its exit proof sees this
-                # nonce; an older handle beside a relaunch's intent is what this fences.
-                run_id = nonce or self._handle_launch_nonce(job_id)
+                # *nonce* is the launch of the handle the proof was taken from, never a
+                # later re-read, which could name a relaunch's intent (PR 2702 r1).
                 if (
-                    run_id is not None
+                    nonce is not None
                     and not staged_runtime
-                    and abandon_owned_launch_intent(runtime_path, run_id=run_id)
+                    and abandon_owned_launch_intent(runtime_path, run_id=nonce)
                 ):
                     return RuntimeState.INACTIVE
             elif state is RuntimeState.UNKNOWN:
@@ -1686,14 +1682,19 @@ class LocalHarborRunner:
         return not _pid_alive(int(handle.external_ref))
 
     def _watch_surviving_runtime(
-        self, job_id: UUID, *, supervisor_exited: bool = False
+        self,
+        job_id: UUID,
+        *,
+        supervisor_exited: bool = False,
+        nonce: str | None = None,
     ) -> tuple[RuntimeState, datetime | None]:
         """Arm a runtime exit waiter or launch-intent deadline once the supervisor is
-        gone; idempotent and safe to call twice for the same job."""
+        gone; *nonce* is the launch the exit proof's handle names."""
         return self._waiters.watch_surviving_runtime(
             self,
             job_id,
             supervisor_exited=supervisor_exited,
+            nonce=nonce,
             pid_alive=_pid_alive,
         )
 
@@ -1735,15 +1736,6 @@ class LocalHarborRunner:
 
     def _handle_path(self, job_id: UUID) -> Path:
         return self.job_dir(job_id) / _HANDLE_FILE
-
-    def _handle_launch_nonce(self, job_id: UUID) -> str | None:
-        """The launch nonce the job's handle records; None when the handle is missing,
-        unreadable or written before handles carried one, so nothing retires at once."""
-        try:
-            handle = self.read_handle(job_id)
-        except Exception:  # noqa: BLE001 -- corrupt state fails closed
-            return None
-        return None if handle is None else handle.launch_nonce
 
     def _write_handle(self, handle: RunHandle) -> None:
         """Atomically publish a private handle independent of process umask."""
@@ -1943,12 +1935,16 @@ class LocalHarborRunner:
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
         if exit_code_path.exists():
             return self._consume_exit_code(handle.job_id, persisted, exit_code_path)
+        # A caller's exit proof is for its own *handle*; one found here, for persisted.
+        exit_nonce = (
+            handle.launch_nonce if supervisor_exited else persisted.launch_nonce
+        )
         supervisor_exited = supervisor_exited or self._waiters.supervisor_exited(
             handle.job_id, persisted.external_ref
         )
 
         runtime_state, next_look_at = self._watch_surviving_runtime(
-            handle.job_id, supervisor_exited=supervisor_exited
+            handle.job_id, supervisor_exited=supervisor_exited, nonce=exit_nonce
         )
         if runtime_state in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
             return persisted.model_copy(

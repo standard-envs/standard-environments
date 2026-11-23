@@ -830,8 +830,10 @@ authorization and durable evidence rules.
    remain live. A launch intent has a one-shot expiry wake, and kernel group sampling
    does not reread receipts on each tick. An exact owned-supervisor reap replaces its
    reusable PID check. It may retire a launcher-owned unclaimed intent only when no
-   staged handoff exists and the intent's nonce is the `launch_nonce` the job's handle
-   records, so a relaunch's newer intent is left to its deadline; a handle written
+   staged handoff exists and the intent's nonce is the `launch_nonce` of the handle the
+   exit proof was read from, never a later re-read, so a relaunch's newer intent is left
+   to its own supervisor's claim. Its deadline wakes recovery but retires it only once
+   the owner process is gone (`runtime_state` checks the owner first); a handle written
    before that field existed retires nothing at once. Other runtime and intent fences
    still apply. The separate AGY sandbox transport still lacks native notifications.
 3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
