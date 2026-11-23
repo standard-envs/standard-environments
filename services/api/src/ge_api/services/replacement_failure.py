@@ -226,7 +226,7 @@ async def _walk_replacements(
     # submitted the agent run its failure came from.
     origin, whole, between = await _walk_origin(session, trial)
     carried = uncut(inherited, whole, between)
-    if carried == inherited and origin is not None:
+    if carried == inherited:
         # Not the root's cut copy: the trial's own failure stays with its submitter.
         origin = trial.submitted_by
     pending = [(trial, carried, origin)]
@@ -255,12 +255,17 @@ async def _walk_replacements(
             rewritable = scored or ATTEMPT_OUTCOME_KEY not in payload
             passed: AttemptFailure | None = carried
             whose = origin
+            elsewhere = (
+                decided
+                and agent is not None
+                and not (agent[0] == trial.job_id and str(agent[1]) in names)
+            )
             if decided:
                 # Ingest reads a retry whose provenance verified an agent through that
                 # agent's trial (`recorded_source_failures`), not the trial it retried.
                 if agent is None:
                     passed = None
-                elif agent[0] == trial.job_id and str(agent[1]) in names:
+                elif not elsewhere:
                     passed, whose = inherited, trial.submitted_by
                 elif rewritable:
                     # A walk started below that agent (a rewalk scoped to a later job)
@@ -290,8 +295,9 @@ async def _walk_replacements(
                 # One already failed keeps its failure, and ingest of its own retries
                 # reads that stored agent failure before the root's (#2563).
                 own = recorded_agent_failure(payload)
-                if own == inherited_by(carried, None, None):
-                    # The failure carried, cut: it stays that failure for its retries.
+                if not elsewhere and own == inherited_by(carried, None, None):
+                    # The failure carried, cut: it stays that failure for its retries,
+                    # unless the replacement verified another agent, whose copy it is.
                     own = None
                 pending.append(
                     (

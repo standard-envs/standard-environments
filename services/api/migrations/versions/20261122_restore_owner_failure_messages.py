@@ -86,6 +86,8 @@ WITH RECURSIVE batch AS (
       AND o.root_id <> o.start_id
       AND t.submitted_by = o.submitter
       AND rt.harbor_payload #>> '{_ge_attempt_failure,phase}' = 'agent'
+      -- Review finding shown invalid: both writers store `projection()`, whose code is
+      -- never empty and whose flag is a bool, so these raw reads equal the runtime's.
       AND rt.harbor_payload #>> '{_ge_attempt_failure,code}'
           = t.harbor_payload #>> '{_ge_attempt_failure,code}'
       -- `uncut` compares the whole failure: the batch and root hold the agent phase,
