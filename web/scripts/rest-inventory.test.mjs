@@ -86,14 +86,19 @@ function tree(document, marks = FIXTURE_MARKS, extra = {}) {
   return { repoRoot: root, webRoot: join(root, "web"), document: join(root, "services/api/openapi.json") };
 }
 
-/** Run a copy of the script placed under `webRoot`, so it takes that folder as its web root, and return the result. */
+/** Run a copy of the script under `webRoot` through a symlink to it, whatever `TMPDIR` holds, and return the result. */
 function cli(webRoot, ...args) {
   const script = join(webRoot, "scripts", "rest-inventory.mjs");
   copyFileSync(join(process.cwd(), "scripts", "rest-inventory.mjs"), script);
   if (!existsSync(join(webRoot, "node_modules"))) {
     symlinkSync(join(process.cwd(), "node_modules"), join(webRoot, "node_modules"), "dir");
   }
-  return spawnSync(process.execPath, [script, ...args], { cwd: webRoot, encoding: "utf8" });
+  const linked = join(dirname(webRoot), "web-link");
+  if (!existsSync(linked)) symlinkSync(webRoot, linked, "dir");
+  return spawnSync(process.execPath, [join(linked, "scripts", "rest-inventory.mjs"), ...args], {
+    cwd: webRoot,
+    encoding: "utf8",
+  });
 }
 
 describe("buildInventory", () => {
@@ -308,7 +313,7 @@ describe("run", () => {
     expect(readFileSync(join(paths.webRoot, "rest-inventory.json"), "utf8")).toContain('"path":"/new"');
   });
 
-  it("exits 1 from the --check command on a stale inventory, and 0 once the inventory is rewritten", () => {
+  it("exits 1 from the --check command run through a symlink on a stale inventory, and 0 once it is rewritten", () => {
     const { webRoot } = tree(fixtureDocument());
 
     const stale = cli(webRoot, "--check");
