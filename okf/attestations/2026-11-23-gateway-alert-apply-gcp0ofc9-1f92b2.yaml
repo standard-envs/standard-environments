@@ -31,5 +31,5 @@
   at: "2026-11-23T00:59:42.918419Z"
   kind: reread
   status: pass
-  method: "Re-read the post-apply traffic sentence after review: it now names the update-traffic --to-latest command for the gateway service. The command was not run."
+  method: "Re-read the post-apply traffic sentence after review: it now names the update-traffic --to-latest command for the gateway service. Checked that gcloud run services update-traffic documents --to-latest at https://cloud.google.com/sdk/gcloud/reference/run/services/update-traffic (fetched 2026-11-23); the command was not run against the live service."
   details: "The note says how to move pinned traffic to the newest revision."
