@@ -159,3 +159,10 @@
   status: pass
   method: "Read the revised held-image adoption paragraph against the identity-change branch and exact-run preservation in service.py; the rest of the note was not re-read."
   details: "Clarify that a tokenless held row keeps its pinned run and digest only while the selected image identity stays the same."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5-35d"
+  at: "2026-11-23T18:21:46.914846Z"
+  kind: reread
+  status: pass
+  method: "Read the held-image authorization paragraph against the grouped selection, group-then-row lock, and real Postgres follower and head-departure tests; the rest of the note was not re-read."
+  details: "Describe one current head authorized per affected identity and digest group."

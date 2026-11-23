@@ -6618,8 +6618,8 @@ class JobService:
 
     async def _held_preparation_token(
         self,
-        job_id: UUID,
-        run_id: str,
+        job_id: UUID | None,
+        run_id: str | None,
         group: str,
         *,
         authorize: bool = False,
@@ -6628,22 +6628,32 @@ class JobService:
         """Register a held row and authorize its head only after its deadline."""
         async with self._sessionmaker() as session:
             await self._lock_held_preparation_group(session, group)
-            row = await session.scalar(
-                sa.select(JobSubmission)
-                .where(
+            query = sa.select(JobSubmission).where(
+                JobSubmission.deployment == self.deployment,
+                JobSubmission.workflow_run_id.is_not(None),
+                JobSubmission.status == RunStatus.PENDING,
+                JobSubmission.cancel_requested_at.is_(None),
+                _held_image_group() == group,
+                sa.or_(
+                    JobSubmission.runner_image_held_at.is_not(None),
+                    JobSubmission.runner_image_retry_at.is_not(None),
+                ),
+            )
+            if job_id is not None:
+                query = query.where(
                     JobSubmission.job_id == job_id,
-                    JobSubmission.deployment == self.deployment,
                     JobSubmission.workflow_run_id == run_id,
-                    JobSubmission.status == RunStatus.PENDING,
-                    JobSubmission.cancel_requested_at.is_(None),
-                    _held_image_group() == group,
                 )
+            row = await session.scalar(
+                query.order_by(
+                    JobSubmission.runner_image_held_at.asc().nulls_last(),
+                    JobSubmission.job_id,
+                )
+                .limit(1)
                 .with_for_update(key_share=True)
                 .execution_options(populate_existing=True)
             )
-            if row is None or (
-                row.runner_image_held_at is None and row.runner_image_retry_at is None
-            ):
+            if row is None:
                 return None
             now = await session.scalar(sa.select(sa.func.clock_timestamp()))
             assert now is not None
@@ -6662,7 +6672,7 @@ class JobService:
                 await session.flush()
             head = await self._held_group_head(session, group)
             token = None
-            if head == job_id:
+            if head == row.job_id:
                 if authorize:
                     row.runner_image_retry_at = now
                     row.due_at = now
@@ -6676,6 +6686,8 @@ class JobService:
                 if row.runner_image_retry_at > now and row.due_at is None:
                     row.due_at = row.runner_image_retry_at
                     wake_dispatcher_on_commit(session.sync_session)
+                # Review: two looks can receive the same token, but `_prepare` re-locks
+                # and rechecks it, so a committed re-hold skips the second probe.
                 if row.runner_image_retry_at <= now:
                     token = (row.runner_image_held_at, row.runner_image_retry_at)
             else:
@@ -6691,11 +6703,7 @@ class JobService:
         if job_ids == []:
             return
         async with self._sessionmaker() as session:
-            query = sa.select(
-                JobSubmission.job_id,
-                JobSubmission.workflow_run_id,
-                _held_image_group(),
-            ).where(
+            query = sa.select(_held_image_group()).where(
                 JobSubmission.deployment == self.deployment,
                 JobSubmission.status == RunStatus.PENDING,
                 JobSubmission.workflow_run_id.is_not(None),
@@ -6706,10 +6714,9 @@ class JobService:
             )
             if job_ids is not None:
                 query = query.where(JobSubmission.job_id.in_(job_ids))
-            rows = (await session.execute(query)).all()
-        for job_id, run_id, group in rows:
-            assert run_id is not None
-            await self._held_preparation_token(job_id, run_id, group, authorize=True)
+            groups = list(await session.scalars(query.distinct()))
+        for group in groups:
+            await self._held_preparation_token(None, None, group, authorize=True)
 
     async def recover_held_preparations(self) -> None:
         """Arm existing or interrupted held registrations once at worker start."""

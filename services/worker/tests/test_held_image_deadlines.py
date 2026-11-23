@@ -15,6 +15,7 @@ from test_preparation_awaiter import DIGEST, _jobs, _rows, _SignalClient
 
 from ge_api.db.tables import JobSubmission, PreparationBuild
 from ge_core.config import TemporalSettings
+from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities
 from ge_worker.service import _held_image_group_of
 
@@ -483,6 +484,125 @@ async def test_a_settled_build_authorizes_the_held_head_now(lane, sessions) -> N
     [row] = await _rows(sessions, [job_id])
     assert row.runner_image_retry_at is not None and row.runner_image_retry_at <= now
     assert await lane.service.prepare_wait(job_id, "run-1") is False
+
+
+@pytest.mark.parametrize("affected", ["all", "followers"])
+async def test_authorization_visits_one_head_per_affected_group(
+    lane, sessions, affected
+) -> None:
+    """An event affecting many waiters authorizes each actual group head once."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    _hold_pinned_on_probe_failure(lane)
+    ids = await _jobs(sessions, 6)
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_(ids[3:]))
+            .values(
+                runner_image_workflow_id=lane.identity,
+                runner_image_digest=DIGEST,
+                runner_image_run_id="retained-run",
+                runner_image_started_at=sa.func.clock_timestamp(),
+            )
+        )
+        await session.commit()
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    rows = await _rows(sessions, ids)
+    groups = [
+        sorted(
+            (row for row in rows if row.runner_image_digest == digest),
+            key=lambda row: (row.runner_image_held_at, row.job_id),
+        )
+        for digest in (None, DIGEST)
+    ]
+    heads = {group[0].job_id for group in groups}
+    followers = [row.job_id for group in groups for row in group[1:]]
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id.in_(followers))
+            .values(
+                runner_image_retry_at=sa.func.clock_timestamp() + timedelta(seconds=30),
+                due_at=sa.func.clock_timestamp() + timedelta(seconds=30),
+            )
+        )
+        await session.commit()
+    selected = ids if affected == "all" else [group[-1].job_id for group in groups]
+    original = lane.service._held_preparation_token
+    lane.service._held_preparation_token = AsyncMock(wraps=original)
+    await lane.service._authorize_held_preparations(selected)
+    calls = lane.service._held_preparation_token.await_args_list
+    assert len(calls) == 2
+    assert {call.args[2] for call in calls} == {
+        _held_image_group_of(group[0]) for group in groups
+    }
+    lane.service._held_preparation_token = original
+    for job_id in followers:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    rows = await _rows(sessions, ids)
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    assert all(
+        row.runner_image_retry_at is not None and row.runner_image_retry_at <= now
+        for row in rows
+        if row.job_id in heads
+    )
+    assert all(
+        row.runner_image_retry_at is None and row.due_at is None
+        for row in rows
+        if row.job_id in followers
+    )
+
+
+async def test_group_authorization_selects_head_after_taking_lock(
+    lane, sessions
+) -> None:
+    """A head that departs while authorization waits cannot hide its successor."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    rows = await _rows(sessions, ids)
+    head = min(rows, key=lambda row: (row.runner_image_held_at, row.job_id))
+    successor = next(row for row in rows if row.job_id != head.job_id)
+    waiting = asyncio.Event()
+
+    def watch_group(_conn, _cursor, statement, _parameters, _context, _many):
+        """Mark the authorization's attempt to take the held-image group lock."""
+        if "pg_advisory_xact_lock" in statement:
+            waiting.set()
+
+    engine = sessions.kw["bind"].sync_engine
+    async with sessions() as holder:
+        await lane.service._lock_held_preparation_group(
+            holder, _held_image_group_of(head)
+        )
+        event.listen(engine, "before_cursor_execute", watch_group)
+        task = asyncio.create_task(
+            lane.service._authorize_held_preparations([head.job_id])
+        )
+        try:
+            await asyncio.wait_for(waiting.wait(), timeout=10)
+            await holder.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == head.job_id)
+                .values(workflow_run_id=None)
+            )
+            await holder.commit()
+            await asyncio.wait_for(task, timeout=10)
+        finally:
+            event.remove(engine, "before_cursor_execute", watch_group)
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+    [after] = await _rows(sessions, [successor.job_id])
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    assert (
+        after.runner_image_retry_at is not None and after.runner_image_retry_at <= now
+    )
+    assert after.due_at == after.runner_image_retry_at
 
 
 async def test_settled_replacement_releases_unpinned_follower(lane, sessions) -> None:
@@ -1083,6 +1203,9 @@ async def test_old_sweep_and_deadline_consume_only_one_probe(lane, sessions) -> 
     ) == [True, True]
     assert len(lane.runner.inspections) == attempts + 1
     [row] = await _rows(sessions, [job_id])
+    assert row.status is RunStatus.PENDING and row.wait_reason == "runner_image"
+    assert row.workflow_run_id == "run-1" and row.runner_image_digest is None
+    assert row.runner_image_workflow_id == lane.identity
     assert (
         row.runner_image_retry_at is not None
         and row.due_at == row.runner_image_retry_at

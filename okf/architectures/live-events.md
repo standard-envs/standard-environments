@@ -859,7 +859,8 @@ authorization and durable evidence rules.
    holds its row; image publication waits for its build's release (`AWAIT_RELEASE`).
    The oldest held row of each deployment, image identity and exact pinned digest
    (or unpinned group) gets a stored 30 s deadline; a changed runner policy or
-   settled build makes it due at once.
+   settled build makes it due at once. Each affected group selects its current head
+   under that group's lock, even when an event names only a follower.
    A tokenless held row can consume a matching stored ready verdict without a probe,
    except one older than its pinned-image inspection window; within the same identity,
    it keeps its exact run and digest. An authorized pinned head with an active

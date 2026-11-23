@@ -584,8 +584,8 @@ class JobSubmission(Base):
     #: Running but holding no provider job: since when it waits for capacity. The
     #: oldest such row of each run group is the one the batch sweep retries.
     placement_held_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    #: Queued and waiting on a registry, Temporal or worker policy that sends no event:
-    #: since when. The oldest such row of each image identity is the one retried.
+    #: Queued and waiting on a registry, Temporal or worker policy: since when. The
+    #: oldest row per identity and exact digest (or unpinned group) is retried.
     runner_image_held_at: Mapped[datetime | None] = mapped_column(Timestamp)
     #: When this held head may next probe its runner image, even after wake delivery.
     runner_image_retry_at: Mapped[datetime | None] = mapped_column(Timestamp)
