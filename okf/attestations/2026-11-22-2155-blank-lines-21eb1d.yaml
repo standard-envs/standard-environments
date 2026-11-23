@@ -37,3 +37,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched these notes for projector, scrub, trial display and version; neither names the prepared-display version rule. Read no body text apart from that search and did not re-read them."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "deepseek/lane6-2155"
+  at: "2026-11-23T06:12:31.892203Z"
+  kind: reread
+  status: pass
+  method: "Read the trace metrics paragraph against trace_metrics.MAX_METRIC_FOLD_BYTES, extract_metrics_result and _project_metrics; the rest was not re-read."
+  details: "T55 #2155: folds over 64 MiB cache a source-versioned metrics refusal."
