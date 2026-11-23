@@ -23,8 +23,8 @@ REBUILD_GAP = timedelta(seconds=30)
 GAPPED_PASSES = "analyze-rebuild-gap"
 #: Patch id prefix; each pass appends its number (see `_handed_over`).
 SUGGESTED_HAND_OVER = "analyze-rebuild-suggested-hand-over"
-#: Events above which a run continues as new, server suggestion or not. Measured
-#: 2026-11-20: runs of 1,350 to 4,200 events took 5 to 10 s per task (TMPRL1101).
+#: Events above which a run continues as new, server suggestion or not. Incident
+#: 2026-11-20 (TMPRL1101 log records, not in this repo): 1,350 to 4,200 events.
 HISTORY_BOUND = 1000
 #: Patch id prefix for the history bound; each pass appends its number.
 #: 2026-11-20: one rebuild run passed event 4000 before its next pass; the cause is not proven.
