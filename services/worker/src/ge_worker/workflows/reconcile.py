@@ -24,8 +24,8 @@ with workflow.unsafe.imports_passed_through():
 _NOT_FOUND = "ExternalWorkflowExecutionNotFound"
 #: The housekeeping method that starts the dispatcher again (signal-with-start).
 _REVIVE = ReconcileRow("dispatcher-wake", 1, "wake_dispatcher")
-#: A `configure` bounds an open run from its next tick (patched 2026-11-23, after
-#: the 2026-11-20 TMPRL1101 history incident; older histories keep the start bound).
+#: A `configure` bounds an open run from its next tick (patched 2026-11-23 after the
+#: 2026-11-20 TMPRL1101 incident); the id gets the consuming tick, see `run`.
 RECONCILE_BOUND_FROM_CONFIGURE = "reconcile-bound-from-configure"
 #: Recorded only when a tick ends the run early, so a routine run adds no marker
 #: and a replay of a tick that did not break stays on the old path.
@@ -123,7 +123,7 @@ class ReconcileWorkflow:
         while ticks < bound:
             if self._configured is not None:
                 request, self._configured = self._configured, None
-                if workflow.patched(RECONCILE_BOUND_FROM_CONFIGURE):
+                if workflow.patched(f"{RECONCILE_BOUND_FROM_CONFIGURE}/{ticks}"):
                     bound = request.iterations_per_run
             # The marker is recorded only when this tick ends the run early, so a
             # routine run adds none and a replay of a tick that did not break stays.

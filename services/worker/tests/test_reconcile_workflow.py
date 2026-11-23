@@ -658,3 +658,53 @@ async def test_a_configure_lowering_the_bound_ends_a_run_already_open() -> None:
         with pytest.raises(WorkflowContinuedAsNewError):
             await handle.result(follow_runs=False)
         assert await env.get_current_time() - started < timedelta(seconds=10)
+
+
+async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A run whose history holds a `configure` from before the patch replays that
+    configure with no marker, then a live `configure` lowers its bound. The replay must
+    stay deterministic: a patch id checked once per run would replay `False` for the
+    live configure too."""
+    request = _input(iterations=180)
+    real_patched = workflow.patched
+    pre_deploy: list[str] = []
+
+    def before_the_patch(patch_id: str) -> bool:
+        """The first consumed `configure` ran on a worker without the patch."""
+        if not pre_deploy:
+            pre_deploy.append(patch_id)
+            return False
+        return real_patched(patch_id)
+
+    monkeypatch.setattr(workflow, "patched", before_the_patch)
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=WORKFLOWS,
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ),
+    ):
+        handle = await env.client.start_workflow(
+            ReconcileWorkflow.run,
+            request,
+            id=f"reconcile.{uuid4()}",
+            task_queue=QUEUE,
+        )
+        await handle.signal(ReconcileWorkflow.configure, request)
+        await env.sleep(timedelta(seconds=2 * request.tick_seconds))
+        await handle.signal(
+            ReconcileWorkflow.configure, replace(request, iterations_per_run=2)
+        )
+        with pytest.raises(WorkflowContinuedAsNewError):
+            await handle.result(follow_runs=False)
+        # The handle follows the latest run, which is the continuation; read the first.
+        history = await env.client.get_workflow_handle(
+            handle.id, run_id=handle.result_run_id
+        ).fetch_history()
+    monkeypatch.setattr(workflow, "patched", real_patched)
+
+    await Replayer(workflows=[ReconcileWorkflow]).replay_workflow(history)
