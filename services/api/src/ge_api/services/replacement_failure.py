@@ -320,10 +320,10 @@ def inherited_by(
 def uncut(
     failure: AttemptFailure,
     whole: AttemptFailure | None,
-    between: Iterable[Trial] = (),
+    between: Iterable[AttemptFailure] = (),
 ) -> AttemptFailure:
     """*whole* when *failure* equals that failure as a replacement cuts it, so the agent
-    run's submitter reads the text, unless a trial *between* holds its own."""
+    run's submitter reads the text, unless a failure *between* holds its own."""
     # Review finding shown invalid: an own failure of the same code with no text
     # stores the very fields a cut copy does, so no row tells them apart; it has no
     # text to lose, and the owner reads the failure their own run began with.
@@ -332,11 +332,10 @@ def uncut(
     return failure if any(_has_own_text(m, whole) for m in between) else whole
 
 
-def _has_own_text(trial: Trial, whole: AttemptFailure) -> bool:
-    """Whether *trial* failed in the agent on a text other than *whole*'s or its cut."""
-    own = recorded_agent_failure(trial.harbor_payload or {})
+def _has_own_text(own: AttemptFailure, whole: AttemptFailure) -> bool:
+    """Whether the agent failure *own* has a text other than *whole*'s or its cut."""
     cut = inherited_by(whole, None, None).message
-    return own is not None and own.message not in (None, whole.message, cut)
+    return own.message not in (None, whole.message, cut)
 
 
 async def inherited_from_source(
@@ -390,9 +389,9 @@ async def _agent_submitter(
 
 async def _walk_origin(
     session: AsyncSession, trial: Trial
-) -> tuple[str | None, AttemptFailure | None, tuple[Trial, ...]]:
+) -> tuple[str | None, AttemptFailure | None, tuple[AttemptFailure, ...]]:
     """Who submitted the agent run *trial*'s lineage grades, the failure its root stores
-    and the trials between; *trial*'s own submitter when it grades none."""
+    and those recorded between; *trial*'s own submitter when it grades none."""
     job = await session.get(JobSubmission, trial.job_id) if trial.job_id else None
     if job is None or (
         job.retry_of_trial_id is None and job.source_agent_job_id is None

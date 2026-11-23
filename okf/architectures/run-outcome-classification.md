@@ -1385,7 +1385,8 @@ root when the parent's stored copy equals that failure as a replacement cuts it
 (`_regrade_source_failure`), and a walk that starts below such a replacement reads the
 whole failure and the agent run's submitter from the same root (`_walk_origin`, `uncut`),
 so the submitter of the agent run keeps the text on a nested retry, unless a trial between
-them (`RegradeRoot.between`) failed in the agent on a text of its own: the copy is then
+them failed in the agent on a text of its own (`RegradeRoot.between` holds each such trial's
+recorded agent failure, never the trial row, and none for a verifier failure): the copy is then
 that trial's cut failure, and neither path reads the root's text. A retry whose job
 carries a provenance decision reads no stored copy: `_regrade_source_failure` takes the
 failure from the decision (`provenance_failure`) or from the proven source trial's own
