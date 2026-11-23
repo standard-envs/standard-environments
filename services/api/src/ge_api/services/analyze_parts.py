@@ -22,6 +22,7 @@ from ge_api.db.tables import AnalyzeBoardPart, Task, TaskRunReturn, Trial
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.lock_order import reach
 from ge_api.services.run_visibility import counted_trials
+from ge_core.ports.identity import Principal
 
 #: The row lists split into parts by the fields one scored trial changes. On APEX one
 #: trial rewrites 12 KB of these, against 2.8 MB split by measure and run group.
@@ -330,8 +331,8 @@ class CountedBy:
         """A filter on a stored board *table*: the row stores a trial of these jobs, so
         its readers already read it and a change to its privacy must reach it."""
         # Review (#1830, a subquery instead of this id list) kept: the list is read once
-        # per change and shared by every table, and Evidence rule 4 asks for a measured
-        # slow drain before an optimization; none is recorded.
+        # per change and shared by every table, and the slow drains of 2026-11-23 came
+        # from reads repeated per owner, while this list is read once.
         if self._cache.trials is None:
             self._cache.trials = sorted(
                 await session.scalars(
@@ -353,26 +354,16 @@ class CountedBy:
         account counts nothing, since its board stores nothing."""
         key = (builder, self.families)
         if key not in self._cache.counts:
-            self._cache.counts[key] = await self._reads(session, builder)
+            await read_counts(session, [(self, builder)])
         return self._cache.counts[key]
 
-    async def _reads(self, session: AsyncSession, builder: str | None) -> bool:
+    def _found(self, principal: Principal | None) -> sa.Exists:
         """`counted_trials` for the account, or for the community pool when None."""
-        if not self.jobs or self.families == frozenset():
-            return False
-        principal = None
-        if builder is not None:
-            principal = await DatabasePrincipalRepository.read_principal(
-                session, builder
-            )
-            if principal is None:
-                return False
-        found = sa.exists().where(
+        return sa.exists().where(
             Trial.job_id == sa.any_(uuid_array(self.jobs)),
             counted_trials(principal),
             self._on_families(),
         )
-        return bool(await session.scalar(sa.select(found)))
 
     def _on_families(self) -> sa.ColumnElement[bool]:
         """A trial on one of the held families or on a returned fork of one, which a
@@ -392,6 +383,42 @@ class CountedBy:
                 ),
             ),
         )
+
+
+async def read_counts(
+    session: AsyncSession, asks: Iterable[tuple[CountedBy, str | None]]
+) -> None:
+    """Answer each (view, builder) ask not answered yet, every account in one read and
+    every answer in one statement, so asking for many owners costs no read per owner."""
+    pending: dict[tuple[int, str | None, frozenset[tuple[str, str]] | None], Any] = {}
+    for view, builder in asks:
+        key = (builder, view.families)
+        if key in view._cache.counts:
+            continue
+        if not view.jobs or view.families == frozenset():
+            view._cache.counts[key] = False
+            continue
+        pending.setdefault((id(view._cache), *key), (view, builder))
+    principals = await DatabasePrincipalRepository.read_principals(
+        session, {builder for _, builder in pending.values() if builder is not None}
+    )
+    selects: list[sa.Select[Any]] = []
+    asked: list[tuple[CountedBy, str | None]] = []
+    for view, builder in pending.values():
+        principal = None if builder is None else principals.get(builder)
+        if builder is not None and principal is None:
+            view._cache.counts[(builder, view.families)] = False
+            continue
+        selects.append(
+            sa.select(sa.literal(len(asked)), view._found(principal).label("found"))
+        )
+        asked.append((view, builder))
+    if not selects:
+        return
+    query = selects[0] if len(selects) == 1 else sa.union_all(*selects)
+    for index, found in await session.execute(query):
+        view, builder = asked[index]
+        view._cache.counts[(builder, view.families)] = bool(found)
 
 
 async def mark_boards(

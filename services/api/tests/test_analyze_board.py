@@ -2724,13 +2724,12 @@ async def test_a_refresh_named_for_one_benchmark_loads_that_benchmark_alone(
 
     monkeypatch.setattr(analyze_stats, "_refresh_group", record)
     monkeypatch.setattr(analyze_stats, "_refresh_judge", lambda *_a: _nothing())
-    for target in (first, other):
-        await analyze_stats.mark_boards(
-            session,
-            await analyze_stats._benchmark_boards(
-                session, target.benchmark_id, {(tasks[0].org, tasks[0].name)}
-            ),
-        )
+    boards = await analyze_stats._benchmark_boards(
+        session,
+        {first.benchmark_id: None, other.benchmark_id: None},
+        {(tasks[0].org, tasks[0].name)},
+    )
+    await analyze_stats.mark_boards(session, [b for f in boards.values() for b in f])
     await session.flush()
     # The commits of the rebuild project any queued family, which loads every holder.
     await drain_score_queue(session, rebuild=False)

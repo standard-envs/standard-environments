@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.background import retry_beside
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     CustomBenchmark,
     LeaderboardModelGroup,
@@ -29,6 +30,7 @@ from ge_api.services.analyze_parts import (
     hold_mark,
     mark_boards,
     marks_of,
+    read_counts,
     scored_changes,
 )
 
@@ -166,22 +168,48 @@ async def mark_model_group_settings(
 ) -> bool:
     """Mark an owner's setups for its rebuild: with *families* those that saved one or
     read tasks live, with *counted* those whose builder counts its jobs; True if one."""
+    marked = await mark_model_group_settings_batch(
+        session,
+        kind,
+        {owner_id: counted},
+        why,
+        changes,
+        families=families,
+        held_only=held_only,
+    )
+    return bool(marked)
+
+
+async def mark_model_group_settings_batch(
+    session: AsyncSession,
+    kind: str,
+    owners: Mapping[UUID, CountedBy | None],
+    why: str = DATA,
+    changes: Sequence[tuple[str, str, Iterable[str]]] = (),
+    *,
+    families: Collection[tuple[str, str]] | None = None,
+    held_only: bool = False,
+) -> set[UUID]:
+    """`mark_model_group_settings` for many owners at once, each with its own
+    `CountedBy`, in reads that do not grow per owner; returns the owners marked."""
     setup = SETUP_KINDS.get(kind)
     # A board kind with no settings owner column holds no model setups.
-    if setup is None:
-        return False
+    if setup is None or not owners:
+        return set()
     column = setup.settings_column
     timing = DRAIN_BOARD_TIMING.get()
+    views = [view for view in owners.values() if view is not None]
     with drain_board_lap("mark_select"):
         # A setup already storing a trial of the change is marked whoever builds it.
+        owner = getattr(setup.table, setup.owner_column)
         stored = (
             set()
-            if counted is None
+            if not views
             else set(
                 await session.scalars(
                     sa.select(setup.table.settings_id).where(
-                        getattr(setup.table, setup.owner_column) == owner_id,
-                        await counted.stored_on(session, setup.table),
+                        owner == sa.any_(uuid_array(owners)),
+                        await views[0].stored_on(session, setup.table),
                     )
                 )
             )
@@ -191,28 +219,40 @@ async def mark_model_group_settings(
                 LeaderboardModelSettings.id,
                 LeaderboardModelSettings.definition,
                 _setup_builder(),
+                column,
             )
             .outerjoin(
                 CustomBenchmark,
                 CustomBenchmark.benchmark_id
                 == LeaderboardModelSettings.custom_benchmark_id,
             )
-            .where(column == owner_id)
+            .where(column == sa.any_(uuid_array(owners)))
         )
-        ids = []
-        # Review (#1830, batch these per-setup reads) kept: each (builder, families)
-        # answer is read once per change, and Evidence rule 4 asks for measured need.
-        # Production held one setup, none personal, on 2026-11-01.
-        for settings_id, definition, builder in rows:
+        candidates = []
+        for settings_id, definition, builder, owner_id in rows:
             if timing is not None:
                 timing.setup_rows += 1
             held = setup_families(definition)
             if families is not None and held is not None and not held & set(families):
                 continue
             # A setup counts only the change's trials on the families it saved.
+            counted = owners[owner_id]
             sees = counted if counted is None or held is None else counted.on(held)
-            if sees is None or settings_id in stored or await sees(session, builder):
-                ids.append(settings_id)
+            candidates.append((settings_id, owner_id, builder, sees))
+        await read_counts(
+            session,
+            [
+                (sees, builder)
+                for settings_id, _, builder, sees in candidates
+                if sees is not None and settings_id not in stored
+            ],
+        )
+        marked = [
+            (settings_id, owner_id)
+            for settings_id, owner_id, builder, sees in candidates
+            if sees is None or settings_id in stored or await sees(session, builder)
+        ]
+        ids = [settings_id for settings_id, _ in marked]
         if held_only and ids:
             # A score mark holds a setup's board, never its row (`mark_setups`).
             boards = await session.execute(
@@ -223,11 +263,12 @@ async def mark_model_group_settings(
             pairs = boards.tuples().all()
             marks = await marks_of(session, [board for _, board in pairs])
             scored = {s for s, b in pairs if b in marks and marks[b][1] == SCORE}
-            ids = [settings_id for settings_id in ids if settings_id in scored]
+            marked = [(s, owner_id) for s, owner_id in marked if s in scored]
+            ids = [settings_id for settings_id, _ in marked]
     if ids:
         with drain_board_lap("mark_write"):
             await mark_setups(session, kind, ids, why, changes)
-    return bool(ids)
+    return {owner_id for _, owner_id in marked}
 
 
 async def _stamp_built(

@@ -1228,8 +1228,8 @@ async def _project_and_mark(
         # `ended` is then empty and each kind's `holdings` returns before any read.
         if plan.marks_family:
             # Review (#1830, merge these two calls) kept: an owner named twice is asked
-            # once (`request_rebuilds` keeps a set), and Evidence rule 4 asks for a
-            # measured slow drain first.
+            # once (`request_rebuilds` keeps a set), and each call reads all its owners
+            # at once, so the second adds a fixed number of statements, none per owner.
             owners = [
                 *await mark_family_boards(session, {(org, name)}),
                 *await mark_family_boards(session, plan.ended, jobs=plan.finished),

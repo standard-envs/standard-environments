@@ -359,6 +359,33 @@ class DatabasePrincipalRepository:
         return await DatabasePrincipalRepository._principal(session, user_id)
 
     @staticmethod
+    async def read_principals(
+        session: AsyncSession, user_ids: Iterable[str]
+    ) -> dict[str, Principal]:
+        """`read_principal` for many accounts in two reads; an account it would answer
+        None for is left out."""
+        ids = sorted(set(user_ids))
+        if not ids:
+            return {}
+        users = list(
+            await session.scalars(
+                sa.select(User).where(User.user_id.in_(ids), can_sign_in())
+            )
+        )
+        granted: dict[str, list[Capability]] = {user.user_id: [] for user in users}
+        if granted:
+            rows = await session.execute(
+                sa.select(UserCapability.user_id, UserCapability.capability).where(
+                    UserCapability.user_id.in_(sorted(granted))
+                )
+            )
+            for user_id, capability in rows:
+                granted[user_id].append(capability)
+        return {
+            user.user_id: _to_principal(user, granted[user.user_id]) for user in users
+        }
+
+    @staticmethod
     async def _principal(session: AsyncSession, user_id: str) -> Principal | None:
         user = await session.get(User, user_id)
         if user is None or not user.is_active:

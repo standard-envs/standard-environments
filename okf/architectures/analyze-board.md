@@ -99,7 +99,8 @@ its dataset deletes the row, and the row's trigger deletes its parts. The setup'
 The owner events Standard uses mark every setup of the owner, personal ones too:
 `mark_family_boards` (each score-family change), `mark_member_boards` (a member or
 settings change, by definition) and `mark_dataset_boards` (a publish, by definition) call
-`leaderboard_model_refresh.mark_model_group_settings`; a Standard dataset group save marks
+`leaderboard_model_refresh.mark_model_group_settings` (a score calls its batch form,
+`mark_model_group_settings_batch`, once for every holding owner); a Standard dataset group save marks
 no setup, since no setup reads Standard groups. A score mark (a job of a run still going, below) reaches only the setups saving the changed family (`setup_families`); one that follows its benchmark's members (`follows_members`) saves no fixed set, so any changed family marks it. A save marks its own setup by definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
 built yet, and marks the board. The owner workflow (`rebuild_model_group_settings`)
 rebuilds each marked setup in its own commit and clears only the marks it read before
@@ -175,7 +176,7 @@ the commit (see "Marks and the rebuild"). The writers:
   acquisition of the score-family locks before the marks loop begins.
 
   The marks sub-laps show the initial turn lock, owner locks, holdings reads and rereads,
-  per-owner mark selection, and mark writes. They break down `marks_ms`. `owners` counts
+  mark selection, and mark writes. They break down `marks_ms`. `owners` counts
   distinct holding owners the mark loop examined, and `setup_rows` counts rows it examined
   for model-group marks. `db_ms` measures elapsed time within the driver's cursor calls
   during the drain, including lock wait, network time and client scheduling around the
@@ -1317,7 +1318,17 @@ statement inside a savepoint and reads the owners again (`lock_family_owners`). 
 the re-read finds new rolls the savepoint back, which frees the locks, and the next
 attempt locks every owner found, sorted, so nothing waits for a lower owner while it
 holds a higher one. An owner committed after the last read, while the projection runs,
-can still ask for a new owner after the marks began and raise `LockOrderError`. A path
+can still ask for a new owner after the marks began and raise `LockOrderError`.
+Once it holds the owner locks, `mark_family_boards` reads each board kind's owners
+together: one benchmark read, one account read (`read_principals`), one statement that
+answers every builder-and-families visibility ask (`analyze_parts.read_counts`), one read per
+stored table, one setup read, then one `mark_boards` and one `mark_setups` call per kind. The
+statements it sends under those locks no longer grow with the number of owners holding the
+family. Until 2026-11-23 it read each owner in turn, about 14 statements per owner. A family
+held by about 53 owners kept a drain's owner locks for about 10 s. The drains queued behind
+it held their table locks, `trial_outcomes` among them, so every Migrate attempt's 2-second
+`lock_timeout` ran out (Migrate job 137884744239). A pause (`held_only`) still checks each
+candidate benchmark's stored rounds page (`stored_rounds_behind`) one at a time. A path
 that plans owners (`PLAN_OWNERS`, a task removal's) has them locked even when no board
 holds its families. A repoint, a task-version delete
 (`remove_version`), the benchmark builder's `_finish` (before `set_member_order`) and the

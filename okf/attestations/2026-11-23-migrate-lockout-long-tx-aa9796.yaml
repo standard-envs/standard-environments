@@ -1,0 +1,26 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/migrate-lockout-long-tx"
+  at: "2026-11-23T19:15:44.614390Z"
+  kind: reread
+  status: pass
+  method: "Read 'When a board is marked and when it is calculated' (the score drain bullet, its marks sub-laps and the CountedBy rule), the model setup paragraph naming mark_model_group_settings, and the lock order paragraph against analyze_stats.mark_family_boards, _benchmark_boards, _dataset_boards, _held_boards, _storing, _rounds_owners, analyze_parts.read_counts and leaderboard_model_refresh.mark_model_group_settings_batch on this branch; did not reread the rest of the note."
+  details: "mark_family_boards reads each board kind's owners together (one benchmark read, one account read, one visibility statement, one read per stored table, one setup read, one mark_boards and one mark_setups call per kind), so its statements under the owner locks no longer grow with holders; records the 2026-11-23 Migrate lockout this fixed and that a pause still checks stored rounds per benchmark."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/migrate-lockout-long-tx"
+  at: "2026-11-23T19:15:46.254797Z"
+  kind: reread
+  status: pass
+  method: "Read the tombstone and principal lookup paragraphs against identity.can_sign_in, read_principal, _principal and the new read_principals; did not reread the WorkOS event, reconcile or migration sections."
+  details: "Adds read_principals: one statement applying can_sign_in for many accounts, leaving denied ones out, with no identity lock, used by the Analyze board marks."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/migrate-lockout-long-tx"
+  at: "2026-11-23T19:15:47.890053Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it depends on analyze-board.md. Searched it for mark_family_boards, owner lock, per owner and follow_queued_jobs: no passage describes the marking reads this change batches. Did not reread the note."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/migrate-lockout-long-tx"
+  at: "2026-11-23T19:17:38.776229Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because it depends on workos-identity-lifecycle.md. Searched it for read_principal, can_sign_in, principal lookup and tombstone: no passage describes the principal read this change batches, and the batch applies the same can_sign_in rule. Did not reread the note."
