@@ -2518,29 +2518,80 @@ async def test_a_regrade_counts_its_roots_trials_once(
     assert counted == [{roots[0].job_id}]
 
 
-async def test_a_slot_regrade_counts_its_roots_trials_once(
+async def test_a_slot_regrade_walks_its_lineage_before_and_under_the_locks(
     client, session, users, tmp_path, stored_bundle, bundle_storage, monkeypatch
 ) -> None:
-    """The Regrade button passes its walk of a slot's trial to `retry_grading_job`, so
-    one press counts the root's job once."""
+    """One press walks a slot's lineage with the source check before its locks and
+    again under them, and passes its first walk on instead of walking a third time."""
     group_id, tasks, jobs = await _group(
-        client, session, count=1, key="regrade-press-count", archive=stored_bundle
+        client, session, count=1, key="regrade-press-walks", archive=stored_bundle
     )
     _fail(jobs[0], stage="grader", reason="grader_transport")
     await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
     await session.flush()
-    counted: list[set[UUID]] = []
-    real = regrade_policy.source_job_trial_counts
+    walks: list[bool] = []
+    real = job_service.resolve_regrade_roots
 
-    async def count(read_on, job_ids):
-        """Record the jobs each count read names, then read them."""
-        counted.append(set(job_ids))
-        return await real(read_on, job_ids)
+    async def walk(read_on, trials, *, check_source=True, **kwargs):
+        """Record whether each walk checks the source, then walk."""
+        walks.append(check_source)
+        return await real(read_on, trials, check_source=check_source, **kwargs)
 
-    monkeypatch.setattr(regrade_policy, "source_job_trial_counts", count)
+    monkeypatch.setattr(job_service, "resolve_regrade_roots", walk)
 
-    response = await _regrade(client, group_id, "regrade-press-count-1")
+    response = await _regrade(client, group_id, "regrade-press-walks-1")
 
     assert response.status_code == 202, response.text
     assert response.json()["created_count"] == 1, response.text
-    assert counted == [{jobs[0].job_id}]
+    assert walks == [True, True]
+
+
+async def test_a_slot_regrade_reads_a_trial_ingested_after_its_first_walk(
+    client, session, users, tmp_path, stored_bundle, bundle_storage, monkeypatch
+) -> None:
+    """A trial that lands in the root's job after the press first walked the slot
+    still counts, because the press reads the root's job again under its locks."""
+    key = "regrade-press-late-trial"
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, key
+    )
+    slots = []
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        slots.append(await _keep_trial(session, job, task, tmp_path, bundle_storage))
+    roots[0].harbor_payload = _answered_zero_counter(roots[0].harbor_payload)
+    await session.flush()
+    real = job_service.retry_grading_job
+
+    async def ingest_then_queue(read_on, trial_id, **kwargs):
+        """Land a second trial in the first root's job, as an ingest would, then
+        queue the slot."""
+        if trial_id == slots[0].trial_id:
+            read_on.add(
+                Trial(
+                    trial_id=uuid4(),
+                    job_id=roots[0].job_id,
+                    trial_name="sibling-ingested-late",
+                    task_id=tasks[0].task_id,
+                    task_name=tasks[0].name,
+                    task_digest=tasks[0].digest,
+                    agent_name="nop",
+                    submitted_by=USER,
+                    credential_source=CredentialSource.UNKNOWN,
+                    harbor_payload={},
+                )
+            )
+            await read_on.flush()
+        return await real(read_on, trial_id, **kwargs)
+
+    monkeypatch.setattr(
+        "ge_api.services.run_group_retries.retry_grading_job", ingest_then_queue
+    )
+
+    response = await _regrade(client, group_id, f"{key}-again")
+
+    assert response.status_code == 202, response.text
+    assert response.json()["skipped_details"] == {
+        "retained source agent outcome is unavailable": 1
+    }, response.text
+    assert response.json()["created_count"] == 1, response.text

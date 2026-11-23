@@ -2,9 +2,9 @@
   by: "claude/2436-regrade-followup-3"
   at: "2026-11-22T23:41:17.499499Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the Regrade trial-count paragraph against run_group_retries._trial_regrade_job (regrade_root with check_source, checked_root=root) and jobs.retry_grading_job (checked_root replaces its lineage-only walk and its source-checked walk); the rest of the note was not reread."
-  details: "The run-group press walks a slot's trial once with the source check and passes that walk to retry_grading_job as checked_root, which then skips its own two walks."
+  details: "The run-group press walks a slot's trial once with the source check and passes that walk to retry_grading_job as checked_root, which then skips its own two walks.\nRetraction: Retracted: the reread described e8c45fbf8's checked_root design, which skipped the source check under the job locks; review showed that walk is needed."
 - note: "okf/architectures/campaigns.md"
   by: "claude/2436-regrade-followup-3"
   at: "2026-11-22T23:41:19.251608Z"
@@ -35,3 +35,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because run-submission.md changed; that change adds one sentence on the run-group Regrade press passing its source-checked walk to retry_grading_job. Searched each for retry_grading_job, regrade_root, checked_root, _trial_regrade_job, lineage walk, trial_count and source_job_trial_counts: task-qa matched retry_grading_job only about slot and draft pins, worker-loop only in its attestation history; not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-3"
+  at: "2026-11-23T00:18:54.977957Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade trial-count paragraph against run_group_retries._trial_regrade_job (regrade_root_trial with check_source, walked_root=root), jobs.retry_grading_job (walked_root replaces only its lineage walk before the FOR SHARE job locks; resolve_regrade_roots runs again under them) and results.ingest_job_result/ingest_trial_result (with_for_update(key_share=True), rendered FOR NO KEY UPDATE); the rest of the note was not reread."
+  details: "The run-group press passes the root its source-checked walk found to retry_grading_job as walked_root, which skips its walk before the locks; the source check runs again under the job locks because ingest holds FOR NO KEY UPDATE on its job."

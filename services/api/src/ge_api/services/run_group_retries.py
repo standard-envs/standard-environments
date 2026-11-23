@@ -81,7 +81,6 @@ from ge_api.services.jobs import (
     grading_evidence_refusal,
     grading_replacement_is_active,
     no_task_refusal,
-    regrade_root,
     regrade_root_trial,
     replacement_gradings,
     replacement_hold,
@@ -2498,19 +2497,19 @@ async def _trial_regrade_job(
             .with_for_update(key_share=True)
         )
         root = (
-            await regrade_root(session, trial, check_source=True)
+            await regrade_root_trial(session, trial, check_source=True)
             if trial is not None
             else None
         )
-        if root is not None and root.trial is not trial:
+        if root is not None and root is not trial:
             await session.execute(
                 sa.select(Trial.trial_id)
-                .where(Trial.trial_id == root.trial.trial_id)
+                .where(Trial.trial_id == root.trial_id)
                 .with_for_update(key_share=True)
             )
         # Active first, as the task page reads it (`retry_grading_job`).
         replacement = (
-            await session.scalar(replacement_gradings(root.trial.trial_id).limit(1))
+            await session.scalar(replacement_gradings(root.trial_id).limit(1))
             if root is not None
             else None
         )
@@ -2534,8 +2533,9 @@ async def _trial_regrade_job(
             blended_usd_per_million_tokens=regrade.blended_usd_per_million_tokens,
             may_spend_owner_keys=regrade.may_spend_owner_keys,
             lane_refusal=regrade.lane_refusal,
-            # Passes the walk above, so the press reads the source evidence once.
-            checked_root=root,
+            # `retry_grading_job` uses this root instead of walking again before its
+            # locks, and still runs the source check under them.
+            walked_root=root,
         )
     except (
         JobSubmissionRefused,
