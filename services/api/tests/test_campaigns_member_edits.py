@@ -41,6 +41,7 @@ from ge_api.db.tables import (
 from ge_api.deps import get_session
 from ge_api.routers import campaigns as campaigns_router
 from ge_api.services import campaigns as campaigns_service
+from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.testing import as_user
 from ge_core.ports.runner import RunStatus
 
@@ -273,6 +274,9 @@ async def test_a_join_landing_as_an_edit_ends_its_campaign_refuses_the_edit(
     benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=2)
     started = await _start(client, benchmark_id, run)
 
+    # Review finding shown invalid (no real join): a join's launch commits its group
+    # after its claim, under no benchmark lock, so the window lies inside the edit's
+    # own transaction; the patched cancel leaves the state that window leaves.
     async def overtaken(*_: object) -> None:
         """The cancel ran before the join's group committed, so it found none."""
 
@@ -427,6 +431,60 @@ async def test_removing_a_task_whose_job_awaits_its_retry_cancels_the_retry(
 
     assert await _stamped(session, [failed]) == {failed}
     assert failed in asked
+
+
+async def test_removing_a_task_while_its_retry_is_queued_cancels_the_retry(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """An edit that removes a task while the scheduler queues its failed job's retry
+    waits for that retry to commit, then asks the replacement to stop."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    monkeypatch.delitem(api_app.dependency_overrides, get_session)
+    monkeypatch.setattr(api_app.state, "sessionmaker", factory, raising=False)
+    async with factory() as seed:
+        await _seed_committed(seed)
+        await seed.commit()
+        benchmark_id, run, tasks = await _community(
+            client, seed, fake_catalogs, count=3
+        )
+        started = await _start(client, benchmark_id, run)
+        [failed] = await _task_jobs(seed, started, tasks[0])
+        job = await seed.get(JobSubmission, failed)
+        assert job is not None
+        await _finish(seed, job, RunStatus.FAILED, **RETRYABLE)
+
+    async with factory() as scheduler:
+        result = await schedule_automatic_run_group_retries(
+            scheduler, now=datetime.now(UTC), limit=1, source_job_ids=[failed]
+        )
+        assert result.created == 1
+        [replacement] = await _task_jobs(scheduler, started, tasks[0])
+        edit = asyncio.create_task(_order(client, benchmark_id, tasks[1:], tasks))
+        await _until_a_backend_waits(isolated_engine)
+        await scheduler.commit()
+    await asyncio.wait_for(edit, 60)
+
+    async with factory() as check:
+        assert replacement in await _stamped(check, [replacement])
+
+
+async def _until_a_backend_waits(engine) -> None:
+    """Return once a connection to the test database waits on a row lock."""
+    deadline = asyncio.get_running_loop().time() + 30
+    while True:
+        async with engine.connect() as conn:
+            waiting = await conn.scalar(
+                sa.text(
+                    "SELECT count(*) FROM pg_stat_activity"
+                    " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                )
+            )
+        if waiting:
+            return
+        assert asyncio.get_running_loop().time() < deadline, "the edit never waited"
+        await asyncio.sleep(0.01)
 
 
 async def test_emptying_the_benchmark_while_a_start_launches_refuses_it(

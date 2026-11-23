@@ -142,6 +142,9 @@ async def return_removed_forks(
                 Task.forked_from_digest.is_not(None),
                 # One still listed has not left, and a board listing it beside its
                 # parent would count its runs twice once returned.
+                # Review finding shown invalid (an append racing this read): one
+                # committing just after the return leaves the same listed returned
+                # fork, since no append undoes a return, so a lock changes nothing.
                 ~sa.exists().where(CustomBenchmarkTask.task_id == Task.task_id),
             )
             .order_by(Task.task_id)

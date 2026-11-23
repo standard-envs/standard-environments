@@ -103,3 +103,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because main.py gained one exception handler (_campaign_refused: CampaignRefused answers 409 with its message). Searched each for exception_handler, add_exception_handler, CampaignRefused, _campaign_refused and 409; the 409 matches are other routes' refusals, and no passage lists main.py's handlers. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-23T00:13:15Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Pinned tasks on Community bullet against campaign_cells.cancel_unpaired_jobs: it now locks the departing tiles' run groups FOR KEY SHARE in group order before reading current jobs in a fresh statement, matching the retry scheduler's group-then-slot lock order (run_group_retries.schedule_automatic_run_group_retries)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-23T00:13:16Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Returning a fork's runs paragraph against return_removed_forks: only a review note was added at its membership filter; behavior unchanged."

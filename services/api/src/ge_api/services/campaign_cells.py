@@ -316,6 +316,14 @@ async def cancel_unpaired_jobs(
     departing = sa.select(tiles.c.group_id, tiles.c.task_id).where(
         ~sa.exists().where(paired)
     )
+    # The retry scheduler locks a group before moving its slots to a replacement, so
+    # this waits out a retry being queued, and the fresh read below then sees it.
+    await session.execute(
+        sa.select(RunGroup.group_id)
+        .where(RunGroup.group_id.in_(departing.with_only_columns(tiles.c.group_id)))
+        .order_by(RunGroup.group_id)
+        .with_for_update(read=True, key_share=True)
+    )
     # A join binds its jobs under a key share on the benchmark row, which a member edit
     # holds FOR UPDATE, so no job binds to a dropped tile after this.
     jobs = await session.scalars(
