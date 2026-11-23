@@ -536,7 +536,11 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
             for event in first.events
             if event.event_type == EventType.EVENT_TYPE_MARKER_RECORDED
         ]
-        assert len(markers) == 1, len(markers)
+        # This tick records the configure patch and the adopt patch.
+        recorded = "\n".join(str(event) for event in markers)
+        assert len(markers) == 2, len(markers)
+        assert "reconcile-bound-from-configure/" in recorded
+        assert "reconcile-adopt-iteration-bound" in recorded
     START_NOTICES.clear()
 
 
