@@ -45,7 +45,7 @@ from ge_api.services.run_visibility import (
     run_family,
     task_graded_counts,
 )
-from ge_api.services.task_deletion import remove_version
+from ge_api.services.task_deletion import Removed, mark_removed, remove_version
 from ge_api.services.visibility import public_task_trial_clause, runnable_to
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.review import ReviewState
@@ -302,6 +302,27 @@ async def test_deleting_a_returned_fork_refreshes_the_parents_boards(
 
     # `remove_version` projects its queued family row itself, so the mark lands in
     # the call and no row waits for the commit.
+    assert (parent.org, parent.name) in set().union(*marked)
+    assert await _queued(session, parent) == 0
+    assert await session.get(TaskRunReturn, fork_id) is None
+
+
+async def test_deleting_a_returned_fork_in_a_batch_marks_the_parents_boards(
+    client, session, library, monkeypatch
+) -> None:
+    """A draft's deletion marks the parent once, after it has removed every version."""
+    parent = await _member(session, library.dataset, ordinal=1, seed="second")
+    fork = await _fork(session, parent, seed="deleted")
+    fork_id = fork.task_id
+    await client.post(f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR))
+    await drain_score_queue(session)
+    marked = _family_marks(monkeypatch)
+    removed: list[Removed] = []
+
+    await remove_version(session, fork, removed)
+    assert (parent.org, parent.name) not in set().union(*marked)
+
+    await mark_removed(session, removed)
     assert (parent.org, parent.name) in set().union(*marked)
     assert await _queued(session, parent) == 0
     assert await session.get(TaskRunReturn, fork_id) is None
