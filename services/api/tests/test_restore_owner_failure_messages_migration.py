@@ -107,6 +107,8 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
             text=None,
             retryable=True,
         )
+        # Review finding shown invalid: a verifier row never holds an agent code, so a
+        # row that differs from its root in phase alone is a shape no writer stores.
         ids["phase"] = _stored(
             session,
             _job(session, "a", retry_of_trial_id=ids["middle"]),

@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: named only because run-outcome-classification.md changed (the migration match rule and the replacement walk's origin text). Searched the survey for failure text, message, refusal, exception name, replacement, attempt_failure, harbor_payload, lineage and retryable: no hit. The note was not read otherwise."
   details: "Named through its dependent; nothing it states changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-f"
+  at: "2026-11-23T06:24:35.596819Z"
+  kind: reread
+  status: pass
+  method: "Read the _agent_submitter paragraph (source-only root's own failure, retained agent record, retried trial's own failure, root-stored text) against _agent_submitter in replacement_failure.py and its tests in test_replacement_source_evidence_owner.py."
+  details: "Names the root-stored-text rule: a failure whose text is the root's own goes to the root's submitter even when its source has failed since it was read."

@@ -39,6 +39,8 @@ from ge_api.services.regrade import resolve_regrade_roots
 from ge_api.services.replacement_failure import fail_stored_attempt, inherited_by
 from ge_core.harbor.attempt_outcome import AGENT_ENVIRONMENT_ERROR, AttemptFailure
 
+THIRD = "third-user"
+
 
 async def test_a_regrade_root_holds_the_trials_between_as_their_agent_failures(
     isolated_engine,
@@ -235,6 +237,7 @@ async def test_a_walk_in_a_looping_lineage_keeps_a_failure_with_its_own_submitte
 
     shown = await _shown_to(factory, retry_id, who)
 
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
     assert shown.get("message") == (PRIVATE if kept else None)
 
 
@@ -242,22 +245,22 @@ async def test_a_retry_below_a_trial_with_its_own_failure_keeps_it_with_its_subm
     isolated_engine,
     held,  # noqa: F811
 ) -> None:
-    """A source-only grading by B holds its own failure; A's retry of it failed in the
-    agent on a text of its own, and A's retry of that keeps A's text."""
+    """A source-only grading by B holds its own failure; a third user's retry of it
+    failed in the agent on a text of its own, and that user's retry of that keeps it."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     _, _, (root_id,) = await _world(factory, "source-job", owner=OTHER)
     await _store_its_own_failure(factory, root_id, ROOT_OWN)
     async with factory() as seed:
         middle_job = await _batch_job(seed, retry_of_trial_id=root_id)
         middle = await _scored_in(seed, _trial(412), middle_job)
-        await _hand_to(seed, "dev-admin", middle_job, middle.trial_id)
+        await _hand_to(seed, THIRD, middle_job, middle.trial_id)
         job = await _batch_job(seed, retry_of_trial_id=middle.trial_id)
-        await _hand_to(seed, "dev-admin", job, None)
+        await _hand_to(seed, THIRD, job, None)
         await seed.commit()
     mine = AttemptFailure("agent", SOURCE_FAILURE.code, "ValueError: mine", False)
     await _store_its_own_failure(factory, middle.trial_id, mine)
 
-    retry_id, _ = await _ingest_replacement(factory, job, held, "dev-admin")
+    retry_id, _ = await _ingest_replacement(factory, job, held, THIRD)
 
-    shown = await _shown_to(factory, retry_id, "dev-admin")
+    shown = await _shown_to(factory, retry_id, THIRD)
     assert shown.get("message") == "ValueError: mine"

@@ -401,6 +401,13 @@ async def _agent_submitter(
             # Not the root's copy: the retried trial's own failure stays with its
             # submitter, as `_walk_origin` keeps it.
             return source.submitted_by
+        # Review finding shown invalid: `uncut` restores only the root's whole failure,
+        # to its submitter; an intermediate trial's text stays on that trial, and a
+        # retry of its replacement copies a stored copy that holds none.
+        own = recorded_agent_failure(root.trial.harbor_payload or {})
+        if own is not None and own.message and failure.message == own.message:
+            # The text is the one the root stored itself, whatever its source reads now.
+            return root.trial.submitted_by
         if root.source_agent_job_id is None or (
             root.whole_is_own and whole is not None and failure.message == whole.message
         ):
@@ -408,6 +415,8 @@ async def _agent_submitter(
         source_agent_job_id = root.source_agent_job_id
     if source_agent_job_id is None:
         return None
+    # Review finding shown invalid: a grading-only trial's agent failure is read from
+    # its source agent run, never from its own, so that job's submitter owns it.
     return await session.scalar(
         sa.select(JobSubmission.submitted_by).where(
             JobSubmission.job_id == source_agent_job_id
