@@ -205,6 +205,12 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
     assert ticks["sync_workos_identities"] == 30
 
 
+def test_a_reconcile_run_loops_40_ticks_before_it_continues_as_new() -> None:
+    """The production reconcile input keeps a run near 560 events (40 loops at 14 each),
+    not 2,500, so a long-lived run's history stays short."""
+    assert reconcile_input(ALL_ROWS, "prod", 120.0).iterations_per_run == 40
+
+
 def test_the_dispatcher_nudge_is_a_signal_every_third_tick_not_a_registry_row() -> None:
     """The 30 s nudge no longer starts a child: it is the loop's own signal."""
     assert "wake_dispatcher" not in {row.method for row in ALL_ROWS}

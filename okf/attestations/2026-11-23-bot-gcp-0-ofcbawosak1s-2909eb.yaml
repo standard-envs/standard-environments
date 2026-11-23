@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/bot-gcp-0-ofcbawosak1s"
+  at: "2026-11-23T02:05:39.287217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through a dependency: analyze-board.md and temporal-orchestration.md changed. Searched campaigns.md for rebuild, Analyze board, continue-as-new and history wording, found the publish-marks-rebuild paragraph only, which the change does not alter. Searched capacity-model.md for iterations, 180 and history, found the 180 in its sizing table is a connection count and the history-length note at line 228 describes a JobWorkflow chain, not the rebuild or reconcile run. Not read in full; no claim in either note is changed by this PR."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/bot-gcp-0-ofcbawosak1s"
+  at: "2026-11-23T02:05:39.287217Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through a dependency: analyze-board.md and temporal-orchestration.md changed. Searched campaigns.md for rebuild, Analyze board, continue-as-new and history wording, found the publish-marks-rebuild paragraph only, which the change does not alter. Searched capacity-model.md for iterations, 180 and history, found the 180 in its sizing table is a connection count and the history-length note at line 228 describes a JobWorkflow chain, not the rebuild or reconcile run. Not read in full; no claim in either note is changed by this PR."
