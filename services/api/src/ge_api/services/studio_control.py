@@ -796,6 +796,9 @@ async def _refresh_loaded(
             load_request_id,
             lease_until,
             lock=True,
+            # Review (lapse is interrupted), shown invalid: the deadline ends at the
+            # lease, so a timeout is a failure to record; interrupting it would reload
+            # an endpoint that never answers and record no failure.
             allow_expired=error is not None,
         )
         if owned is None:
