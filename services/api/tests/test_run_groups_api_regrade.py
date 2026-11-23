@@ -2649,8 +2649,8 @@ async def test_a_zero_counter_one_trial_regrade_is_offered(
 async def test_a_source_only_regrade_ingest_reads_its_source_count_once(
     client, session, users, tmp_path, bundle_storage
 ) -> None:
-    """Ingesting a source-only regrade counts its source's trials once: the count the
-    ingest preloads is the one the source failure check uses, not queried again."""
+    """Ingesting a source-only regrade counts its source's trials once for both
+    consumers: the failure check and the proof decision share the preloaded count."""
     from ge_api.services.results import _TrialEvidence, ingest_trial_result
 
     group_id, tasks, jobs = await _group(
@@ -2700,7 +2700,10 @@ async def test_a_source_only_regrade_ingest_reads_its_source_count_once(
             },
             job_id=replacement.job_id,
             submitted_by=USER,
-            _evidence=_TrialEvidence(),
+            _evidence=_TrialEvidence(
+                authority="batch_attested",
+                agent_record={"n_input_tokens": 10},
+            ),
         )
     finally:
         sa.event.remove(connection.sync_connection, "before_cursor_execute", count)
