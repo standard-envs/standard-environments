@@ -30,7 +30,7 @@ RandomBench is the public custom benchmark `5253b9ff-890b-4784-934c-c3a4437184ce
 
 - [randombench-hardening.html](randombench-hardening.html) is the page itself, self-contained. Open it from disk in any browser.
 - [source/scores.json](source/scores.json) holds one entry per November benchmark: the hardest task by score, the score, who it covers and the links that show it.
-- [source/decisions.json](source/decisions.json) is the decision log the page shows at the top, one dated line per decision.
+- [source/decisions.json](source/decisions.json) is the decision log, one dated line per decision. The saved page shows only the 2026-11-21 entries; later ones are in this file alone.
 - [source/picks.json](source/picks.json) holds the hardest-task picks from public sources for the benchmarks RandomBench lacked, and the random picks for those with no public per-task score. 20 were added on 2026-11-23; the file names the two that were not and why.
 - [source/excluded.json](source/excluded.json) lists what is kept out of RandomBench and why: the 12 too-easy tasks removed on 2026-11-21, the 6 aider tasks and 7 easy tasks replaced by same-domain picks on 2026-11-23, plus aider polyglot and CyberGym. Every removed fork's runs went back to its original benchmark.
 

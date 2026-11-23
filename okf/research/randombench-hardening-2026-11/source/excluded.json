@@ -1,7 +1,7 @@
 {
  "removed_too_easy": {
   "removed_at": "2026-11-21T22:20:00Z",
-  "reason": "Every model that got a score scored 1.0. Each fork's runs went back to its original benchmark (task_run_returns) so they keep counting.",
+  "reason": "Every model that got a score scored 1.0, apart from four tasks Claude Fable 5.2 scored 0 in one run of 2026-11-14 (see their notes). Each fork's runs went back to its original benchmark (task_run_returns) so they keep counting.",
   "tasks": [
    {"benchmark": "adebench/adebench", "task": "ade-bench-airbnb002", "runs": 18, "models": 15, "scored_1": 17, "below_1": 0},
    {"benchmark": "aider-polyglot-cpp/aider-polyglot-cpp", "task": "polyglot-cpp-dnd-character", "runs": 18, "models": 15, "scored_1": 17, "below_1": 0},
