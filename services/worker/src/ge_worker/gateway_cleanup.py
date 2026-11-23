@@ -29,6 +29,7 @@ class GatewayCleanupActivities:
             try:
                 if request is not None:
                     return await self.service.run_gateway_cleanup(request)
+                activity.logger.info("gateway cleanup legacy pass (no input)")
                 await self.service.run_gateway_cleanup()
                 return None
             except GatewayCleanupRefused as refused:
