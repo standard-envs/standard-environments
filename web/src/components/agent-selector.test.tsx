@@ -5069,6 +5069,29 @@ describe("stored CLI lists (main VM)", () => {
     expect(onTargetsChange).toHaveBeenLastCalledWith([{ ...bare, providerModelId: "gpt-6.1-sol" }]);
   });
 
+  it("gives a card with no model the first model of a fresh list from another release (PR 2688 r4)", () => {
+    const pinned: RunTargetSelection = {
+      harness: "codex", harnessVersion: "0.158.0", credentialId: CREDENTIAL_ID, credentialSource: "byo_oauth",
+    };
+    const row = codex(
+      { freshness: "fresh", listedRelease: "0.159.3", models: [listed("gpt-6.1-sol"), listed("gpt-5.4")] },
+      { listedVersion: "0.158.0" },
+    );
+    const onTargetsChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[verdictOf(row)]}
+        rows={new Map([[cardRowKey(pinned), row]])}
+        onLoadAgentModels={modelsFrom([row])}
+        targets={[pinned]}
+        onTargetsChange={onTargetsChange}
+        pickHarnessVersions
+      />,
+    );
+
+    expect(onTargetsChange).toHaveBeenLastCalledWith([{ ...pinned, providerModelId: "gpt-6.1-sol" }]);
+  });
+
   it("keeps a pick the fresh stored list lacks instead of swapping in its first model (T14b)", () => {
     const { onTargetsChange } = renderCard(
       codex({ freshness: "fresh", models: [listed("gpt-5.4")], choices: ["gpt-5.4"] }),

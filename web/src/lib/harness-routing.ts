@@ -298,11 +298,17 @@ export function studioLoadNoticeText(notice: StudioLoadNotice): string {
     : `Launching will load ${notice.modelLabel} on ${notice.endpointLabel}.`;
 }
 
+/** True when the row's native list is a fresh stored list of the whole account, from any release;
+ *  enough to default a card with no model, never to prove absence (PR 2688 r4). */
+export function nativeListIsFresh(agent: AgentRosterEntry): boolean {
+  return Boolean(agent.modelCatalog.userListed) && agent.modelCatalog.freshness === "fresh";
+}
+
 /** True when the row's native list is a fresh stored list of the whole account taken at its own
  *  release, so a model absent from it is not offered (ticket 169 §2, T14b, PR 2688 r1). */
 export function nativeListIsWhole(agent: AgentRosterEntry): boolean {
   const catalog = agent.modelCatalog;
-  if (!catalog.userListed || catalog.freshness !== "fresh") return false;
+  if (!nativeListIsFresh(agent)) return false;
   const release =
     agent.listedVersion ?? agent.harnessVersions?.newestVersion ?? agent.harnessVersions?.versions[0];
   return catalog.listedRelease === undefined || catalog.listedRelease === release;

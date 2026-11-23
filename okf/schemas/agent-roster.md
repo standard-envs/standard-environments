@@ -195,7 +195,8 @@ dropdown shows a kept pick no option lists as a disabled "<model> — not offere
 than displaying a listed model the card does not hold, and an own key's model combobox heads such a
 pick "Selected model — not offered" (`notOffered`, PR 2688 r3). A native pick is kept and refused only where its list is whole and fresh
 (`nativeListIsWhole`, a stored user list taken at the row's own release: since PR 2688 r1 a
-newest-list fallback whose `listedRelease` is another release proves nothing). There a switch to another key of the same provider,
+newest-list fallback whose `listedRelease` is another release proves nothing, though since
+PR 2688 r4 a card with no model still takes its first model through `nativeListIsFresh`). There a switch to another key of the same provider,
 and `targetsOnListedModels` after a release or list change, keep the pick, and Run answers "<harness>
 <release> does not offer <model> with this credential; pick a model it lists." A partial or
 stale native page keeps ticket 169 §2: absence never refuses, and a switch takes its first

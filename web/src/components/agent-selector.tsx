@@ -33,7 +33,7 @@ import {
   freeTextSlug,
   byokRouteLabel,
   isByokRoute,
-  nativeListIsWhole,
+  nativeListIsFresh,
   OWNER_KEYS_PROVIDER,
   ownerKeysProviderLabel,
   ownerKeysRouteLabel,
@@ -134,7 +134,7 @@ function firstSelectableModel(agent: AgentRosterEntry): string | undefined {
   return firstSelectableRoute(agent)?.providerModelId;
 }
 
-/** A card with no model takes its release's stored list default once the list is fresh;
+/** A card with no model takes a fresh stored list's default, another release's included (PR 2688 r4);
  *  a pick the list lacks is kept for runTargetRefusal to name (T14b). */
 function targetsOnListedModels(
   targets: readonly RunTargetSelection[],
@@ -145,7 +145,7 @@ function targetsOnListedModels(
     const row = rows.get(cardRowKey(target));
     if (!row || target.gateway || target.providerModelId) return target;
     const agent = agentForCredential(row, target.credentialId);
-    if (!nativeListIsWhole(agent)) return target;
+    if (!nativeListIsFresh(agent)) return target;
     const fallback = firstSelectableNativeModel(agent);
     if (!fallback) return target;
     changed = true;
