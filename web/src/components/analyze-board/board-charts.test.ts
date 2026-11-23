@@ -338,6 +338,7 @@ it("draws an empty state, not a blank heatmap, for a group with no graded trials
 
 it("counts a scored refusal as its own outcome segment", () => {
   const [first] = stored.configurations;
+  /** The Scored segment's first value for *view*. */
   const scored = (view: View) =>
     ((outcomes(view, "all").opt.series as { name: string; data: { value: number }[] }[])
       .find((s) => s.name === "Scored")!.data[0].value);

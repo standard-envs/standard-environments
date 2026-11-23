@@ -1001,6 +1001,7 @@ async def test_a_scored_refusal_counts_and_is_named(client, session, users) -> N
 
     assert detail["attempts"]["refusal_count"] == 1
     assert detail["attempts"]["no_answer_count"] == 0
+    assert detail["attempts"]["scored_count"] == 2
 
 
 @pytest.mark.parametrize(

@@ -1089,7 +1089,7 @@ it("offers a group for analysis unless every slot was cancelled and no attempt e
     terminalCount: succeeded + cancelled, succeededCount: succeeded, failedCount: 0, cancelledCount: cancelled,
   });
   /** `RunGroupRead.attempts`: outcomes of the group's retained trials. */
-  const attempts = (complete: number): RunGroup["attempts"] => ({ completeCount: complete, scoredCount: complete, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: 4 });
+  const attempts = (complete: number): RunGroup["attempts"] => ({ completeCount: complete, scoredCount: complete, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, refusalCount: 0, totalCount: 4 });
   /** A child as the API writes it: `currentJobId` is null when a task has several current executions. */
   const child = (jobId: string, currentJobId: string | null): RunGroupChild => ({ taskId: "t", jobId, currentJobId, status: "cancelled" });
   const group = (p: RunGroupProgress, a: RunGroup["attempts"], children: RunGroupChild[]) => ({ progress: p, attempts: a, children });

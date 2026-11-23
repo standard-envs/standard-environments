@@ -2202,6 +2202,7 @@ describe("BenchmarkDetail runs tab", () => {
             unscoredCount: 0,
             failedCount: 0,
             noAnswerCount: 0,
+            refusalCount: 0,
             totalCount: 12,
           },
           elapsedSeconds: null,

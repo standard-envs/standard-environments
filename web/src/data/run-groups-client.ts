@@ -501,7 +501,7 @@ export interface RunGroup {
     readonly failedCount: number;
     /** Scored zeros the verifier never judged: no agent output (166). */
     readonly noAnswerCount: number;
-  readonly refusalCount?: number;
+  readonly refusalCount: number;
     readonly totalCount: number;
   };
   /** Scored trials no leaderboard can record, by reason, most trials first. */

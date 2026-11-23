@@ -651,7 +651,7 @@ function GroupRow({
                 {group.attempts.noAnswerCount > 0 ? (
                   <Chip tone="warn">{group.attempts.noAnswerCount} no answer</Chip>
                 ) : null}
-                {(group.attempts.refusalCount ?? 0) > 0 ? (
+                {group.attempts.refusalCount > 0 ? (
                   <Chip tone="warn">{group.attempts.refusalCount} refusal</Chip>
                 ) : null}
                 {group.attempts.failedCount > 0 ? (
