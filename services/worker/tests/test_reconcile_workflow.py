@@ -449,9 +449,13 @@ async def test_a_run_continues_as_new_without_losing_a_tick(temporal) -> None:
     assert 5 <= STARTED.count("every") <= 8
 
 
+# Review (PR 2469), shown invalid: one process runs one version of this loop.
+# The recorded replay locks the pre-patch commands, and this test locks a run
+# that adopts a lower count. Resuming a history recorded by the old code needs
+# a second worker version, which this suite does not start.
 async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
-    """A loop that opened on 6 ticks adopts 2 from configure and continues as new
-    there, instead of finishing the range it started with."""
+    """A loop that opened on 6 ticks adopts 2 from configure, and the run it
+    continues as new keeps that 2 instead of the range it started with."""
     STARTED.clear()
     START_NOTICES.clear()
     notice: asyncio.Queue[None] = asyncio.Queue()
@@ -475,14 +479,29 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
         await handle.signal(
             ReconcileWorkflow.configure, _input(("kept", 1), iterations=2)
         )
-        for _ in range(4):
+        seen = {handle.first_execution_run_id}
+        cuts: list[int] = []
+        for _ in range(10):
             await env.sleep(timedelta(seconds=1))
             latest = await env.client.get_workflow_handle(handle.id).describe()
-            if latest.run_id != handle.first_execution_run_id:
-                break
+            if latest.run_id not in seen:
+                seen.add(latest.run_id)
+                cuts.append(len(STARTED))
+                if len(cuts) == 2:
+                    break
         else:
-            raise AssertionError(f"still on the first run, starts={STARTED}")
-        assert len(STARTED) <= 3, STARTED
+            raise AssertionError(f"runs={len(seen)} starts={STARTED}")
+        assert cuts[0] <= 3, STARTED
+        assert cuts[1] - cuts[0] <= 2, STARTED
+        first = await env.client.get_workflow_handle(
+            handle.id, run_id=handle.first_execution_run_id
+        ).fetch_history()
+        markers = [
+            event
+            for event in first.events
+            if event.event_type == EventType.EVENT_TYPE_MARKER_RECORDED
+        ]
+        assert len(markers) == 1, len(markers)
     START_NOTICES.clear()
 
 

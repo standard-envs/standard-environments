@@ -24,8 +24,8 @@ with workflow.unsafe.imports_passed_through():
 _NOT_FOUND = "ExternalWorkflowExecutionNotFound"
 #: The housekeeping method that starts the dispatcher again (signal-with-start).
 _REVIVE = ReconcileRow("dispatcher-wake", 1, "wake_dispatcher")
-#: One id per iteration, so a run already looping adopts a lower count on its
-#: next tick and a replay of the ticks already recorded stays on the old path.
+#: Recorded only when a tick ends the run early, so a routine run adds no marker
+#: and a replay of a tick that did not break stays on the old path.
 ADOPT_ITERATION_BOUND = "reconcile-adopt-iteration-bound"
 
 
@@ -117,15 +117,14 @@ class ReconcileWorkflow:
         signal can lower it) or the server suggests it, then continue as new."""
         last = request.last_at or workflow.now()
         for i in range(request.iterations_per_run):
-            # `range` is fixed when the run starts. A per-iteration patch lets this
-            # tick adopt a lower count; a replay of an earlier tick takes the old path.
-            if workflow.patched(f"{ADOPT_ITERATION_BOUND}/{i}"):
-                if self._configured is not None:
-                    request, self._configured = self._configured, None
-                if i >= request.iterations_per_run:
-                    break
-            elif self._configured is not None:
+            if self._configured is not None:
                 request, self._configured = self._configured, None
+            # `range` is fixed when the run starts. The marker is recorded only
+            # when this tick ends the run early, so a routine run adds none.
+            if i >= request.iterations_per_run and workflow.patched(
+                ADOPT_ITERATION_BOUND
+            ):
+                break
             now = workflow.now()
             work = [
                 _start_row(request, row)
