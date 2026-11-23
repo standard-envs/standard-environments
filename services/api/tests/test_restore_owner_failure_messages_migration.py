@@ -91,6 +91,22 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
             "a",
             text=None,
         )
+        # The root's code with another retryable flag or phase is another failure, as
+        # `uncut` compares the whole failure, so the root's text is not its text.
+        ids["flag"] = _stored(
+            session,
+            _job(session, "a", retry_of_trial_id=ids["middle"]),
+            "a",
+            text=None,
+            retryable=True,
+        )
+        ids["phase"] = _stored(
+            session,
+            _job(session, "a", retry_of_trial_id=ids["middle"]),
+            "a",
+            phase="verifier",
+            text=None,
+        )
         # B's replacement failed on its own text: A's retry of it holds a cut copy of
         # that failure, so A's root text is not its text.
         ids["distinct_mid"] = _stored(
@@ -163,6 +179,8 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
         "refusal": REFUSAL,
         "code": "<absent>",
         "code_root": TEXT,
+        "flag": "<absent>",
+        "phase": "<absent>",
         "distinct_mid": "ValueError: B's own",
         "distinct_back": "<absent>",
         "verifier_mid": "grader crashed",

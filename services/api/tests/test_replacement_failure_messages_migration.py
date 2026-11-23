@@ -67,6 +67,7 @@ def _stored(
     phase: str = "agent",
     text: str | None = TEXT,
     code: str = "agent_environment_error",
+    retryable: bool = False,
 ) -> UUID:
     """A trial in *job_id* that *owner* submitted, failed in *phase* as *code*."""
     trial = _trial(
@@ -77,7 +78,7 @@ def _stored(
                 "phase": phase,
                 "code": code,
                 "message": text,
-                "retryable": False,
+                "retryable": retryable,
             },
         },
     )

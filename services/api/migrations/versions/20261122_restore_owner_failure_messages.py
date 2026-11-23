@@ -76,6 +76,10 @@ WITH RECURSIVE batch AS (
       AND rt.harbor_payload #>> '{_ge_attempt_failure,phase}' = 'agent'
       AND rt.harbor_payload #>> '{_ge_attempt_failure,code}'
           = t.harbor_payload #>> '{_ge_attempt_failure,code}'
+      -- `uncut` compares the whole failure: the batch and root hold the agent phase,
+      -- and a missing flag reads as false, as `recorded_agent_failure` does.
+      AND coalesce(rt.harbor_payload #>> '{_ge_attempt_failure,retryable}', 'false')
+          = coalesce(t.harbor_payload #>> '{_ge_attempt_failure,retryable}', 'false')
       AND jsonb_typeof(rt.harbor_payload #> '{_ge_attempt_failure,message}') = 'string'
       -- Review finding shown invalid: an own failure of the same code with no text,
       -- or a counted type alone, is stored as a cut copy is, so no row tells them
