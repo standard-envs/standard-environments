@@ -3184,10 +3184,8 @@ class ModelAdmission:
         runs: Sequence[JobSubmitRequest | RunGroupLaunchRequest] = (),
         can_be_held: bool = False,
         before_own_key_read: Callable[[], Awaitable[bool]] | None = None,
-        check_before_public_refresh: bool = False,
     ) -> ModelAdmission:
-        """Read public lists before writes and refresh a miss outside the transaction
-        after the caller's preflight, when required."""
+        """Check launch eligibility before a cold refresh or own-key listing."""
         # Review (PR 2570: an import cycle) does not hold: platform_catalogs imports
         # this module through live_changes, so this method imports it at call time,
         # as `run_group_lanes` and `run_group_retries` do. Breaking the cycle would
@@ -3200,7 +3198,7 @@ class ModelAdmission:
         self.can_be_held = can_be_held
         if catalogs is None:
             return self
-        if check_before_public_refresh and before_own_key_read is not None:
+        if before_own_key_read is not None:
             check = before_own_key_read
             checked: bool | None = None
 
@@ -3214,19 +3212,15 @@ class ModelAdmission:
             before_own_key_read = checked_own_key_read
         # Pass services, user_id and runs together for launch pricing. Public-only
         # priming takes just the session and catalog service.
-        # Review (pre-push, 0297b35e67): priming every stored list, whatever the launch
-        # uses, stands. Its fetch must come before the first write. An outage costs each
-        # submit one fetch within the gateway's 5 s deadline; a backoff would need a
-        # failure time stored on the row, as one held in memory breaks Code rule 13.
+        # Review (pre-push, 0297b35e67): eligible launches prime every stored list,
+        # whatever their provider. Fetching must precede the first write. An outage
+        # costs an eligible submit one fetch within the gateway's 5 s deadline.
+        # Backoff would need a failure time on the row (Code rule 13).
         for provider_id in _public_stored_ids(catalogs):
             snapshot = await admission_snapshot(session, provider_id)
             had_snapshot = snapshot is not None
             if snapshot is None:
-                if (
-                    check_before_public_refresh
-                    and before_own_key_read is not None
-                    and not await before_own_key_read()
-                ):
+                if before_own_key_read is not None and not await before_own_key_read():
                     return self
                 snapshot, _ = await refresh_stored_catalog(
                     session, catalogs, provider_id

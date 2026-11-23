@@ -291,7 +291,6 @@ async def join_campaign_route(
             runs=[run] if run is not None else [],
             can_be_held=can_be_held,
             before_own_key_read=before_own_key_read,
-            check_before_public_refresh=True,
         )
 
     launch = campaign_launcher(

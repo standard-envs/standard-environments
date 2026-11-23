@@ -79,9 +79,9 @@ requested round has moved, the start asks the user to refresh the leaderboard.
 A new join checks whether it can claim a task before refreshing a missing or
 expired public catalog or reading an own-key account. This read-only check runs
 at most once per request. Tasks held under the same join key qualify. The claim
-checks availability again when it writes. A pledge that needs a borrowed price while the campaign fills
-takes one fresh quote before writes, including when the pledge fills the
-campaign in that request. A start with Run
+checks availability again when it writes. A pledge that needs a borrowed price
+while the campaign fills takes one fresh quote before writes, including when
+the pledge fills the campaign in that request. A start with Run
 immediately or a join after the campaign fires can use the stored quote. A
 replayed join keeps its original quote.
 
