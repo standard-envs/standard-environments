@@ -50,6 +50,9 @@ class TrialOutcome(Base):
     #: Of a failed trial only: `system` when the job's failure reason is the platform's.
     failure_class: Mapped[str | None] = mapped_column(sa.Text)
     no_answer: Mapped[bool] = mapped_column(sa.Boolean)
+    refusal: Mapped[bool] = mapped_column(
+        sa.Boolean, server_default=sa.false(), default=False
+    )
     score_reward: Mapped[float | None] = mapped_column(sa.Float)
     display_reward: Mapped[float | None] = mapped_column(sa.Float)
     #: Whether the task's pass dimension reached 1 (the pass@k measure), not its score.

@@ -25064,6 +25064,12 @@
             "title": "No Answer Count",
             "type": "integer"
           },
+          "refusal_count": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Refusal Count",
+            "type": "integer"
+          },
           "scored_count": {
             "minimum": 0.0,
             "title": "Scored Count",

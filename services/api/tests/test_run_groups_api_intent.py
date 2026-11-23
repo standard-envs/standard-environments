@@ -720,6 +720,7 @@ async def test_the_partition_holds_with_mixed_outcomes_on_both_axes(
         "unscored_count": 0,
         "failed_count": 1,
         "no_answer_count": 0,
+        "refusal_count": 0,
         "total_count": 3,
     }
     assert body["progress"]["succeeded_count"] == 1

@@ -40,7 +40,7 @@ vi.mock("@/data/run-groups-client", async (importOriginal) => ({
   fetchRunGroup: vi.fn(async (groupId: string) => ({ groupId, submittedBy: "dev-contributor" })),
   fetchRunGroups: vi.fn(async () => ({ total: 3, items: ([[FIRST, progress(6, 0)], [SECOND, progress(6, 0)], [CANCELLED, progress(0, 6)]] as const).map(([id, counts]) => ({
     groupId: id, submittedBy: "dev-contributor", createdAt: "2026-10-12T12:00:00Z", targets: [{ harness: "codex", harnessVersion: "1", modelName: "model", modelProvider: "openai", reasoningEffort: "high" }], environment: "docker", taskSetDigest: "sha256:abc", progress: counts,
-    attempts: { completeCount: counts.succeededCount, scoredCount: counts.succeededCount, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, totalCount: counts.terminalCount }, children: [{ taskName: "code-review/ge-d02", taskVersion: id === SECOND ? 5 : 4, taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
+    attempts: { completeCount: counts.succeededCount, scoredCount: counts.succeededCount, voidCount: 0, unscoredCount: 0, failedCount: 0, noAnswerCount: 0, refusalCount: 0, totalCount: counts.terminalCount }, children: [{ taskName: "code-review/ge-d02", taskVersion: id === SECOND ? 5 : 4, taskId: FIRST, jobId: `${id}-job`, currentJobId: `${id}-job`, status: "succeeded" }],
   })) })),
 }));
 vi.mock("@/data/run-observability", async (importOriginal) => ({ ...await importOriginal<typeof import("@/data/run-observability")>(),

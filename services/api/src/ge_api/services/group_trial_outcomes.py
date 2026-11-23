@@ -21,7 +21,7 @@ from ge_api.services.trial_policy import (
     outcome_class,
     regradable_trial,
 )
-from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
 
@@ -116,11 +116,10 @@ async def void_trials_by_job(
     return voids
 
 
-async def regraded_no_answers(
-    session: AsyncSession, trial_ids: Sequence[UUID]
+async def regraded_score_reasons(
+    session: AsyncSession, trial_ids: Sequence[UUID], reason: str
 ) -> set[UUID]:
-    """The trials among *trial_ids* whose counted regrade (succeeded, unpurged and
-    completely graded, as `authoritative_trial` counts one) scored no answer."""
+    """The trials among *trial_ids* whose counted regrade scored *reason*."""
     if not trial_ids:
         return set()
     replacement = sa.orm.aliased(JobSubmission)
@@ -135,10 +134,24 @@ async def regraded_no_answers(
                 replacement.purged_at.is_(None),
                 complete_grade(Trial),
                 authoritative_trial(Trial),
-                Trial.harbor_payload[SCORE_REASON_KEY].astext == NO_ANSWER,
+                Trial.harbor_payload[SCORE_REASON_KEY].astext == reason,
             )
         )
     )
+
+
+async def regraded_no_answers(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """The trials among *trial_ids* whose counted regrade scored no answer."""
+    return await regraded_score_reasons(session, trial_ids, NO_ANSWER)
+
+
+async def regraded_refusals(
+    session: AsyncSession, trial_ids: Sequence[UUID]
+) -> set[UUID]:
+    """The trials among *trial_ids* whose counted regrade scored a refusal."""
+    return await regraded_score_reasons(session, trial_ids, REFUSAL)
 
 
 def net_of_reruns(

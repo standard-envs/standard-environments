@@ -360,6 +360,7 @@ async def test_the_start_up_pass_backfills_stored_inputs_before_projecting(
     steps = (
         "queue_stale_sentinels",
         "queue_unstarted_receipts",
+        "queue_refusal_labels",
         "queue_lineage_retained",
         "backfill_stored_inputs",
         "_project_families",

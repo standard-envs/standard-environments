@@ -230,9 +230,9 @@ SELECT * FROM ordered ORDER BY key, a, b
 OUTCOMES = (
     BASE
     + """
-SELECT config, outcome_class, coalesce(fclass, '') AS fclass, no_answer,
+SELECT config, outcome_class, coalesce(fclass, '') AS fclass, no_answer, refusal,
        count(*) AS trials, count(DISTINCT task_org || '/' || task_name) AS tasks
-  FROM o GROUP BY 1, 2, 3, 4 ORDER BY 1, 2
+  FROM o GROUP BY 1, 2, 3, 4, 5 ORDER BY 1, 2
 """
 )
 

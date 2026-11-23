@@ -621,8 +621,6 @@ function GroupRow({
           </time>
         </td>
       </tr>
-      {/* The in-app Runs guide stays as is: it only says to expand a run group, and that still holds.
-          This fixes a layout bug (#1818) and adds no feature, check or option to document. */}
       {/* Stays mounted while collapsed, as the closed details body did. The wrapper's inline-size
           containment keeps the whole panel's text out of the table's column widths. */}
       <tr data-group-panel className={cn("border-b border-border-soft align-top", expanded ? null : "hidden")}>
@@ -650,6 +648,9 @@ function GroupRow({
                 <Chip tone="ok">{group.attempts.scoredCount} scored</Chip>
                 {group.attempts.noAnswerCount > 0 ? (
                   <Chip tone="warn">{group.attempts.noAnswerCount} no answer</Chip>
+                ) : null}
+                {group.attempts.refusalCount > 0 ? (
+                  <Chip tone="warn">{group.attempts.refusalCount} refusal</Chip>
                 ) : null}
                 {group.attempts.failedCount > 0 ? (
                   <Chip tone="err">{group.attempts.failedCount} failed</Chip>

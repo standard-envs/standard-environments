@@ -197,6 +197,7 @@ export const groupWireSchema = z.object({
     unscored_count: z.number().int().nonnegative(),
     failed_count: z.number().int().nonnegative().optional().default(0),
     no_answer_count: z.number().int().nonnegative().optional().default(0),
+    refusal_count: z.number().int().nonnegative().optional().default(0),
     total_count: z.number().int().nonnegative(),
   }),
   leaderboard_unrecorded: z.array(unrecordedReasonCountWireSchema).default([]),
@@ -500,6 +501,8 @@ export interface RunGroup {
     readonly failedCount: number;
     /** Scored zeros the verifier never judged: no agent output (166). */
     readonly noAnswerCount: number;
+    /** Scored attempts whose model refused the task. */
+    readonly refusalCount: number;
     readonly totalCount: number;
   };
   /** Scored trials no leaderboard can record, by reason, most trials first. */
@@ -800,6 +803,7 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       unscoredCount: wire.attempts.unscored_count,
       failedCount: wire.attempts.failed_count,
       noAnswerCount: wire.attempts.no_answer_count,
+      refusalCount: wire.attempts.refusal_count,
       totalCount: wire.attempts.total_count,
     },
     leaderboardUnrecorded: unrecordedFromWire(wire.leaderboard_unrecorded),

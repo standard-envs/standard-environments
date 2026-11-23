@@ -97,7 +97,7 @@ export const boardSchema = z.object({
   compared: z.object({ configs: z.array(z.string()), tasks: z.number() }).optional(),
   configs: z.array(z.object({ config: z.string(), key: z.string(), value: num, mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
-  outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), fclass: z.string().nullable(), trials: z.number() })),
+  outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), refusal: z.boolean().optional().default(false), fclass: z.string().nullable(), trials: z.number() })),
   task_field: z.array(z.object({ key: z.string(), task: z.string(), mean: num, ...spread })),
   frontier: z.array(z.object({ config: z.string(), reward: num, cost: num, wall: num, cost_frontier: z.boolean(), time_frontier: z.boolean(), cost_per_tenth: num })),
   metric_field: z.array(z.object({ key: z.string(), ...spread })),

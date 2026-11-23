@@ -77,7 +77,7 @@ from ge_api.services.trial_policy import (
     counted_trial,
     outcome_class,
 )
-from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.models.trial import RewardStatus
 from ge_core.process_logging import info_line
 from ge_core.reward_map import project_reward, sentinel_scores
@@ -452,6 +452,7 @@ async def compute_family(
             ),
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)
             == NO_ANSWER,
+            "refusal": (trial.harbor_payload or {}).get(SCORE_REASON_KEY) == REFUSAL,
             "score_reward": score,
             "solved": projected.solved,
             "display_reward": display_reward(
@@ -1291,6 +1292,23 @@ async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> i
     return await _queue_families(sessions, stale)
 
 
+async def queue_refusal_labels(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue families whose stored refusal trials still carry a false outcome bit."""
+    # Review finding shown invalid: a refusal an older worker projects after this pass
+    # keeps its false bit until the family next changes or a worker restarts; catching
+    # it sooner needs a recurring scan, which Code rule 10 forbids.
+    stale = (
+        sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .where(
+            TrialOutcome.refusal.is_(False),
+            Trial.harbor_payload[SCORE_REASON_KEY].astext == REFUSAL,
+        )
+        .distinct()
+    )
+    return await _queue_families(sessions, stale)
+
+
 async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Queue each family whose stored usage still lists an earlier execution that never
     started its agent, as projected before 2026-11-02; returns how many."""
@@ -1408,8 +1426,8 @@ async def project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
 
 
 async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue the start-up families (stale sentinels, unstarted receipts, lineage-summed
-    retained usage), project every queue row, backfill pages; returns families done."""
+    """Queue the start-up families (stale sentinels, unstarted receipts, refusal labels,
+    lineage-summed retained usage), project every queue row, backfill pages."""
     # The stored inputs outcomes projected before them lack come from the stored rows,
     # a few hundred at a time, without a re-projection. First: each step below commits
     # queue rows its commit projects, which may start a rebuild or follow reading them.
@@ -1418,6 +1436,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     logger.info("queued stale sentinel families families=%d", sentinels)
     unstarted = await queue_unstarted_receipts(sessions)
     logger.info("queued unstarted receipt families families=%d", unstarted)
+    refusals = await queue_refusal_labels(sessions)
+    logger.info("queued refusal label families families=%d", refusals)
     retained = await queue_lineage_retained(sessions)
     logger.info("queued lineage retained families families=%d", retained)
     done = await _project_families(sessions, retry_failed=True)

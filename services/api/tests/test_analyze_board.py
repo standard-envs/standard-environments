@@ -88,7 +88,11 @@ from ge_api.testing import (
     statement_log,
     worker_sessions,
 )
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_OUTCOME_KEY,
+    REFUSAL,
+    SCORE_REASON_KEY,
+)
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
@@ -1154,6 +1158,24 @@ async def test_a_scored_trial_in_a_job_with_a_failure_reason_keeps_no_failure_cl
     assert {(r["outcome_class"], r["fclass"]) for r in board["outcomes"]} == {
         ("scored", "")
     }
+
+
+async def test_a_scored_refusal_is_its_own_row_in_the_boards_outcomes(session, users):
+    """A scored refusal the projector stored reaches the board's outcomes as its own
+    row, apart from the other configuration's plain scored trial."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    _, refused = await _trial(session, group, tasks[0], model="model-a", reward=0.0)
+    refused.harbor_payload = {**refused.harbor_payload, SCORE_REASON_KEY: REFUSAL}
+    await _trial(session, group, tasks[0], model="model-b", reward=1.0)
+    await session.flush()
+    await drain_score_queue(session)
+    board = await _rebuilt(session, benchmark)
+    a, b = _key(board, "model-a"), _key(board, "model-b")
+    assert {
+        (r["config"], r["outcome_class"], r["refusal"]): r["trials"]
+        for r in board["outcomes"]
+    } == {(a, "scored", True): 1, (b, "scored", False): 1}
 
 
 async def _regraded(session):

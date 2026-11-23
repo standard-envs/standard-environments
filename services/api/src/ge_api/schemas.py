@@ -1792,6 +1792,8 @@ class RunGroupAttemptsRead(BaseModel):
     #: Scored attempts whose verifier never judged because the agent produced
     #: no final output; a subset of `scored_count` (166).
     no_answer_count: int = Field(default=0, ge=0)
+    #: Scored attempts whose model refused the task; a subset of `scored_count`.
+    refusal_count: int = Field(default=0, ge=0)
     total_count: int = Field(ge=0)
 
 

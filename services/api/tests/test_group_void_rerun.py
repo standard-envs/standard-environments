@@ -45,6 +45,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_OUTCOME_KEY,
     JUDGE_CREDENTIAL_UNUSABLE,
     NO_ANSWER,
+    REFUSAL,
     SCORE_REASON_KEY,
     VERIFIER_NOT_SCORED,
 )
@@ -534,6 +535,7 @@ async def test_group_attempt_counts_net_of_reruns(client, session, users) -> Non
         "unscored_count": 0,
         "failed_count": 0,
         "no_answer_count": 0,
+        "refusal_count": 0,
         "total_count": 4,
     }
 
@@ -986,18 +988,34 @@ def test_downgrade_rewrites_void_trial_wherever_the_enum_is_stored(
     assert stored == "platform_failure"
 
 
+async def test_a_scored_refusal_counts_and_is_named(client, session, users) -> None:
+    """A scored refusal is its own run-group attempt count, not a no-answer."""
+    group_id, _, _, trials = await _group_with_voids(
+        client, session, key="refusal-scored"
+    )
+    scored = next(t for t in trials if t.exception_type is None)
+    scored.harbor_payload = {**scored.harbor_payload, SCORE_REASON_KEY: REFUSAL}
+    await session.commit()
+
+    detail = (await client.get(f"/run-groups/{group_id}", headers=as_user(USER))).json()
+
+    assert detail["attempts"]["refusal_count"] == 1
+    assert detail["attempts"]["no_answer_count"] == 0
+    assert detail["attempts"]["scored_count"] == 2
+
+
 @pytest.mark.parametrize(
-    ("no_answer", "later_failed_no_answer"),
-    [(False, False), (True, False), (False, True)],
-    ids=["scored", "no-answer", "later-failed-no-answer"],
+    ("reason", "later_failed_no_answer"),
+    [(None, False), (NO_ANSWER, False), (REFUSAL, False), (None, True)],
+    ids=["scored", "no-answer", "refusal", "later-failed-no-answer"],
 )
 async def test_regraded_void_trial_leaves_the_owed_list_and_counts_as_scored(
-    client, session, users, no_answer, later_failed_no_answer
+    client, session, users, reason, later_failed_no_answer
 ) -> None:
     """Once a trial-page regrade completes, the void trial it superseded is neither
-    listed as owed nor counted void; only the counted regrade's no-answer counts."""
+    listed as owed nor counted void; only the counted regrade's reason counts."""
     group_id, _, task, trials = await _group_with_voids(
-        client, session, key=f"void-regraded-{no_answer}-{later_failed_no_answer}"
+        client, session, key=f"void-regraded-{reason}-{later_failed_no_answer}"
     )
     ran, never_ran = (t for t in trials if t.exception_type)
     ran.harbor_payload = {
@@ -1025,8 +1043,8 @@ async def test_regraded_void_trial_leaves_the_owed_list_and_counts_as_scored(
         )
     )
     graded = _api_trial(regrade.job_id, task, 8, void=False)
-    if no_answer:
-        graded.harbor_payload = {**graded.harbor_payload, SCORE_REASON_KEY: NO_ANSWER}
+    if reason:
+        graded.harbor_payload = {**graded.harbor_payload, SCORE_REASON_KEY: reason}
     session.add(graded)
     await session.flush()
     session.add(
@@ -1074,7 +1092,8 @@ async def test_regraded_void_trial_leaves_the_owed_list_and_counts_as_scored(
     assert child["outcomes"] == {"scored": 3, "void": 1, "unscored": 0, "failed": 0}
     assert [v["trial_id"] for v in child["void_trials"]] == [str(never_ran.trial_id)]
     assert (await _state(client, group_id))["void_rerun_count"] == 1
-    assert detail["attempts"]["no_answer_count"] == (1 if no_answer else 0)
+    assert detail["attempts"]["no_answer_count"] == int(reason == NO_ANSWER)
+    assert detail["attempts"]["refusal_count"] == int(reason == REFUSAL)
 
 
 def test_an_ambiguous_target_match_pairs_no_slot() -> None:

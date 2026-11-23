@@ -45,7 +45,7 @@ from ge_api.services.score_projection import (
     projection_differences,
 )
 from ge_api.testing import plan_modes_seen
-from ge_core.harbor.attempt_outcome import NO_ANSWER, SCORE_REASON_KEY
+from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.trial import CostMeasurementSource, RewardStatus
 from ge_core.ports.identity import Role
@@ -309,6 +309,14 @@ async def test_errored_grade_is_void_and_no_answer_is_flagged(session, users):
     no_answer = await _outcome(session, blank)
     assert no_answer.no_answer and not no_answer.eligible
     assert no_answer.outcome_class == "scored"
+
+    _refused_job, refused = await _trial(session, group, task, reward=0.0)
+    refused.harbor_payload = {**refused.harbor_payload, SCORE_REASON_KEY: REFUSAL}
+    await session.flush()
+    await project_family(session, task.org, task.name)
+    refusal = await _outcome(session, refused)
+    assert refusal.refusal and not refusal.no_answer
+    assert refusal.outcome_class == "scored"
 
 
 async def test_failed_regrade_is_stored_and_the_earlier_grade_still_counts(
@@ -596,6 +604,31 @@ async def test_the_start_up_pass_projects_rows_another_transaction_left(session,
     assert await project_queued(_sessions(session)) >= 1
     assert await _queued(session, task) == []
     assert (await _outcome(session, trial)).score_reward == 0.5
+
+
+async def test_the_start_up_pass_labels_a_refusal_an_older_worker_left_unlabeled(
+    session, users
+):
+    """A stored refusal with a false outcome bit and no queue row (an older worker
+    drained the migration's) is queued and rebuilt by the start-up pass."""
+    from ge_api.services.score_projection import project_queued, queue_refusal_labels
+
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.0)
+    trial.harbor_payload = {**trial.harbor_payload, SCORE_REASON_KEY: REFUSAL}
+    await session.flush()
+    await _commit(session)
+    assert (await _outcome(session, trial)).refusal
+    await session.execute(
+        sa.update(TrialOutcome)
+        .where(TrialOutcome.trial_id == trial.trial_id)
+        .values(refusal=False)
+    )
+    assert await _queued(session, task) == []
+    # The queue rows' own commit projects them, so the count is not this test's check.
+    await project_queued(_sessions(session))
+    assert (await _outcome(session, trial)).refusal
+    assert await queue_refusal_labels(_sessions(session)) == 0
 
 
 async def test_the_counted_trial_migration_repairs_rows_the_old_rule_stored(

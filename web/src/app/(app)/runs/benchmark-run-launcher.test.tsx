@@ -37,6 +37,7 @@ const EMPTY_GROUP_DETAIL = {
     unscoredCount: 0,
     failedCount: 0,
     noAnswerCount: 0,
+    refusalCount: 0,
     totalCount: 1,
   },
   elapsedSeconds: null,

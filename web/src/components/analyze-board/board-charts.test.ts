@@ -336,6 +336,20 @@ it("draws an empty state, not a blank heatmap, for a group with no graded trials
   expect(JSON.stringify(built.opt.graphic ?? null)).toContain("No graded trials");
 });
 
+/** A scored refusal fills its own outcome segment and leaves the generic Scored one alone. */
+it("counts a scored refusal as its own outcome segment", () => {
+  const [first] = stored.configurations;
+  /** The generic Scored segment's first value. */
+  const scored = (view: View) =>
+    ((outcomes(view, "all").opt.series as { name: string; data: { value: number }[] }[])
+      .find((s) => s.name === "Scored")!.data[0].value);
+  const before = scored(patched({}));
+  const v = patched({ outcomes: [...stored.outcomes, { config: first.key, outcome_class: "scored", fclass: "", no_answer: false, refusal: true, trials: 2, tasks: 1 }] });
+  const series = outcomes(v, "all").opt.series as { name: string; data: { value: number }[] }[];
+  expect(series.find((s) => s.name === "Scored, refusal")!.data[0].value).toBe(2);
+  expect(scored(v)).toBe(before);
+});
+
 it("counts an unscored attempt in the outcome stack as its own segment", () => {
   const [first] = stored.configurations;
   const v = patched({ outcomes: [...stored.outcomes, { config: first.key, outcome_class: "unscored", fclass: "", no_answer: false, trials: 2, tasks: 1 }] });
