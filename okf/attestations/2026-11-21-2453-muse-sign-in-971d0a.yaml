@@ -135,3 +135,33 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because its source okf/architectures/run-outcome-classification.md gained a paragraph on harbor-patches#109 (a multi-step trial's mean over the configured step count). Searched the note for multi-step, step count, configured step, harbor-patches#109, min_reward and the word step: no hits. Did not read the rest of the note."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:49.535121Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:51.225483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:53.435040Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:56.738720Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:12:58.527201Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."

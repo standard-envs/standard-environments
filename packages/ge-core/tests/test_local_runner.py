@@ -2973,7 +2973,16 @@ async def test_pinned_harbor_cursor_cli_seeds_the_runner_s_login_file_and_remove
         )
         await agent.run("do the task", environment, AgentContext())
 
-    assert _CURSOR_LOGIN in uploads.values()
+    staged = next(path for path, text in uploads.items() if text == _CURSOR_LOGIN)
+    commands = [str(c.kwargs["command"]) for c in environment.exec.await_args_list]
+    ran = next(i for i, command in enumerate(commands) if "cursor-agent" in command)
+    # cursor-agent reads this path, so the staged upload must be moved there, 0600.
+    assert any(
+        f"mv {staged} " in c
+        and '"$HOME/.config/cursor/auth.json"' in c
+        and 'chmod 600 "$HOME/.config/cursor/auth.json"' in c
+        for c in commands[:ran]
+    )
     # The verifier runs in this sandbox, so the login must not outlive the CLI's run.
     assert _statements_after(environment, "cursor-agent") == [
         'rm -f "$HOME/.config/cursor/auth.json"'
