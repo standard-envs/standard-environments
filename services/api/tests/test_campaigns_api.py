@@ -1872,6 +1872,7 @@ async def test_a_cold_open_join_refreshes_before_claim_and_replay_keeps_its_quot
         if before_own_key_read is not None:
 
             async def observed_check():
+                """Record the eligibility result and return it to the primer."""
                 result = await before_own_key_read()
                 preflight_results.append(result)
                 return result

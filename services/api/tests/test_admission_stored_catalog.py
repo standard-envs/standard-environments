@@ -884,6 +884,44 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         assert (len(account_requests), len(gateway.asked)) == (account_count, 1)
 
 
+async def test_a_cold_group_replay_skips_public_pricing(
+    client, api_app, session, users
+) -> None:
+    """An existing group key replays without refreshing a missing public catalog."""
+    public = _catalog(await database_now(session), "acme/alpha")
+    await store_platform_catalog(session, "openrouter", public)
+    gateway = _Gateway(public)
+    _stored_service(api_app, session, gateway)
+    dataset_id, tasks = await _benchmark(session, count=1)
+    body = _request(dataset_id, tasks, key="cold-group-replay")
+    headers = as_user(OWNER)
+    first = await client.post("/run-groups", json=body, headers=headers)
+    assert first.status_code == 202, first.text
+    assert gateway.asked == []
+    await session.execute(
+        sa.delete(PlatformCatalog).where(PlatformCatalog.provider_id == "openrouter")
+    )
+    await session.commit()
+
+    with statement_log(session) as statements:
+        replay = await client.post("/run-groups", json=body, headers=headers)
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == first.json()["group_id"]
+    assert gateway.asked == []
+    launch_writes = [
+        statement
+        for statement in statements
+        if re.match(
+            r"\s*(?:insert into|update|delete from) "
+            r"(?:run_groups|run_group_jobs|run_group_tasks|run_group_attempt_slots|"
+            r"job_submissions)\b",
+            statement.lower(),
+        )
+    ]
+    assert launch_writes == []
+
+
 @pytest.mark.parametrize(
     "path",
     [
