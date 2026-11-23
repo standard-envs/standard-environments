@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from ge_api.db.tables import ModelEndpoint
-from ge_api.services.endpoints import effective_status
+from ge_api.services.endpoints import _invalidate_studio_lane_facts, effective_status
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.relay.plugin_protocol import (
@@ -119,6 +119,7 @@ async def decide(
             # Never back past a refresh that dated it later, as refresh_endpoint does.
             if endpoint.probed_at is None or endpoint.probed_at < now:
                 endpoint.probed_at = now
+            await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
         endpoint.status = EndpointStatus.CONNECTED
         endpoint.relay_run_id = request.run_id or None
         endpoint.last_seen_at = now

@@ -689,6 +689,7 @@ async def update_endpoint(
                 model.judge_certification_reason = (
                     "the endpoint route changed; certify again"
                 )
+        await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
     await session.flush()
     await session.refresh(endpoint, ["slot", "models"])
     return endpoint, old_ref, reprobe
@@ -1152,20 +1153,6 @@ async def _invalidate_studio_lane_facts(
     )
 
 
-def _studio_lane_facts(model: EndpointModel) -> tuple[object, ...]:
-    """Facts a live worker status can overwrite after an API refresh changes them."""
-    return (
-        model.loaded,
-        model.parallel_slots,
-        model.context_length,
-        model.training_context_length,
-        model.load_settings,
-        model.quantization,
-        model.judge_certified_at,
-        model.judge_certification_reason,
-    )
-
-
 async def refresh_endpoint(
     session: AsyncSession,
     store: SecretStore,
@@ -1286,7 +1273,7 @@ async def refresh_endpoint(
             taken.add(row.gateway_alias)
             session.add(row)
             endpoint.models.append(row)
-        lane_facts_before = _studio_lane_facts(row)
+        lane_facts_before = row.studio_lane_facts
         supports_tools = (
             probed.supports_tools
             if probed.supports_tools is not None
@@ -1426,7 +1413,7 @@ async def refresh_endpoint(
         # configuration, never what is served, so they sit outside `facts`.
         if probed.load_settings is not None:
             row.load_settings = probed.load_settings
-        if _studio_lane_facts(row) != lane_facts_before:
+        if row.studio_lane_facts != lane_facts_before:
             lane_facts_changed = True
         if existed:
             rename = _realias(
@@ -1607,6 +1594,7 @@ async def certify_endpoint_judge(
             await proxy.revoke_virtual_key(grant.token_id)
     row.judge_certified_at = datetime.now(UTC) if result.passed else None
     row.judge_certification_reason = result.reason
+    await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
     await session.flush()
     return row, result
 
@@ -1725,6 +1713,7 @@ async def declare_model_quantization(
     if row.judge_certified_at is not None and row.effective_quantization != before:
         row.judge_certified_at = None
         row.judge_certification_reason = "the served model changed; certify again"
+        await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
     await session.flush()
     return row
 
@@ -1790,6 +1779,7 @@ async def set_model_sampling(
     if row.judge_certified_at is not None:
         row.judge_certified_at = None
         row.judge_certification_reason = "the served model changed; certify again"
+        await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
     await session.flush()
     return row
 

@@ -46,3 +46,17 @@
   status: pass
   method: "Read Studio lane refresh passages against the current API invalidation and worker precheck; did not reread unrelated sections."
   details: "A failed dispatched load invalidates the fence even when all flags were already false."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T04:47:37.001554Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane and worker refresh passages against the shared fact contract, writer invalidations and real transaction witnesses; unrelated sections not reread."
+  details: "Route, certification and relay-source changes advance the fence; precheck and publication locks are distinct."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T04:47:37.001554Z"
+  kind: reread
+  status: pass
+  method: "Read the Studio lane and worker refresh passages against the shared fact contract, writer invalidations and real transaction witnesses; unrelated sections not reread."
+  details: "Route, certification and relay-source changes advance the fence; precheck and publication locks are distinct."

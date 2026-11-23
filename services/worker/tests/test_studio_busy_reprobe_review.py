@@ -1,9 +1,8 @@
-"""Compare busy-endpoint cooldowns through real admission ticks on A and main."""
+"""Busy-endpoint prechecks preserve unrelated claims across admission ticks."""
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -39,7 +38,7 @@ class BusyStatus:
         self.release = asyncio.Event()
 
     async def request(self, method: str, url: str, **kwargs) -> HttpResponse:
-        """Preserve every stored status fact so main need not write a locked model."""
+        """Return unchanged served facts while the API holds the database rows."""
         del kwargs
         assert method == "GET" and url.endswith("/v1/status")
         self.calls += 1
@@ -90,7 +89,7 @@ async def test_hold_after_probe_precheck_does_not_repeat_probes(
 
 
 async def _exercise_three_wakes(isolated_engine, tmp_path, *, hold_after_probe_started):
-    """Exercise the real cache or precheck across three ticks under one hold."""
+    """Exercise the real precheck across three ticks under one hold."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
@@ -120,10 +119,6 @@ async def _exercise_three_wakes(isolated_engine, tmp_path, *, hold_after_probe_s
     transport = BusyStatus(model_id, hold_first=hold_after_probe_started)
     settings = Settings(_env_file=None)
     secrets = LocalFileSecretStore(tmp_path / "secrets")
-    refresh_cache = {}
-    uses_process_cache = (
-        "refresh_cache" in inspect.signature(studio_admission_for_tick).parameters
-    )
 
     async def admission_tick() -> None:
         """Run one real tick with its production global admission gate and commit."""
@@ -134,14 +129,12 @@ async def _exercise_three_wakes(isolated_engine, tmp_path, *, hold_after_probe_s
                 ),
                 {"key": 0x474521},
             )
-            options = {"refresh_cache": refresh_cache} if uses_process_cache else {}
             await studio_admission_for_tick(
                 worker,
                 store=secrets,
                 settings=settings,
                 resolver=PublicResolver(),
                 transport=transport,
-                **options,
             )
             await worker.commit()
 

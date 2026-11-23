@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -142,18 +141,13 @@ async def test_api_refreshed_context_survives_a_worker_reply_matching_its_snapsh
     api_transport = _ContextStudio(_NEW_CONTEXT)
 
     async def refresh_in_worker() -> None:
-        """Use the real refresh with only its legacy cache argument adapted."""
+        """Refresh through the production path under the admission lock."""
         async with factory() as worker:
             await worker.execute(
                 sa.text(
                     "SELECT pg_advisory_xact_lock(hashtext(current_database()), :key)"
                 ),
                 {"key": 0x474521},
-            )
-            compatibility = (
-                {"refresh_cache": {}}
-                if "refresh_cache" in inspect.signature(_refresh_lane_facts).parameters
-                else {}
             )
             await _refresh_lane_facts(
                 worker,
@@ -162,7 +156,6 @@ async def test_api_refreshed_context_survives_a_worker_reply_matching_its_snapsh
                 settings=settings,
                 resolver=_PublicResolver(),
                 transport=worker_transport,
-                **compatibility,
             )
             await worker.commit()
 

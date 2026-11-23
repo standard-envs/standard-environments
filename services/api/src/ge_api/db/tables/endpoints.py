@@ -3,7 +3,9 @@ column holds a secret, and revocation is a timestamp (ticket 144)."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -21,6 +23,9 @@ from ge_core.models.sampling import (
     reasoning_choices,
 )
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
+
+if TYPE_CHECKING:
+    from ge_core.adapters.studio_control import StudioStatus
 
 
 class ModelEndpoint(Base):
@@ -299,6 +304,26 @@ class EndpointModel(Base):
         write_load_settings(self, "load_", values)
 
     @property
+    def studio_lane_facts(self) -> StudioLaneFacts:
+        """Snapshot the shared registry of facts a live Studio status can overwrite."""
+        return StudioLaneFacts(
+            **{fact.name: getattr(self, fact.name) for fact in fields(StudioLaneFacts)}
+        )
+
+    def apply_studio_lane_status(self, live: StudioStatus) -> bool:
+        """Apply the shared merge contract, reporting only a loaded-flag change."""
+        before = self.studio_lane_facts
+        updates = before.merge(
+            live,
+            model_id=self.model_id,
+            declared_quantization=self.declared_quantization,
+        )
+        for fact in fields(before):
+            if fact.name in updates:
+                setattr(self, fact.name, updates[fact.name])
+        return before.loaded != self.loaded
+
+    @property
     def reasoning_choices(self) -> tuple[str, ...]:
         """The reasoning values an owner may pick, from what the server reported."""
         return reasoning_choices(
@@ -314,4 +339,66 @@ class EndpointModel(Base):
             supports_reasoning=self.supports_reasoning,
             reasoning_style=self.reasoning_style,
             reasoning_always_on=self.reasoning_always_on,
+        )
+
+
+@dataclass(frozen=True)
+class StudioLaneFacts:
+    """One registry drives API snapshots and every worker-written Studio fact."""
+
+    loaded: bool | None
+    parallel_slots: int | None = field(metadata={"status": "parallel_slots"})
+    context_length: int | None = field(
+        metadata={"status": "context_length", "missing": "none"}
+    )
+    training_context_length: int | None = field(
+        metadata={"status": "native_context_length", "missing": "none"}
+    )
+    load_settings: LoadSettingValues = field(
+        metadata={"status": "load_settings", "missing": "none"}
+    )
+    quantization: str | None = field(
+        metadata={"status": "gguf_variant", "missing": "empty"}
+    )
+    judge_certified_at: datetime | None
+    judge_certification_reason: str | None
+
+    def merge(
+        self,
+        live: StudioStatus,
+        *,
+        model_id: str,
+        declared_quantization: str | None,
+    ) -> dict[str, Any]:
+        """Preserve absent facts and invalidate a certificate on served-fact drift."""
+        updates: dict[str, Any] = {"loaded": model_id == live.active_model}
+        if not updates["loaded"]:
+            return updates
+        for fact in fields(self):
+            source = fact.metadata.get("status")
+            if source is None:
+                continue
+            value = getattr(live, source)
+            missing = fact.metadata.get("missing")
+            if (missing == "none" and value is None) or (
+                missing == "empty" and not value
+            ):
+                continue
+            updates[fact.name] = value
+        merged = replace(self, **updates)
+        if self.judge_certified_at is not None and self.served_facts(
+            declared_quantization
+        ) != merged.served_facts(declared_quantization):
+            updates.update(
+                judge_certified_at=None,
+                judge_certification_reason="the served model changed; certify again",
+            )
+        return updates
+
+    def served_facts(self, declared_quantization: str | None) -> tuple[object, ...]:
+        """Context and effective build define certification, not slots or settings."""
+        return (
+            self.context_length,
+            self.training_context_length,
+            self.quantization or declared_quantization,
         )

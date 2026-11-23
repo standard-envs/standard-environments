@@ -373,46 +373,9 @@ def _apply_lane_status(models: Collection[EndpointModel], live: StudioStatus) ->
     """Merge a fenced status and report whether its loaded flags changed."""
     changed = False
     for model in models:
-        loaded = model.model_id == live.active_model
-        changed = changed or model.loaded != loaded
-        model.loaded = loaded
-        if model.loaded:
-            served_before = _served_facts(model)
-            model.parallel_slots = live.parallel_slots
-            if live.context_length is not None:
-                model.context_length = live.context_length
-            if live.native_context_length is not None:
-                model.training_context_length = live.native_context_length
-            # Review (admitting on settings an unusable report left stale): a
-            # report is unusable only with a control character in an argument or
-            # over 32,768 characters of them, which takes a hand-built command line.
-            # The stored values stand, as when the server cannot be reached at all.
-            if live.load_settings is not None:
-                model.load_settings = live.load_settings
-            # The active build too, so a reload from Studio's own UI to
-            # another variant is visible to the frozen-route check (PR 479).
-            if live.gguf_variant and live.gguf_variant != model.quantization:
-                model.quantization = live.gguf_variant
-            # As the full refresh does: a changed context or build voids the cert.
-            if (
-                model.judge_certified_at is not None
-                and _served_facts(model) != served_before
-            ):
-                model.judge_certified_at = None
-                model.judge_certification_reason = (
-                    "the served model changed; certify again"
-                )
+        loaded_changed = model.apply_studio_lane_status(live)
+        changed = changed or loaded_changed
     return changed
-
-
-def _served_facts(model: EndpointModel) -> tuple[object, ...]:
-    """The live-refreshed facts whose change voids a judge certification; lanes are
-    left out, since more or fewer slots do not change how the judge grades."""
-    return (
-        model.context_length,
-        model.training_context_length,
-        model.effective_quantization,
-    )
 
 
 def _auto_load_options(model: EndpointModel) -> StudioLoadOptions:

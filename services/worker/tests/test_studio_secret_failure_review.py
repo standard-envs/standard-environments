@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import inspect
 from uuid import uuid4
 
 import sqlalchemy as sa
@@ -51,7 +50,7 @@ class _UnreachedTransport:
 async def test_secret_store_failure_does_not_abort_successive_admission_ticks(
     isolated_engine,
 ) -> None:
-    """Main aborts once then throttles; repeated failure must not starve a claim."""
+    """Credential failure must not abort either admission tick or starve a claim."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=False
     )
@@ -78,8 +77,6 @@ async def test_secret_store_failure_does_not_abort_successive_admission_ticks(
 
     secrets = _FailingSecretStore()
     settings = Settings(_env_file=None)
-    legacy = "refresh_cache" in inspect.signature(studio_admission_for_tick).parameters
-    refresh_cache = {}
     failures = []
     claimed_ids = []
     for tick in range(2):
@@ -92,14 +89,12 @@ async def test_secret_store_failure_does_not_abort_successive_admission_ticks(
                     ),
                     {"key": 0x474521},
                 )
-                options = {"refresh_cache": refresh_cache} if legacy else {}
                 admission = await studio_admission_for_tick(
                     worker,
                     store=secrets,
                     settings=settings,
                     resolver=_PublicResolver(),
                     transport=_UnreachedTransport(),
-                    **options,
                 )
                 claimed = await store.claim(
                     worker,
@@ -113,9 +108,8 @@ async def test_secret_store_failure_does_not_abort_successive_admission_ticks(
             assert str(exc) == "KMS decrypt backend unavailable"
             failures.append(tick)
 
-    print(f"legacy={legacy} failed_ticks={failures} secret_gets={secrets.calls}")
-    if legacy:
-        assert failures == [0], "main must fail once, then skip its cached failure"
+    print(f"failed_ticks={failures} secret_gets={secrets.calls}")
+    assert failures == [], "a credential outage must not abort either tick"
     assert 1 not in failures, "the same credential failure aborted the second tick"
     assert claimed_ids == [unrelated_id]
     assert secrets.calls == 1

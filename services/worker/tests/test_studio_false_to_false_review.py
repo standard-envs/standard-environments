@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import json
 from datetime import UTC, datetime
 from uuid import uuid4
@@ -157,11 +156,6 @@ async def test_failed_dispatched_load_fences_old_status_when_flags_were_already_
                 ),
                 {"key": 0x474521},
             )
-            compatibility = (
-                {"refresh_cache": {}}
-                if "refresh_cache" in inspect.signature(_refresh_lane_facts).parameters
-                else {}
-            )
             await _refresh_lane_facts(
                 worker,
                 {endpoint_id},
@@ -169,7 +163,6 @@ async def test_failed_dispatched_load_fences_old_status_when_flags_were_already_
                 settings=settings,
                 resolver=_PublicResolver(),
                 transport=held_status,
-                **compatibility,
             )
             await worker.commit()
 
