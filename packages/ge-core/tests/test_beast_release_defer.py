@@ -6,7 +6,10 @@ from __future__ import annotations
 import ast
 import os
 import re
+import shlex
+import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -17,6 +20,17 @@ SCRIPT = ROOT / "infra" / "beast" / "release.sh"
 MAIN = ROOT / "services" / "orchestrator" / "src" / "ge_orchestrator" / "main.py"
 OLD = "a" * 40
 NEW = "b" * 40
+
+
+def _private_jq(bin_dir: Path) -> None:
+    """Expose this machine's jq on the unit's private PATH.
+    That PATH is only /usr/bin:/bin, which has no Homebrew jq."""
+    found = shutil.which("jq")
+    if found is None:
+        return
+    tool = bin_dir / "jq"
+    tool.write_text(f'#!/usr/bin/env bash\nexec {shlex.quote(found)} "$@"\n')
+    tool.chmod(0o755)
 
 
 def _bash() -> str:
@@ -115,6 +129,7 @@ class Box:
         for name, body in STUBS.items():
             (bin_dir / name).write_text(body)
             (bin_dir / name).chmod(0o755)
+        _private_jq(bin_dir)
         env = self.home / ".config" / "ge" / "orchestrator.env"
         env.parent.mkdir(parents=True)
         env.write_text(
@@ -185,6 +200,33 @@ def test_an_idle_worker_is_released_at_once(box: Box) -> None:
     assert box.calls("systemctl --user restart ge-dataset-orchestrator")
     assert not box.calls("systemd-run")
     assert box.pending is None
+
+
+def test_an_idle_release_finds_jq_when_the_restricted_path_has_none(
+    box: Box, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing runs when the unit PATH has no jq.
+    The private bin holds the jq installed on this machine."""
+    tools = box.root / "no-jq"
+    tools.mkdir()
+    for directory in (Path("/bin"), Path("/usr/bin")):
+        for entry in directory.iterdir():
+            if entry.name == "jq":
+                continue
+            dest = tools / entry.name
+            if not dest.exists():
+                dest.symlink_to(entry)
+    original = _env
+
+    def hidden(found: Box) -> dict[str, str]:
+        env = original(found)
+        env["PATH"] = str(tools)
+        return env
+
+    monkeypatch.setattr(sys.modules[__name__], "_env", hidden)
+    result = box.run(NEW)
+
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_a_release_waits_for_an_open_run_and_touches_nothing(box: Box) -> None:
