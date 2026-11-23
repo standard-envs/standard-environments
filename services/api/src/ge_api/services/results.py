@@ -49,7 +49,7 @@ import hmac
 import json
 import logging
 import math
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from functools import partial
@@ -1104,6 +1104,7 @@ async def _backfill_replayed_usage(
     """Backfill derived usage after receipt validation; preserve grades and costs.
     Copy a known write total onto a null row, except a routed gateway snapshot."""
     changed = False
+    digests: list[tuple[Mapping[str, Any] | None, str | None, Sequence[str]]] = []
     has_model_route = (
         await session.scalar(
             sa.select(JobModelRoute.job_id).where(JobModelRoute.job_id == job.job_id)
@@ -1138,14 +1139,16 @@ async def _backfill_replayed_usage(
             owned[RETAINED_REASONING_EFFORTS_KEY] = list(
                 candidate.evidence.reasoning_efforts
             )
-        # Trial row first, as ingest writes them, so the digest row never locks first.
+        # Every trial row before any digest row: a digest held to the commit must
+        # never be held while this waits on a trial.
         await patch_payload(session, trial, owned)
         if candidate.evidence.reasoning_efforts:
-            await record_default_efforts(
-                session,
-                trial.evaluation_config,
-                trial.evaluation_config_digest,
-                candidate.evidence.reasoning_efforts,
+            digests.append(
+                (
+                    trial.evaluation_config,
+                    trial.evaluation_config_digest,
+                    candidate.evidence.reasoning_efforts,
+                )
             )
         attribution = await session.get(CostAttribution, trial.trial_id)
         preserve_routed_null = (
@@ -1167,6 +1170,8 @@ async def _backfill_replayed_usage(
             if written is not None:
                 attribution.n_cache_write_tokens = written
         changed = True
+    for config, digest, efforts in digests:
+        await record_default_efforts(session, config, digest, efforts)
     if not changed:
         return
     await session.flush()

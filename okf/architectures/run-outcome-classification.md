@@ -1152,7 +1152,8 @@ digest rows, then marks every stored page that shows a default effort for a rebu
 already holds levels is not read again; they are copied to its digest. A replay records a trial's
 levels under its digest the same way, and both write the trial's row before its digest row, as
 ingest does, so no two of them lock the rows in opposite orders. The backfill commits each row
-alone, so it never holds a digest row while it waits for a later trial's lock.
+alone, so it never holds a digest row while it waits for a later trial's lock, and a replay,
+which commits once, writes every trial's row before any digest row for the same reason.
 
 The run list (`list_runs`, `GET /runs`) leaves out a run whose files an admin
 purged (`job_submissions.purged_at`, ticket 455) unless `include_purged=true`.
