@@ -30,7 +30,9 @@ def upgrade() -> None:
         "trial_outcomes",
         sa.Column("refusal", sa.Boolean(), server_default=sa.false(), nullable=False),
     )
-    op.execute(QUEUE_REFUSAL_FAMILIES)
+    # Commit the ADD COLUMN lock, then queue outside that transaction.
+    with op.get_context().autocommit_block():
+        op.execute(QUEUE_REFUSAL_FAMILIES)
 
 
 def downgrade() -> None:

@@ -1292,6 +1292,20 @@ async def queue_stale_sentinels(sessions: async_sessionmaker[AsyncSession]) -> i
     return await _queue_families(sessions, stale)
 
 
+async def queue_refusal_labels(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue families whose stored refusal trials still carry a false outcome bit."""
+    stale = (
+        sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .where(
+            TrialOutcome.refusal.is_(False),
+            Trial.harbor_payload[SCORE_REASON_KEY].astext == REFUSAL,
+        )
+        .distinct()
+    )
+    return await _queue_families(sessions, stale)
+
+
 async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Queue each family whose stored usage still lists an earlier execution that never
     started its agent, as projected before 2026-11-02; returns how many."""
@@ -1419,6 +1433,8 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     logger.info("queued stale sentinel families families=%d", sentinels)
     unstarted = await queue_unstarted_receipts(sessions)
     logger.info("queued unstarted receipt families families=%d", unstarted)
+    refusals = await queue_refusal_labels(sessions)
+    logger.info("queued refusal label families families=%d", refusals)
     retained = await queue_lineage_retained(sessions)
     logger.info("queued lineage retained families families=%d", retained)
     done = await _project_families(sessions, retry_failed=True)
