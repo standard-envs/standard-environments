@@ -1364,8 +1364,10 @@ gateway catalog, the key is not the submitter's OpenRouter key, the launch names
 `credential_id`, a cloud VM cannot dial the gateway (`gateway_when_reachable` checks
 gcpbatch only, as admission does, so local Docker is never held back), the own-key budget
 (`_launch_estimate_usd`, whose blended floor can exceed the direct quote) fails the spend
-ceiling, or `_litellm_byok_intent` refuses it (no fresh price, a platform-billed judge, an
-unrunnable key): `submit_task_job` then drops the redirect and runs the order direct. A run
+ceiling, an active direct job of the same order is still running (it is replayed as it
+started, never refused as a changed gateway intent), or `_litellm_byok_intent` refuses it
+(no fresh price, a platform-billed judge, an unrunnable key): `submit_task_job` then drops
+the redirect and runs the order direct. A run
 group's aggregate ceiling check still sums each job's stored estimate, so several redirected
 jobs can pass one by one and fail together where direct jobs would pass; that case is left
 open.

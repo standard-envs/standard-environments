@@ -3560,3 +3560,83 @@ async def test_a_dev_cannot_retry_a_group_another_user_launched_when_hosted(
     assert response.json()["detail"] == (
         "only the owner retries a run group someone else launched"
     )
+
+
+@pytest.mark.parametrize(
+    ("gateway_url", "reachable"),
+    [("http://34.1.2.3:4000", True), ("http://127.0.0.1:4000", False)],
+)
+async def test_a_group_child_is_handed_the_gateway_only_where_its_vm_can_dial_it(
+    client, session, users, monkeypatch, fake_catalogs, gateway_url, reachable
+) -> None:
+    """1610: each child submits with the gateway lifecycle an unasked redirect needs,
+    and without it where a cloud VM could not reach the gateway."""
+    from ge_api.routers import run_groups as run_groups_router
+
+    del fake_catalogs
+    lifecycle = object()
+    app = client._transport.app  # type: ignore[attr-defined]
+    services = app.state.services
+    app.state.services = replace(
+        services,
+        gateway_route_lifecycle=lifecycle,
+        settings=services.settings.model_copy(
+            update={
+                "meter": services.settings.meter.model_copy(
+                    update={"litellm_runtime_base_url": gateway_url}
+                )
+            }
+        ),
+    )
+    dataset_id, tasks = await _benchmark(session, count=1)
+    credential = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openai",
+            "kind": "api_key",
+            "label": "group_gateway_handoff",
+            "secret": "sk-proj-" + "A7zQp9m" * 7,
+        },
+        headers=as_user(USER),
+    )
+    assert credential.status_code == 201, credential.text
+    await _listed_codex(
+        session, credential.json()["credential_id"], slugs=["gpt-5.4-mini"]
+    )
+
+    async def resolved_sandboxes(_selection, *, tasks, **_kwargs):
+        return [("gcpbatch", {"project_id": "p", "region": "r"}) for _ in tasks]
+
+    handed = []
+    real_submit = run_groups_router.submit_task_job
+
+    async def spy(*args, **kwargs):
+        handed.append(kwargs["gateway_lifecycle"])
+        return await real_submit(*args, **kwargs)
+
+    _stub_lane_reasons(monkeypatch, "gcpbatch", [])
+    monkeypatch.setattr(
+        "ge_api.routers.run_groups.resolve_run_group_sandboxes", resolved_sandboxes
+    )
+    monkeypatch.setattr(run_groups_router, "submit_task_job", spy)
+    response = await client.post(
+        "/run-groups",
+        json={
+            "dataset_id": str(dataset_id),
+            "selection": {"mode": "subset", "task_ids": [str(tasks[0].task_id)]},
+            "idempotency_key": "gateway-handoff",
+            "run": {
+                "agents": ["codex"],
+                "models": ["openai/gpt-5.4-mini"],
+                "sandbox": {
+                    "provider": "gcpbatch",
+                    "project_id": "requested-project",
+                    "region": "us-central1",
+                },
+            },
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 202, response.text
+    assert handed == [lifecycle if reachable else None]

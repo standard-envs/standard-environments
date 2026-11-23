@@ -1338,8 +1338,8 @@ def _own_key_gateway_model(
         or not all(direct_route_records_no_provider(t.harness) for t in targets)
     ):
         return None
-    named = {own_key_model(row, target.provider_model_id) for target in targets}
-    model = named.pop() if len(named) == 1 else None
+    model_names = {own_key_model(row, target.provider_model_id) for target in targets}
+    model = model_names.pop() if len(model_names) == 1 else None
     if model is None:
         return None
     try:
@@ -1361,8 +1361,8 @@ def _own_key_gateway_model(
         ]
     except (LaunchOptionRefused, ImportError, ValueError):
         return None
-    named = set(agent_options or ())
-    return model if all(named <= names for names in carried) else None
+    option_names = set(agent_options or ())
+    return model if all(option_names <= names for names in carried) else None
 
 
 async def _gateway_lists_the_options(
@@ -4590,10 +4590,19 @@ async def submit_task_job(
             trial_count=n_attempts * len(normalized_targets),
             judge_selector=judge_selector,
         )[1]
-        if not (
-            await meter.check_ceiling(user_id=submitted_by, estimated_usd=redirect_usd)
-        ).allowed:
-            # The own-key budget is the higher quote; the direct route may still fit.
+        direct_replay = (
+            replay_active is not None and replay_active.gateway_route is None
+        )
+        if (
+            direct_replay
+            or not (
+                await meter.check_ceiling(
+                    user_id=submitted_by, estimated_usd=redirect_usd
+                )
+            ).allowed
+        ):
+            # An active direct job replays as it started, and the own-key budget is
+            # the higher quote, so the direct route may still fit.
             gateway_intent = None
     if redirected and gateway_intent is None:
         # The redirect adds no refusal: what the own-key route would refuse runs direct.

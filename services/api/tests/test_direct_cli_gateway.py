@@ -22,7 +22,7 @@ from test_jobs_api import (  # noqa: F401  (task is a fixture)
 from ge_api.db.tables import JobGatewayRoute, JobModelRoute, UserCredential
 from ge_api.deps import get_harness_registry
 from ge_api.services.credentials import register_credential
-from ge_api.services.jobs import _own_key_gateway_model
+from ge_api.services.jobs import JobSubmissionRefused, _own_key_gateway_model
 from ge_api.services.sandbox import gateway_when_reachable
 from ge_api.testing import as_user
 from ge_core.adapters.model_catalogs import GatewayCatalogSource, ModelCatalogService
@@ -240,11 +240,17 @@ async def test_with_own_key_routing_off_the_cli_stays_direct(
     assert direct is not None
 
 
-async def test_a_level_named_the_direct_way_carries_over_to_the_gateway(
-    client, api_app, session, task, tmp_path
+async def test_a_catalog_the_gateway_cannot_read_leaves_the_order_direct(
+    client, api_app, session, task, tmp_path, monkeypatch
 ) -> None:
-    """A launch valid direct stays valid after the redirect, never refused for it."""
+    """A refused catalog lookup is the redirect's miss, never a 409 for the order."""
+
+    async def refuse(*_args, **_kwargs):
+        """Stand in for a gateway catalog that cannot be read right now."""
+        raise JobSubmissionRefused("the gateway catalog cannot be read")
+
     credential = await _own_key(api_app, session, tmp_path)
+    monkeypatch.setattr("ge_api.services.jobs.gateway_option_models", refuse)
 
     response = await _submit(
         client,
@@ -256,8 +262,30 @@ async def test_a_level_named_the_direct_way_carries_over_to_the_gateway(
 
     assert response.status_code == 202, response.text
     gateway, direct = await _routes(session, response)
-    assert direct is None
-    assert gateway is not None
+    assert gateway is None
+    assert direct is not None
+
+
+async def test_an_active_direct_run_is_replayed_not_refused_after_the_switch_on(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """Sending an order again while its direct job runs replays it, never a 409."""
+    credential = await _own_key(api_app, session, tmp_path, switch=False)
+    order = (client, task, credential, [("goose", MODEL)])
+    first = await _submit(*order, agent_options={"reasoning_effort": "high"})
+    assert first.status_code == 202, first.text
+    services = api_app.state.services
+    api_app.state.services = replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+    )
+
+    again = await _submit(*order, agent_options={"reasoning_effort": "high"})
+
+    assert again.status_code == 202, again.text
+    assert again.json()["job_id"] == first.json()["job_id"]
 
 
 async def test_a_level_the_gateway_catalog_does_not_list_stays_direct(
