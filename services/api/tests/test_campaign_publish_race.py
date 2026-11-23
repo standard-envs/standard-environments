@@ -169,6 +169,22 @@ async def _set_digest(race_sessions, campaign_id: UUID, digest: str) -> None:
         await writer.commit()
 
 
+async def _set_version(race_sessions, campaign_id: UUID, version: str) -> None:
+    """Commit *version* as the harness version of every trial of a campaign."""
+    async with race_sessions() as writer:
+        trial_ids = sa.select(CampaignTask.trial_id).where(
+            CampaignTask.campaign_id == campaign_id
+        )
+        for trial in await writer.scalars(
+            sa.select(Trial).where(Trial.trial_id.in_(trial_ids))
+        ):
+            trial.evaluation_config = {
+                **(trial.evaluation_config or {}),
+                "harness_version": version,
+            }
+        await writer.commit()
+
+
 @pytest.mark.parametrize("kind", ["library", "community"])
 async def test_concurrent_publishers_stamp_a_campaign_once(
     race_sessions, api_app, fake_catalogs, kind
@@ -468,6 +484,44 @@ async def test_staged_library_publish_rolls_back_when_marked_before_campaign_loc
         campaign = await _fresh_campaign(verify, started)
         assert (campaign.published_at, campaign.publish_error) == (second_at, None)
         assert await _community(verify, dataset_id) is not None
+
+
+async def test_a_setup_changed_after_staging_rolls_back_and_the_next_sweep_publishes_it(
+    race_sessions, api_app, fake_catalogs, monkeypatch
+) -> None:
+    """Every trial moved to another harness version after the group is staged, before
+    the campaign lock, rolls the group back; the next sweep publishes the new one."""
+    started, dataset_id, _ = await _race_library(race_sessions, api_app, fake_catalogs)
+    campaign_id = UUID(started["campaign_id"])
+    first_at = datetime(2026, 11, 19, 18, 0, tzinfo=UTC)
+    second_at = datetime(2026, 11, 19, 18, 5, tzinfo=UTC)
+    real_mark = campaign_reconcile.mark_dataset_boards
+
+    async def mark_then_rekey(session, ds_id, groups) -> None:
+        """Stage the boards' marks, then move every trial to another harness version."""
+        await real_mark(session, ds_id, groups)
+        await _set_version(race_sessions, campaign_id, EARLIER_VERSION)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_reconcile, "mark_dataset_boards", mark_then_rekey)
+        async with race_sessions() as s1:
+            assert await _publish(s1, first_at) == 0
+    async with race_sessions() as verify:
+        campaign = await _fresh_campaign(verify, started)
+        assert (campaign.published_at, campaign.publish_error) == (None, None)
+        assert await _community(verify, dataset_id) is None
+        marks = await verify.scalar(
+            sa.select(sa.func.count()).select_from(AnalyzeBoardPart)
+        )
+        assert marks == 0
+    async with race_sessions() as s2:
+        assert await _publish(s2, second_at) == 1
+    async with race_sessions() as verify:
+        campaign = await _fresh_campaign(verify, started)
+        assert campaign.published_at == second_at
+        group = await _community(verify, dataset_id)
+        assert group is not None
+        assert group.definition["harness_versions"] == {"codex": [EARLIER_VERSION]}
 
 
 async def test_a_campaign_ready_only_under_the_lock_waits_for_the_next_sweep(
