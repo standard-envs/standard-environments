@@ -78,6 +78,15 @@ def error_group_marker(out: Path) -> str | None:
     return f"Error-Group: {names[0]}" if len(names) == 1 else None
 
 
+class OpenPullRequestRefused(RuntimeError):
+    """An open pull request could not be updated; it keeps its URL for the outcome."""
+
+    def __init__(self, message: str, url: str) -> None:
+        """Carry the found URL beside the failure."""
+        super().__init__(message)
+        self.url = url
+
+
 def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body: str) -> str:
     """The branch's open pull request, opened now when it has none; its URL."""
     found = _gh(
@@ -86,10 +95,11 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
     if found.returncode == 0 and found.stdout.strip():
         current = _gh(repo, "pr", "view", branch, "--repo", target.repo, "--json", "body", "-q", ".body")
         if current.returncode != 0:
-            raise RuntimeError(f"gh pr view body failed: {current.stderr.strip()}")
+            raise OpenPullRequestRefused(f"gh pr view body failed: {current.stderr.strip()}", found.stdout.strip())
         marker = re.search(r"(?m)^Error-Group:.*$", body)
         existing = current.stdout
-        cleaned = re.sub(r"(?m)^[ \t]*Error-Group:[^\n]*(?:\n|$)", "", existing).rstrip()
+        # Only the trailing marker is ours; a body may quote `Error-Group:` in prose.
+        cleaned = re.sub(r"(?m)^[ \t]*Error-Group:[^\n]*[ \t]*\n?\Z", "", existing.rstrip("\n")).rstrip()
         wanted = f"{cleaned}\n\n{marker.group(0)}\n" if marker else f"{cleaned}\n"
         if wanted.rstrip("\n") != existing.rstrip("\n"):
             edited = _gh(
@@ -97,7 +107,7 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
                 stdin=wanted,
             )  # fmt: skip
             if edited.returncode != 0:
-                raise RuntimeError(f"gh pr edit failed: {edited.stderr.strip()}")
+                raise OpenPullRequestRefused(f"gh pr edit failed: {edited.stderr.strip()}", found.stdout.strip())
         return found.stdout.strip()
     made = _gh(
         repo, "pr", "create", "--repo", target.repo, "--base", target.default_branch, "--head", branch,
@@ -150,6 +160,9 @@ def publish(
         return _write(out, Outcome(state="needs_you", branch=branch, note=_tail(log, "the push failed")))
     try:
         url = _open_pull_request(repo, target, branch, title, body)
+    except OpenPullRequestRefused as error:
+        # The branch is pushed and the PR exists; keep its URL for the next Run again.
+        return _write(out, Outcome(state="needs_you", branch=branch, pr_url=error.url, note=redact(str(error))))
     except RuntimeError as error:
         # The branch is pushed, so Run again continues it and opens the pull request then.
         return _write(out, Outcome(state="needs_you", branch=branch, note=redact(str(error))))

@@ -30,6 +30,8 @@ class FakeGh:
         self.signed_in = True
         self.open_url = ""
         self.open_body = ""
+        self.body_fail = ""
+        self.edit_fail = ""
 
     def __call__(self, repo, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
         """Record the call and answer it the way `gh` prints."""
@@ -38,8 +40,12 @@ class FakeGh:
             return subprocess.CompletedProcess(args, 0 if self.signed_in else 1, "", "")
         if args[:2] == ("pr", "view"):
             if "--json" in args and "body" in args:
-                return subprocess.CompletedProcess(args, 0, self.open_body + "\n", "")
+                return subprocess.CompletedProcess(
+                    args, 0 if not self.body_fail else 1, self.open_body + "\n", self.body_fail
+                )
             return subprocess.CompletedProcess(args, 0 if self.open_url else 1, self.open_url + "\n", "")
+        if args[:2] == ("pr", "edit") and self.edit_fail:
+            return subprocess.CompletedProcess(args, 1, "", self.edit_fail)
         return subprocess.CompletedProcess(args, 0, f"Creating pull request\n{URL}\n", "")
 
     def created(self) -> list[str | None]:
@@ -210,6 +216,44 @@ def test_publish_puts_the_marker_on_an_already_open_pull_request(repo, run_dir, 
     publish_in(repo, run_dir, target)
     edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
     assert "old" not in edited[-1] and "keep this text" in edited[-1]
+
+
+def test_an_open_pr_keeps_a_marker_like_line_in_prose(repo, run_dir, target, signed_in, gh):
+    """Only the trailing marker is the deploy's; a reproduction snippet keeps its text."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = "## Existing\n\n```\nError-Group: none in preview\n```\n\nError-Group: projects/p/groups/old\n"
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert "Error-Group: none in preview" in edited[-1]
+    assert "projects/p/groups/old" not in edited[-1]
+    assert edited[-1].rstrip().endswith("Error-Group: projects/p/groups/abc123")
+
+
+def test_an_open_pr_read_failure_keeps_the_url(repo, run_dir, target, signed_in, gh):
+    """A body that cannot be read leaves the run needing the user, but the PR URL is known."""
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.body_fail = "HTTP 502"
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "needs_you" and outcome.pr_url == URL
+    assert "gh pr view body failed" in outcome.note and "HTTP 502" in outcome.note
+
+
+def test_an_open_pr_edit_failure_keeps_the_url(repo, run_dir, target, signed_in, gh):
+    """A failed edit also keeps the opened PR's URL in the needs_you outcome."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.edit_fail = "HTTP 422"
+    outcome = publish_in(repo, run_dir, target)
+    assert outcome.state == "needs_you" and outcome.pr_url == URL
+    assert "gh pr edit failed" in outcome.note and "HTTP 422" in outcome.note
 
 
 def test_publish_appends_no_marker_for_no_or_many_groups(repo, run_dir, target, signed_in, gh):

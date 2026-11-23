@@ -1329,3 +1329,93 @@ def test_resolver_read_object_treats_every_listing_error_as_unreadable(
         text=True,
     )
     assert absent.returncode == 0
+
+    # A resource name containing 404 is a failed listing, not an absent object.
+    named = subprocess.run(
+        ["bash", "-c", f"{helper}\nread_object gs://bucket/object"],
+        env={
+            **os.environ,
+            "GCLOUD_LISTING": "Permission denied for gs://bucket/404-report",
+        },
+        capture_output=True,
+        text=True,
+    )
+    assert named.returncode == 1
+
+
+def test_the_retry_branch_copies_the_marked_checkpoint_to_the_fresh_object(
+    tmp_path: Path,
+) -> None:
+    """A failed resolver token copies the marked checkpoint to the fresh object."""
+    (resolve,) = [
+        step
+        for step in _workflow()["jobs"]["apply"]["steps"]
+        if step.get("name") == "Resolve the Error Reporting group a merged fix names"
+    ]
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "calls.log"
+    group = "projects/p/groups/g1"
+
+    def stub(name: str, body: str) -> None:
+        """A PATH entry for *name* running *body* under sh."""
+        path = bin_dir / name
+        path.write_text(f"#!/bin/sh\n{body}\n")
+        path.chmod(0o755)
+
+    stub(
+        "gh",
+        'case "$*" in\n'
+        '  *graphql*) echo \'{"editors": [], "more": false, "cursor": null}\' ;;\n'
+        '  *commits*) echo \'[{"number": 1, "author": "o", "body": '
+        f'"Error-Group: {group}"}}]\' ;;\n'
+        "esac",
+    )
+    stub(
+        "uv",
+        f"""out=""
+retry=false
+for arg in "$@"; do
+  if [ "$retry" = true ]; then out="$arg"; retry=false; fi
+  case "$arg" in
+    --write-checkpoint|--mark-retry) retry=true; mark="$arg" ;;
+  esac
+done
+case "$*" in
+  *--commits*) echo abc ;;
+  *--trusted-pulls*) echo {group} ;;
+  *--write-checkpoint*) printf '%s\\n' {group} > "$out" ;;
+  *--mark-retry*) echo retry >> "$out"; echo mark >> {log} ;;
+esac""",
+    )
+    stub(
+        "gcloud",
+        f"""case "$1 $2" in
+  'storage ls') case "$3" in *alert-triage-commit-*) exit 0 ;; esac; echo "$3" ;;
+  'storage cat') echo "" ;;
+  'storage cp') echo "cp $4" >> {log} ;;
+  'auth print-access-token') exit 1 ;;
+  'config get-value') echo proj ;;
+esac""",
+    )
+    done = subprocess.run(
+        ["bash", "-c", resolve["run"]],
+        cwd=tmp_path,
+        env={
+            **os.environ,
+            "PATH": f"{bin_dir}:{os.environ['PATH']}",
+            "COMMIT": "abc",
+            "PREVIOUS_RELEASE_LOOKUP": "failed",
+            "MAIN_VM_RELEASE_BUCKET": "bucket",
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_REPOSITORY_OWNER": "o",
+        },
+        capture_output=True,
+        text=True,
+    )
+    calls = log.read_text().splitlines()
+    assert done.returncode == 0, done.stderr
+    assert "mark" in calls
+    after = calls[calls.index("mark") + 1 :]
+    assert "cp gs://bucket/alert-triage-fresh.txt" in after
+    assert "::warning title=Error group not resolved::" in done.stdout
