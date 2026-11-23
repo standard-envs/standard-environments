@@ -299,8 +299,8 @@ def migrate_test_database(url: sa.URL) -> None:
 
 
 def _rebuild(url: sa.URL) -> None:
-    """Refuse occupied test databases; ordinary DROP handles autovacuum workers.
-    Every other backend still counts as a user of the database."""
+    """Refuse occupied test databases except a NULL backend type.
+    A visible client or logical replication worker still blocks the rebuild."""
     name = _require_test_database(url, "only a ge_test database is ever rebuilt")
     engine = _admin_engine(url)
     try:
@@ -309,6 +309,7 @@ def _rebuild(url: sa.URL) -> None:
                 sa.text(
                     "SELECT count(*) FROM pg_stat_activity "
                     "WHERE datname = :name AND pid <> pg_backend_pid() "
+                    "AND backend_type IS NOT NULL "
                     "AND backend_type IS DISTINCT FROM 'autovacuum worker'"
                 ),
                 {"name": name},

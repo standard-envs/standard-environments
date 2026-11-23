@@ -1,0 +1,37 @@
+- note: "okf/architectures/run-submission.md"
+  by: "agent10/t9-null-backend-drop"
+  at: "2026-11-23T00:46:54.330407Z"
+  kind: reread
+  status: pass
+  method: "Read _rebuild in services/api/src/ge_api/testing.py and the race_sessions teardown in services/api/tests/test_z_campaign_version_races.py against this sentence. Did not re-read the rest of run-submission.md."
+  details: "A NULL backend_type is not counted. Teardown is ordinary DROP."
+- note: "okf/architectures/campaigns.md"
+  by: "agent10/t9-null-backend-drop"
+  at: "2026-11-23T00:47:50.475751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the rebuild guard, backend_type, and DROP WITH (FORCE). The only hit is worker-loop.md's unrelated autovacuum analyze sentence. Did not read the notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent10/t9-null-backend-drop"
+  at: "2026-11-23T00:47:50.475751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the rebuild guard, backend_type, and DROP WITH (FORCE). The only hit is worker-loop.md's unrelated autovacuum analyze sentence. Did not read the notes."
+- note: "okf/architectures/task-qa.md"
+  by: "agent10/t9-null-backend-drop"
+  at: "2026-11-23T00:47:50.475751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the rebuild guard, backend_type, and DROP WITH (FORCE). The only hit is worker-loop.md's unrelated autovacuum analyze sentence. Did not read the notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent10/t9-null-backend-drop"
+  at: "2026-11-23T00:47:50.475751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the rebuild guard, backend_type, and DROP WITH (FORCE). The only hit is worker-loop.md's unrelated autovacuum analyze sentence. Did not read the notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent10/t9-null-backend-drop"
+  at: "2026-11-23T00:47:50.475751Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the rebuild guard, backend_type, and DROP WITH (FORCE). The only hit is worker-loop.md's unrelated autovacuum analyze sentence. Did not read the notes."

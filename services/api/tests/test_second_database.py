@@ -275,12 +275,13 @@ def test_only_a_ge_test_database_is_ever_rebuilt(migrated_database: str) -> None
 
 @pytest.mark.parametrize(
     "backend_type,refused",
-    [("autovacuum worker", False), ("logical replication worker", True), (None, True)],
+    [("autovacuum worker", False), ("logical replication worker", True), (None, False)],
 )
 def test_rebuild_ignores_only_autovacuum_workers(
     migrated_database: str, backend_type: str | None, refused: bool, settled_backends
 ) -> None:
-    """A system vacuum row does not impersonate another run's connection."""
+    """A NULL backend type is an unseen vacuum and does not block the rebuild.
+    A named type other than an autovacuum worker still does."""
     with _sibling(migrated_database, "autovacuum") as engine:
         with engine.begin() as connection:
             connection.execute(sa.text("CREATE TABLE old_evidence (id integer)"))

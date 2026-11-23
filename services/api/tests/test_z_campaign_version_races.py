@@ -76,9 +76,7 @@ async def race_sessions(database_url: str) -> AsyncIterator[async_sessionmaker]:
     finally:
         await engine.dispose()
         async with admin.connect() as connection:
-            await connection.exec_driver_sql(
-                f'DROP DATABASE IF EXISTS "{name}" WITH (FORCE)'
-            )
+            await connection.exec_driver_sql(f'DROP DATABASE IF EXISTS "{name}"')
         await admin.dispose()
 
 
