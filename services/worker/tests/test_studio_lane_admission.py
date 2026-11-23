@@ -1130,7 +1130,7 @@ async def test_a_busy_endpoint_row_does_not_stall_an_unrelated_job_claim(
                     "deadline while retaining the shared admission lock"
                 )
             assert claimed_id == unrelated_id
-            assert transport.calls == 1
+            assert transport.calls == 0
         finally:
             await api_refresh.rollback()
             await asyncio.wait_for(task, timeout=5)

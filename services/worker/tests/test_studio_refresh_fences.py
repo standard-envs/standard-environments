@@ -476,14 +476,17 @@ async def test_second_admission_pass_does_not_probe_while_holding_published_row(
             await worker.commit()
 
     async with factory() as held_b:
-        await held_b.execute(
-            sa.update(ModelEndpoint)
-            .where(ModelEndpoint.endpoint_id == endpoint_b)
-            .values(probed_at=datetime.now(UTC))
-        )
         worker_task = asyncio.create_task(joint_admission())
         try:
             await asyncio.wait_for(transport.first_b.wait(), timeout=5)
+            await asyncio.wait_for(
+                held_b.execute(
+                    sa.update(ModelEndpoint)
+                    .where(ModelEndpoint.endpoint_id == endpoint_b)
+                    .values(probed_at=datetime.now(UTC))
+                ),
+                timeout=5,
+            )
             async with factory() as api_a:
                 await api_a.execute(sa.text("SET LOCAL lock_timeout = '100ms'"))
                 await api_a.execute(

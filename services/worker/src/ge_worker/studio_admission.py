@@ -199,6 +199,29 @@ async def _candidate_endpoint_ids(
     return {row[0] for row in rows}
 
 
+async def _available_lane_endpoints(
+    session: AsyncSession, endpoint_ids: set[UUID]
+) -> set[UUID]:
+    """Test candidate rows without retaining locks or flushing session changes."""
+    connection = await session.connection()
+    # Session.begin_nested() flushes pending ORM state before creating its savepoint.
+    # Rollback releases this check's row lock; the outer admission lock remains held.
+    await connection.exec_driver_sql("SAVEPOINT studio_lane_availability")
+    try:
+        return set(
+            await connection.scalars(
+                sa.select(ModelEndpoint.endpoint_id)
+                .where(ModelEndpoint.endpoint_id.in_(endpoint_ids))
+                .with_for_update(of=ModelEndpoint, skip_locked=True)
+            )
+        )
+    finally:
+        await connection.exec_driver_sql(
+            "ROLLBACK TO SAVEPOINT studio_lane_availability"
+        )
+        await connection.exec_driver_sql("RELEASE SAVEPOINT studio_lane_availability")
+
+
 async def _refresh_lane_facts(
     session: AsyncSession,
     endpoint_ids: set[UUID],
@@ -236,6 +259,12 @@ async def _refresh_lane_facts(
     ).all()
     if not endpoint_rows:
         return
+    due_ids = {endpoint.endpoint_id for endpoint, _version in endpoint_rows}
+    # Busy due rows skip HTTP and are judged on committed facts, as main judges
+    # a throttled endpoint. They stay due; the publication fence covers later locks.
+    available = await _available_lane_endpoints(session, due_ids)
+    if not available:
+        return
     # 2026-11-21, PR 2499 parity (reproduced): a server dripping bytes under the 10 s
     # per-read bound held this pass, and the admission lock, without end.
     # Review (PR 2529): the date stays, as Code rule 12 asks of a bound beside it.
@@ -246,6 +275,8 @@ async def _refresh_lane_facts(
             # Least recently refreshed first, so one endpoint that holds the pass
             # cannot keep the others behind it from ever being reached.
             for endpoint, version in endpoint_rows:
+                if endpoint.endpoint_id not in available:
+                    continue
                 live = None
                 try:
                     live = await _refresh_one(
@@ -279,21 +310,21 @@ async def _refresh_one(
     transport: EndpointTransport | None,
 ) -> StudioStatus | None:
     """Read one live status without staging facts or holding database row locks."""
-    target = await _probe_target(endpoint, store, settings, resolver or Resolver())
-    if isinstance(target, CatalogUnavailableReason):
-        logger.warning(
-            "Studio lane refresh unreachable for endpoint %s: %s",
-            endpoint.endpoint_id,
-            target.value,
-        )
-        return None
     try:
+        target = await _probe_target(endpoint, store, settings, resolver or Resolver())
+        if isinstance(target, CatalogUnavailableReason):
+            logger.warning(
+                "Studio lane refresh unreachable for endpoint %s: %s",
+                endpoint.endpoint_id,
+                target.value,
+            )
+            return None
         return await fetch_status(transport or HttpxEndpointTransport(), target)
     except Exception as exc:  # noqa: BLE001 -- best-effort, stored facts stand
         logger.warning(
             "Studio lane refresh failed for endpoint %s: %s",
             endpoint.endpoint_id,
-            exc,
+            type(exc).__name__,
         )
         return None
 

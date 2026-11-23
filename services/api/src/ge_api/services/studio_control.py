@@ -389,17 +389,15 @@ async def _clear_loaded_flags(
             )
             if endpoint is None:
                 return
-            changed = await session.execute(
+            await session.execute(
                 sa.update(EndpointModel)
                 .where(
                     EndpointModel.endpoint_id == endpoint_id,
                     EndpointModel.loaded.is_distinct_from(False),
                 )
                 .values(loaded=False)
-                .returning(EndpointModel.model_id)
             )
-            if changed.first() is not None:
-                await _invalidate_studio_lane_facts(session, endpoint_id)
+            await _invalidate_studio_lane_facts(session, endpoint_id)
             await session.commit()
     except Exception:  # noqa: BLE001 -- best effort; the probe still corrects it
         logger.exception("could not clear loaded flags for endpoint %s", endpoint_id)

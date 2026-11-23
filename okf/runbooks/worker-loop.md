@@ -1359,8 +1359,9 @@ cannot keep a reached candidate queued indefinitely. Entry and judge context
 snapshots are both compared with the refreshed facts before admission.
 The endpoint row records each reached Studio lane status attempt, including a
 failed or cut read, so a worker restart keeps its existing refresh window; a
-load or endpoint refresh that changes a loaded flag clears the timestamp and
-advances its version in the same transaction. The worker probes before taking row
+dispatched load that fails, or an endpoint refresh that changes facts the worker
+can overwrite, clears the timestamp and advances its version in the same transaction.
+The worker probes before taking row
 locks, then skips a busy or changed endpoint rather than writing stale facts.
 
 A conversion with a supplied project fetches its exact public GitHub commits inside the trusted authoring container before planning. Both creation backends use the same engine. The original checkout is retained with the task provenance through the existing object-storage CAS; the worker does not run repository setup on its host. Acquisition failure terminates creation without substituting a synthetic project.

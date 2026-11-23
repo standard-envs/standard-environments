@@ -1152,6 +1152,20 @@ async def _invalidate_studio_lane_facts(
     )
 
 
+def _studio_lane_facts(model: EndpointModel) -> tuple[object, ...]:
+    """Facts a live worker status can overwrite after an API refresh changes them."""
+    return (
+        model.loaded,
+        model.parallel_slots,
+        model.context_length,
+        model.training_context_length,
+        model.load_settings,
+        model.quantization,
+        model.judge_certified_at,
+        model.judge_certification_reason,
+    )
+
+
 async def refresh_endpoint(
     session: AsyncSession,
     store: SecretStore,
@@ -1251,7 +1265,7 @@ async def refresh_endpoint(
     # Rows whose served facts or gateway state changed; the rest are already
     # registered and an on-read probe leaves the gateway alone (Codex, PR 419).
     changed_rows: list[EndpointModel] = []
-    loaded_facts_changed = False
+    lane_facts_changed = False
     for probed in result.models:
         seen.add(probed.model_id)
         row = existing.get(probed.model_id)
@@ -1272,6 +1286,7 @@ async def refresh_endpoint(
             taken.add(row.gateway_alias)
             session.add(row)
             endpoint.models.append(row)
+        lane_facts_before = _studio_lane_facts(row)
         supports_tools = (
             probed.supports_tools
             if probed.supports_tools is not None
@@ -1398,8 +1413,6 @@ async def refresh_endpoint(
         row.reasoning_efforts = efforts
         row.default_reasoning_effort = default_effort
         row.context_length = context_length
-        if row.loaded != loaded:
-            loaded_facts_changed = True
         row.loaded = loaded
         row.model_format = model_format
         row.quantization = quantization
@@ -1413,6 +1426,8 @@ async def refresh_endpoint(
         # configuration, never what is served, so they sit outside `facts`.
         if probed.load_settings is not None:
             row.load_settings = probed.load_settings
+        if _studio_lane_facts(row) != lane_facts_before:
+            lane_facts_changed = True
         if existed:
             rename = _realias(
                 row,
@@ -1484,7 +1499,7 @@ async def refresh_endpoint(
             logger.warning(
                 "gateway kept %s after it disappeared: %s", row.gateway_alias, exc
             )
-    if loaded_facts_changed:
+    if lane_facts_changed:
         await _invalidate_studio_lane_facts(session, endpoint.endpoint_id)
     await session.flush()
     if refused or unconfirmed:
