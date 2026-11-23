@@ -214,3 +214,10 @@
   status: pass
   method: "Re-read the HARBOR_READERS sentence against scripts/run_touched_tests.py, which now names thirteen readers. Did not re-read the rest of the note."
   details: "The note says HARBOR_READERS names thirteen."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T17:15:55.960465Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against _scrubber_over in ge_worker/service.py and the reproduction run on 2026-11-23 of a nested sign-in token through it: the bare and URL-encoded forms were masked, and the base64, base64url, hex, split and reversed copies were not. Did not re-read the rest of the note."
+  details: "TM-05 says the literal scrubber does not mask a base64, hex, split or reversed copy of a token, and that TM-30's open item (a proxy so a sign-in never enters the sandbox) is what closes it."

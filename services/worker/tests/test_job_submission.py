@@ -7915,6 +7915,10 @@ async def test_every_scrubber_masks_a_bare_token_printed_from_a_file_credential(
         credential_ids=(credential.credential_id,),
     )
 
+    # Review finding shown invalid: ingest applying the scrubber to stored results is
+    # pinned by test_cheaperinference_admission_freezes_user_route_without_key, which
+    # fails when terminal ingest gets an empty Scrubber(); this test pins that the
+    # scrubber carries a sign-in file's nested token.
     _, ingest_scrub, _ = await service._credential_provenance(session, job)
     preview_scrub = await service._live_preview_scrubber(session, job)
 
