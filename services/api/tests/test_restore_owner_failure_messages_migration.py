@@ -25,7 +25,7 @@ from ge_api.testing import temporary_migrated_database
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, VERIFIER_NOT_SCORED
 from ge_core.ports.identity import Role
 
-BEFORE = "7c2d4e8a1b6f"
+BEFORE = "ab03d24e8f51"
 CUT = "AgentSafetyRefusalError"
 _PATH = (
     Path(__file__).parents[1]

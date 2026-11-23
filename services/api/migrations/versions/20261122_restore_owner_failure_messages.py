@@ -1,5 +1,5 @@
 """Restore the failure text a retry of its owner's failed run lost below another user's.
-Revision ID: 9e4b7a1c3d62. Revises: 7c2d4e8a1b6f."""
+Revision ID: 9e4b7a1c3d62. Revises: ab03d24e8f51."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from alembic import op
 from ge_core.harbor.attempt_outcome import GRADED_AGENT_ERROR_TYPES
 
 revision: str = "9e4b7a1c3d62"
-down_revision: str | None = "7c2d4e8a1b6f"
+down_revision: str | None = "ab03d24e8f51"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
