@@ -191,6 +191,18 @@ def test_every_control_plane_container_reaches_the_error_alert() -> None:
         assert f'\\"{name}\\"' in alerting, name
 
 
+def test_the_failed_jobs_page_names_every_task_secret_cause() -> None:
+    """task_secret_missing stays off the page, and the runbook names each cause."""
+    alerting = (ROOT / "infra" / "control-plane" / "dev" / "alerting.tf").read_text()
+    runbook = (ROOT / "okf" / "runbooks" / "main-vm.md").read_text()
+    failed = runbook.split("**GE failed jobs**:", 1)[1].split("\n- **", 1)[0]
+    assert '"task_secret_missing"' in alerting
+    assert "no token saved" in failed
+    assert "none the default" in failed
+    assert "selected token that cannot be used" in failed
+    assert "only four user-caused reasons" not in failed
+
+
 def test_the_score_worker_serves_one_queue_and_holds_no_signing_key() -> None:
     """Rescoring has its own process, with nothing the job worker signs with."""
     service = _services()["score-worker"]

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "lane5/2477-failed-jobs-alert"
+  at: "2026-11-23T17:15:22.523508Z"
+  kind: reread
+  status: pass
+  method: "Re-read the GE failed jobs bullet and the agent_environment_error paragraph against resolve_task_secrets (no saved token, more than one with no default, selected token unusable) and user_caused_failure_reasons in alerting.tf. The rest of main-vm.md was not re-read. Terraform test was not run."
+  details: "The bullet names each task_secret_missing cause, and the agent_environment_error paragraph counts five excluded reasons."
