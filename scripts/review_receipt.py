@@ -306,16 +306,18 @@ def _findings_array(text: str) -> list | None:
             spans.append((fence.end(), json.loads(fence[1])))
         except ValueError:
             continue
+    starts = {start.end() - 1: start[1] for start in _ARRAY_START.finditer(text)}
     read_to = 0
-    for start in _ARRAY_START.finditer(text):
-        if start.start() < read_to:  # inside an array already read, so part of it
+    for bracket in re.finditer(r"\[", text):  # each that decodes marks its span read
+        if bracket.start() < read_to:  # inside an array already read, so part of it
             continue
         try:
-            value, end = _DECODER.raw_decode(text, start.end() - 1)
+            value, end = _DECODER.raw_decode(text, bracket.start())
         except ValueError:
             continue
         read_to = end
-        if text[end:].split("\n", 1)[0].strip(" \t\r") == start[1]:
+        tick = starts.get(bracket.start())
+        if tick is not None and text[end:].split("\n", 1)[0].strip(" \t\r") == tick:
             spans.append((end, value))
     for _, value in sorted(spans, key=lambda span: span[0], reverse=True):
         if (findings := _as_findings(value)) is not None:  # a later `[1]` hides nothing
@@ -409,7 +411,8 @@ def _report(final: dict, events: list, name: str) -> dict | None:
     ]
     for text in texts:  # newest first, so an earlier `[]` never hides later findings
         report = _json(text)
-        if isinstance(report, dict) and report:  # a stray `{}` hides no older array
+        # A `{}` in prose hides no older array; a message of only `{}` is the report.
+        if isinstance(report, dict) and (report or _is_json(text)):
             return report
         if (findings := _findings_array(text)) is not None:
             return {"status": "complete", "findings": findings}

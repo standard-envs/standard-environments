@@ -2643,11 +2643,17 @@ def test_review_receipt_reads_past_a_stray_object(
     assert report == {"status": "complete", "findings": []}
 
 
-def test_review_receipt_reads_no_array_nested_in_another() -> None:
-    """A `[]` on its own line inside a quoted `[[]]` belongs to that array, which holds
-    no findings, so it is no clean report (PR 2712 r2)."""
-    text = f"The parser returned:\n\n{json.dumps([[]], indent=2)}\n\nas expected."
-
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"The parser returned:\n\n{json.dumps([[]], indent=2)}\n\nas expected.",
+        "The parser returned [\n  []\n]\nas expected.",
+    ],
+    ids=["outer-on-its-own-line", "outer-mid-sentence"],
+)
+def test_review_receipt_reads_no_array_nested_in_another(text: str) -> None:
+    """A `[]` on its own line inside a quoted `[[]]`, even one opened mid-sentence,
+    belongs to that array, which holds no findings (PR 2712 r2, r4)."""
     assert _load_review_receipt()._findings_array(text) is None
 
 
@@ -2657,6 +2663,15 @@ def test_review_receipt_refuses_a_bare_empty_object_result() -> None:
     events = _session_receipt([(None, "`[]`\n\nClean.")], "{}")
 
     assert _load_review_receipt()._report(events[-1], events, HEAD[:9]) is None
+
+
+def test_review_receipt_reads_no_older_report_past_a_whole_empty_message() -> None:
+    """Under a prose result, a newest message that is exactly `{}` is the session's
+    last report, so an older complete one never clears the push (PR 2712 r4)."""
+    older = json.dumps({"status": "complete", "findings": []})
+    events = _session_receipt([(None, older), (None, "{}")], "Done.")
+
+    assert _load_review_receipt()._report(events[-1], events, HEAD[:9]) in (None, {})
 
 
 def test_review_receipt_takes_the_array_from_pr_2711_messages_under_a_prose_recap(

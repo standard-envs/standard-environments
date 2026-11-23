@@ -182,9 +182,13 @@ completed report and the receipt binds to the commit in its file name; an array 
 else is refused. The array counts when it is the whole result, or else the newest fence
 or array that opens a line and ends one, maybe across several lines or in inline code
 (2026-11-23, PR 2711's two clean reviews wrote `` `[]` `` beside prose); an array
-mid-sentence is prose, a `[]` inside another array is part of it, and a `{}` in prose
-is no report; a result that is all JSON but no report, `{}` included, is refused
-(PR 2712 r2). Receipts from the earlier
+mid-sentence is prose, a `[]` inside another array is part of it, even one opened
+mid-sentence, and a `{}` in prose is no report; a result that is all JSON but no report,
+`{}` included, is refused (PR 2712 r2). A session message that is all `{}` is that
+session's last report, so no older one counts (PR 2712 r4).
+<!-- Review finding declined (PR 2712 r3): dated, PR-cited notes are this runbook's
+convention on main; the "timeless language" line is a plugin checklist, not a repo rule. -->
+Receipts from the earlier
 `ce-code-review` command keep the checks below. When a Claude review ends on a prose
 recap, its report is the session's own latest JSON message or findings array (the newest
 one, so an earlier `[]` never hides later findings), else the `review.json` in a
