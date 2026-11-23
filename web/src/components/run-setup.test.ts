@@ -1163,6 +1163,31 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
     );
   });
 
+  it("says a saved key has no route, not that a key is missing or ordered runs need live models (PR 2700 follow-up)", () => {
+    const saved: Credential = {
+      id: "cred-saved",
+      provider: "openrouter",
+      kind: "api_key",
+      label: "Saved",
+      fingerprint: "fp-3",
+      hint: "sk-…",
+      credentialSource: "byo_api_key",
+      health: "valid",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-09-14T00:00:00Z",
+    };
+    const refusal = "The platform gateway has no route for the selected key on this harness.";
+    // Another own key (First) lists vendor/b, so a missing-key refusal would otherwise answer first.
+    expect(runTargetRefusal([goose], [pick("cred-saved")], undefined, [saved])).toBe(refusal);
+    const first = { ...goose, credentialProvider: "anthropic" as const };
+    const second = { ...first, name: "goose-two" };
+    const ordered = { ...pick("cred-saved"), providerModelId: "vendor/c" };
+    expect(
+      runTargetRefusal([first, second], [ordered, { ...ordered, harness: "goose-two" }], undefined, [saved]),
+    ).toBe(refusal);
+  });
+
   it("says the key is gone, not the platform, when a removed key's model is on no route (PR 2688 r5)", () => {
     expect(runTargetRefusal([goose], [{ ...pick("cred-removed"), providerModelId: "vendor/c" }])).toBe(
       "The selected credential is no longer available.",

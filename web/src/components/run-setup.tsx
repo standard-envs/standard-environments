@@ -442,19 +442,13 @@ export function runTargetRefusal(
   if (credentials.size !== 1) {
     return "All ordered targets must use one credential.";
   }
-  // Name a removed key before an ordered-route or another key's refusal can hide it (PR 2700 r1, r2);
-  // an unavailable harness lists no key routes, so its own reason comes first (r3).
-  if (
-    chosenTargets.some((target) => {
-      const agent = cardRow(roster, target);
-      return (
-        target.gateway === "litellm" &&
-        agent?.state === "available" &&
-        credentialRemoved(agent, target, vaultCredentials)
-      );
-    })
-  ) {
-    return "The selected credential is no longer available.";
+  // Name a removed or unrouted key before an ordered-route or another key's refusal can hide it
+  // (PR 2700 r1, r2, follow-up); an unavailable harness lists no key routes, so its reason comes first (r3).
+  for (const target of chosenTargets) {
+    const agent = cardRow(roster, target);
+    if (target.gateway !== "litellm" || agent?.state !== "available") continue;
+    if (credentialRemoved(agent, target, vaultCredentials)) return "The selected credential is no longer available.";
+    if (!ownKeyRoute(agent, target) && keySaved(target, vaultCredentials)) return KEY_UNROUTED_REFUSAL;
   }
   if (
     chosenTargets.length > 1 &&

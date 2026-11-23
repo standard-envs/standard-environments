@@ -1,0 +1,49 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:20:28.258812Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the Run setup content-test paragraph against test_docs_seed_content.py and run-setup.json after adding the unrouted saved-key refusal sentence and its test."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:23:14.082626Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-target refusal paragraph against runTargetRefusal's first loop (removed key, then saved key with no own-key route) and missingOwnKeyProvider after the PR 2700 follow-up hoist."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:15.143627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:16.143367Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:17.128777Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:18.105712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T17:24:19.071225Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: reread"
+  details: "Named only because run-submission.md changed. Searched for runTargetRefusal, 'no route for the selected key', 'no longer available' and 'Select a credential'; matches are only in older frontmatter attestation text, no body claim rests on the run-setup refusal order. Body not otherwise read."
