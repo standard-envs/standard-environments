@@ -13,7 +13,10 @@ from ge_api.services.benchmark_access import unapproved_group
 from ge_api.services.benchmark_sharing import require_approved_members
 from ge_api.services.custom_benchmarks import CustomBenchmarkInvalid
 from ge_api.services.forks import fork_state
-from ge_api.services.generated_task_receipts import runnable_generated_tasks
+from ge_api.services.generated_task_receipts import (
+    runnable_generated_tasks,
+    runtime_validated_tasks,
+)
 from ge_api.services.owner_trust import TrustRefused, trust_task
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
 from ge_api.services.run_visibility import _not_unreviewed_or_draft
@@ -129,3 +132,21 @@ async def test_mark_readers_match_the_retained_origin(
     owner = Principal(user_id=OWNER, role=Role.CONTRIBUTOR)
     with pytest.raises(TrustRefused, match=reason):
         await trust_task(session, bundle_storage, task, owner, {})
+
+
+async def test_approved_mark_without_origin_blocks_accepted_fallback(
+    session, users
+) -> None:
+    """A marked accepted task with no retained origin stays blocked."""
+    _benchmark_row, (task,) = await _benchmark(session, count=1)
+    task.state = ReviewState.ACCEPTED
+    task.generated_origin = "approved"
+    await session.flush()
+
+    assert task.archive_digest is not None
+    assert await session.get(Skill2EnvTaskOrigin, task.task_id) is None
+    subject = (task.task_id, task.digest)
+    readiness = (await run_readiness(session, [task]))[task.task_id]
+    assert readiness.runnable is False
+    assert readiness.admission is RunAdmission.NEEDS_REVALIDATION
+    assert await runtime_validated_tasks(session, [subject]) == {subject: False}

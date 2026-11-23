@@ -1136,7 +1136,7 @@ async def _group_held_unapproved_origin(session, jobs) -> Skill2EnvTaskOrigin | 
 async def test_unapproved_group_origin_change_asks_group_run(
     session, users, source: str
 ) -> None:
-    """The legacy origin and the task mark each ask the runs of a group holding it."""
+    """A mark change asks group, direct and trial-only runs."""
     jobs, _benchmark, _successor = await _parity_corpus(session)
     group_job_id = jobs["unapproved group run"].job_id
     origin = await _group_held_unapproved_origin(session, jobs)
@@ -1157,13 +1157,73 @@ async def test_unapproved_group_origin_change_asks_group_run(
     if source == "origin deletion":
         await session.delete(origin)
         await session.flush()
+        expected = {group_job_id}
     else:
+        marked_task = await session.get(Task, origin.task_id)
+        assert marked_task is not None
+        direct = JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            submitted_by=OWNER,
+            task_id=marked_task.task_id,
+            status=RunStatus.PENDING,
+            harbor_job_config={},
+            estimated_usd=None,
+        )
+        session.add(direct)
+
+        group = await session.scalar(
+            sa.select(RunGroup)
+            .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+            .where(RunGroupJob.job_id == group_job_id)
+        )
+        assert group is not None
+        imported, imported_trial = await _graded_trial(
+            session, group, marked_task, member=False, submitted_by=OWNER
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == imported.job_id)
+            .values(task_id=None)
+        )
+        await session.flush()
+        assert (
+            await session.scalar(
+                sa.select(Trial.trial_id).where(Trial.job_id == direct.job_id)
+            )
+            is None
+        )
+        assert (
+            await session.scalar(
+                sa.select(RunGroupJob.job_id).where(RunGroupJob.job_id == direct.job_id)
+            )
+            is None
+        )
+        assert (
+            await session.scalar(
+                sa.select(JobSubmission.task_id).where(
+                    JobSubmission.job_id == imported.job_id
+                )
+            )
+            is None
+        )
+        assert imported_trial.task_id == marked_task.task_id
+        assert (
+            await session.scalar(
+                sa.select(RunGroupJob.job_id).where(
+                    RunGroupJob.job_id == imported.job_id
+                )
+            )
+            is None
+        )
+        await _asked(session)
         await session.execute(
             sa.update(Task)
             .where(Task.task_id == origin.task_id)
             .values(generated_origin="approved")
         )
-    assert await _asked(session) == {group_job_id}
+        expected = {group_job_id, direct.job_id, imported.job_id}
+    assert await _asked(session) == expected
 
 
 async def test_unapproved_task_publication_transition_hits_approval_guard(
