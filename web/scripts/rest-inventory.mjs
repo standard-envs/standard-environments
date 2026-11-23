@@ -14,7 +14,7 @@ const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options", "trace"];
 const WRITES = ["POST", "PUT", "PATCH", "DELETE"];
 const SOURCE_FILE = /\.tsx?$/;
-const TEST_SOURCE = /\.test(-support)?\.tsx?$/;
+const TEST_SOURCE = /\.(test|test-support|fixture)\.tsx?$/;
 export const MARK_KINDS = ["read", "write", "file-or-stream", "external"];
 
 /** An OpenAPI path with each `{name}` made `{}`, the form a call's template path takes. */
@@ -22,19 +22,20 @@ function shape(path) {
   return path.replace(/\{[^}]*\}/g, "{}");
 }
 
-/** Whether a success response of `operation` other than 204 describes no JSON body. */
+/** Whether `response` carries a JSON body with a schema that says something. */
+function hasJsonBody(response) {
+  const json = response.content?.["application/json"];
+  return json !== undefined && !(json.schema !== undefined && Object.keys(json.schema).length === 0);
+}
+
+/** Whether `operation` has a success response other than 204 and none of them carries a JSON body. */
 function describesNoBody(operation) {
-  return Object.entries(operation.responses ?? {}).some(([status, response]) => {
-    if (!status.startsWith("2") || status === "204") return false;
-    const content = response.content ?? {};
-    const types = Object.keys(content);
-    const schema = content["application/json"]?.schema;
-    return (
-      types.length === 0 ||
-      types.some((type) => type !== "application/json") ||
-      (schema !== undefined && Object.keys(schema).length === 0)
-    );
-  });
+  // Review finding shown invalid: an empty JSON schema stays a file or stream. Each current GET or HEAD
+  // with one is an archive, a file or an event stream, never a JSON read.
+  const successes = Object.entries(operation.responses ?? {}).filter(
+    ([status]) => status.startsWith("2") && status !== "204",
+  );
+  return successes.length > 0 && !successes.some(([, response]) => hasJsonBody(response));
 }
 
 /** The kind the rules give `key` ("METHOD /path"); `read` becomes `page-read` or `api-read` later. */
@@ -53,13 +54,19 @@ function classify(key, operation, marks) {
   return WRITES.includes(method) ? "write" : "unreviewed";
 }
 
-/** The text of a string or template literal, with `${x}` as `{}` and a leading base expression dropped. */
+/** Whether the template `node` opens with a base URL such as `${API_BASE_URL}` and then a path. */
+function startsWithBase(node) {
+  const [first] = node.templateSpans;
+  const named = ts.isIdentifier(first.expression) && first.expression.text.endsWith("BASE_URL");
+  return node.head.text === "" && named && first.literal.text.startsWith("/");
+}
+
+/** The text of a string or template literal, with `${x}` as `{}` and a leading base URL dropped. */
 function pathText(node) {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (!ts.isTemplateExpression(node)) return null;
   const text = node.head.text + node.templateSpans.map((span) => `{}${span.literal.text}`).join("");
-  const based = node.head.text === "" && node.templateSpans[0].literal.text.startsWith("/");
-  return based ? text.slice(2) : text;
+  return startsWithBase(node) ? text.slice(2) : text;
 }
 
 /** The `method:` string in an object argument of the call that `node` is an argument of. */
@@ -103,16 +110,22 @@ function callSites(file, text) {
   return found;
 }
 
-/** Add each calling file to the rows its calls reach; return the calls the scan cannot settle. */
+/**
+ * Add each calling file to the rows its calls reach, a glued call reaching every row below its path.
+ * Return the calls the scan leaves unsettled.
+ */
 function attribute(sources, rows) {
-  const byShape = Map.groupBy(rows, (row) => shape(row.path));
+  const shaped = rows.map((row) => ({ row, at: shape(row.path) }));
   const roots = new Set(rows.map((row) => row.path.split("/")[1]));
   const unresolved = [];
+  // Review finding shown invalid: a literal need not be an argument of a call. The route literals that
+  // are not one build URLs a page loads (images, streams, downloads); none is a UI link.
   for (const { file, text } of sources) {
     for (const site of callSites(file, text)) {
-      const reached = (byShape.get(site.path) ?? []).filter(
-        (row) => !site.method || row.method === site.method,
-      );
+      const reached = shaped
+        .filter(({ at }) => at === site.path || (site.glued && at.startsWith(`${site.path}/`)))
+        .map(({ row }) => row)
+        .filter((row) => !site.method || row.method === site.method);
       for (const row of reached) row.files.add(file);
       if (site.glued || (reached.length === 0 && roots.has(site.path.split("/")[1]))) {
         unresolved.push(JSON.stringify({ file, text: site.text }));
@@ -122,8 +135,16 @@ function attribute(sources, rows) {
   return [...new Set(unresolved)].sort().map((entry) => JSON.parse(entry));
 }
 
+/** Throw when a mark's kind is not one of MARK_KINDS, so a typo cannot reach the written file. */
+function checkMarks(marks) {
+  const kinds = [...Object.values(marks.tags), ...Object.values(marks.routes).map(([kind]) => kind)];
+  const unknown = kinds.find((kind) => !MARK_KINDS.includes(kind));
+  if (unknown !== undefined) throw new TypeError(`unknown mark kind: ${unknown}`);
+}
+
 /** The inventory of `openapi`, with `marks` applied and `sources` ({file, text}) scanned. */
 export function buildInventory({ openapi, marks, sources }) {
+  checkMarks(marks);
   const rows = Object.entries(openapi.paths).flatMap(([path, item]) =>
     HTTP_METHODS.filter((method) => item[method]).map((method) => ({
       method: method.toUpperCase(),

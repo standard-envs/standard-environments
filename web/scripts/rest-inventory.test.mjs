@@ -43,8 +43,11 @@ const FIXTURE_SOURCE = {
   text: [
     "export const one = (id) => fetchJson(`/things/${id}`);",
     'export const look = () => fetchJson("/things/lookup", { method: "POST" });',
-    "export const some = (query) => fetchJson(`/things${query}`);",
+    'export const all = () => fetchJson("/things");',
+    "export const glued = (query) => fetchJson(`/orphan${query}`);",
     "export const files = (route) => fetchJson(`/things/${route}/files`);",
+    "export const download = (id) => fetch(`${API_BASE_URL}/things/${id}/download`);",
+    "export const nested = (id) => fetchJson(`${taskPath(id)}/other`);",
     'export const href = "/login";',
   ].join("\n"),
 };
@@ -54,14 +57,15 @@ function byKey(inventory) {
   return Object.fromEntries(inventory.rows.map((row) => [`${row.method} ${row.path}`, row]));
 }
 
-/** A temp repo tree holding `document`, `marks` and one data file, as `run` reads it. */
-function tree(document, marks = FIXTURE_MARKS) {
+/** A temp repo tree holding `document`, `marks`, one data file and any `extra` files, as `run` reads it. */
+function tree(document, marks = FIXTURE_MARKS, extra = {}) {
   const root = mkdtempSync(join(tmpdir(), "ge-rest-inventory-"));
   ROOTS.push(root);
   const files = {
     "services/api/openapi.json": JSON.stringify(document),
     "web/scripts/rest-inventory.marks.json": JSON.stringify(marks),
     [`web/${FIXTURE_SOURCE.file}`]: FIXTURE_SOURCE.text,
+    ...extra,
   };
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(dirname(join(root, name)), { recursive: true });
@@ -91,11 +95,44 @@ describe("buildInventory", () => {
     const rows = byKey(inventory);
 
     expect(rows["GET /things/{thing_id}"].files).toEqual(["src/data/things-client.ts"]);
+    expect(rows["GET /things/{thing_id}/download"].files).toEqual(["src/data/things-client.ts"]);
     expect(rows["GET /other"].files).toEqual([]);
     expect(inventory.unresolved).toEqual([
-      { file: "src/data/things-client.ts", text: "`/things${query}`" },
+      { file: "src/data/things-client.ts", text: "`/orphan${query}`" },
       { file: "src/data/things-client.ts", text: "`/things/${route}/files`" },
     ]);
+  });
+
+  it("reaches every route under a path that ends in a glued expression", () => {
+    const document = {
+      paths: { "/x/{id}": { get: operation("One") }, "/x/{id}/sub": { get: operation("Sub") }, "/y": { get: operation("Y") } },
+    };
+    const sources = [{ file: "src/data/x.ts", text: "load(`/x${tail}`);" }];
+
+    const inventory = buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources });
+
+    expect(Object.fromEntries(inventory.rows.map((row) => [row.path, row.kind]))).toEqual({
+      "/x/{id}": "page-read",
+      "/x/{id}/sub": "page-read",
+      "/y": "api-read",
+    });
+    expect(inventory.unresolved).toEqual([{ file: "src/data/x.ts", text: "`/x${tail}`" }]);
+  });
+
+  it("reads a GET with a typed JSON success as a read even beside a bodyless success", () => {
+    const document = { paths: { "/mixed": { get: operation("Mixed", { responses: { 200: JSON_BODY, 202: {} } }) } } };
+
+    const rows = byKey(buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources: [] }));
+
+    expect(rows["GET /mixed"].kind).toBe("api-read");
+  });
+
+  it("refuses a mark whose kind is not a mark kind", () => {
+    const routeMark = { tags: {}, routes: { "POST /things/lookup": ["reed", "typo"] } };
+    const tagMark = { tags: { blog: "reed" }, routes: {} };
+
+    expect(() => buildInventory({ openapi: fixtureDocument(), marks: routeMark, sources: [] })).toThrow("unknown mark kind: reed");
+    expect(() => buildInventory({ openapi: fixtureDocument(), marks: tagMark, sources: [] })).toThrow("unknown mark kind: reed");
   });
 
   it("gives a call the method it names and every method at that path when it names none", () => {
@@ -152,6 +189,16 @@ describe("run", () => {
 
     expect(readFileSync(join(paths.webRoot, "rest-inventory.json"), "utf8")).toBe(first);
     expect(first.split("\n").filter((line) => line.includes('"method"'))).toHaveLength(8);
+  });
+
+  it("leaves out a fixture file that names a route", () => {
+    const sample = { "web/src/data/sample.fixture.ts": 'export const route = "/other";' };
+    const paths = tree(fixtureDocument(), FIXTURE_MARKS, sample);
+
+    run({ ...paths, check: false });
+    const written = JSON.parse(readFileSync(join(paths.webRoot, "rest-inventory.json"), "utf8"));
+
+    expect(written.rows.find((row) => row.path === "/other").files).toEqual([]);
   });
 
   it("fails --check when a route is added and passes after a rewrite, with the new row unreviewed", () => {
