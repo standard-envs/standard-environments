@@ -58,3 +58,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by results.py/regrade requires after the count-cache change; not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T03:15:34.315320Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against the changed ingest: the shared source-count read and the source-proof paragraph; both directly cover results.py."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T03:15:34.315320Z"
+  kind: reread
+  status: pass
+  method: "Read both notes against the changed ingest: the shared source-count read and the source-proof paragraph; both directly cover results.py."
