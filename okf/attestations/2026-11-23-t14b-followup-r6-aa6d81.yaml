@@ -96,3 +96,10 @@
   status: unknown
   method: "Dependency-only: reread"
   details: "Named only because okf/coverage-policy.json gained web/src/components/target-refusal.ts, the run-setup refusal helpers moved out of run-setup.tsx. Searched the note for web/src/components, run-setup and agent-selector: it lists no frontend entries, and its required-flow sentence (frontend consumers of submission and routing) already covers the file. The rest of the note was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T19:18:25.902726Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the launch-gate paragraph against runTargetRefusal after selectedKeyRefusal moved ahead of withRosterCredentials (PR 2707 r1)."

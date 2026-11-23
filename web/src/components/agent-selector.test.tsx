@@ -5390,7 +5390,10 @@ describe("stored CLI lists (main VM)", () => {
     // The dropdown shows the kept model, not a listed one it cannot select (PR 2688 r1).
     const select = screen.getByLabelText("codex model") as HTMLSelectElement;
     expect(select.value).toBe("gpt-6.1-sol");
-    expect(within(select).getByRole("option", { name: /gpt-6\.1-sol/ })).toHaveProperty("disabled", true);
+    const kept = within(select).getByRole("option", { name: /gpt-6\.1-sol/ });
+    expect(kept).toHaveProperty("disabled", true);
+    // The release's own whole list proves the absence, so the option says so (PR 2707 r1).
+    expect(kept.textContent).toMatch(/— not offered$/);
   });
 
   it("shows a kept model another release's list lacks without calling it not offered (PR 2700 follow-up)", async () => {

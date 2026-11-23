@@ -357,6 +357,8 @@ export function resolveRunTargetRefusal(
   );
 }
 
+/** Why Run refuses the chosen targets, or null: launch options, one credential, a picked key's
+ *  refusal, ordered and gateway routes, then each target's harness, key, model and catalog. */
 export function runTargetRefusal(
   roster: readonly AgentRosterEntry[],
   chosenTargets: readonly RunTargetSelection[],
@@ -364,6 +366,8 @@ export function runTargetRefusal(
   vaultCredentials?: readonly Credential[],
 ): string | null {
   if (chosenTargets.length === 0) return null;
+  // Only a key the user picked is named; one the roster attaches is not theirs (PR 2707 r1).
+  const keyRefusal = selectedKeyRefusal(roster, chosenTargets, vaultCredentials);
   chosenTargets = withRosterCredentials(roster, chosenTargets);
   if (
     chosenTargets.length > 1 &&
@@ -377,7 +381,6 @@ export function runTargetRefusal(
   if (credentials.size !== 1) {
     return "All ordered targets must use one credential.";
   }
-  const keyRefusal = selectedKeyRefusal(roster, chosenTargets, vaultCredentials);
   if (keyRefusal) return keyRefusal;
   if (
     chosenTargets.length > 1 &&

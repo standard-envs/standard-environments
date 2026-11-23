@@ -1274,6 +1274,25 @@ describe("runTargetRefusal for a gateway pick past the roster's embedded page", 
     );
   });
 
+  it("says the gateway lacks a keyless pick, not that the saved sign-in has no route (PR 2707 r1)", () => {
+    const signIn: Credential = {
+      id: "cred-sub",
+      provider: "anthropic",
+      kind: "oauth_subscription",
+      label: "Subscription",
+      fingerprint: "fp-sub",
+      hint: "…",
+      credentialSource: "byo_oauth",
+      health: "valid",
+      usable: true,
+      isDefault: true,
+      createdAt: "2026-09-14T00:00:00Z",
+    };
+    expect(runTargetRefusal([claudeCode(false)], [picked], undefined, [signIn])).toBe(
+      "The platform gateway does not offer mistralai/mistral-large-4-0; pick a model it lists or another key.",
+    );
+  });
+
   it("refuses the pick once an exact lookup finds it delisted upstream", async () => {
     const search = vi.spyOn(client, "fetchOpenRouterModelSearch").mockResolvedValue({
       items: [],
