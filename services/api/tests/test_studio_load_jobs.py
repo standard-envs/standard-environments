@@ -580,7 +580,7 @@ async def test_a_load_finishing_after_its_lease_lapsed_clears_the_stale_flags(
         )
         await writer.commit()
     jobs = {}
-    await _start(studio, jobs, started_by_worker=True)
+    first = await _start(studio, jobs, started_by_worker=True)
     task = jobs[studio.endpoint_id]
     await asyncio.wait_for(studio.server.reached.wait(), timeout=10)
     monkeypatch.setattr(control, "datetime", AfterTheLease)
@@ -602,10 +602,13 @@ async def test_a_load_finishing_after_its_lease_lapsed_clears_the_stale_flags(
     new_jobs = {}
     outcome = await _outcome(studio, new_jobs)
     assert not outcome.failed
+    assert studio.endpoint_id in new_jobs
     await asyncio.gather(*new_jobs.values(), return_exceptions=True)
     async with studio.factory() as reader:
         current = await reader.get(StudioLoadJob, studio.endpoint_id)
     assert current.failure_consumed_by_job_id is None
+    assert current.load_request_id != first.load_request_id
+    assert studio.server.loads == 2
 
 
 @asynccontextmanager

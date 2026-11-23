@@ -16,6 +16,13 @@
   by: "claude/eq-45b-studio-load-followup"
   at: "2026-11-23T10:36:25.716209Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read the load-task paragraph after adding the shutdown-logging clause, against studio_control.cancel_loads (logger.error with exc_info for each non-cancel exception from the gather) and test_shutdown_logs_a_load_that_fails_while_cancelled, which fails without the loop. Earlier read in this file covers the rest of the changed sentences; the rest of the note was not re-read."
-  details: "Shutdown logs a load that fails while cancelled."
+  details: "Shutdown logs a load that fails while cancelled.\nRetraction: Retracted: this reread cited a shutdown-logging clause and test that this PR no longer carries (the retire callback already logs a failed load)."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/eq-45b-studio-load-followup"
+  at: "2026-11-23T11:36:59.720969Z"
+  kind: reread
+  status: pass
+  method: "Re-read the load-task paragraph after the round-1 and round-2 changes against studio_control.begin_load (a False _refresh_loaded ends the load as loading, interrupted: lease and loaded flags cleared, never failed), _owned_load (lapse checked under the endpoint lock, so a later lapse can still commit loaded), _watch_load (failure backoff until the task ends) and cancel_loads (shutdown awaits evicted and replaced tasks; no shutdown logging, the retire callback already logs). Tests: test_a_load_finishing_after_its_lease_lapsed_clears_the_stale_flags (worker-started, then admission starts a new load), test_stop_loads_awaits_an_evicted_load_still_cleaning_up, test_shutdown_skips_a_load_from_another_loop. The rest of the note was not re-read."
+  details: "Lapsed load ends interrupted; shutdown awaits evicted tasks, no shutdown logging; test renamed to another_loop."
