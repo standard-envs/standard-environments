@@ -351,7 +351,7 @@ describe("run", () => {
       encoding: "utf8",
     });
 
-    expect([result.status, result.stderr]).toEqual([0, ""]);
+    expect([result.status, result.stdout, result.stderr]).toEqual([0, "", ""]);
   });
 });
 
