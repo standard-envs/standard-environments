@@ -1703,6 +1703,7 @@ async def _regrade_source_failure(
     reward_errors: Mapping[str, Any] | None,
     scored_error: bool,
     source_counts: Mapping[UUID, int] | None = None,
+    proof_job_id: UUID | None = None,
 ) -> AttemptFailure | None:
     """Resolve the retained source failure before classifying a new grade; the caller
     may pass the validated counts it already read for the same source."""
@@ -1740,10 +1741,11 @@ async def _regrade_source_failure(
     failure = recorded_agent_failure(source_payload or {})
     if failure is None and source_payload is not None:
         # A legacy replacement names only its retry parent: the payload's own job.
-        proof_job_id = source_agent_job_id
-        if proof_job_id is None and retry_of_trial_id is not None:
-            parent = await session.get(Trial, retry_of_trial_id)
-            proof_job_id = parent.job_id if parent is not None else None
+        if proof_job_id is None:
+            proof_job_id = source_agent_job_id
+            if proof_job_id is None and retry_of_trial_id is not None:
+                parent = await session.get(Trial, retry_of_trial_id)
+                proof_job_id = parent.job_id if parent is not None else None
         counts = (
             source_counts
             if source_counts is not None
@@ -2052,8 +2054,8 @@ async def ingest_trial_result(
         agent_record=evidence.agent_record,
         reward_errors=reward_errors,
     )
-    # One count read for both consumers; a decided provenance is excluded by the gate
-    # unless an agent record still needs the proof below.
+    # A replacement is requested only after its source run finished, so its trials
+    # exist; the retry-parent join names the same job, so this read cannot miss one.
     reused_counts: Mapping[UUID, int] | None = None
     if (
         lineage is not None
@@ -2063,13 +2065,9 @@ async def ingest_trial_result(
             or not has_provenance_decision(lineage.source_agent_provenance)
         )
     ):
-        proof_job_id = lineage.source_agent_job_id
-        if proof_job_id is None and lineage.retry_of_trial_id is not None:
-            parent = await session.get(Trial, lineage.retry_of_trial_id)
-            proof_job_id = parent.job_id if parent is not None else None
         counted = [
             job_id
-            for job_id in (proof_job_id, lineage.source_job_id)
+            for job_id in (lineage.source_agent_job_id, lineage.source_job_id)
             if job_id is not None
         ]
         if counted:
@@ -2086,6 +2084,7 @@ async def ingest_trial_result(
             reward_errors=reward_errors,
             scored_error=scored_error,
             source_counts=reused_counts,
+            proof_job_id=lineage.source_agent_job_id or lineage.source_job_id,
         )
         if grading_only and lineage is not None
         else None
