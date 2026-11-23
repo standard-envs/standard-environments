@@ -27,7 +27,7 @@ from ge_api.main import create_app
 from ge_api.services.authoring import manifest_entries_at
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.fork_updates import _complete_folders, merge_paths
-from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
+from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, statement_log, write_bundle
 from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.review import ReviewState
@@ -621,23 +621,15 @@ async def test_an_update_of_a_generated_fork_awaits_its_own_approval(
         .values(state=ReviewState.ACCEPTED, generated_origin="approved")
     )
 
-    mark_reads: list[str] = []
-
-    def record_mark_read(_connection, _cursor, statement: str, *_args) -> None:
-        """Record standalone reads of the mark after the task refresh."""
-        if statement.splitlines()[0].strip() == "SELECT tasks.generated_origin":
-            mark_reads.append(statement)
-
-    engine = (await session.connection()).sync_connection.engine
-    sa.event.listen(engine, "before_cursor_execute", record_mark_read)
-    try:
+    with statement_log(session) as statements:
         applied = await _update(client, fork_id)
-    finally:
-        sa.event.remove(engine, "before_cursor_execute", record_mark_read)
 
     assert applied.status_code == 201, applied.text
     assert applied.json()["state"] == "draft"
-    assert mark_reads == []
+    assert not any(
+        statement.partition("\n")[0].strip() == "SELECT tasks.generated_origin"
+        for statement in statements
+    )
     row = await session.get(Skill2EnvTaskOrigin, UUID(applied.json()["task_id"]))
     assert row is not None and row.security_approved_at is None
 
