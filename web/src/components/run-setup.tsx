@@ -144,6 +144,8 @@ function credentialRemoved(agent: AgentRosterEntry, target: RunTargetSelection):
 function gatewayCredentialRefusal(agent: AgentRosterEntry, target: RunTargetSelection): string | null {
   if (target.credentialId === undefined) return null;
   if (agentOffersByokModel(agent, target.providerModelId, target.credentialId)) return null;
+  // withSatisfyingCredential skips gateway routes, so here an id with no own-key route is a removed key (PR 2688 r3).
+  if (!ownKeyRoute(agent, target)) return "The selected credential is no longer available.";
   return routeLacksModelRefusal(agent, target);
 }
 

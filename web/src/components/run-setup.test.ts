@@ -1127,6 +1127,18 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
     );
   });
 
+  it("keeps the credential wording for a gateway pick no own key routes, not the platform's (PR 2688 r5 review)", () => {
+    const alias = "sh-1a2b3c4d-qwen-qwen3.8-27b";
+    const selfHosted = {
+      ...goose,
+      satisfyingCredentialId: "cred-sub",
+      selfHostedModels: { state: "gateway_proven" as const, choices: [alias], freshness: "fresh" as const },
+    };
+    expect(
+      runTargetRefusal([selfHosted], [{ harness: "goose", providerModelId: alias, credentialId: "cred-sub" }]),
+    ).toBe("The selected credential is no longer available.");
+  });
+
   it("gives an unreadable key catalog's reason instead of a missing model (PR 2688 r5)", () => {
     const unread = {
       ...goose,

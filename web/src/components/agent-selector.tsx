@@ -143,6 +143,8 @@ function targetsOnListedModels(
   let changed = false;
   const next = targets.map((target) => {
     const row = rows.get(cardRowKey(target));
+    // Review finding declined: a held pick that another release's list lacks is neither swapped nor
+    // refused, because that list proves no absence at this release (ticket 169 §2, PR 2688 r1).
     if (!row || target.gateway || target.providerModelId) return target;
     const agent = agentForCredential(row, target.credentialId);
     if (!nativeListIsFresh(agent)) return target;
