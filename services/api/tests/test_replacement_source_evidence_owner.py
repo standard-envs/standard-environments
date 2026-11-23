@@ -1,6 +1,5 @@
-"""A retry's ingest and its recheck resolve the agent run's submitter with the retained
-evidence the failure was read with, so a source that evidence proves passed leaves the
-root's text its own."""
+"""Ingest and recheck resolve a failure's owner from the evidence it was read with, so
+a source it proves passed leaves the root's text with the root's submitter."""
 
 from __future__ import annotations
 
@@ -31,7 +30,9 @@ ROOT_OWN = AttemptFailure("agent", SOURCE_FAILURE.code, PRIVATE, False)
 THIRD = "third-user"
 THEIRS = AttemptFailure("agent", SOURCE_FAILURE.code, "ValueError: theirs", False)
 #: The retained agent trial of A's source, which stores no trial of its own.
-PASSED = _TrialEvidence(agent_record={"agent_result": {"n_input_tokens": 412}})
+PASSED = _TrialEvidence(
+    agent_record={"agent_result": {"n_input_tokens": 412}}, batch_tree=True
+)
 
 
 @pytest.mark.parametrize("failed_first", [True, False], ids=["ingest", "recheck"])
@@ -43,9 +44,8 @@ async def test_a_retry_below_a_passing_sources_root_reads_its_text_by_the_eviden
     kept,
     failed_first,
 ) -> None:
-    """A's source passed and stored no trial, so B's grading of it owns its failure; a
-    retry of it reads that text only if B submitted the retry, whether the retry's
-    ingest or its recheck found the failure."""
+    """A's source passed, so B's grading owns its failure and only B's retry reads that
+    text, whether the retry's ingest or its recheck found the failure."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="dev-admin", role=Role.ADMIN, display_name="Dev Admin"))
@@ -104,6 +104,8 @@ async def test_a_retry_below_an_own_failure_stores_its_text_only_for_its_submitt
         middle_job = await _batch_job(seed, retry_of_trial_id=root_id)
         middle = await _scored_in(seed, _trial(412), middle_job)
         await _hand_to(seed, THIRD, middle_job, middle.trial_id)
+        # A legacy row chains a retry to the replacement it retried; admission now
+        # stores the lineage root, so `between` holds only such rows.
         job = await _batch_job(seed, retry_of_trial_id=middle.trial_id)
         await _hand_to(seed, who, job, None)
         await seed.commit()

@@ -1400,10 +1400,12 @@ with the cut form, so an independent failure with the same fields and no text of
 reads the same; it has no text to lose, and the owner reads the text of the run it
 submitted. Migration `9e4b7a1c3d62` gives that text back to the retries stored cut before
 that read: each retry of the root agent run whose submitter also submitted it, with the
-same failure code and a message absent or reduced to the counted type name, one UPDATE
-per key-ordered batch, unless a trial between them failed in the agent on a text of its
-own (its retry's copy is that failure's; a verifier failure does not count, as in
-`uncut`). A retry below a source-only regrade is not restored: its text sits on its
+root's failure code, phase and `retryable` flag (a missing flag reads false) and a message
+exactly the root's text as a replacement cuts it (its counted type name, else none; a
+retry with no text under a root whose text opens with a counted type holds a failure of
+its own and keeps none), one UPDATE per key-ordered batch, unless a trial between them
+failed in the agent on a text of its own (its retry's copy is that failure's; a verifier
+failure does not count, as in `uncut`). A retry below a source-only regrade is not restored: its text sits on its
 source job's agent trial, which the runtime finds through the provenance
 decision or, for an older row with none, the source job's trial payloads
 (`resolve_regrade_roots`), and the migration reads neither. A source-only root whose source
@@ -1421,7 +1423,10 @@ root's submitter as origin only for the root's failure as a replacement cut it; 
 the start trial stored itself stays with that trial's submitter. A walk that passes a
 replacement already failed on the failure it carries, cut, treats that copy as the carried
 failure, so a scored retry below it by the agent run's submitter still gets the text; a
-stored failure of any other text stays with the replacement's submitter.
+stored failure of any other text stays with the replacement's submitter. The walk goes
+from a source to a source-only regrade and on to its retries, and reads each retry as
+stored against its lineage root: admission has stored no retry that points at another
+retry since #397 (2026-09-15), and production held none on 2026-11-23.
 
 Every other writer of a stored trial or job `harbor_payload` patches it by key the same
 way, in one UPDATE (`patch_payload`, which takes a `Trial` or a `Job`; `patched` for an

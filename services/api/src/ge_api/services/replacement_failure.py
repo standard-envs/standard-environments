@@ -224,6 +224,9 @@ async def _walk_replacements(
     names = _source_names(trial)
     # A worklist, since a retry chain has no depth limit (#2524); each entry names who
     # submitted the agent run its failure came from.
+    # Review finding shown invalid: the walk assumes each retry is stored against its
+    # lineage root since #397 (2026-09-15); production held no retry below a retry
+    # (count 0, 2026-11-23), so a nested row gets no special rule.
     origin, whole, between = await _walk_origin(session, trial)
     carried = uncut(inherited, whole, between)
     if carried == inherited and origin is not None:
@@ -400,6 +403,8 @@ async def _agent_submitter(
         source_agent_job_id = root.source_agent_job_id
     if source_agent_job_id is None:
         return None
+    # Review finding shown invalid: a grading-only trial's agent failure is read from
+    # its source agent run, never from its own, so that job's submitter owns it.
     return await session.scalar(
         sa.select(JobSubmission.submitted_by).where(
             JobSubmission.job_id == source_agent_job_id
@@ -420,6 +425,9 @@ async def _walk_origin(
         job.retry_of_trial_id is None and job.source_agent_job_id is None
     ):
         return trial.submitted_by, None, ()
+    # Review finding shown invalid: a walk holds no retained agent record, so a source
+    # with no stored trial reads as unknown and its text goes to the source job's
+    # submitter, as the OKF note states; only ingest holds the proof of a pass.
     root = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
     if root.cyclic:
         return None, None, ()

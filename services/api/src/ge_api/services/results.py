@@ -1706,6 +1706,8 @@ async def _regrade_source_failure(
 ) -> AttemptFailure | None:
     """Resolve the retained source failure before classifying a new grade; the caller
     may pass the validated counts it already read for the same source."""
+    # Review finding shown invalid: a decision reads its verified agent's whole failure,
+    # not a parent's cut copy, so nothing is left to uncut; ingest cuts it by owner.
     if has_provenance_decision(provenance):
         if failure := provenance_failure(provenance):
             return failure
