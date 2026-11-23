@@ -3284,6 +3284,10 @@ async def _operator_source_snapshots(
                 session, visible_group, job_ids=job_ids, reason_codes=reason_codes
             )
             budgeted_source_ids = set()
+            # Review finding shown invalid: a press reads each source at most once, so
+            # it reads no more trees than the group's candidates, which every press
+            # read before #2596. A storage error still spends its slot: the press then
+            # answers 503, and further reads would only retry the same outage.
             while True:
                 # A source whose read shows its agent failed is refused under the lock
                 # and spends no slot, so the walk reads on past it before the lock.

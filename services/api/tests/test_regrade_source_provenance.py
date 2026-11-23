@@ -467,6 +467,63 @@ async def test_a_refused_batch_source_leaves_its_slot_to_the_next_batch_tree(
         assert body["skipped_reasons"] == {"refused": 1}, body
 
 
+async def test_a_storage_outage_on_a_batch_source_does_not_widen_the_read(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+) -> None:
+    """A source whose read hits a storage outage still spends its slot, so the press
+    answers the retryable 503 without reading the next Batch tree."""
+    from ge_api.services import run_group_retries
+    from ge_api.services.task_storage import TaskStorageUnreachable
+
+    group_id, _, sources = await _failed_batch_sources(
+        client,
+        session,
+        monkeypatch,
+        tmp_path,
+        bundle_storage,
+        source_bundle,
+        count=2,
+        key="budget-outage-batch",
+    )
+    first = min(sources, key=lambda source: source.task_id)
+    original = run_group_retries.retained_agent_provenance
+    reads = []
+
+    async def outage_on_the_first(job_id, *args):
+        """The store fails the first source's read; others stay real."""
+        reads.append(job_id)
+        if job_id == first.job_id:
+            raise TaskStorageUnreachable()
+        return await original(job_id, *args)
+
+    monkeypatch.setattr(
+        run_group_retries, "retained_agent_provenance", outage_on_the_first
+    )
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "budget-outage-batch",
+            "max_replacements": 1,
+            "action": "regrade",
+        },
+        headers=as_user(USER),
+    )
+    assert response.status_code == 503, response.text
+    assert reads == [first.job_id]
+
+
+def test_the_regrade_budget_walk_counts_each_sources_slots() -> None:
+    """A refused source that fits is kept without spending; a source that no longer
+    fits is skipped, refused or not, while a later smaller one is still kept."""
+    from ge_api.services.run_group_retries import _regrade_source_ids_within_budget
+
+    a, b, c, d = (uuid4() for _ in range(4))
+    slots = {a: 2, b: 3, c: 2, d: 1}
+    assert _regrade_source_ids_within_budget(slots, 3, set()) == [a, d]
+    assert _regrade_source_ids_within_budget(slots, 3, {a}) == [a, b]
+    assert _regrade_source_ids_within_budget(slots, 2, {b}) == [a]
+
+
 async def test_a_refused_batch_trial_leaves_its_slot_to_a_later_batch_trial(
     client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
 ) -> None:
