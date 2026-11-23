@@ -257,7 +257,13 @@ def test_missing_or_single_step_trace_keeps_native_projection(
     )
     result = extracted.document
     assert not extracted.terminal_refusal
-    project.assert_called_once_with(tmp_path, "goose", None)
+    project.assert_called_once_with(
+        tmp_path,
+        "goose",
+        None,
+        max_bytes=trace_metrics.MAX_METRIC_FOLD_BYTES,
+        raise_on_limit=True,
+    )
     assert [step["input_tokens"] for step in result["trace_steps"]] == [10, 20]
 
 
@@ -462,3 +468,29 @@ def test_an_agy_trial_folded_from_its_stream_reports_its_thinking_tokens(tmp_pat
     assert reasoning["source"] == "ATIF step metrics extra"
     # The stream reports 7,779, the first response's 295 on a step of its own.
     assert reasoning["value"] == 7779
+
+
+def test_a_fold_budget_refusal_is_not_counted_as_a_native_trace(tmp_path, monkeypatch):
+    """A metrics fold over budget returns no metrics, not the one-step placeholder."""
+    from ge_api.services import trace_metrics
+    from ge_api.services.trial_artifacts import TrajectoryMetricsSource
+    from ge_core.storage_stream import TooLarge
+
+    monkeypatch.setattr(
+        trace_metrics,
+        "read_trajectory_metrics_source",
+        lambda *_args, **_kwargs: TrajectoryMetricsSource(
+            {"steps": [{"source": "agent", "message": "x"}]}, ()
+        ),
+    )
+
+    def refuse(*_args, **_kwargs):
+        """Refuse the fold as over its output budget."""
+        raise TooLarge("display_limit")
+
+    monkeypatch.setattr(trace_metrics, "project_single_step_transcript", refuse)
+    extracted = trace_metrics.extract_metrics_result(
+        ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "goose")
+    )
+    assert extracted.document is None
+    assert extracted.terminal_refusal

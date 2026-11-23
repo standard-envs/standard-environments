@@ -589,7 +589,8 @@ Retry metrics refreshes the indexed and trace queries. Raw evidence links remain
 Public-round trials without jobs retain indexed results but skip trace requests;
 they show unavailable trace coverage without a load-failure or retry alert.
 Completed traces over chart limits or permanently malformed cache a source-versioned
-refusal, so retrying unchanged evidence does not reread the full artifact. Readable
+refusal, so retrying unchanged evidence does not reread the full artifact; a native
+fold over 64 MiB is cached the same way. Readable
 siblings retain partial measurements and coverage; changed sources remain retryable.
 
 Chart labels lead with model, harness/version and reasoning effort, followed by

@@ -353,3 +353,28 @@ async def test_a_null_projection_never_replaces_a_stored_document(
     assert row.document is not None
     assert row.document["steps"][0]["message"] == "kept"
     assert row.version == 1
+
+
+async def test_an_old_negative_row_advances_on_a_new_negative(session, users) -> None:
+    """A migrated null row is refreshed to the current version, not left stale."""
+    from ge_api.services.transcript_projection import (
+        TRANSCRIPT_PROJECTION_VERSION,
+        record_projection,
+    )
+
+    trial_id = uuid4()
+    await ingest_trial_result(
+        session,
+        _result(trial_id),
+        submitted_by="dev-admin",
+        _evidence=_TrialEvidence(authority="host_attested"),
+    )
+    await record_projection(session, trial_id, None)
+    row = await session.get(TrialTranscriptProjection, trial_id)
+    assert row is not None and row.document is None
+    row.version = 1
+    await session.commit()
+    await record_projection(session, trial_id, None)
+    await session.refresh(row)
+    assert row.version == TRANSCRIPT_PROJECTION_VERSION
+    assert row.document is None

@@ -67,12 +67,15 @@ from ge_core.harbor.trajectory_metrics import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.storage import ObjectStorage
 from ge_core.scrubber import scrub
+from ge_core.storage_stream import TooLarge
 
 logger = logging.getLogger(__name__)
 
 # One version covers every harness, so raising it marks every stored projection stale
 # and the start pass re-extracts each one once, even where the extraction is unchanged.
 EXTRACTOR_VERSION = 9
+#: Incident 2026-11-22 (#2155): 300 KB of x/n/n grew to 100,000 steps and 22.4 MB heap.
+MAX_METRIC_FOLD_BYTES = 64 * 1024 * 1024
 #: Token counts a harness records only in a step's `metrics.extra`, by each harness's
 #: path (Claude Code, mini-swe-agent, Codex, OpenCode); the first path present wins.
 STEP_TOKEN_EXTRAS: dict[str, tuple[tuple[str, ...], ...]] = {
@@ -515,9 +518,18 @@ def extract_metrics_result(
             or (isinstance(document.get("steps"), list) and len(document["steps"]) == 1)
         )
     ):
-        projected = project_single_step_transcript(
-            resolved.trial_dir, resolved.agent_name, resolved.tree
-        )
+        try:
+            projected = project_single_step_transcript(
+                resolved.trial_dir,
+                resolved.agent_name,
+                resolved.tree,
+                max_bytes=MAX_METRIC_FOLD_BYTES,
+                raise_on_limit=True,
+            )
+        except TooLarge:
+            document = None
+            projected = None
+            terminal_refusal = True
         if projected is not None:
             document = {**(document or {}), **projected.model_dump(mode="json")}
             source_finals.clear()

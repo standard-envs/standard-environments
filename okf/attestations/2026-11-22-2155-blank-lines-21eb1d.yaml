@@ -18,3 +18,29 @@
   status: pass
   method: "Read the prepared playback version paragraph against trial_display.PROJECTOR_VERSION and current_display; the rest was not re-read."
   details: "T55 #2155: prepared playback bumps to projector version 2 so Cline blank lines refresh."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "deepseek/lane6-2155"
+  at: "2026-11-23T03:51:06.496075Z"
+  kind: reread
+  status: pass
+  method: "Read the trial-display sync paragraph against services/zero/src/queries.ts, services/zero/tests/handler.test.ts, trial_display.PROJECTOR_VERSION/SCRUB_VERSION and test_display_projections.py; the rest was not re-read."
+  details: "T55 #2155: Zero trial display requires projector version 2 and scrub version 2; task display stays projector 1."
+- note: "okf/architectures/campaigns.md"
+  by: "deepseek/lane6-2155"
+  at: "2026-11-23T03:52:00.110655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for projector, scrub, trial display and version; neither names the prepared-display version rule. Read no body text apart from that search and did not re-read them."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "deepseek/lane6-2155"
+  at: "2026-11-23T03:52:00.110655Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for projector, scrub, trial display and version; neither names the prepared-display version rule. Read no body text apart from that search and did not re-read them."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "deepseek/lane6-2155"
+  at: "2026-11-23T06:12:31.892203Z"
+  kind: reread
+  status: pass
+  method: "Read the trace metrics paragraph against trace_metrics.MAX_METRIC_FOLD_BYTES, extract_metrics_result and _project_metrics; the rest was not re-read."
+  details: "T55 #2155: folds over 64 MiB cache a source-versioned metrics refusal."
