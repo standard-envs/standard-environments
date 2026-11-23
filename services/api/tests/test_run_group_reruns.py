@@ -2062,6 +2062,8 @@ async def _loser_selects_first(monkeypatch, loser: str, press_loser, press_winne
                 "rewrite this test"
             )
         winner_answered.set()
+        # A raising first selection frees the lock-free winner and `pressed` re-raises
+        # it here, so the winner never times out on a loser that already failed.
         return winner, await asyncio.wait_for(pressed, 60)
     finally:
         winner_answered.set()
@@ -2075,6 +2077,8 @@ async def test_a_cold_catalog_overlap_ends_as_pressing_in_turn_would(
 ) -> None:
     """The press that commits first decides: Use latest first launches the newer task
     twice (Run again reruns the whole source); Run again first refuses Use latest."""
+    # The inert gateway lists no models, so the catalog stays cold, the state under
+    # test: the selection that matters runs before any refresh, whatever it returns.
     factory, first, fixed = await _committed_source(
         client, api_app, isolated_engine, monkeypatch, f"cold-{winner}", warm=False
     )
