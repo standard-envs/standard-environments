@@ -28,13 +28,18 @@ from ge_core.harbor.attempt_outcome import (
     AGENT_NO_MODEL_CALLS,
     ATTEMPT_FAILURE_KEY,
     ATTEMPT_OUTCOME_KEY,
+    GATEWAY_USAGE_KEY,
     NOT_SCORED_MARK,
     TIMEOUT_ZERO_KEY,
 )
 from ge_core.harbor.provider_support import gateway_channel_for
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.market import CredentialSource
-from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
+from ge_core.ports.gateway_route import (
+    GatewayProtocol,
+    GatewayUsage,
+    gateway_protocol_definition,
+)
 
 FINISHED = {"started_at": "2026-09-03T17:32:58Z", "finished_at": "2026-09-03T17:33:38Z"}
 
@@ -2439,3 +2444,82 @@ async def test_a_split_runs_failed_agent_step_ingests_as_a_failed_attempt(
     assert trial.harbor_payload[ATTEMPT_FAILURE_KEY]["message"].startswith(
         "step tests:"
     )
+
+
+async def test_a_stored_regrade_reuses_its_parent_jobs_count(session, users) -> None:
+    """A stored regrade names only its retry parent, whose counters are zero.
+    The parent job's answered calls prove the agent ran, so the grade stays scored."""
+    from ge_api.services.results import _TrialEvidence
+
+    parent_trial_id = uuid4()
+    parent_job_id = uuid4()
+    regrade_trial_id = uuid4()
+    regrade_job_id = uuid4()
+
+    session.add(
+        JobSubmission(
+            job_id=parent_job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={},
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=parent_job_id, harbor_payload={}, n_total_trials=1))
+    await session.flush()
+    await ingest_trial_result(
+        session,
+        _trial_result(parent_trial_id, usage=0, rewards={"reward": 1.0}),
+        job_id=parent_job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_OAUTH,
+        _gateway_usage=GatewayUsage(
+            requests=3, prompt_tokens=0, completion_tokens=0, spend_usd=0.0
+        ),
+    )
+    parent = await session.get(Trial, parent_trial_id)
+    assert parent is not None
+    assert parent.harbor_payload[GATEWAY_USAGE_KEY]["requests"] == 3
+
+    session.add(
+        JobSubmission(
+            job_id=regrade_job_id,
+            submitted_by=users["contributor"],
+            harbor_job_config={},
+            retry_of_trial_id=parent_trial_id,
+            gateway_route=JobGatewayRoute(
+                gateway_id="https://gateway.test",
+                key_alias=f"regrade-{regrade_job_id}",
+                model="judge-model",
+                judge_model_quantization="Q8_0",
+                secret_ref=f"secret:regrade:{regrade_job_id}",
+            ),
+        )
+    )
+    await session.flush()
+    session.add(Job(job_id=regrade_job_id, harbor_payload={}))
+    await session.flush()
+
+    agent_record = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+            "cost_usd": None,
+        },
+        "agent_execution": FINISHED,
+        "exception_info": None,
+    }
+    await ingest_trial_result(
+        session,
+        _trial_result(regrade_trial_id, usage=0, rewards={"reward": 1.0}),
+        job_id=regrade_job_id,
+        submitted_by=users["contributor"],
+        credential_source=CredentialSource.BYO_OAUTH,
+        _judge_credential_source=CredentialSource.BYO_OAUTH,
+        _evidence=_TrialEvidence(agent_record=agent_record),
+    )
+
+    trial = await session.get(Trial, regrade_trial_id)
+    assert trial is not None
+    assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
+    assert await _rows(session, regrade_trial_id) == [("reward", 1.0, "scored", None)]
