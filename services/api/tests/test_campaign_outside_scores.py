@@ -164,7 +164,14 @@ async def test_a_member_added_while_a_start_launches_waits_for_its_setup(
         assert added is not None
     arrived, release = _hold_launches(monkeypatch, campaigns_router)
     start = asyncio.create_task(_start(client, benchmark_id, run))
-    await arrived.get()
+    arrived_task = asyncio.create_task(arrived.get())
+    done, _ = await asyncio.wait(
+        {arrived_task, start}, timeout=5, return_when=asyncio.FIRST_COMPLETED
+    )
+    if arrived_task not in done:
+        await start
+        raise AssertionError("the start finished before the launch hook was reached")
+    await arrived_task
 
     appended = await client.post(
         f"/custom-benchmarks/{benchmark_id}/tasks/append",
