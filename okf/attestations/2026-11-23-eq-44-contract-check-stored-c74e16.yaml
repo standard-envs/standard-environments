@@ -176,3 +176,10 @@
   status: pass
   method: "Read the readiness passages against the queued cold job, both startup branches and shared-build settlement in the worker, and against the selected-policy SQL reader and its five callers. The rest of each note was not re-read."
   details: "Startup inspects before the shared build transaction; a cold queued job inspects inside its own transaction. Startup and verified shared-build settlement store the readiness check."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T22:49:14.844371Z"
+  kind: reread
+  status: pass
+  method: "Read the runner preparation startup and held-row recovery passages against the worker supervisor and recovery service. The rest of the runbook was not re-read."
+  details: "The startup supervisor recovers held registrations once before entering readiness probe retries."

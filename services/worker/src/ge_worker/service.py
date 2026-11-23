@@ -3798,7 +3798,6 @@ class JobService:
     async def prepare_runner_images(self) -> bool:
         """Check each runner at startup and start needed builds before any job asks.
         Return whether a transient failure needs another attempt."""
-        await self.recover_held_preparations()
         retry = False
         for environment in sorted(RUNNER_IMAGE_LANES & set(self._services.runners)):
             runner = self._services.runner_for(environment)

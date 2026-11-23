@@ -338,7 +338,10 @@ async def _supervise_automatic_retry_drain(
 async def _prepare_runner_images_at_start(
     service: JobService, stop: asyncio.Event
 ) -> None:
-    """Retry transient readiness failures only while this control worker serves."""
+    """Recover held images once and retry readiness while the worker serves."""
+    if stop.is_set():
+        return
+    await service.recover_held_preparations()
     delay = 0.0
     while not stop.is_set():
         if not await service.prepare_runner_images():

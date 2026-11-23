@@ -62,6 +62,7 @@ async def lifecycle(monkeypatch, tmp_path):
     service = _LifecycleService(
         _services=services,
         publish_runner_policy=AsyncMock(),
+        recover_held_preparations=AsyncMock(),
         prepare_runner_images=AsyncMock(),
         sync_platform_catalogs=AsyncMock(return_value=False),
         watch_supervisors=Mock(),

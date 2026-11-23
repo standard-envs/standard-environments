@@ -52,7 +52,7 @@ async def test_failure_backoff_precedes_the_next_batch(failure_kind: str) -> Non
 
 
 async def test_runner_start_waits_after_each_failure_then_quits(monkeypatch) -> None:
-    """Wait on the startup schedule until the registry check succeeds."""
+    """Recover holds once and wait on the schedule until the registry check succeeds."""
     expected_delays = [2, 4, 6, 8, 10, 12, 14]
     delays: list[float] = []
 
@@ -65,12 +65,16 @@ async def test_runner_start_waits_after_each_failure_then_quits(monkeypatch) -> 
 
     monkeypatch.setattr(main, "asyncio", SimpleNamespace(timeout=expire_at_next_await))
     prepare = AsyncMock(side_effect=[True] * len(expected_delays) + [False])
-    service = SimpleNamespace(prepare_runner_images=prepare)
+    recover = AsyncMock()
+    service = SimpleNamespace(
+        prepare_runner_images=prepare, recover_held_preparations=recover
+    )
 
     await main._prepare_runner_images_at_start(service, asyncio.Event())
 
     assert delays == expected_delays
     assert prepare.await_count == len(expected_delays) + 1
+    recover.assert_awaited_once()
 
 
 async def test_runner_start_stops_after_losing_control() -> None:
@@ -84,7 +88,9 @@ async def test_runner_start_stops_after_losing_control() -> None:
         return True
 
     check = AsyncMock(side_effect=prepare)
-    service = SimpleNamespace(prepare_runner_images=check)
+    service = SimpleNamespace(
+        prepare_runner_images=check, recover_held_preparations=AsyncMock()
+    )
     startup = asyncio.create_task(main._prepare_runner_images_at_start(service, stop))
     await failed.wait()
     stop.set()
