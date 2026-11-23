@@ -18,7 +18,7 @@ import { datasetSource, sourceKey, type RunGroup } from "@/data/run-groups-clien
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
-import { launchDraftSlot, writeLaunchDraft } from "@/lib/launch-draft";
+import { launchDraftSlot, readLaunchDraft, writeLaunchDraft } from "@/lib/launch-draft";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "./benchmark-run-launcher";
 
@@ -497,6 +497,35 @@ describe("BenchmarkRunLauncher", () => {
         await screen.findByText("The platform gateway does not offer vendor/gone; pick a model it lists or another key."),
       ).toBeVisible();
       expect(screen.queryByText(/no route for the selected key/)).toBeNull();
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
+  it("saves the filled key a user switches a keyless gateway card to in the draft (PR 2707 r5)", async () => {
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
+    writeLaunchDraft(slot, {
+      targets: [{ harness: "aider", providerModelId: "vendor/gone", gateway: "litellm" }],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    const list = { ...rosterEntry().modelCatalog, state: "gateway_proven" as const };
+    const row = {
+      ...rosterEntry(),
+      modelRoutes: [...(rosterEntry().modelRoutes ?? []), { gateway: "litellm" as const, catalog: list }],
+      gatewayModels: list,
+    } satisfies AgentRosterEntry;
+    stubAgentRoster({ items: [row], total: 1, limit: 100, offset: 0 });
+    try {
+      await renderLauncher();
+      const user = userEvent.setup();
+      await user.selectOptions(await screen.findByRole("combobox", { name: "aider route" }), CREDENTIAL_ID);
+
+      // The roster's fill named this key too, but the user chose it, so the draft keeps it.
+      await waitFor(() => expect(readLaunchDraft(slot)?.targets[0]).toMatchObject({ credentialId: CREDENTIAL_ID }));
+      expect(readLaunchDraft(slot)?.targets[0]?.gateway).toBeUndefined();
     } finally {
       window.sessionStorage.clear();
     }

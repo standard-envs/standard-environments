@@ -125,8 +125,8 @@ function asPicked(target: RunTargetSelection, picked: RunTargetSelection | undef
   return next;
 }
 
-/** The selector's next cards as picked: it hands an untouched card back as shown, which maps to
- *  its pick, and an edit that kept a card's filled key drops it (PR 2707 r4). */
+/** The selector's next cards as picked: an untouched card maps back to its pick, an edit that kept
+ *  a card's filled key on its route drops it, and a switch to that key's route keeps it (PR 2707 r4, r5). */
 function asPickedCards(
   next: readonly RunTargetSelection[],
   shown: readonly RunTargetSelection[],
@@ -136,7 +136,8 @@ function asPickedCards(
     const at = shown.indexOf(target);
     if (at >= 0) return picked[at] ?? target;
     const was = next.length === shown.length ? shown[index] : undefined;
-    return was && target.credentialId === was.credentialId ? asPicked(target, picked[index]) : target;
+    const keptFill = was && target.credentialId === was.credentialId && target.gateway === was.gateway;
+    return keptFill ? asPicked(target, picked[index]) : target;
   });
 }
 

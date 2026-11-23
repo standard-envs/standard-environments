@@ -159,3 +159,10 @@
   status: pass
   method: "reread"
   details: "PR 2707 r4 final: reread against target-refusal.ts (no cut-page branch), run-setup.tsx missingOwnKeyProvider (a keyless pick an own key lists is asked for that key) and agents.py model_routes (no platform list means no platform route, own keys may still use the gateway)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T23:25:17.767103Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread against asPickedCards (keptFill now also compares gateway) and gatewayPickDelisted in run-setup.tsx for the cut-page sentence (PR 2707 r5)."

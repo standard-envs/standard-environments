@@ -605,8 +605,8 @@ def test_run_setup_says_an_unloaded_gateway_list_alone_marks_nothing_not_offered
     )
     assert (
         "Where only the first page of a longer list was read, a pick missing from it "
-        "still launches, and a keyless pick one of your keys lists asks you to select "
-        "that key." in text
+        "still launches unless a live lookup shows the gateway no longer offers it, "
+        "and a keyless pick one of your keys lists asks you to select that key." in text
     )
 
 
