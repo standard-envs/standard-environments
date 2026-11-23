@@ -117,3 +117,17 @@
   status: pass
   method: "reread"
   details: "Reread against gatewayPickNotOffered, gatewayListLoaded and routeLacksModelRefusal after PR 2707 r2: a smoke-only or unreadable gateway list proves no model absent."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T20:08:04.192479Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the launch-gate passage against benchmark-run-launcher.tsx asPicked and chosenTargets after PR 2707 r2: the launcher hands the gate the keys the user picked."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T20:08:05.154625Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread after gatewayListLoaded switched to the list's freshness: the smoke-only fallback carries none, so the not-offered sentence still holds."

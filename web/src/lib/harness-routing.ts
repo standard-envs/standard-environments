@@ -455,10 +455,11 @@ export function gatewayPickNotOffered(
   return gatewayListLoaded(agent) && !agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId);
 }
 
-/** True when the gateway list was read and has model rows; the smoke-only fallback or an
- *  unreadable list proves no model absent (PR 2707 r2). */
+/** True when the gateway list was read: the server's smoke-only fallback carries no freshness,
+ *  and neither it nor an unreadable list proves a model absent (PR 2707 r2). */
 export function gatewayListLoaded(agent: AgentRosterEntry): boolean {
-  return agent.gatewayModels?.models !== undefined && agent.gatewayModels.freshness !== "unavailable";
+  const freshness = agent.gatewayModels?.freshness;
+  return freshness !== undefined && freshness !== "unavailable";
 }
 
 /** True when the own-key route on `credentialId` read its catalog and lacks the model;

@@ -555,7 +555,9 @@ calls before submission; its key refusals (`selectedKeyRefusal`, `gatewayCredent
 `routeLacksModelRefusal`) live in `web/src/components/target-refusal.ts` (PR 2700 follow-up). `selectedKeyRefusal`
 reads the targets as chosen, before the fill below, so it names only a key the user picked: a
 keyless platform-gateway pick no gateway list offers gets the not-offered refusal, never "no
-route for the selected key" for the sign-in the fill attached (PR 2707 r1). Only a loaded gateway
+route for the selected key" for the sign-in the fill attached (PR 2707 r1). The benchmark
+launcher fills its targets for the selector, so it hands the gate each target with only the
+key the user picked (`asPicked`, PR 2707 r2). Only a loaded gateway
 list proves that: an unreadable one gives its reason, and the smoke-only fallback says the list
 has not loaded (`routeLacksModelRefusal`, PR 2707 r2). This holds on every lane, since Run refuses before submission. Both first fill a native target that names no credential
 with the roster's satisfying one (`withSatisfyingCredential`, 488), so a selection built

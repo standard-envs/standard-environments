@@ -14,10 +14,11 @@ import { useRunGroup } from "@/data/run-groups-hooks";
 import aiderTwoKeysRow from "@/data/__fixtures__/aider-two-openrouter-keys-row.json";
 import junieDeferredRow from "@/data/__fixtures__/junie-deferred-row.json";
 import { stubAgentRoster } from "@/data/roster.test-support";
-import { datasetSource, type RunGroup } from "@/data/run-groups-client";
+import { datasetSource, sourceKey, type RunGroup } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as personNamesApi from "@/data/person-names-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
+import { launchDraftSlot, writeLaunchDraft } from "@/lib/launch-draft";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "./benchmark-run-launcher";
 
@@ -435,6 +436,32 @@ describe("BenchmarkRunLauncher", () => {
 
     expect(screen.getByRole("button", { name: "Launch run group" })).toBeEnabled();
     expect(screen.queryByText(/no longer in the server roster/i)).toBeNull();
+  });
+
+  it("says the gateway lacks a keyless pick, not that the key the roster fills in has no route (PR 2707 r2)", async () => {
+    const slot = launchDraftSlot("dev-contributor", sourceKey(datasetSource(DATASET_ID)), "tasks");
+    writeLaunchDraft(slot, {
+      targets: [{ harness: "aider", providerModelId: "vendor/gone", gateway: "litellm" }],
+      rounds: 1, maxConcurrency: null, useActiveSkill: false,
+      skillOverlay: { overlayId: "", compare: false }, automaticRetries: 1, runLane: "docker",
+      judge: { backend: "", model: "", effort: "", credentialId: "" },
+    });
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    const row = {
+      ...rosterEntry(),
+      gatewayModels: { ...rosterEntry().modelCatalog, state: "gateway_proven" as const },
+    } satisfies AgentRosterEntry;
+    stubAgentRoster({ items: [row], total: 1, limit: 100, offset: 0 });
+    try {
+      await renderLauncher();
+
+      expect(
+        await screen.findByText("The platform gateway does not offer vendor/gone; pick a model it lists or another key."),
+      ).toBeVisible();
+      expect(screen.queryByText(/no route for the selected key/)).toBeNull();
+    } finally {
+      window.sessionStorage.clear();
+    }
   });
 
   it("accepts a live-search pick outside the embedded roster page as a launch-acceptable target (ticket 169 §2)", async () => {

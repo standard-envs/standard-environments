@@ -323,13 +323,13 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     const unread: AgentRosterEntry = {
       ...routedAt(),
       modelRoutes: [],
-      gatewayModels: { state: "gateway_proven", choices: [], freshness: "unavailable", reason: "provider_error" },
+      gatewayModels: { state: "gateway_proven", choices: [], freshness: "unavailable", reason: "cache_expired" },
     };
     expect(runTargetRefusal([smokeOnly], [gone])).toBe(
       "The platform gateway's model list has not loaded; try again shortly or pick another key.",
     );
     expect(runTargetRefusal([unread], [gone])).toBe(
-      `The platform gateway: ${catalogUnavailableText("provider_error")}`,
+      `The platform gateway: ${catalogUnavailableText("cache_expired")}`,
     );
     for (const row of [smokeOnly, unread]) {
       render(<AgentSelector {...selectorRoster([row])} targets={[gone]} onTargetsChange={() => {}} />);

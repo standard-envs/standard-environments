@@ -114,6 +114,17 @@ function writePendingLaunch(slot: string, pending: PendingLaunch | null): void {
   }
 }
 
+/** *target* with the key the user picked, or none: Run's refusal fills the roster's own
+ *  in again, and names only a key the user chose (PR 2707 r2). */
+function asPicked(target: RunTargetSelection, picked: RunTargetSelection | undefined): RunTargetSelection {
+  if (!picked || picked.credentialId || !target.credentialId) return target;
+  const next: { -readonly [K in keyof RunTargetSelection]: RunTargetSelection[K] } = { ...target };
+  delete next.credentialId;
+  if (picked.credentialSource) next.credentialSource = picked.credentialSource;
+  else delete next.credentialSource;
+  return next;
+}
+
 /** The two prompt arms a benchmark's Prompts workspace launches side by side. */
 export interface PromptArms {
   readonly qaProposalId?: string;
@@ -271,6 +282,11 @@ function BenchmarkRunLauncherIntent({
       ? resolved.map((target) => lockedTarget(target, locked, cardRow(roster, target)))
       : resolved;
   }, [roster, rawTargets, locked]);
+  // Run reads each key as the user picked it; the fill above attaches one they never chose (PR 2707 r2).
+  const chosenTargets = useMemo(
+    () => targets.map((target, index) => asPicked(target, rawTargets[index])),
+    [targets, rawTargets],
+  );
   const [rounds, setRounds] = useState(locked?.nAttempts ?? draft?.rounds ?? 1);
   // `null` until the user edits the cap; a cleared field stays uncapped.
   const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(draft?.maxConcurrency ?? null);
@@ -380,7 +396,7 @@ function BenchmarkRunLauncherIntent({
     armsOverCap ??
     pickedRowRefusal(targets, agents.rows, agents.rowErrors) ??
     siblingDuplicateRefusal(roster, targets) ??
-    (targets.length === 0 ? [targets] : siblingRunGroups(targets))
+    (chosenTargets.length === 0 ? [chosenTargets] : siblingRunGroups(chosenTargets))
       .map((group) =>
         resolveRunTargetRefusal(roster, group, confirmedDelisted, credentialSnapshot),
       )
