@@ -471,7 +471,7 @@ def test_an_agy_trial_folded_from_its_stream_reports_its_thinking_tokens(tmp_pat
 
 
 def test_a_fold_budget_refusal_is_not_counted_as_a_native_trace(tmp_path, monkeypatch):
-    """A metrics fold over budget returns no metrics, not the one-step placeholder."""
+    """A metrics fold over budget returns no metrics and marks the refusal terminal."""
     from ge_api.services import trace_metrics
     from ge_api.services.trial_artifacts import TrajectoryMetricsSource
     from ge_core.storage_stream import TooLarge
