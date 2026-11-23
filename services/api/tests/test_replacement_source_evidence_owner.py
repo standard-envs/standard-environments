@@ -104,8 +104,8 @@ async def test_a_retry_below_an_own_failure_stores_its_text_only_for_its_submitt
         middle_job = await _batch_job(seed, retry_of_trial_id=root_id)
         middle = await _scored_in(seed, _trial(412), middle_job)
         await _hand_to(seed, THIRD, middle_job, middle.trial_id)
-        # Rows stored before #397 (2026-09-15) chain a retry to the replacement it
-        # retried; admission now stores the lineage root, so `between` holds only those.
+        # A legacy row chains a retry to the replacement it retried; admission now
+        # stores the lineage root, so `between` holds only such rows.
         job = await _batch_job(seed, retry_of_trial_id=middle.trial_id)
         await _hand_to(seed, who, job, None)
         await seed.commit()
