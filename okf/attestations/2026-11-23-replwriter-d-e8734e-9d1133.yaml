@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-d"
+  at: "2026-11-23T02:32:54.977009Z"
+  kind: reread
+  status: pass
+  method: "Reread the three changes to the nested-retry paragraph against the code: a retry whose job carries a provenance decision reads no stored copy (_regrade_source_failure, provenance_failure, recorded_source_failures); a walk past a replacement already failed on the carried failure cut keeps that failure and its origin (_walk_replacements, the not-rewritable branch, held by test_a_walk_from_the_root_past_a_failed_cut_copy_keeps_the_owners_text, red before); RegradeRoot.between holds each between trial's recorded agent failure and none for a verifier failure (resolve_regrade_roots, held by test_a_regrade_root_holds_the_trials_between_as_their_agent_failures and test_a_verifier_failure_between_does_not_hold_back_the_owners_message). The rest of the note was read at the earlier stamp and not re-read."
+  details: "A walk keeps a failed cut copy's origin, between holds failures, a provenance decision reads no stored copy."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/replwriter-d"
+  at: "2026-11-23T02:32:56.519948Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-outcome-classification.md changed. Searched the survey for failure text, message, refusal, exception name, replacement, attempt_failure and harbor_payload: no hit. The note was not read otherwise."
+  details: "Named through its dependent; nothing it states changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/replwriter-d"
+  at: "2026-11-23T02:34:48.541481Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because regrade.py changed. Searched the note for RegradeRoot, resolve_regrade_roots, lineage root, between and the failure it holds: it names regrade.py only as a source and describes retry lineage without those names. regrade.py's RegradeRoot.between now holds the agent failures recorded on the trials between, not the trial rows, and only replacement_failure reads it. The rest of the note was not read."
+  details: "RegradeRoot.between holds agent failures, not trials."
