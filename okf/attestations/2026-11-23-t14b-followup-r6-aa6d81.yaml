@@ -131,3 +131,10 @@
   status: pass
   method: "reread"
   details: "Reread after gatewayListLoaded switched to the list's freshness: the smoke-only fallback carries none, so the not-offered sentence still holds."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T20:29:40.529016Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the launch-gate passage against routeLacksModelRefusal after PR 2707 r3: no gateway list means the gateway is off for that caller (agents.py sends gatewayModels only with the platform route)."

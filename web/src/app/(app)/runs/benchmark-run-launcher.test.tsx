@@ -447,9 +447,12 @@ describe("BenchmarkRunLauncher", () => {
       judge: { backend: "", model: "", effort: "", credentialId: "" },
     });
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({ items: [task(1)], total: 1, limit: 500, offset: 0 });
+    const list = { ...rosterEntry().modelCatalog, state: "gateway_proven" as const };
+    // The roster pairs the gateway list with its platform route, beside the sign-in's own routes.
     const row = {
       ...rosterEntry(),
-      gatewayModels: { ...rosterEntry().modelCatalog, state: "gateway_proven" as const },
+      modelRoutes: [...(rosterEntry().modelRoutes ?? []), { gateway: "litellm" as const, catalog: list }],
+      gatewayModels: list,
     } satisfies AgentRosterEntry;
     stubAgentRoster({ items: [row], total: 1, limit: 100, offset: 0 });
     try {

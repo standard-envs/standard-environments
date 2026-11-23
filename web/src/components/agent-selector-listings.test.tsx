@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
+import type { AgentModelCatalog, AgentRosterEntry, RunTargetSelection } from "@/contracts";
 import type { CredentialModelListing } from "@/data/client";
 import { nextPickerReadSequence } from "@/data/client";
 import { verdictOf } from "@/data/roster.test-support";
@@ -294,11 +294,8 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
 
   it("marks a platform-gateway pick a whole gateway list lacks as not offered, never one past a cut page (PR 2707 r1)", () => {
     const gone: RunTargetSelection = { harness: "goose", providerModelId: "vendor/gone", gateway: "litellm" };
-    const whole: AgentRosterEntry = {
-      ...routedAt(),
-      modelRoutes: [],
-      gatewayModels: { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/gw")] },
-    };
+    const list: AgentModelCatalog = { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/gw")] };
+    const whole: AgentRosterEntry = { ...routedAt(), modelRoutes: [{ gateway: "litellm", catalog: list }], gatewayModels: list };
     // Run refuses this pick, so the search box says why its selection cannot run.
     expect(runTargetRefusal([whole], [gone])).toBe(
       "The platform gateway does not offer vendor/gone; pick a model it lists or another key.",
@@ -308,30 +305,34 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
       "Selected model — not offered",
     );
     cleanup();
-    const cut = { ...whole, gatewayModels: { ...whole.gatewayModels!, truncated: true, providerTotal: 739 } };
+    const cutList: AgentModelCatalog = { ...list, truncated: true, providerTotal: 739 };
+    const cut = { ...whole, modelRoutes: [{ gateway: "litellm" as const, catalog: cutList }], gatewayModels: cutList };
     render(<AgentSelector {...selectorRoster([cut])} targets={[gone]} onTargetsChange={() => {}} />);
     expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
   });
 
   it("says a gateway list that cannot prove absence has not loaded, never that it lacks the pick (PR 2707 r2)", () => {
     const gone: RunTargetSelection = { harness: "goose", providerModelId: "vendor/gone", gateway: "litellm" };
-    const smokeOnly: AgentRosterEntry = {
+    // The roster pairs each gateway list with its platform route (agents.py `model_routes`).
+    const withList = (catalog: AgentModelCatalog): AgentRosterEntry => ({
       ...routedAt(),
-      modelRoutes: [],
-      gatewayModels: { state: "gateway_proven", choices: ["vendor/smoke"] },
-    };
-    const unread: AgentRosterEntry = {
-      ...routedAt(),
-      modelRoutes: [],
-      gatewayModels: { state: "gateway_proven", choices: [], freshness: "unavailable", reason: "cache_expired" },
-    };
+      modelRoutes: [{ gateway: "litellm", catalog }],
+      gatewayModels: catalog,
+    });
+    const smokeOnly = withList({ state: "gateway_proven", choices: ["vendor/smoke"] });
+    const unread = withList({ state: "gateway_proven", choices: [], freshness: "unavailable", reason: "cache_expired" });
+    // A gateway that is off sends no list and no platform route; the harness still runs on a sign-in.
+    const off: AgentRosterEntry = { ...routedAt(), modelRoutes: [], gatewayModels: undefined };
     expect(runTargetRefusal([smokeOnly], [gone])).toBe(
       "The platform gateway's model list has not loaded; try again shortly or pick another key.",
     );
     expect(runTargetRefusal([unread], [gone])).toBe(
       `The platform gateway: ${catalogUnavailableText("cache_expired")}`,
     );
-    for (const row of [smokeOnly, unread]) {
+    expect(runTargetRefusal([off], [gone])).toBe(
+      "The platform gateway is not available on this harness; pick another key.",
+    );
+    for (const row of [smokeOnly, unread, off]) {
       render(<AgentSelector {...selectorRoster([row])} targets={[gone]} onTargetsChange={() => {}} />);
       expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
       cleanup();
