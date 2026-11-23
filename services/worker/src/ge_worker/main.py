@@ -338,13 +338,18 @@ async def _supervise_automatic_retry_drain(
 async def _prepare_runner_images_at_start(
     service: JobService, stop: asyncio.Event
 ) -> None:
-    """Recover held images once and retry readiness while the worker serves."""
-    if stop.is_set():
-        return
-    await service.recover_held_preparations()
+    """Retry held-image recovery and readiness while the worker serves."""
+    recovered = False
     delay = 0.0
     while not stop.is_set():
-        if not await service.prepare_runner_images():
+        if not recovered:
+            try:
+                await service.recover_held_preparations()
+            except Exception as exc:  # noqa: BLE001 -- retry failed startup recovery
+                logger.warning("held image recovery failed type=%s", type(exc).__name__)
+            else:
+                recovered = True
+        if recovered and (stop.is_set() or not await service.prepare_runner_images()):
             return
         # Ticket 44 keeps this wait uncapped until a measured incident needs a limit.
         delay += STEP_RETRY.initial_interval.total_seconds()

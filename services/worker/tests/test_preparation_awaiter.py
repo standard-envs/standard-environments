@@ -680,6 +680,52 @@ async def test_startup_configuration_refusal_creates_a_missing_check(
         await lease.release()
 
 
+async def test_startup_records_readiness_after_held_recovery_fails(
+    lane, sessions, monkeypatch
+) -> None:
+    """A recovered SQL disconnect lets startup persist the selected policy's check."""
+    from ge_worker import main as worker_main
+
+    policy = await _select_policy(lane, sessions)
+    lane.runner.reasons = []
+    recover_held = lane.service.recover_held_preparations
+    attempts = 0
+    delays: list[float] = []
+
+    async def recover() -> None:
+        """Fail the first recovery attempt and run the real database pass next."""
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise sa.exc.OperationalError(
+                None,
+                None,
+                ConnectionError("test disconnect"),
+                connection_invalidated=True,
+            )
+        await recover_held()
+
+    def expire(delay: float) -> asyncio.Timeout:
+        """Record the retry interval and expire it without a wall-clock wait."""
+        delays.append(delay)
+        return asyncio.timeout(0)
+
+    monkeypatch.setattr(lane.service, "recover_held_preparations", recover)
+    monkeypatch.setattr(worker_main, "asyncio", SimpleNamespace(timeout=expire))
+    await asyncio.wait_for(
+        worker_main._prepare_runner_images_at_start(lane.service, asyncio.Event()),
+        timeout=5,
+    )
+
+    check = await _contract_check(sessions)
+    assert check.policy_updated_at == policy.updated_at
+    assert (check.digest, check.reason) == (DIGEST, None)
+    assert check.checked_at is not None
+    assert attempts == 2
+    assert delays == [2]
+    assert lane.runner.inspections == [None]
+
+
 async def test_startup_recovers_after_a_transient_registry_probe_failure(
     lane, sessions
 ) -> None:

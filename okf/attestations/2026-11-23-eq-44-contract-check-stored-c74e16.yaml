@@ -183,3 +183,10 @@
   status: pass
   method: "Read the runner preparation startup and held-row recovery passages against the worker supervisor and recovery service. The rest of the runbook was not re-read."
   details: "The startup supervisor recovers held registrations once before entering readiness probe retries."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T23:21:28.225261Z"
+  kind: reread
+  status: pass
+  method: "Read the startup recovery and readiness paragraphs against the supervisor and its retry boundary."
+  details: "Recovery failures now wait on the same failure-only schedule as readiness probes. Startup moves on to readiness after the recovery pass succeeds."
