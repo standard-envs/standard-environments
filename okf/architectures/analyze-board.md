@@ -1561,7 +1561,7 @@ export as two configurations. On a custom board each execution carries the run a
 names; a public export names no run, since the community pool has none. A board export
 records no row filter, since the board applies none. A Ranked card over a measure with no better direction (`neutral`, such as
 tool calls) still sorts largest first, and its subtitle says the
-order is by size alone. The Trial outcomes stack has an Unscored segment for an attempt
+order is by size alone. The Trial outcomes (including a Scored, refusal segment) stack has an Unscored segment for an attempt
 the projector classes `unscored`. A pair of graders too small for either agreement level
 (fewer than three run groups and five cases) gets a row naming its counts, and a pair with
 only one level gets a row naming what the other needs. Each "By task"

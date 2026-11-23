@@ -26,9 +26,9 @@ QUEUE_REFUSAL_FAMILIES = (
 
 def upgrade() -> None:
     """Add the constant default, then let the key-ordered refresh fill it."""
-    op.add_column(
-        "trial_outcomes",
-        sa.Column("refusal", sa.Boolean(), server_default=sa.false(), nullable=False),
+    op.execute(
+        "ALTER TABLE trial_outcomes ADD COLUMN IF NOT EXISTS "
+        "refusal BOOLEAN NOT NULL DEFAULT false"
     )
     # Commit the ADD COLUMN lock, then queue outside that transaction.
     with op.get_context().autocommit_block():
