@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/campaign-public-prime"
+  at: "2026-11-23T05:11:36.012383Z"
+  kind: reread
+  status: pass
+  method: "Read the join-pricing paragraph against the join route, can_price, ModelAdmission.prime and the final campaign claim."
+  details: "A cold public miss checks join claimability before provider I/O. Public and account reads share the check, and the final claim still checks availability."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/campaign-public-prime"
+  at: "2026-11-23T05:13:47.667753Z"
+  kind: reread
+  status: pass
+  method: "Read Campaign contributions and own-key priming against the opt-in in join_campaign_route and the existing claim and lock in join_campaign."
+  details: "The pricing read is preceded by the campaign preflight on a cold miss. Launch configuration and authoritative claim rules still follow the same path."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/campaign-public-prime"
+  at: "2026-11-23T05:13:48.521482Z"
+  kind: reread
+  status: pass
+  method: "Read retained-task admission and normal Harbor launch passages against the callers of ModelAdmission.prime and its default argument."
+  details: "Only campaign joins opt into the preflight before a public miss. No Skill2Env conversion, retained-task eligibility or ordinary launch change."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/campaign-public-prime"
+  at: "2026-11-23T05:30:36.175541Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog admission and campaign join sections against ModelAdmission.prime and the job, group, comparison, rerun and join callbacks."
+  details: "All existing read-only launch callbacks run before the first cold catalog refresh or own-key listing. Submission retains its authoritative checks."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/campaign-public-prime"
+  at: "2026-11-23T05:30:36.175541Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog admission and campaign join sections against ModelAdmission.prime and the job, group, comparison, rerun and join callbacks."
+  details: "All existing read-only launch callbacks run before the first cold catalog refresh or own-key listing. Submission retains its authoritative checks."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/campaign-public-prime"
+  at: "2026-11-23T05:30:36.175541Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog admission and campaign join sections against ModelAdmission.prime and the job, group, comparison, rerun and join callbacks."
+  details: "All existing read-only launch callbacks run before the first cold catalog refresh or own-key listing. Submission retains its authoritative checks."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/campaign-public-prime"
+  at: "2026-11-23T05:30:37.052854Z"
+  kind: reread
+  status: pass
+  method: "Read Normal Harbor runs and output collection against the retained task path in _submitted_subject and the generalized ModelAdmission.prime callback."
+  details: "Ordinary retained-task submission checks eligibility before pricing provider I/O. Skill2Env creation, retention and output collection are unchanged."

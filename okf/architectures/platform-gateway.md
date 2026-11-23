@@ -492,19 +492,24 @@ read it before the request's first write (`ModelAdmission.prime`), and so does
 an agent retry (`POST /jobs/{job_id}/retry-agent`), whose native-key check reads it; a
 retry of a priced own-key route (`model_route`) checks its key's own list through
 `prepare_run`, as before, and a retry whose replacement already exists returns it
-with neither check. A row that is
-missing, empty, a day old or more, or no longer validates is logged as an error, with
-its age when it is too old. The request then fetches the list live once, with no
-transaction open on its session, and stores it (`refresh_stored_catalog`). If that fetch fails, the row stands and, as before,
+with neither check. Jobs, groups, comparisons, campaign joins and reruns pass a
+read-only eligibility check to the primer. It runs before the first cold public
+refresh or own-key account lookup and uses the same result for both. A refusal
+or an existing launch key can skip those lookups. A stored own-key rerun replay
+can still refresh a cold public row without looking up account prices.
+A row that is missing, empty, a day old or more, or no longer validates is logged
+as an error, with its age when it is too old. An eligible request then fetches
+the list live once with no transaction open on its session and stores it
+(`refresh_stored_catalog`). If that fetch fails, the row stands and, as before,
 the native-key check refuses (`openrouter catalog <reason>`) and the launch-option check
 refuses (`Gateway capabilities are unavailable`), while the effort-tier check and the
 reasoning default refuse nothing, so a gateway launch with no launch options still queues,
 unless it runs on an own key whose model only OpenRouter prices: `own_key_catalog` borrows
 no price from a list that is not fresh, and `admit_own_key_price` refuses the unpriced model. The frozen reasoning default still
-reads the row at any age when that fetch fails or lists no models, as before. Every one of those routes reads the
-row whether or not it uses OpenRouter, so while a row is expired every submit of any
-kind fetches once, until one stores a usable list. Concurrent misses each fetch and
-store, and the advisory lock below keeps the newest list. Plugin runs and Harbor checks
+reads the row at any age when that fetch fails or lists no models, as before. The
+public row check applies even when the launch uses a different provider. Concurrent
+eligible requests that miss each fetch and store, and the advisory lock below keeps
+the newest list. Plugin runs and Harbor checks
 read the row when first needed and, on a miss, fetch live without storing,
 once per check, so a plugin run fetches once per role. They are not primed, because
 their callers lock rows before the check (a Harbor check its task or draft, a watched

@@ -2620,6 +2620,11 @@ Capacity and startup refusals stay typed retryable system failures through the s
 retry-policy registry (`capacity_unavailable`, `grader_capacity_unavailable`,
 `startup_timeout`), bounded by the group's frozen automatic-retry budget.
 
+Jobs, groups, comparisons, campaign joins and reruns check eligibility before
+`ModelAdmission.prime` refreshes a cold public catalog or reads an own-key
+account. The primer reuses that read-only check for both lookups. Submission
+still checks the task or group under its usual admission rules.
+
 A launch's fan-out does per-launch work once (2026-11-01). `_cover_longest_run` reads
 every task's `task.toml` facts in one batch, before the credential preflight, and covers
 the preflight for the longest run any task declares. No credential is then refreshed after

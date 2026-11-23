@@ -884,9 +884,59 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         assert (len(account_requests), len(gateway.asked)) == (account_count, 1)
 
 
-@pytest.mark.parametrize("path", ["/jobs", "/run-groups", "/run-groups/comparisons"])
+async def test_a_cold_group_replay_skips_public_pricing(
+    client, api_app, session, users
+) -> None:
+    """An existing group key replays without refreshing a missing public catalog."""
+    public = _catalog(await database_now(session), "acme/alpha")
+    await store_platform_catalog(session, "openrouter", public)
+    gateway = _Gateway(public)
+    _stored_service(api_app, session, gateway)
+    dataset_id, tasks = await _benchmark(session, count=1)
+    body = _request(dataset_id, tasks, key="cold-group-replay")
+    headers = as_user(OWNER)
+    first = await client.post("/run-groups", json=body, headers=headers)
+    assert first.status_code == 202, first.text
+    assert gateway.asked == []
+    await session.execute(
+        sa.delete(PlatformCatalog).where(PlatformCatalog.provider_id == "openrouter")
+    )
+    await session.commit()
+
+    with statement_log(session) as statements:
+        replay = await client.post("/run-groups", json=body, headers=headers)
+
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["group_id"] == first.json()["group_id"]
+    assert gateway.asked == []
+    launch_writes = [
+        statement
+        for statement in statements
+        if re.match(
+            r"\s*(?:insert into|update|delete from) "
+            r"(?:run_groups|run_group_jobs|run_group_tasks|run_group_attempt_slots|"
+            r"job_submissions)\b",
+            statement.lower(),
+        )
+    ]
+    assert launch_writes == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        pytest.param("/jobs", id="job"),
+        pytest.param("/run-groups", id="run-group"),
+        pytest.param("/run-groups/comparisons", id="comparison"),
+    ],
+)
+@pytest.mark.parametrize(
+    "catalog_state",
+    ["warm", "absent"],
+    ids=["warm-public-row", "absent-public-row"],
+)
 async def test_a_missing_launch_source_refuses_before_own_key_price_lookup(
-    client, api_app, session, users, tmp_path, path: str
+    client, api_app, session, users, tmp_path, path: str, catalog_state: str
 ) -> None:
     """A missing task or dataset keeps its refusal and uses no live price preflight."""
     account_requests = []
@@ -894,7 +944,11 @@ async def test_a_missing_launch_source_refuses_before_own_key_price_lookup(
         api_app, session, tmp_path, seen=account_requests
     )
     now = await database_now(session)
-    await store_platform_catalog(session, "openrouter", _catalog(now, "acme/alpha"))
+    if catalog_state == "warm":
+        await store_platform_catalog(session, "openrouter", _catalog(now, "acme/alpha"))
+    await session.commit()
+    stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert (stored is not None) is (catalog_state == "warm")
     gateway = _Gateway(_catalog(now, "anthropic/claude-haiku-5.5"))
     api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
         MODEL_PROVIDERS["openrouter"],
@@ -927,6 +981,67 @@ async def test_a_missing_launch_source_refuses_before_own_key_price_lookup(
     assert response.status_code == 404, response.text
     assert source_id in response.json()["detail"]
     assert (len(account_requests), len(gateway.asked)) == (0, 0)
+
+
+async def test_a_cold_refused_non_ready_own_key_rerun_skips_public_refresh(
+    client, api_app, session, users, tmp_path
+) -> None:
+    """A still-running own-key group keeps its refusal before a cold public refresh."""
+    account_requests = []
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
+    now = await database_now(session)
+    public = _catalog(now, "anthropic/claude-haiku-5.5")
+    await store_platform_catalog(session, "openrouter", public)
+    gateway = _Gateway(public)
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    body = {
+        "custom_benchmark_id": str(benchmark_id),
+        "selection": {"mode": "all"},
+        "idempotency_key": "eq-37-cold-unsettled-rerun-source",
+        "run": {
+            "targets": [
+                {
+                    "harness": "goose",
+                    "provider_model_id": "anthropic/claude-haiku-5-5",
+                }
+            ],
+            "credential_id": str(credential.credential_id),
+            "gateway": "litellm",
+            "sandbox": {"provider": "docker"},
+        },
+    }
+    launched = await client.post("/run-groups", json=body, headers=as_user(OWNER))
+    assert launched.status_code == 202, launched.text
+    assert account_requests and gateway.asked == []
+
+    await session.execute(
+        sa.delete(PlatformCatalog).where(PlatformCatalog.provider_id == "openrouter")
+    )
+    await session.commit()
+    gateway.asked.clear()
+    stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert stored is None
+    account_count = len(account_requests)
+
+    refused = await client.post(
+        f"/run-groups/{launched.json()['group_id']}/rerun",
+        json={"idempotency_key": "eq-37-cold-unsettled-rerun"},
+        headers=as_user(OWNER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "this run is still going" in refused.json()["detail"]
+    assert (len(account_requests), len(gateway.asked)) == (account_count, 0)
+    assert await session.scalar(sa.select(sa.func.count(RunGroup.group_id))) == 1
+    stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert stored is None
 
 
 async def test_a_foreign_key_is_refused_without_price_lookups(
