@@ -523,6 +523,9 @@ async def test_a_configure_signal_cuts_the_run_already_in_its_loop() -> None:
         _, second_more = await _until_next_run(notice, second)
         # The opening iteration shares the start slot, so it starts no child.
         # i is already 2 when configure is adopted, and >= ends the run there.
+        # Review (PR 2715), shown invalid: time skips only inside handle.result,
+        # which this test does not await before the signal, so the run is still
+        # in workflow.sleep and the loop has not moved on.
         assert 1 + first_more == 1, first_more
         assert 1 + second_more == 2, second_more
         first = await env.client.get_workflow_handle(
