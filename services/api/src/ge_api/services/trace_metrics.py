@@ -74,7 +74,7 @@ logger = logging.getLogger(__name__)
 # One version covers every harness, so raising it marks every stored projection stale
 # and the start pass re-extracts each one once, even where the extraction is unchanged.
 EXTRACTOR_VERSION = 9
-#: Review finding #2155, 2026-11-22: blank-heavy logs must not exhaust a start pass.
+#: Incident 2026-11-22 (#2155): 300 KB of x/n/n grew to 100,000 steps and 22.4 MB heap.
 MAX_METRIC_FOLD_BYTES = 64 * 1024 * 1024
 #: Token counts a harness records only in a step's `metrics.extra`, by each harness's
 #: path (Claude Code, mini-swe-agent, Codex, OpenCode); the first path present wins.
@@ -529,6 +529,7 @@ def extract_metrics_result(
         except TooLarge:
             document = None
             projected = None
+            terminal_refusal = True
         if projected is not None:
             document = {**(document or {}), **projected.model_dump(mode="json")}
             source_finals.clear()

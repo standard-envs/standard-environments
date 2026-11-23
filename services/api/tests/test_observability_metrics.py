@@ -493,3 +493,4 @@ def test_a_fold_budget_refusal_is_not_counted_as_a_native_trace(tmp_path, monkey
         ResolvedTrialArtifacts(uuid4(), tmp_path, tmp_path, "goose")
     )
     assert extracted.document is None
+    assert extracted.terminal_refusal

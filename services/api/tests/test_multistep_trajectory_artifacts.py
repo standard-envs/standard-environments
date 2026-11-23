@@ -2105,7 +2105,7 @@ def test_a_blank_heavy_transcript_is_bounded_before_it_is_retained(tmp_path):
         )
         is not None
     )
-    # Two batches, each under 30 KB but together over it: the budget is cumulative.
+    # Several 256-line feeds, each under 30 KB but together over it: cumulative.
     log.write_text("x\n\n" * 600)
     assert (
         project_single_step_transcript(
