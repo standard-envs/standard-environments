@@ -304,6 +304,251 @@ async def test_startup_records_readiness_when_the_build_already_exists(
     assert lane.builds.started == []
 
 
+async def test_settling_an_old_build_keeps_the_current_contract_check(
+    lane, sessions
+) -> None:
+    """A's exact-image refusal settles A without replacing B's verified check."""
+    await _select_policy(lane, sessions)
+    workflow_a = lane.request.workflow_id
+    assert await lane.service.prepare_runner_images() is False
+    assert (await _verdict(sessions, workflow_a)).state == "building"
+
+    request_b = replace(lane.request, contract="d" * 16)
+    identity_b = preparation_identity(
+        request_b.workflow_id, lane.runner.runner_image_reference
+    )
+    policy_b = SimpleNamespace(
+        preparation_identity=identity_b,
+        request_workflow_id=request_b.workflow_id,
+        configured_reference=lane.runner.runner_image_reference,
+    )
+    lane.runner.request = request_b
+    lane.runner.reasons = []
+    lane.service._selected_runner_policy.return_value = policy_b
+    async with sessions.begin() as session:
+        await session.execute(
+            sa.update(RunnerPreparationPolicy)
+            .where(
+                RunnerPreparationPolicy.deployment == DEPLOYMENT,
+                RunnerPreparationPolicy.environment == "gcpbatch",
+            )
+            .values(
+                preparation_identity=identity_b,
+                request_workflow_id=request_b.workflow_id,
+                updated_at=datetime.now(UTC) + timedelta(seconds=1),
+            )
+        )
+
+    assert await lane.service.prepare_runner_images() is False
+    ready_b = await _verdict(sessions, request_b.workflow_id)
+    assert (ready_b.state, ready_b.digest) == ("ready", DIGEST)
+    check = await _contract_check(sessions)
+    before = (
+        check.preparation_identity,
+        check.policy_updated_at,
+        check.probe_id,
+        check.checked_at,
+        check.digest,
+        check.reason,
+    )
+    assert before[0] == identity_b and before[4:] == (DIGEST, None)
+
+    inspect = lane.runner.inspect_runner_image
+    digest_a = REPOSITORY + "@sha256:" + "e" * 64
+    inspected_a: list[str] = []
+
+    async def refuse_a_exact_image(reference: str | None = None):
+        """Reject A's digest when inspected under the selected B contract."""
+        if reference == digest_a:
+            inspected_a.append(reference)
+            return ["runner_image_behind_contract: A image fails B"], None
+        return await inspect(reference)
+
+    lane.runner.inspect_runner_image = refuse_a_exact_image
+    await lane.service.settle_preparation(workflow_a, "ready", digest_a)
+
+    settled_a = await _verdict(sessions, workflow_a)
+    assert inspected_a == [digest_a]
+    assert settled_a.state == "failed"
+    assert settled_a.error == (
+        "prepared runner image is incompatible: "
+        "runner_image_behind_contract: A image fails B"
+    )
+    check = await _contract_check(sessions)
+    assert (
+        check.preparation_identity,
+        check.policy_updated_at,
+        check.probe_id,
+        check.checked_at,
+        check.digest,
+        check.reason,
+    ) == before
+
+
+async def test_startup_stamps_a_behind_contract_refusal_and_starts_its_repair(
+    lane, sessions
+) -> None:
+    """A repairable startup refusal records no digest before starting its build."""
+    await _select_policy(lane, sessions)
+
+    assert await lane.service.prepare_runner_images() is False
+
+    check = await _contract_check(sessions)
+    assert check.digest is None
+    assert check.reason == "runner_image_behind_contract: old"
+    assert check.checked_at is not None
+    build = await _verdict(sessions, lane.request.workflow_id)
+    assert (build.state, build.run_id) == ("building", "run-1")
+    assert lane.builds.started == ["run-1"]
+
+
+@pytest.mark.parametrize("build_state", ["ready", "building"])
+async def test_transient_startup_probe_retries_existing_build_then_records_ready(
+    lane, sessions, build_state
+) -> None:
+    """A transient startup probe against either shared state can recover on restart."""
+    await _select_policy(lane, sessions)
+    lane.runner.reasons = (
+        [] if build_state == "ready" else ["runner_image_behind_contract: old"]
+    )
+    assert await lane.service.prepare_runner_images() is False
+    build = await _verdict(sessions, lane.request.workflow_id)
+    assert build.state == build_state
+
+    lane.runner.reasons = ["gcpbatch_probe_failed: registry unavailable"]
+    assert await lane.service.prepare_runner_images() is True
+    transient = await _contract_check(sessions)
+    assert transient.digest is None
+    assert transient.reason == "gcpbatch_probe_failed: registry unavailable"
+    assert transient.checked_at is not None
+
+    lane.runner.reasons = []
+    assert await lane.service.prepare_runner_images() is False
+    ready = await _contract_check(sessions)
+    assert (ready.digest, ready.reason) == (DIGEST, None)
+    assert ready.checked_at is not None
+    assert ready.policy_updated_at == transient.policy_updated_at
+    assert ready.checked_at >= transient.checked_at
+
+
+async def test_transient_job_probe_preserves_last_ready_check_for_fresh_job(
+    lane, sessions
+) -> None:
+    """A queued-job outage leaves the last healthy check for the next fresh row."""
+    await _select_policy(lane, sessions)
+    lane.runner.reasons = []
+    assert await lane.service.prepare_runner_images() is False
+    async with sessions.begin() as session:
+        await session.execute(
+            sa.delete(PreparationBuild).where(
+                PreparationBuild.deployment == DEPLOYMENT,
+                PreparationBuild.workflow_id == lane.request.workflow_id,
+            )
+        )
+    check = await _contract_check(sessions)
+    healthy = (check.digest, check.reason, check.checked_at)
+    assert check.checked_at is not None
+    assert healthy[:2] == (DIGEST, None)
+
+    lane.runner.reasons = ["gcpbatch_probe_failed: registry unavailable"]
+    [held_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(held_id, "run-1") is True
+    [held] = await _rows(sessions, [held_id])
+    assert held.runner_image_held_at is not None
+
+    async with sessions.begin() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == held_id)
+            .values(status=RunStatus.CANCELLED)
+        )
+    [cancelled] = await _rows(sessions, [held_id])
+    assert cancelled.status is RunStatus.CANCELLED
+    assert await lane.service.held_preparation_heads() == []
+    after_cancel = await _contract_check(sessions)
+    assert (
+        after_cancel.digest,
+        after_cancel.reason,
+        after_cancel.checked_at,
+    ) == healthy
+
+    lane.runner.reasons = []
+    [fresh_id] = await _jobs(sessions, 1)
+    assert await lane.service.prepare_wait(fresh_id, "run-1") is False
+    [fresh] = await _rows(sessions, [fresh_id])
+    assert (fresh.wait_reason, fresh.runner_image_digest) == (None, DIGEST)
+
+
+async def test_startup_configuration_refusal_records_under_the_live_lease(
+    lane, sessions, monkeypatch
+) -> None:
+    """A live controller stamps a scrubbed refusal for its selected policy only."""
+    from ge_core.runner_publications import RunnerPublicationConfigurationError
+    from ge_worker.control_lease import acquire_control_lease
+
+    await _select_policy(lane, sessions)
+    database_url = sessions.kw["bind"].url.render_as_string(hide_password=False)
+    lease = await acquire_control_lease(
+        database_url, DEPLOYMENT, on_lost=lambda _: None, watch_seconds=60
+    )
+    lane.service._control_lease = lease
+    try:
+        await lease.publish_runner_policy(
+            DEPLOYMENT,
+            {
+                "gcpbatch": (
+                    lane.request.workflow_id,
+                    lane.runner.runner_image_reference,
+                )
+            },
+        )
+        lane.runner.reasons = []
+        assert await lane.service.prepare_runner_images() is False
+        before = await _contract_check(sessions)
+        assert (before.digest, before.reason) == (DIGEST, None)
+        assert before.checked_at is not None
+        async with sessions.begin() as session:
+            in_flight = await claim_check(
+                session,
+                DEPLOYMENT,
+                "gcpbatch",
+                lane.request.workflow_id,
+                lane.runner.runner_image_reference,
+            )
+        assert in_flight is not None
+
+        def missing_configuration(provider: str) -> RunnerImageRequest:
+            """Fail request construction after the selected policy is persisted."""
+            raise RunnerPublicationConfigurationError("signing key is unavailable")
+
+        monkeypatch.setattr(lane.runner, "runner_image_request", missing_configuration)
+        assert await lane.service.prepare_runner_images() is False
+
+        refused = await _contract_check(sessions)
+        assert refused.preparation_identity == before.preparation_identity
+        assert refused.policy_updated_at == before.policy_updated_at
+        assert refused.digest is None
+        assert refused.reason is not None
+        assert refused.reason.startswith("runner image configuration unavailable:")
+        assert "signing key is unavailable" in refused.reason
+        assert refused.checked_at is not None
+        assert refused.checked_at >= before.checked_at
+        async with sessions.begin() as session:
+            assert (
+                await finish_check(
+                    session,
+                    DEPLOYMENT,
+                    "gcpbatch",
+                    in_flight,
+                    digest=DIGEST,
+                    reason=None,
+                )
+                is None
+            )
+    finally:
+        await lease.release()
+
+
 async def test_startup_recovers_after_a_transient_registry_probe_failure(
     lane, sessions
 ) -> None:

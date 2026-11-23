@@ -21,7 +21,7 @@ _RUNNER_IMAGE_REFERENCE = "us-east1-docker.pkg.dev/proj/runners/harbor:ticket44"
 _POLICY_IDENTITY = "gcpbatch-runner-policy-v1"
 _POLICY_UPDATED_AT = datetime(2026, 11, 23, tzinfo=UTC)
 _CHECKED_AT = datetime(2026, 11, 23, 0, 1, tzinfo=UTC)
-_READY_DIGEST = "sha256:" + "a" * 64
+_READY_DIGEST = _RUNNER_IMAGE_REFERENCE.rsplit(":", 1)[0] + "@sha256:" + "a" * 64
 _NO_CHECK = "not ready: no check recorded"
 
 
@@ -197,6 +197,7 @@ async def test_gcpbatch_reasons_skips_stored_read_when_settings_already_refuse(
     statements: list[str] = []
 
     def record_read(connection, cursor, statement, parameters, context, executemany):
+        """Collect SQL touching the runner policy or stored readiness check."""
         del connection, cursor, parameters, context, executemany
         normalized = statement.lower()
         if (

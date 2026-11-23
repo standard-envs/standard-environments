@@ -1021,9 +1021,12 @@ Runner preparation saves its provisional phase hold in the shared HandleStore be
 GCP Batch readiness reads the last completed check for the active deployment and
 runner policy. If that policy has no completed check, the lane reports
 `not ready: no check recorded`. The control worker records a check at startup and
-when runner preparation settles. Only the latest probe for the current policy can
-record a verdict. The startup pass backs off after a failed check and stops on
-control-lease loss. After an out-of-band `make build-batch-runner` push, restart the
+when runner preparation settles for the selected contract. An older build settles
+its own row. A job's transient registry fault preserves the last completed check
+because its last waiter can cancel. Startup retries transient faults and stops on
+control-lease loss. When startup cannot establish publication trust, the live control
+lease records a refusal for the matching selected reference. After an out-of-band
+`make build-batch-runner` push, restart the
 control worker to record the new check. Launch and preparation keep their fresh
 registry and signature checks, so the stored verdict affects lane readiness only.
 

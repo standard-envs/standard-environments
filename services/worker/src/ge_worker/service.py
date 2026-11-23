@@ -3223,8 +3223,8 @@ class JobService:
             recovered and job.runner_image_started_at is not None
         ):
             return await self._await_shared_runner_image(session, job, runner, request)
-        # A phase boundary, or a hold a launch restored because its exact image was
-        # unreadable: look at that image again, within the preparation deadline.
+        # A phase or restored hold rechecks the job's exact digest within its deadline.
+        # That job-local digest can differ from the lane verdict.
         if recovered and job.runner_image_run_id == "":
             raise RunnerPreparationFailed("stored runner publication has no exact run")
         if recovered:
@@ -3458,11 +3458,10 @@ class JobService:
         """Record a contract's verdict: ready when the registry already holds its image,
         else a build started now; None while the registry cannot be read."""
         reasons, verified = await self._probe_runner_contract(
-            runner, request, environment
+            runner, request, environment, startup=exemplar is None
         )
         state, digest, run_id = "building", None, None
         if not reasons and verified is not None:
-            self._check_runner_digest(verified, request)
             state, digest = "ready", verified
         elif probe_failed(reasons):
             return None
@@ -3515,6 +3514,8 @@ class JobService:
         runner: RunnerImagePreparation,
         request: RunnerImageRequest,
         environment: str,
+        *,
+        startup: bool,
     ) -> tuple[list[str], str | None]:
         """Record the configured image's verdict from a fresh preparation probe."""
         claim = await self._claim_runner_contract(runner, request, environment)
@@ -3524,7 +3525,8 @@ class JobService:
                 self._check_runner_digest(digest, request)
             except RunnerPreparationFailed as exc:
                 reasons = [str(exc)]
-        if claim is not None:
+        # Startup retries on its own. A job-driven retry can lose its last waiter.
+        if claim is not None and (startup or not probe_failed(reasons)):
             reason = shape_scrub("; ".join(reasons)) if reasons else None
             if digest is None and reason is None:
                 reason = "not ready: no verified runner image"
@@ -3724,7 +3726,11 @@ class JobService:
         except RunnerPreparationFailed as exc:
             return "failed", str(exc)
         environment = row.environment or ""
-        claim = await self._claim_runner_contract(runner, request, environment)
+        claim = (
+            await self._claim_runner_contract(runner, request, environment)
+            if row.workflow_id == request.workflow_id
+            else None
+        )
         reasons, verified = await runner.inspect_runner_image(digest)
         if reasons and all(
             reason.startswith(f"runner_image_missing: {digest}")
@@ -3801,9 +3807,21 @@ class JobService:
             if not isinstance(runner, RunnerImagePreparation):
                 continue
             try:
-                request = await asyncio.to_thread(
-                    runner.runner_image_request, environment
-                )
+                try:
+                    request = await asyncio.to_thread(
+                        runner.runner_image_request, environment
+                    )
+                except RunnerPublicationConfigurationError as exc:
+                    if self._control_lease is not None:
+                        await self._control_lease.refuse_runner_contract(
+                            self.deployment,
+                            environment,
+                            runner.runner_image_reference,
+                            shape_scrub(
+                                f"runner image configuration unavailable: {exc}"
+                            ),
+                        )
+                    raise
                 async with self._sessionmaker() as session:
                     row = await self._preparation_row(
                         session, request.workflow_id, lock=True
@@ -3823,11 +3841,11 @@ class JobService:
                         retry |= row is None
                     else:
                         reasons, _ = await self._probe_runner_contract(
-                            runner, request, environment
+                            runner, request, environment, startup=True
                         )
                         retry |= probe_failed(reasons)
                     await session.commit()
-            except (RunnerPublicationConfigurationError, ValueError) as exc:
+            except ValueError as exc:
                 logger.warning(
                     "runner image for %s refused at start: %s",
                     environment,

@@ -135,3 +135,23 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched both bodies for the standalone runner build command, control restart and the stored readiness writer. The operator step is in the GCP Batch README. The dependent notes were not reread."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T15:11:45.867696Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Batch readiness and control startup passages against prepare_runner_images, _verified_build, refuse_runner_contract and the fenced check update. Scoped reread."
+  details: "Current-contract build settlement owns the lane verdict. A transient job probe keeps the last completed check, and a live controller records a permanent trust refusal for its selected reference."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T15:11:45.867696Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Batch readiness and control startup passages against prepare_runner_images, _verified_build, refuse_runner_contract and the fenced check update. Scoped reread."
+  details: "Current-contract build settlement owns the lane verdict. A transient job probe keeps the last completed check, and a live controller records a permanent trust refusal for its selected reference."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/eq-44-contract-check-stored"
+  at: "2026-11-23T15:11:46.808221Z"
+  kind: reread
+  status: pass
+  method: "Read the control-process capacity paragraph against ControlLease.publish_runner_policy and its session advisory lock check. The new readiness writer requires the same lease. Scoped reread."
