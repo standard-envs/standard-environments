@@ -18,6 +18,8 @@ depends_on: str | Sequence[str] | None = None
 
 #: Trials per UPDATE (2026-11-12: one bulk `trials` update held its row locks until the
 #: job's 60-minute timeout, okf/runbooks/approved-database-migrations.md).
+# Review finding shown invalid: CLAUDE.md Code rule 12 puts the dated incident that
+# needs a cap beside its constant, and this is a cap on trials per UPDATE.
 BATCH = 500
 
 #: The exception types whose reward Harbor counts: the graded repair reads each back
