@@ -1388,7 +1388,10 @@ root when the parent's stored copy equals that failure as a replacement cuts it
 whole failure and the agent run's submitter from the same root (`_walk_origin`, `uncut`),
 so the submitter of the agent run keeps the text on a nested retry, unless a trial between
 them (`RegradeRoot.between`) failed in the agent on a text of its own: the copy is then
-that trial's cut failure, and neither path reads the root's text. The test is equality
+that trial's cut failure, and neither path reads the root's text. A retry whose job
+carries a provenance decision reads no stored copy: `_regrade_source_failure` takes the
+failure from the decision (`provenance_failure`) or from the proven source trial's own
+record (`recorded_source_failures`) and looks at no trial between. The test is equality
 with the cut form, so an independent failure with the same fields and no text of its own
 reads the same; it has no text to lose, and the owner reads the text of the run it
 submitted. Migration `9e4b7a1c3d62` gives that text back to the retries stored cut before

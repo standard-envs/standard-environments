@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-d"
+  at: "2026-11-23T02:12:41.847526Z"
+  kind: reread
+  status: pass
+  method: "Reread the nested-retry paragraph's new provenance sentence against results._regrade_source_failure (the has_provenance_decision branch returns provenance_failure, then the proven identity's recorded_source_failures, before it reads any parent copy or RegradeRoot.between) and regrade.provenance_failure, proven_source_identity and recorded_source_failures. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 5 wording from #2649: a retry whose job carries a provenance decision reads no stored copy and checks no trial between."
