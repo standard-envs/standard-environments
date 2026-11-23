@@ -91,6 +91,8 @@ class ModelEndpoint(Base):
     #: When a read's background re-probe last claimed this endpoint; every process
     #: honours it for REPROBE_BACKOFF.
     probe_requested_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When the worker last attempted this Studio lane's live status read.
+    studio_lane_refreshed_at: Mapped[datetime | None] = mapped_column(Timestamp)
     revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
     slot: Mapped[RelaySlot | None] = relationship(

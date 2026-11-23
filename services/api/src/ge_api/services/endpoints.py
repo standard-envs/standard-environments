@@ -1382,6 +1382,8 @@ async def refresh_endpoint(
         row.reasoning_efforts = efforts
         row.default_reasoning_effort = default_effort
         row.context_length = context_length
+        if row.loaded != loaded:
+            endpoint.studio_lane_refreshed_at = None
         row.loaded = loaded
         row.model_format = model_format
         row.quantization = quantization

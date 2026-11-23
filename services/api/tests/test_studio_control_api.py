@@ -1205,6 +1205,41 @@ def _recorded_status(active: str, quant: str, **reported: Any) -> dict[str, Any]
     }
 
 
+async def test_refresh_clears_lane_stamp_only_when_loaded_facts_change(
+    client: httpx.AsyncClient, users: dict[str, str], api_app, session: AsyncSession
+) -> None:
+    """A changed load needs a new lane check; an unchanged refresh does not."""
+    headers = as_user(users["contributor"])
+    flash = "unsloth/Qwen3.8-Flash-Next-GGUF"
+
+    def serve(status: dict[str, Any]) -> None:
+        """Serve one Studio status to the endpoint refresh."""
+        api_app.state.endpoint_transport = FakeServer(
+            {
+                ("GET", "/v1/status"): (200, status),
+                ("GET", "/v1/models"): (200, UNSLOTH_STUDIO_MODELS),
+                ("POST", "/v1/messages"): (400, {}),
+            }
+        )
+
+    serve(UNSLOTH_STUDIO_STATUS_IDLE)
+    endpoint_id = UUID(await _create_studio_endpoint(client, headers))
+    await _refresh(client, headers, str(endpoint_id))
+    stamp = datetime.now(UTC)
+    statement = sa.update(ModelEndpoint).where(ModelEndpoint.endpoint_id == endpoint_id)
+    await session.execute(statement.values(studio_lane_refreshed_at=stamp))
+    serve(_recorded_status(flash, "UD-IQ1_M"))
+    await _refresh(client, headers, str(endpoint_id))
+    column = sa.select(ModelEndpoint.studio_lane_refreshed_at).where(
+        ModelEndpoint.endpoint_id == endpoint_id
+    )
+    assert await session.scalar(column) is None
+
+    await session.execute(statement.values(studio_lane_refreshed_at=stamp))
+    await _refresh(client, headers, str(endpoint_id))
+    assert await session.scalar(column) == stamp
+
+
 async def test_a_refresh_stores_the_load_settings_studio_reports_and_later_clears_them(
     client: httpx.AsyncClient, users: dict[str, str], api_app
 ) -> None:

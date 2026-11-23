@@ -871,9 +871,6 @@ class JobService:
         #: 415: last logged Studio wait reason per job, so INFO logs once per
         #: state change rather than every tick.
         self._studio_wait_logged: dict[UUID, str] = {}
-        #: 415 finding 1: last live Studio status refresh per endpoint
-        #: (monotonic-ish UTC timestamp), throttling the probe across ticks.
-        self._studio_lane_refresh_at: dict[UUID, float] = {}
         #: 423: this process's Studio loads, one per endpoint; the API
         #: process keeps its own registry.
         self._studio_load_jobs: dict[UUID, StudioLoadJob] = {}
@@ -5956,7 +5953,6 @@ class JobService:
             session,
             store=self._services.secrets,
             settings=self._services.settings,
-            refresh_cache=self._studio_lane_refresh_at,
             refresh_deadline=refresh_deadline,
             proxy=self._services.litellm_proxy,
             sessionmaker=self._sessionmaker if loads else None,

@@ -1,0 +1,6 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/45b-worker-lane-refresh"
+  at: "2026-11-23T01:26:28.580274Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched model_endpoints, endpoint_models and endpoints subjects after adding a notification-silence test; did not re-read the remainder of the note."

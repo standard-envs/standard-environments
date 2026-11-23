@@ -9,7 +9,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Collection
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -207,7 +207,6 @@ async def _refresh_lane_facts(
     settings: Settings,
     resolver: Resolver | None,
     transport: EndpointTransport | None,
-    refresh_cache: dict[UUID, float],
     refresh_deadline: float | None = None,
 ) -> None:
     """Best-effort live `/v1/status` refresh before judging candidates, so a
@@ -215,27 +214,30 @@ async def _refresh_lane_facts(
     stale `endpoint_models` facts (415 finding 1). Throttled per endpoint;
     an unreachable server keeps the stored facts and logs once.
     """
-    now = datetime.now(UTC).timestamp()
-    due = {
-        endpoint_id
-        for endpoint_id in endpoint_ids
-        if now - refresh_cache.get(endpoint_id, -STUDIO_LANE_REFRESH_SECONDS)
-        >= STUDIO_LANE_REFRESH_SECONDS
-    }
     loop = asyncio.get_running_loop()
     # One window per tick: every pass under the admission lock shares the first's end.
     when = refresh_deadline or loop.time() + STUDIO_LANE_REFRESH_SECONDS
-    if not due or when <= loop.time():
+    if not endpoint_ids or when <= loop.time():
         return
+    due_before = datetime.now(UTC) - timedelta(seconds=STUDIO_LANE_REFRESH_SECONDS)
     endpoints = (
         await session.scalars(
             sa.select(ModelEndpoint)
-            .where(ModelEndpoint.endpoint_id.in_(due))
+            .where(
+                ModelEndpoint.endpoint_id.in_(endpoint_ids),
+                sa.or_(
+                    ModelEndpoint.studio_lane_refreshed_at.is_(None),
+                    ModelEndpoint.studio_lane_refreshed_at <= due_before,
+                ),
+            )
+            .order_by(ModelEndpoint.studio_lane_refreshed_at.asc().nulls_first())
             .options(
                 selectinload(ModelEndpoint.models), selectinload(ModelEndpoint.slot)
             )
         )
     ).all()
+    if not endpoints:
+        return
     # 2026-11-21, PR 2499 parity (reproduced): a server dripping bytes under the 10 s
     # per-read bound held this pass, and the admission lock, without end.
     # Review (PR 2529): the date stays, as Code rule 12 asks of a bound beside it.
@@ -244,17 +246,13 @@ async def _refresh_lane_facts(
         async with deadline:
             # Least recently refreshed first, so one endpoint that holds the pass
             # cannot keep the others behind it from ever being reached.
-            ordered = sorted(
-                endpoints, key=lambda e: refresh_cache.get(e.endpoint_id, float("-inf"))
-            )
-            for endpoint in ordered:
+            for endpoint in endpoints:
                 await _refresh_one(
                     endpoint,
                     store=store,
                     settings=settings,
                     resolver=resolver,
                     transport=transport,
-                    refresh_cache=refresh_cache,
                 )
     except TimeoutError:
         if not deadline.expired():
@@ -274,7 +272,6 @@ async def _refresh_one(
     settings: Settings,
     resolver: Resolver | None,
     transport: EndpointTransport | None,
-    refresh_cache: dict[UUID, float],
 ) -> None:
     """Apply one endpoint's live `/v1/status` to its stored model facts; an
     unreachable server keeps them and logs once."""
@@ -328,7 +325,7 @@ async def _refresh_one(
         # Review (retry a cut read next tick): a cut is a failed read, stamped like any
         # failure and retried when due, and the stamp keeps a later pass in this tick
         # off it; an endpoint the pass never reached keeps its older stamp.
-        refresh_cache[endpoint.endpoint_id] = datetime.now(UTC).timestamp()
+        endpoint.studio_lane_refreshed_at = datetime.now(UTC)
 
 
 def _served_facts(model: EndpointModel) -> tuple[object, ...]:
@@ -590,7 +587,6 @@ async def studio_admission_for_tick(
     settings: Settings | None = None,
     resolver: Resolver | None = None,
     transport: EndpointTransport | None = None,
-    refresh_cache: dict[UUID, float] | None = None,
     # Loop time ending the live refresh, so a tick's passes share one window.
     refresh_deadline: float | None = None,
     proxy: LiteLlmProxyClient | None = None,
@@ -627,7 +623,6 @@ async def studio_admission_for_tick(
             settings=settings,
             resolver=resolver,
             transport=transport,
-            refresh_cache=refresh_cache if refresh_cache is not None else {},
             refresh_deadline=refresh_deadline,
         )
     load_triggering = (

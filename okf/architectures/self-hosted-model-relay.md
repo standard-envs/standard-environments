@@ -414,7 +414,11 @@ rows are never rewritten.
    `/v1/status` refresh (the stored `loaded`/`parallel_slots` facts are
    stale the moment the principal edits Studio's own UI), throttled to once
    per endpoint per `STUDIO_LANE_REFRESH_SECONDS` (30s) and best-effort
-   (unreachable keeps the stored facts, logs once). Every pass in one admission tick, the
+   (unreachable keeps the stored facts, logs once). The endpoint row stores when the
+   worker last reached a check, including a failed or cut check, so a restart keeps the
+   same window; a timestamp-only write sends no page change notice. A load or refresh
+   that changes a stored `loaded` flag clears that timestamp in the same transaction,
+   so the next admission checks Studio again. Every pass in one admission tick, the
    settling passes and the pass that may start loads, shares one 30 s window for every due
    endpoint's DNS lookup, key read and `/v1/status`, and a pass that starts after it ends refreshes nothing
    (2026-11-21, PR 2499 parity: the refresh runs under the admission lock, and a

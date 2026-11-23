@@ -383,11 +383,22 @@ async def _clear_loaded_flags(
     loaded until a real probe says so (430)."""
     try:
         async with sessionmaker() as session:
-            await session.execute(
-                sa.update(EndpointModel)
-                .where(EndpointModel.endpoint_id == endpoint_id)
-                .values(loaded=False)
+            endpoint = await session.get(
+                ModelEndpoint, endpoint_id, with_for_update=True
             )
+            if endpoint is None:
+                return
+            changed = await session.execute(
+                sa.update(EndpointModel)
+                .where(
+                    EndpointModel.endpoint_id == endpoint_id,
+                    EndpointModel.loaded.is_distinct_from(False),
+                )
+                .values(loaded=False)
+                .returning(EndpointModel.model_id)
+            )
+            if changed.first() is not None:
+                endpoint.studio_lane_refreshed_at = None
             await session.commit()
     except Exception:  # noqa: BLE001 -- best effort; the probe still corrects it
         logger.exception("could not clear loaded flags for endpoint %s", endpoint_id)
