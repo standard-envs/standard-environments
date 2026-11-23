@@ -30,7 +30,10 @@ from ge_core.ports.identity import Role
 
 def test_worker_wake_migration_follows_user_runs_revision() -> None:
     """The worker trigger migration follows the committed user-runs revision."""
-    path = Path("services/api/migrations/versions/20261105_worker_user_wakes.py")
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261105_worker_user_wakes.py"
+    )
     spec = importlib.util.spec_from_file_location("worker_wake_migration", path)
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)

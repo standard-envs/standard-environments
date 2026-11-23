@@ -13,12 +13,18 @@ from ge_api.testing import temporary_migrated_database
 
 def test_cli_listing_queue_migration_roundtrip(database_url):
     """Only the new revision installs its two private queue triggers."""
-    path = Path("services/api/migrations/versions/20261105_cli_listing_queue_wakes.py")
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
+    )
     spec = importlib.util.spec_from_file_location("cli_listing_queue_migration", path)
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
-    qa_path = Path("services/api/migrations/versions/20261105_task_qa_commands.py")
+    qa_path = (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261105_task_qa_commands.py"
+    )
     qa_spec = importlib.util.spec_from_file_location(
         "task_qa_command_migration", qa_path
     )

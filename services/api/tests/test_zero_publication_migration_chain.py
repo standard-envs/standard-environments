@@ -64,7 +64,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
         assert (
             Path(revision.path).resolve()
             == (
-                Path.cwd()
+                Path(__file__).resolve().parents[3]
                 / "services/api/migrations/versions"
                 / "20261106_zero_publication_revision.py"
             ).resolve()

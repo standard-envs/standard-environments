@@ -13,7 +13,10 @@ from test_migrations import _alembic_config
 
 from ge_api.testing import temporary_migrated_database
 
-PATH = Path("services/api/migrations/versions/20261117_user_cli_model_groups.py")
+PATH = (
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261117_user_cli_model_groups.py"
+)
 #: The codex sign-ins of one user: two live subscriptions, three live API keys, and a
 #: subscription revoked after it listed.
 LISTER = "51d63db1-0000-4000-8000-0000000000a1"

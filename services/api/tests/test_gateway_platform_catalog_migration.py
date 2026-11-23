@@ -13,8 +13,9 @@ from ge_api.testing import temporary_migrated_database
 
 def test_gateway_catalog_migration_preserves_old_rows_and_writer(database_url) -> None:
     """Upgrade and downgrade retain old rows; separate gateways can both write."""
-    path = Path(
-        "services/api/migrations/versions/20261121_gateway_platform_catalogs.py"
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261121_gateway_platform_catalogs.py"
     )
     spec = importlib.util.spec_from_file_location("gateway_platform_migration", path)
     assert spec is not None and spec.loader is not None

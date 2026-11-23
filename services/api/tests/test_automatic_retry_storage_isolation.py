@@ -47,7 +47,13 @@ async def _retained_batch_phase(
     source, task, storage, root: Path, *, agent_failed: bool = False
 ) -> tuple[str, UUID]:
     """Store a single agent-only Batch phase as the production runner ships it."""
-    recovery = Path("services/worker/tests/data/harbor_criterion_judged_v1/recovery")
+    # Review finding shown invalid: this module uses the path once, the literal was
+    # already duplicated on main, and 64 API test files build parents[3] inline too,
+    # so a shared constant would be a single-use abstraction.
+    recovery = (
+        Path(__file__).resolve().parents[3]
+        / "services/worker/tests/data/harbor_criterion_judged_v1/recovery"
+    )
     phase = root / str(source.job_id) / "phase"
     job_dir = phase / "jobs" / str(source.job_id)
     shutil.copytree(recovery, job_dir)

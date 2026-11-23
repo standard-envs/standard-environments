@@ -28,13 +28,17 @@ from ge_core.ports.identity import Role
 
 def test_command_migration_follows_display_revision():
     """The single schema head contains the display and QA command revisions."""
-    path = Path("services/api/migrations/versions/20261105_task_qa_commands.py")
+    path = (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261105_task_qa_commands.py"
+    )
     spec = importlib.util.spec_from_file_location("task_qa_command_migration", path)
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
-    display_path = Path(
-        "services/api/migrations/versions/20261105_display_queue_wakes.py"
+    display_path = (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions/20261105_display_queue_wakes.py"
     )
     display_spec = importlib.util.spec_from_file_location(
         "display_wake_migration", display_path
@@ -42,8 +46,9 @@ def test_command_migration_follows_display_revision():
     assert display_spec is not None and display_spec.loader is not None
     display = importlib.util.module_from_spec(display_spec)
     display_spec.loader.exec_module(display)
-    config = Config("services/api/alembic.ini")
-    config.set_main_option("script_location", "services/api/migrations")
+    root = Path(__file__).resolve().parents[3]
+    config = Config(str(root / "services/api/alembic.ini"))
+    config.set_main_option("script_location", str(root / "services/api/migrations"))
     scripts = ScriptDirectory.from_config(config)
     heads = scripts.get_heads()
     assert len(heads) == 1

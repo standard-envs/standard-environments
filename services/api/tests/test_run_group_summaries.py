@@ -47,17 +47,24 @@ from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
 
 PRINCIPAL = Principal(user_id=USER, role=Role.CONTRIBUTOR)
-MIGRATION = Path("services/api/migrations/versions/20261106_run_group_summaries.py")
+MIGRATION = (
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261106_run_group_summaries.py"
+)
 #: Later revisions that replaced a table's asked columns, in order (`ASK_COLUMNS`).
 ASK_COLUMN_CHANGES = (
-    Path(
-        "services/api/migrations/versions/20261113_trial_evaluation_config_unrecorded.py"
+    (
+        Path(__file__).resolve().parents[3]
+        / "services/api/migrations/versions"
+        / "20261113_trial_evaluation_config_unrecorded.py"
     ),
-    Path("services/api/migrations/versions/20261114_summary_ask_provider_phases.py"),
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261114_summary_ask_provider_phases.py",
 )
 #: Later revisions that add tables to the ask registry (`ASK_TABLES`), in order.
 ASK_TABLE_ADDITIONS = (
-    Path("services/api/migrations/versions/20261114_summary_ask_provider_phases.py"),
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261114_summary_ask_provider_phases.py",
 )
 
 #: Tables whose rows the launch or submit transaction writes once with the group or job

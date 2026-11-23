@@ -30,7 +30,7 @@ from ge_core.ports.gateway_route import GatewayUsage, ProviderUsage
 from ge_core.ports.runner import RunStatus
 
 MODEL = "openrouter/deepseek/deepseek-v4-flash"
-MIGRATION = "services/api/migrations/versions/20261107_job_serving_providers.py"
+MIGRATION = API_ROOT / "migrations/versions/20261107_job_serving_providers.py"
 
 
 def test_the_serving_provider_migration_follows_the_head_and_cascades() -> None:

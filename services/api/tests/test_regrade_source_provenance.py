@@ -66,7 +66,13 @@ async def _retain_attested_agent_phase(
     session, source, task, phase_dir: Path, bundle_storage
 ) -> tuple[UUID, GcpBatchHandle]:
     """Store a uniquely bound attested agent phase and point *source* at it."""
-    recovery = Path("services/worker/tests/data/harbor_criterion_judged_v1/recovery")
+    # Review finding shown invalid: this module uses the path once, the literal was
+    # already duplicated on main, and 64 API test files build parents[3] inline too,
+    # so a module constant would be a single-use abstraction.
+    recovery = (
+        Path(__file__).resolve().parents[3]
+        / "services/worker/tests/data/harbor_criterion_judged_v1/recovery"
+    )
     job_dir = phase_dir / "jobs" / str(source.job_id)
     shutil.copytree(recovery, job_dir)
     trial_dir = next(path.parent for path in job_dir.glob("*/result.json"))

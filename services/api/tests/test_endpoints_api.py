@@ -2231,7 +2231,11 @@ def test_the_alias_check_constraint_is_rendered_from_the_one_pattern() -> None:
         "20260902_1200_144_self_hosted_endpoints.py",
         "20260930_self_hosted_alias_quant.py",
     ):
-        migration = Path("services/api/migrations/versions") / name
+        migration = (
+            Path(__file__).resolve().parents[3]
+            / "services/api/migrations/versions"
+            / name
+        )
         assert migration.read_text().count(f"'{SELF_HOSTED_ALIAS_PATTERN}'") == 1
 
 

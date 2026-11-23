@@ -11,7 +11,10 @@ from test_migrations import _alembic_config
 
 from ge_api.testing import temporary_migrated_database
 
-PATH = Path("services/api/migrations/versions/20261123_stamp_generated_origin.py")
+PATH = (
+    Path(__file__).resolve().parents[3]
+    / "services/api/migrations/versions/20261123_stamp_generated_origin.py"
+)
 REVISION = "d1a7c3e59b24"
 PARENT = "5e7a1c9d2b4f"
 TABLES = (
