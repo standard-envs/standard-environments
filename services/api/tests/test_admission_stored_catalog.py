@@ -9,8 +9,10 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
+import test_run_groups_drafts as draft_fixtures
 from run_groups_api_support import (
     USER,
     _benchmark,
@@ -21,6 +23,7 @@ from run_groups_api_support import (
 )
 from test_gateway_catalog_reasoning import _intent
 from test_jobs_api import (  # noqa: F401  (task is a fixture)
+    ANTHROPIC_MODELS_BODY,
     _RecordingGatewayRouteLifecycle,
     _with_anthropic_byok,
     _with_gateway_registry,
@@ -49,6 +52,7 @@ from ge_api.db.tables import (
     RunGroup,
     UserCredential,
 )
+from ge_api.services import jobs as job_service
 from ge_api.services.credentials import register_credential
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -69,9 +73,14 @@ from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
     unavailable_catalog,
 )
+from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.model_providers import MODEL_PROVIDERS
-from ge_core.ports.model_gateway import CatalogUnavailableReason, ModelCatalog
+from ge_core.ports.model_gateway import (
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+)
 from ge_core.ports.runner import RunStatus
 
 TIERED = "deepseek/deepseek-v4-flash"
@@ -766,10 +775,10 @@ class _AccountListingRequests(list):
 
 
 @pytest.mark.parametrize(
-    "refresh", [False, True], ids=["stored-price", "missing-price"]
+    "catalog_state", ["stored-price", "missing-price", "missing-row", "expired-row"]
 )
 async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
-    client, api_app, session, users, tmp_path, refresh: bool
+    client, api_app, session, users, tmp_path, catalog_state: str
 ) -> None:
     """Four children keep a stored price or share one public refresh on a miss."""
     account_requests = _AccountListingRequests(session)
@@ -777,16 +786,21 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         api_app, session, tmp_path, seen=account_requests
     )
     now = await database_now(session)
-    observed_at = now if refresh else now - timedelta(hours=1)
-    stored_model = "acme/alpha" if refresh else "anthropic/claude-haiku-5.5"
-    await store_platform_catalog(
-        session, "openrouter", _catalog(observed_at, stored_model)
-    )
+    model = "anthropic/claude-haiku-5.5"
+    refresh = catalog_state != "stored-price"
+    observed_at = now - timedelta(hours=1)
+    if catalog_state == "expired-row":
+        observed_at = now - PRICE_MAX_AGE
+    if catalog_state != "missing-row":
+        stored_model = "acme/alpha" if catalog_state == "missing-price" else model
+        await store_platform_catalog(
+            session, "openrouter", _catalog(observed_at, stored_model)
+        )
     await session.commit()
     gateway = _Gateway(
         _catalog(
             await database_now(session),
-            "anthropic/claude-haiku-5.5",
+            model,
             price="0.000007",
         )
         if refresh
@@ -798,7 +812,7 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
     )
     dataset_id, tasks = await _benchmark(session, count=4)
-    body = _request(dataset_id, tasks, key=f"eq-37-own-key-four-{refresh}")
+    body = _request(dataset_id, tasks, key=f"eq-37-own-key-four-{catalog_state}")
     run = {
         "targets": [
             {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
@@ -814,13 +828,13 @@ async def test_a_four_task_own_key_group_borrows_a_fresh_price_once(
         )
 
     assert response.status_code == 202, response.text
+    assert account_requests.open_transactions == [False]
     assert len(gateway.asked) == int(refresh)
     stored = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
     assert stored is not None
     rate = 0.000007 if refresh else 0.000002
     if refresh:
         assert stored.observed_at > now
-        assert account_requests and account_requests.open_transactions[0] is False
         writes = [
             match[1]
             for statement in statements
@@ -1071,3 +1085,240 @@ async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
         assert route.input_cost_per_token == 0.000007
         assert route.output_cost_per_token == 0.000007
         assert route.cache_read_input_token_cost == 0.0000002
+        replay = await client.post("/jobs", json=body, headers=headers)
+        assert replay.status_code == 202, replay.text
+        assert replay.json()["job_id"] == response.json()["job_id"]
+        assert account_requests.open_transactions == [False]
+        assert len(gateway.asked) == 1
+
+
+async def test_a_comparison_lists_same_provider_keys_before_refreshing_a_missing_quote(
+    client, api_app, session, users, bundle_storage, tmp_path
+) -> None:
+    """A fresh public row missing arm one's quote refreshes once after each exact key
+    was listed outside the request transaction, preserving each arm's own route."""
+    account_requests = _AccountListingRequests(session)
+    first_secret = "sk-ant-api03-test-key-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    second_secret = "sk-ant-api03-test-key-B9y_Kd3Qw8Ex2mQw8Ex2m"
+    first_credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
+    second_credential = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=OWNER,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="anthropic-second",
+        secret=second_secret,
+        salt="comparison-second-anthropic",
+    )
+    benchmark_id, [comparison_task] = await draft_fixtures._benchmark(
+        session, bundle_storage, count=1
+    )
+    draft = await draft_fixtures._draft(
+        session,
+        bundle_storage,
+        comparison_task,
+        {"instruction.md": b"Use the revised task.\n"},
+    )
+
+    listed_ids = {
+        first_secret: "claude-haiku-5-5",
+        second_secret: "claude-sonnet-5-5",
+    }
+    recorded = json.loads(ANTHROPIC_MODELS_BODY)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Serve each credential only the model in its recorded account list."""
+        account_requests.append(request)
+        selected = listed_ids[request.headers["x-api-key"]]
+        return httpx.Response(
+            200,
+            json={
+                **recorded,
+                "data": [
+                    model for model in recorded["data"] if model["id"] == selected
+                ],
+            },
+        )
+
+    api_app.state.model_catalogs._sources["anthropic"] = AnthropicModelsCatalog(
+        MODEL_PROVIDERS["anthropic"],
+        api_app.state.services.secrets,
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+
+    now = await database_now(session)
+    await store_platform_catalog(
+        session,
+        "openrouter",
+        _catalog(now, "anthropic/claude-sonnet-5.5", price="0.000003"),
+    )
+    await session.commit()
+    haiku_catalog = _catalog(now, "anthropic/claude-haiku-5.5", price="0.000007")
+    sonnet_catalog = _catalog(now, "anthropic/claude-sonnet-5.5", price="0.000013")
+    public = replace(
+        haiku_catalog,
+        models=(*haiku_catalog.models, *sonnet_catalog.models),
+        provider_total=2,
+    )
+    gateway = _Gateway(public)
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+
+    shared_run = {"gateway": "litellm", "sandbox": {"provider": "docker"}}
+
+    def run(credential: UserCredential, model: str, task_drafts: dict | None = None):
+        """One exact own-key run arm on Goose."""
+        return {
+            **shared_run,
+            "targets": [{"harness": "goose", "provider_model_id": model}],
+            "credential_id": str(credential.credential_id),
+            **({"task_drafts": task_drafts} if task_drafts else {}),
+        }
+
+    body = {
+        "custom_benchmark_id": str(benchmark_id),
+        "selection": {"mode": "all"},
+        "idempotency_key": "same-provider-account-comparison",
+        "runs": [
+            run(
+                first_credential,
+                "anthropic/claude-haiku-5-5",
+                {str(comparison_task.task_id): draft_fixtures._pick(draft)},
+            ),
+            run(second_credential, "anthropic/claude-sonnet-5-5"),
+        ],
+    }
+
+    initial = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert initial is not None
+    assert [model["provider_model_id"] for model in initial.models] == [
+        "anthropic/claude-sonnet-5.5"
+    ]
+
+    response = await client.post(
+        "/run-groups/comparisons", json=body, headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 202, response.text
+    assert [request.headers["x-api-key"] for request in account_requests] == [
+        first_secret,
+        second_secret,
+    ]
+    assert account_requests.open_transactions == [False, False]
+    assert gateway.asked == [FreshnessRequirement.ADMISSION_FRESH]
+    refreshed = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert refreshed is not None and refreshed.observed_at > now
+    assert {model["provider_model_id"] for model in refreshed.models} == {
+        "anthropic/claude-haiku-5.5",
+        "anthropic/claude-sonnet-5.5",
+    }
+
+    routes = list(await session.scalars(sa.select(JobGatewayRoute)))
+    assert [
+        (
+            route.credential_id,
+            route.model,
+            route.input_cost_per_token,
+            route.output_cost_per_token,
+        )
+        for route in sorted(routes, key=lambda route: route.model)
+    ] == [
+        (
+            first_credential.credential_id,
+            "anthropic/claude-haiku-5-5",
+            0.000007,
+            0.000007,
+        ),
+        (
+            second_credential.credential_id,
+            "anthropic/claude-sonnet-5-5",
+            0.000013,
+            0.000013,
+        ),
+    ]
+
+
+async def test_active_own_key_replay_primes_a_missing_quote_for_its_successor(
+    client,
+    api_app,
+    session,
+    task,  # noqa: F811
+    tmp_path,
+    monkeypatch,
+) -> None:
+    """Refresh the missing public price before an active job ends under the lock."""
+    account_requests = _AccountListingRequests(session)
+    credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
+    public_model = "anthropic/claude-haiku-5.5"
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), public_model)
+    )
+    await session.commit()
+    refresh_transactions = []
+
+    class Gateway(_Gateway):
+        """Record the request transaction state before the public refresh."""
+
+        async def list_models(self, credential, freshness):
+            """Return the public price and note whether the request holds a lock."""
+            refresh_transactions.append(session.in_transaction())
+            return await super().list_models(credential, freshness)
+
+    gateway = Gateway(
+        _catalog(await database_now(session), public_model, price="0.000011")
+    )
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+    body = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {"harness": "goose", "provider_model_id": "anthropic/claude-haiku-5-5"}
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
+    headers = as_user("dev-contributor")
+    original = await client.post("/jobs", json=body, headers=headers)
+    assert original.status_code == 202, original.text
+    active_id = UUID(original.json()["job_id"])
+    assert gateway.asked == []
+    active_route = await session.get(JobGatewayRoute, active_id)
+    assert active_route is not None and active_route.input_cost_per_token == 0.000002
+
+    await store_platform_catalog(
+        session, "openrouter", _catalog(await database_now(session), "acme/alpha")
+    )
+    await session.commit()
+    lock = job_service._lock_submission_scope
+
+    async def terminalize_after_lock(in_session, **kwargs):
+        """End the active job between optimistic preflight and cleanup under lock."""
+        await lock(in_session, **kwargs)
+        await in_session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == active_id)
+            .values(status=RunStatus.SUCCEEDED)
+        )
+
+    monkeypatch.setattr(job_service, "_lock_submission_scope", terminalize_after_lock)
+    successor = await client.post("/jobs", json=body, headers=headers)
+
+    assert successor.status_code == 202, successor.text
+    successor_id = UUID(successor.json()["job_id"])
+    assert successor_id != active_id
+    assert gateway.asked == [FreshnessRequirement.ADMISSION_FRESH]
+    assert refresh_transactions == [False]
+    assert account_requests.open_transactions == [False, True]
+    route = await session.get(JobGatewayRoute, successor_id)
+    assert route is not None and route.input_cost_per_token == 0.000011

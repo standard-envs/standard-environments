@@ -3417,11 +3417,12 @@ records `upstream_model = deepseek/<model>`, the row's per-token prices and
 `catalog_endpoint = https://api.deepseek.com/models`. Refusal messages and the
 retry refusal name the route's own provider.
 
-Own-key task submits and benchmark launches prime the borrowed OpenRouter price
-before the first write. A price miss checks the task or draft, or the group or
-comparison's runnable selection, before the credential-scoped lookup. Group
-and comparison preparation still checks idempotency and selection under its
-existing locks. All child jobs share the request's snapshot. A rerun reads
+Own-key task submits and benchmark launches prepare the account listing and
+any required public price refresh before the first job or group write. Admission
+checks the task or draft, or the group or comparison's runnable selection, before
+the credential-scoped lookup. Group and comparison preparation still checks
+idempotency and selection under its existing locks. Children share the request's
+public snapshot and their credential's listing. A rerun reads
 its stored sibling launches before taking the advisory lock. An own-key lookup
 checks Run again's settlement and current task access or Use latest version's
 task eligibility first.
