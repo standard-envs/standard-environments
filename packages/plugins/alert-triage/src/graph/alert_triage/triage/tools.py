@@ -63,6 +63,7 @@ def _when(value: str) -> datetime:
 
 # Alert text can ask for any time (review of PR #1660, 2026-11-09): reads stay a day either side of the email.
 # Review (PR 2512, drop the date) shown invalid: Code rule 12 keeps a cap's dated incident beside it.
+# Review (PR 2525, drop the note above) shown invalid: Git rule 8 keeps an invalid finding's note at its code.
 INCIDENT_MARGIN = timedelta(days=1)
 
 
@@ -73,9 +74,13 @@ def incident_window(received_at: datetime) -> tuple[datetime, datetime]:
     return received - INCIDENT_MARGIN, received + INCIDENT_MARGIN
 
 
-def _inside(window: tuple[datetime, datetime], start: str, end: str | None = None) -> tuple[datetime, datetime]:
+def _inside(window: tuple[datetime, datetime] | None, start: str, end: str | None = None) -> tuple[datetime, datetime]:
     """Parse the model's times, refusing any outside the alert's window, which the alert text cannot move."""
+    if window is None:
+        raise ValueError("this alert has no receipt time, so Monitoring and Logging reads are refused")
     first, last = utc(_when(start)), utc(_when(end)) if end is not None else window[1]
+    if end is None and first > window[1]:
+        raise ValueError(f"the start {first.isoformat()} is after this alert's window ends at {window[1].isoformat()}")
     if first < window[0] or last > window[1]:
         raise ValueError(f"reads cover only {window[0].isoformat()} to {window[1].isoformat()}, around this alert")
     if last < first:
@@ -176,7 +181,7 @@ def read_tools(
     repo_dir: Path,
     run_dir: Path,
     record_start: re.Pattern[str],
-    window: tuple[datetime, datetime],
+    window: tuple[datetime, datetime] | None,
     web: WebClient | None = None,
 ) -> list[BaseTool]:
     """Build the agent's tools; none writes outside the evidence, and only Error Reporting stats read
@@ -184,16 +189,17 @@ def read_tools(
     site = web or WebClient(sites=())
     # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
     evidence_lock = Lock()
+    later: set[str] = set()  # policies with an alert after the window, for this run only
 
     @tool
     @_reported
     def gcp_alerts(opened_after: str) -> str:
         """List Google Cloud alerts, open and closed, opened from `opened_after` to the window's end, with policy names.
         `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
-        first = _inside(window, opened_after)[0]
+        first, last = _inside(window, opened_after)  # with no end given, `last` is the window's end
         opened = monitoring.alerts(opened_after=first)
         # Monitoring filters only from the start, rounded down to the second, so both edges are clipped here.
-        alerts = [a for a in opened if first <= a.open_time <= window[1]]
+        alerts = [a for a in opened if first <= a.open_time <= last]
         with evidence_lock:
             evidence = run_dir / GCP_ALERTS_FILE
             kept = json.loads(evidence.read_text()) if evidence.exists() else {}
@@ -201,15 +207,12 @@ def read_tools(
                 closed = a.close_time.isoformat() if a.close_time else None
                 times = {"opened": a.open_time.isoformat(), "closed": closed}
                 kept[a.name] = {"state": a.state, "policy": a.policy_name, **times}
-            # The agent can read this file, so a later alert leaves only what the proof needs: that a policy
-            # seen in the window fired again after it, dated at the window's end, and nothing of other policies.
-            seen = {row["policy"] for row in kept.values()}
-            for policy in {a.policy_name for a in opened if a.open_time > window[1]} & seen:
-                kept[f"after-window:{policy}"] = {
-                    "state": AFTER_WINDOW,
-                    "policy": policy,
-                    "opened": window[1].isoformat(),
-                }
+            # The agent can read this file, so a later alert only marks a policy already seen in the window;
+            # the run keeps the later policies, so whichever of a turn's parallel calls writes last marks it.
+            later.update(a.policy_name for a in opened if a.open_time > last)
+            seen = {row["policy"] for row in kept.values() if row.get("state") != AFTER_WINDOW}
+            for policy in later & seen:
+                kept[f"after-window:{policy}"] = {"state": AFTER_WINDOW, "policy": policy, "opened": last.isoformat()}
             evidence.parent.mkdir(parents=True, exist_ok=True)
             evidence.write_text(json.dumps(kept, indent=1))
         return json.dumps(
@@ -261,6 +264,8 @@ def read_tools(
         Never changes the group; the link in a Cloud Run alert mail names it."""
         if alert_group is None:
             raise ValueError("this alert names no Error Reporting group")
+        if window is None:
+            raise ValueError("this alert has no receipt time, so Error Reporting reads are refused")
         wanted = group_name(error_reports.project, alert_group)
         if group_name(error_reports.project, group) != wanted:
             raise ValueError("this alert names a different Error Reporting group")

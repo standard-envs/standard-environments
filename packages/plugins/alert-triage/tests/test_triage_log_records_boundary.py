@@ -1,13 +1,15 @@
 """The triage agent's `log_records` reads only around the alert it was given, whatever the alert text asks."""
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 
 import httpx
 import pytest
 from alert_triage import triage_run
 from alert_triage.monitoring import MonitoringClient
-from alert_triage.monitoring.logs import LoggingClient, LoggingError
+from alert_triage.monitoring.logs import LoggingClient
 from alert_triage.triage import proof
 from alert_triage.triage.tools import _inside, incident_window
 from at_support import world_module
@@ -77,10 +79,7 @@ def test_a_filter_cannot_comment_out_the_window(tmp_path):
 
     client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
     start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
-    try:
-        found = client.entries(f'logName="{AUDIT}") --', start=start, end=end)
-    except LoggingError:
-        found = []
+    found = client.entries(f'logName="{AUDIT}") --', start=start, end=end)
     assert all(start <= entry.timestamp <= end for entry in found) and UNRELATED not in str(found)
     # The window leads the query, so a comment at the end of the model's filter cannot remove it.
     assert sent and sent[0]["filter"].startswith('timestamp>="2026-11-08T09:00:00')
@@ -286,20 +285,168 @@ def test_a_past_window_row_counts_even_when_the_alert_opened_at_the_window_end(t
         json.dumps(
             {
                 "alerts/inside": {"state": "CLOSED", "policy": "p1", "opened": end, "closed": end},
-                "after-window:p1": {"state": "FIRED_AGAIN_AFTER_WINDOW", "policy": "p1", "opened": end},
+                "after-window:p1": {
+                    "state": "FIRED_AGAIN_AFTER_WINDOW",
+                    "policy": "p1",
+                    "opened": end,
+                },
             }
         )
     )
     assert proof._alert_has_closed(tmp_path, "inside") is False
 
 
-def test_a_staged_alert_with_no_receipt_time_stops_the_run(tmp_path, repo, monkeypatch):
-    """A staged alert missing `received_at` stops the whole run with a clear error, before any agent or read,
-    rather than reading with a default window."""
+def test_a_staged_alert_with_no_receipt_time_refuses_only_the_google_reads(tmp_path, repo, monkeypatch):
+    """A staged alert missing `received_at` has no window: the run goes on, as other sources need none, and every
+    Monitoring and Logging read is refused before a request instead of reading with a default window."""
+    sent: list[httpx.Request] = []
     run, seen = Run(tmp_path, repo, monkeypatch, None, None, ""), {}
     event = {key: value for key, value in ALERT.items() if key != "received_at"}
     (run.inputs / "event.json").write_text(json.dumps(event))
-    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Injected(kw["tools"], seen))
-    with pytest.raises(ValueError, match="no received_at"):
-        run.invoke()
-    assert seen == {}
+    monkeypatch.setattr(
+        triage_run,
+        "LoggingClient",
+        lambda p, token: LoggingClient(p, token=token, transport=httpx.MockTransport(lambda r: sent.append(r))),
+    )
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(lambda r: sent.append(r))),
+    )
+    agents: list[Injected] = []
+
+    def build(**kw) -> Injected:
+        """Build the injected agent and keep it, so the test can call its other tools."""
+        agent = Injected(kw["tools"], seen)
+        agents.append(agent)
+        return agent
+
+    monkeypatch.setattr(triage_run, "build_triage_agent", build)
+    run.invoke()
+    assert sent == [] and "no receipt time" in seen["out"]
+    # The two Monitoring reads refuse the same way, before any request.
+    tools = agents[0].tools
+    for name, args in (
+        ("gcp_alerts", {"opened_after": ALERT["received_at"]}),
+        ("metric_summary", {"filter": 'metric.type="x"', "start": ALERT["received_at"], "end": ALERT["received_at"]}),
+    ):
+        assert "no receipt time" in str(tools[name].invoke(args)), name
+    assert sent == []
+
+
+def test_a_recurrence_counts_when_its_call_finishes_before_the_closed_alert_s(tmp_path, repo, monkeypatch):
+    """A turn's calls run on threads at once; whichever writes the evidence last, the recurrence still counts."""
+    mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
+    again = {"name": "alerts/again", "openTime": "2026-11-12T10:00:00Z", "policy": mine}
+    inside = {"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine}
+    asked, recurred = threading.Event(), threading.Event()
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer each call by its own start, holding the closed alert's until the recurrence call has written."""
+        if "10:00:00" in request.url.params["filter"]:
+            if not asked.wait(5):
+                raise TimeoutError("the closed alert's call never started")
+            return httpx.Response(200, json={"alerts": [again]})
+        asked.set()
+        if not recurred.wait(5):
+            raise TimeoutError("the recurrence call never finished")
+        return httpx.Response(200, json={"alerts": [inside]})
+
+    class Racing:
+        """A triage agent whose recurrence call lands before its call for the closed alert."""
+
+        def __init__(self, tools: list) -> None:
+            """Keep the tools by name."""
+            self.tools = {t.name: t for t in tools}
+
+        async def ainvoke(self, input_value, config=None):
+            """Call `gcp_alerts` from after the alert and from before it at once, as the tool node does."""
+            tool = self.tools["gcp_alerts"]
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                later = pool.submit(tool.invoke, {"opened_after": "2026-11-08T10:00:00Z"})
+                later.add_done_callback(lambda _: recurred.set())
+                earlier = pool.submit(tool.invoke, {"opened_after": "2026-11-08T09:00:00Z"})
+                later.result(), earlier.result()
+            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Racing(kw["tools"]))
+    run.invoke()
+    rows = json.loads((run.out / "evidence" / "gcp-alerts.json").read_text())
+    assert rows["alerts/inside"]["state"] == "CLOSED"
+    assert [row["state"] for key, row in rows.items() if key.startswith("after-window:")] == [
+        "FIRED_AGAIN_AFTER_WINDOW"
+    ]
+    assert proof._alert_has_closed(run.out, "inside") is False
+
+
+def test_the_logging_client_stops_paging_once_past_the_window():
+    """Entries come oldest first, so a page reaching past the window's end is the last one fetched."""
+    asked: list[dict] = []
+    inside = {"insertId": "in", "timestamp": "2026-11-08T09:30:00Z", "logName": AUDIT, "textPayload": "ok"}
+    late = {"insertId": "late", "timestamp": "2026-11-08T11:00:00Z", "logName": AUDIT, "textPayload": "x"}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Answer with one entry in the window, one past it, and a token for a last page, so a regression ends."""
+        asked.append(json.loads(request.content))
+        more = {"nextPageToken": "p2"} if len(asked) == 1 else {}
+        return httpx.Response(200, json={"entries": [inside, late], **more})
+
+    client = LoggingClient("proj", token=lambda: "t", transport=httpx.MockTransport(answer))
+    start, end = datetime(2026, 11, 8, 9, tzinfo=UTC), datetime(2026, 11, 8, 10, tzinfo=UTC)
+    # The page that ends the paging still gives up its entry inside the window.
+    assert [entry.insert_id for entry in client.entries(f'logName="{AUDIT}"', start=start, end=end)] == ["in"]
+    assert len(asked) == 1
+
+
+def test_an_alerts_start_after_the_window_says_so():
+    """`gcp_alerts` takes only a start, so one past the window is refused naming the start, not an end it never gave."""
+    window = incident_window(datetime(2026, 11, 8, 10, tzinfo=UTC))
+    with pytest.raises(ValueError, match="is after this alert's window ends"):
+        _inside(window, "2026-11-12T10:00:00Z")
+
+
+def test_another_policy_firing_after_the_window_leaves_the_proof_and_the_file_alone(tmp_path, repo, monkeypatch):
+    """A later alert of a policy the window never showed marks nothing: the closed alert still counts as handled,
+    and the agent-readable file names no policy it was not shown."""
+    mine = {"name": "projects/proj/alertPolicies/1", "displayName": "inside-policy"}
+    other = {"name": "projects/proj/alertPolicies/2", "displayName": "other-policy"}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """List the closed in-window alert and another policy's alert days later."""
+        alerts = [
+            {"name": "alerts/inside", "state": "CLOSED", "openTime": "2026-11-08T09:30:00Z", "policy": mine},
+            {"name": "alerts/other", "openTime": "2026-11-12T10:00:00Z", "policy": other},
+        ]
+        return httpx.Response(200, json={"alerts": alerts})
+
+    class Once:
+        """A triage agent listing alerts once from before the alert."""
+
+        def __init__(self, tools: list) -> None:
+            """Keep the tools by name."""
+            self.tools = {t.name: t for t in tools}
+
+        async def ainvoke(self, input_value, config=None):
+            """Call `gcp_alerts` from an hour before the alert."""
+            self.tools["gcp_alerts"].invoke({"opened_after": "2026-11-08T09:00:00Z"})
+            return {"messages": [HumanMessage("alert"), AIMessage("done")]}
+
+    monkeypatch.setattr(
+        triage_run,
+        "MonitoringClient",
+        lambda p, token: MonitoringClient(p, token=token, transport=httpx.MockTransport(answer)),
+    )
+    run = Run(tmp_path, repo, monkeypatch, None, None, "")
+    monkeypatch.setattr(triage_run, "build_triage_agent", lambda **kw: Once(kw["tools"]))
+    run.invoke()
+    assert proof._alert_has_closed(run.out, "inside") is True
+    rows = json.loads((run.out / "evidence" / "gcp-alerts.json").read_text())
+    # No marker row of any form, named or not, and nothing naming the other policy.
+    assert [row for row in rows.values() if row.get("state") == "FIRED_AGAIN_AFTER_WINDOW"] == []
+    assert "alertPolicies/2" not in json.dumps(rows)

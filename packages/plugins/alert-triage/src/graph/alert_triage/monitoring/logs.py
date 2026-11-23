@@ -114,8 +114,9 @@ class LoggingClient:
             page = response.json()
             if response.is_error:
                 raise LoggingError(page.get("error", {}).get("message", response.text))
-            found = (_entry(raw) for raw in page.get("entries", []))
+            found = [_entry(raw) for raw in page.get("entries", [])]
             entries.extend(entry for entry in found if start <= entry.timestamp <= end)
-            if not page.get("nextPageToken"):
+            # Oldest first, so a page past the window's end means no later page can hold a match.
+            if not page.get("nextPageToken") or any(entry.timestamp > end for entry in found):
                 return entries
             body["pageToken"] = page["nextPageToken"]

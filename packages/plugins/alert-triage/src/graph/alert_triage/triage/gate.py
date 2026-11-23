@@ -17,7 +17,7 @@ URL_CHECKS_FILE = "evidence/url-checks.json"
 GCP_ALERTS_FILE = "evidence/gcp-alerts.json"
 #: The Error Reporting group `error_group` read, by its resource name: status, counts and events.
 ERROR_GROUPS_FILE = "evidence/error-groups.json"
-#: The state of the one row a later alert of a policy seen in the window leaves in that file.
+#: The state of the one row a policy seen in the window leaves there when it fired again after.
 AFTER_WINDOW = "FIRED_AGAIN_AFTER_WINDOW"
 
 

@@ -1,0 +1,21 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/fix-sec-1660-round5-followup"
+  at: "2026-11-21T08:45:06Z"
+  kind: reread
+  status: pass
+  method: "PR 2512 round 5 follow-up: re-read the line-141 window sentence against triage/gate.py policy_digest and AFTER_WINDOW, tools.py gcp_alerts (a digest row per later policy, no seen-set) and proof.py _alert_has_closed (matches by digest); the rest of the note was not re-read."
+  details: "Says past-window markers name the policy by digest, are written by whichever parallel call sees them, and match the alert's policy in the proof."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/fix-sec-1660-round5-followup"
+  at: "2026-11-21T09:03:37Z"
+  kind: reread
+  status: pass
+  method: "Follow-up pre-push review: re-read the line-141 window sentence against triage_run._window, tools._inside (no window refuses; a start past the window), logs.entries (stops paging) and gate.policy_digest; the rest of the note was not re-read."
+  details: "Says a missing receipt time refuses only the Google reads and that Logging stops paging past the window."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/fix-sec-1660-round5-followup"
+  at: "2026-11-21T09:31:32Z"
+  kind: reread
+  status: pass
+  method: "PR 2525 round 1: re-read the line-141 window sentence against tools.py gcp_alerts (the per-run later set; markers only for policies seen in the window) and proof.py _alert_has_closed; the rest of the note was not re-read."
+  details: "Replaces the digest markers: a later alert marks only a policy seen in the window, from a per-run set of later policies."

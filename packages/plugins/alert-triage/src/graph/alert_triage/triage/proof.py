@@ -136,7 +136,7 @@ def _alert_has_closed(out: Path, ref: str) -> bool:
     # 2026-11-13: all 84 alerts of 14 hours read CLOSED (log-based policies close themselves) and one
     # policy fired 40 times, so closed alone proves little; the principal chose this narrower rule.
     opened = datetime.fromisoformat(mine["opened"])
-    again = (row for row in rows.values() if row.get("policy") == mine.get("policy"))
+    again = [row for row in rows.values() if row.get("policy") == mine.get("policy")]
     # A past-window row is a recurrence whatever its date: it stands in for an alert opened after the window.
     return not any(row.get("state") == AFTER_WINDOW or datetime.fromisoformat(row["opened"]) > opened for row in again)
 
