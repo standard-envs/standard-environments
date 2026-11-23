@@ -33,6 +33,7 @@ from ge_core.harbor.attempt_outcome import (
     TIMEOUT_ZERO_KEY,
 )
 from ge_core.harbor.provider_support import gateway_channel_for
+from ge_core.harbor.regrade_policy import SOURCE_AGENT_OUTCOME_UNKNOWN
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import (
@@ -2446,11 +2447,11 @@ async def test_a_split_runs_failed_agent_step_ingests_as_a_failed_attempt(
     )
 
 
-async def test_stored_regrade_of_a_zero_counter_parent_stays_scored(
-    session, users
-) -> None:
-    """A stored regrade names only its retry parent, whose counters are zero.
-    The parent job's answered calls prove the agent ran, so the grade stays scored."""
+async def _ingest_stored_regrade(
+    session, users, *, sibling_trials: int
+) -> tuple[UUID, UUID]:
+    """Ingest a parent job of one zero-counter trial with answered job-scoped calls,
+    plus *sibling_trials* more trials, then a stored-trial regrade of that parent."""
     from ge_api.services.results import _TrialEvidence
 
     parent_trial_id = uuid4()
@@ -2466,7 +2467,13 @@ async def test_stored_regrade_of_a_zero_counter_parent_stays_scored(
         )
     )
     await session.flush()
-    session.add(Job(job_id=parent_job_id, harbor_payload={}, n_total_trials=1))
+    session.add(
+        Job(
+            job_id=parent_job_id,
+            harbor_payload={},
+            n_total_trials=1 + sibling_trials,
+        )
+    )
     await session.flush()
     await ingest_trial_result(
         session,
@@ -2478,11 +2485,14 @@ async def test_stored_regrade_of_a_zero_counter_parent_stays_scored(
             requests=3, prompt_tokens=0, completion_tokens=0, spend_usd=0.0
         ),
     )
-    parent = await session.get(Trial, parent_trial_id)
-    assert parent is not None
-    assert parent.harbor_payload[GATEWAY_USAGE_KEY]["requests"] == 3
-    assert parent.harbor_payload["agent_result"]["n_input_tokens"] == 0
-    assert parent.harbor_payload["agent_result"]["n_output_tokens"] == 0
+    for _ in range(sibling_trials):
+        await ingest_trial_result(
+            session,
+            _trial_result(uuid4(), usage=412, rewards={"reward": 0.0}),
+            job_id=parent_job_id,
+            submitted_by=users["contributor"],
+            credential_source=CredentialSource.BYO_OAUTH,
+        )
 
     session.add(
         JobSubmission(
@@ -2522,8 +2532,39 @@ async def test_stored_regrade_of_a_zero_counter_parent_stays_scored(
         _judge_credential_source=CredentialSource.BYO_OAUTH,
         _evidence=_TrialEvidence(agent_record=agent_record),
     )
+    return parent_trial_id, regrade_trial_id
+
+
+async def test_stored_regrade_of_a_zero_counter_parent_stays_scored(
+    session, users
+) -> None:
+    """A stored regrade names only its retry parent, whose counters are zero.
+    The parent job's answered calls prove the agent ran, so the grade stays scored."""
+    parent_trial_id, regrade_trial_id = await _ingest_stored_regrade(
+        session, users, sibling_trials=0
+    )
+    parent = await session.get(Trial, parent_trial_id)
+    assert parent is not None
+    assert parent.harbor_payload[GATEWAY_USAGE_KEY]["requests"] == 3
+    assert parent.harbor_payload["agent_result"]["n_input_tokens"] == 0
+    assert parent.harbor_payload["agent_result"]["n_output_tokens"] == 0
 
     trial = await session.get(Trial, regrade_trial_id)
     assert trial is not None
     assert ATTEMPT_OUTCOME_KEY not in trial.harbor_payload
     assert await _rows(session, regrade_trial_id) == [("reward", 1.0, "scored", None)]
+
+
+async def test_stored_regrade_of_a_multi_trial_parent_is_withheld(
+    session, users
+) -> None:
+    """A parent job with two trials shares its answered calls across both, so they
+    prove nothing about the regraded trial: the grade is withheld, not scored."""
+    _, regrade_trial_id = await _ingest_stored_regrade(session, users, sibling_trials=1)
+    trial = await session.get(Trial, regrade_trial_id)
+    assert trial is not None
+    assert trial.harbor_payload[ATTEMPT_OUTCOME_KEY] == "failed"
+    failure = trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    assert failure["code"] == SOURCE_AGENT_OUTCOME_UNKNOWN
+    statuses = {status for _, _, status, _ in await _rows(session, regrade_trial_id)}
+    assert statuses == {"errored"}
