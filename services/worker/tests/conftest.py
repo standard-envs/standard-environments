@@ -63,7 +63,7 @@ def _refuse_undecodable_gcpbatch_ref(
         return
     if job.environment != RunnerEnvironment.GCPBATCH:
         return
-    # Both decoders raise a ValueError; any other error is the guard's own and surfaces.
+    # `_parse_handle` raises ValueError for a bad ref; any other error surfaces.
     try:
         _decode_gcpbatch_ref(job.external_ref)
     except ValueError as exc:

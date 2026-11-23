@@ -89,6 +89,9 @@ class RunnerImageProfiles(RunnerImagePreparation, Protocol):
 
 def runner_image_policy_keys() -> frozenset[str]:
     """Read policy namespaces for the execution lanes."""
+    # Review (2026-11-22), shown invalid: these are ordinary lane keys, read
+    # for admission. RunnerImageProfiles has no in-tree registrant, so its
+    # branches do not run; that note is on runner_image_profiles.
     return RUNNER_IMAGE_LANES
 
 
