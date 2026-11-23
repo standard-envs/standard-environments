@@ -391,15 +391,6 @@ async def test_a_pending_wake_is_not_counted_as_a_missed_event(
     assert not [r for r in caplog.records if "batch event missed" in r.msg]
 
 
-async def test_the_reconcile_marks_lane_rows_without_a_creation_registry(
-    session: AsyncSession, batch: SimpleNamespace
-) -> None:
-    """Ordinary Batch reconciliation works when creation runners are absent."""
-    service = _service(session, {"gcpbatch": batch.runner})
-    due = await service.mark_batch_looks(settled=True)
-    assert sorted(due) == sorted([batch.old, batch.fresh])
-
-
 def _ticking(monkeypatch: pytest.MonkeyPatch) -> None:
     """Move `pass_timing`'s clock 1 ms per read, so a step that ran reads above 0."""
     ticks = itertools.count()

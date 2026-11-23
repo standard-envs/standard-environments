@@ -1228,8 +1228,6 @@ class JobService:
                 for environment, runner in self._services.runners.items()
             ),
         ]
-        # Review note: this list contains only lane runners with `kind=None`;
-        # creation-kind reconciliation was removed with plugin dispatch.
         for environment, kind, runner in registered:
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
