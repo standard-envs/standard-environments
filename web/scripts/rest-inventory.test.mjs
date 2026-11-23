@@ -11,6 +11,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -341,6 +342,16 @@ describe("run", () => {
     expect([stale.status, stale.stderr]).toEqual([1, expect.stringContaining("out of date")]);
     expect(cli(webRoot).status).toBe(0);
     expect(cli(webRoot, "--check").status).toBe(0);
+  });
+
+  it("imports without running or throwing when argv[1] names no file, as under node -e with extra arguments", () => {
+    const script = pathToFileURL(join(process.cwd(), "scripts", "rest-inventory.mjs")).href;
+
+    const result = spawnSync(process.execPath, ["-e", `import(${JSON.stringify(script)})`, "--", "--check"], {
+      encoding: "utf8",
+    });
+
+    expect([result.status, result.stderr]).toEqual([0, ""]);
   });
 });
 

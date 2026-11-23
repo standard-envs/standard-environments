@@ -272,9 +272,8 @@ function main(argv) {
   process.exitCode = ok ? 0 : 1;
 }
 
-// Real paths on both sides: a symlinked path (macOS `/var`, a linked checkout) would skip `main` and exit 0.
-// Review finding shown invalid: `argv[1]` is the script node ran or a runner's own file, both real, and
-// `node -e` leaves it undefined, which the first operand covers.
-if (process.argv[1] && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
+// Real paths on both sides, so a symlinked path (macOS `/var`, a linked checkout) still runs `main`;
+// an `argv[1]` that names no file (`node -e '…' -- --check`) is not this script.
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   main(process.argv.slice(2));
 }
