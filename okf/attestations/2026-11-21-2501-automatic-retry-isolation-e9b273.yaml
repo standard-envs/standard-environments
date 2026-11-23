@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: searched okf/runbooks/worker-poll-order-test.md for automatic retry, deferred, storage and drain after the rebase moved test_durability.py's commit time past the earlier stamp. It documents the poll-order fixture, which the added finish test does not change. The rest of that runbook was not read."
   details: "Dependency-only: no change to poll-order tests."
+- note: "okf/runbooks/worker-poll-order-test.md"
+  by: "lane4/2501-automatic-retry-isolation"
+  at: "2026-11-23T05:21:49.839519Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched okf/runbooks/worker-poll-order-test.md for automatic retry, deferred, storage and drain after the round-5 test edit moved test_durability.py past the earlier stamp. The edit makes a retry-decision helper return its unconsumed answers and asserts them in the deferred-finish test; it documents the poll-order fixture, which is unchanged. The rest of that runbook was not read."
+  details: "Dependency-only: no change to poll-order tests."
