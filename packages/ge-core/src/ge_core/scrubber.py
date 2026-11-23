@@ -781,6 +781,28 @@ def scrub(text: str, secrets: Iterable[str] = ()) -> str:
     return masked
 
 
+def _sign_in_tokens(blob: str) -> list[str]:
+    """The token strings inside a sign-in JSON file, so one printed bare is masked."""
+    try:
+        parsed = json.loads(blob)
+    except (ValueError, RecursionError):
+        return []
+    tokens: list[str] = []
+    pending = [parsed]
+    while pending:
+        node = pending.pop()
+        if isinstance(node, dict):
+            for key, value in node.items():
+                if isinstance(value, str):
+                    if "token" in key.lower() and has_credential_shape(value):
+                        tokens.append(value)
+                else:
+                    pending.append(value)
+        elif isinstance(node, list):
+            pending.extend(node)
+    return tokens
+
+
 def scrub_materials(spec: Any) -> list[str]:
     """Every credential-shaped value a job spec or VM secret payload carries.
 
@@ -794,7 +816,10 @@ def scrub_materials(spec: Any) -> list[str]:
     ):
         env = getattr(credential, "env", None)
         if isinstance(env, dict):
-            materials.extend(v for v in env.values() if has_credential_shape(v))
+            for value in env.values():
+                if has_credential_shape(value):
+                    materials.append(value)
+                    materials.extend(_sign_in_tokens(value))
     for runtime in (
         getattr(spec, "gateway_runtime", None),
         getattr(spec, "judge_gateway_runtime", None),

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 from ge_core.gcp_batch.manifest import SecretPayload
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
@@ -52,6 +54,46 @@ def test_scrub_materials_collects_the_graders_own_gateway_key() -> None:
     )
 
     assert scrub_materials(payload) == ["sk-judge-gw-0123456789abcdefghijklmnop"]
+
+
+def test_scrub_materials_collects_the_tokens_inside_a_sign_in_file() -> None:
+    """A task that prints one bare token out of the sign-in file is masked too, even
+    when the token has no known prefix or JWT shape for the scrubber to match."""
+    token = "opaque-meta-token-0123456789abcdefghijklmnop"
+    blob = json.dumps(
+        {
+            "providers": {
+                "meta": {
+                    "mechanism": "oauth",
+                    "access_token": token,
+                    "expires_at": 1893456000,
+                }
+            }
+        }
+    )
+    payload = SecretPayload(
+        credential=CredentialMaterial(
+            env={"MUSE_AUTH_JSON": blob}, source=CredentialSource.BYO_OAUTH
+        )
+    )
+
+    materials = scrub_materials(payload)
+
+    assert materials == [blob, token]
+    scrubbed = Scrubber(materials)(f"printed: {token}")
+    assert token not in scrubbed
+
+
+def test_scrub_materials_reads_a_too_deeply_nested_sign_in_file_as_one_value() -> None:
+    """A sign-in file nested past the parser's limit is masked whole, never a crash."""
+    blob = "[" * 100_000 + '"opaque-token-0123456789abcdefghijklmnop"' + "]" * 100_000
+    payload = SecretPayload(
+        credential=CredentialMaterial(
+            env={"MUSE_AUTH_JSON": blob}, source=CredentialSource.BYO_OAUTH
+        )
+    )
+
+    assert scrub_materials(payload) == [blob]
 
 
 def test_scrub_materials_is_empty_for_a_credential_less_phase() -> None:

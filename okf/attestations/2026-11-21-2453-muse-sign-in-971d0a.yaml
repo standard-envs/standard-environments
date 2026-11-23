@@ -165,3 +165,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because services/api/src/ge_api/schemas.py changed; the change is one comment on UserCredentialCreate.expires_at (a sign-in's own expiry wins over the stated one). Searched the note for UserCredentialCreate, expires_at, stated expiry and sign-in expiry: no hit describes which expiry is stored at save (run-submission and task-qa hits are run-time expiry deadlines and a Studio load reservation). Did not read the rest of the note."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T15:20:42.970732Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against scrub_materials and the new _sign_in_tokens in ge_core/scrubber.py, its caller gcp_batch/runner.py line 454 (Scrubber(scrub_materials(spec))), and test_scrub_materials.py (bare opaque token collected; nested-past-the-limit file read as one value). Did not re-read the rest of the note."
+  details: "TM-05 now says the live scrubber is given the whole sign-in file and each string under a token-named key, so a bare token printed by a task is masked."
