@@ -23,3 +23,40 @@
   status: pass
   method: "Reread the T14b key-switch paragraph against run-setup.tsx routeLacksModelRefusal, credentialRemoved, gatewayCredentialRefusal and harness-routing.ts ownKeyRouteLacksModel and catalogUnavailableText."
   details: "The removed-key refusal now covers both gateway branches and names what counts as removed; an unreadable own-key catalog is refused with its reason, and notOffered comes from ownKeyRouteLacksModel, which an unreadable catalog never sets."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:11.772676Z"
+  kind: reread
+  status: pass
+  method: "Reread the gateway-marked pick paragraph (lines 596-612) against run-setup.tsx runTargetRefusal, credentialRemoved, routeLacksModelRefusal and gatewayCredentialRefusal."
+  details: "States that a removed key is refused as no longer available before any other key or the gateway can ask for a credential, and that an unreadable own-key catalog is refused with its reason (PR 2700 r1)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."

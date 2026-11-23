@@ -1121,6 +1121,12 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
     );
   });
 
+  it("says the key is gone, not that one is missing, when another own key lists its model (PR 2700 r1)", () => {
+    expect(runTargetRefusal([goose], [pick("cred-removed")])).toBe(
+      "The selected credential is no longer available.",
+    );
+  });
+
   it("says the key is gone, not the platform, when a removed key's model is on no route (PR 2688 r5)", () => {
     expect(runTargetRefusal([goose], [{ ...pick("cred-removed"), providerModelId: "vendor/c" }])).toBe(
       "The selected credential is no longer available.",

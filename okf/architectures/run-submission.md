@@ -602,6 +602,11 @@ whole list is embedded and lacks it, or its row is unavailable) is dropped by
 offer <model>; pick a model it lists or another key." (on an own key, that key's label in
 place of the gateway; "The selected model is no longer offered on this route." with no
 model); it is never sent as a native run.
+Two refusals are checked before that one. A key the roster no longer carries (no own-key
+route, native sign-in or satisfying credential has its id) is refused as "The selected
+credential is no longer available." whether or not another key or the gateway lists the
+model. An own key whose model list could not be read is refused with that reason after its
+label (`catalogUnavailableText`, PR 2688 r3 and r5, PR 2700).
 `useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
 native pick gets (the route's retained smoke model excepted), and one the lookup finds
 gone is refused with `"no longer offered"`. The rule is in the form, before a lane is

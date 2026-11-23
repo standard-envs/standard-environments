@@ -135,6 +135,9 @@ function routeLacksModelRefusal(agent: AgentRosterEntry, target: RunTargetSelect
 /** True when the target's key is one the roster no longer carries as an own-key route, native
  *  sign-in or the credential withSatisfyingCredential puts on a native pick (PR 2688 r3, r5). */
 function credentialRemoved(agent: AgentRosterEntry, target: RunTargetSelection): boolean {
+  // Review finding declined (PR 2700 r1): a key whose fresh catalog is empty gets no route by
+  // design (agents.py skips it), so it is no longer available to this harness; round 3 already
+  // refused it with this message on the gateway branch, and Run stays blocked either way.
   const id = target.credentialId;
   if (id === undefined || ownKeyRoute(agent, target)) return false;
   return id !== agent.satisfyingCredentialId && !agent.credentialChoices?.some((choice) => choice.credentialId === id);
@@ -455,6 +458,10 @@ export function runTargetRefusal(
     );
     if (agent.credentialChoiceRequired && !target.gateway && !target.credentialId) {
       return `Choose a credential for ${agent.name}.`;
+    }
+    // Name a removed key before another key that lists the model makes Run ask for one (PR 2700 r1).
+    if (target.gateway === "litellm" && credentialRemoved(agent, target)) {
+      return "The selected credential is no longer available.";
     }
     const byokProvider = missingOwnKeyProvider(agent, target);
     if (byokProvider !== undefined) {
