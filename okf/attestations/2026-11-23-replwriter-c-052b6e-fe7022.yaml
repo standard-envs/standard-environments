@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T02:31:42.731847Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because docs_seed/read-a-trial.json changed (paragraph read-a-trial-failure-text-p now says a grading of another's failed run also carries a counted exception's name). Searched the note body for failure-text, failure text and read-a-trial: no hit; its Initial guides text names Read a trial's section table and bound headings, neither of which changed. Ran test_docs_seed.py and test_docs_seed_content.py (49 passed). The note was not re-read otherwise."
+  details: "One guide paragraph names the exception type a grading keeps."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T02:31:44.295080Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-outcome-classification.md changed (nested-retry and lineage-root text on how an agent failure's text is read and restored). Searched the survey for failure text, message, refusal, exception name, replacement, attempt_failure and harbor_payload: no hit. The note was not read otherwise."
+  details: "Named through its dependent; nothing it states changed."
