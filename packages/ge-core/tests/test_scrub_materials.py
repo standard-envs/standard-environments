@@ -218,6 +218,7 @@ def test_nested_secrets_skips_a_token_named_key_that_holds_no_secret(
     "value",
     [
         "https://user:opaque-pass-0123456789abcdef@auth.example.com/token",
+        "https://opaque-user-0123456789abcdefghij@auth.example.com/token",
         "https://auth.example.com/token?key=opaque-key-0123456789abcdefghij",
         "https://auth.example.com/token#opaque-fragment-0123456789abcdefghij",
         "https://[auth.example.com/token-opaque-0123456789abcdefghij",
@@ -225,7 +226,7 @@ def test_nested_secrets_skips_a_token_named_key_that_holds_no_secret(
     ],
 )
 def test_nested_secrets_reads_a_token_url_that_carries_a_credential(value: str) -> None:
-    """A token URL with a password, query or fragment, or one a parser refuses (a bad
+    """A token URL with a user, password, query or fragment, or one a parser refuses (a bad
     bracket, a host a client may fold into `@`), may hold a key, so it is masked."""
     blob = json.dumps({"providers": {"meta": {"token_uri": value}}})
 
