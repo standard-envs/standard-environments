@@ -1394,7 +1394,7 @@ case "$*" in
   *--commits*) echo abc ;;
   *--trusted-pulls*) echo {group} ;;
   *--write-checkpoint*) printf '%s\\n' {group} > "$out" ;;
-  *--mark-retry*) echo retry >> "$out"; echo mark >> {log} ;;
+  *--mark-retry*) echo mark >> {log}; echo retry >> "$out" ;;
 esac""",
     )
     stub(

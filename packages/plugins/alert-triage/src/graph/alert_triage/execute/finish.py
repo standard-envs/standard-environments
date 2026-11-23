@@ -104,9 +104,6 @@ def _open_pull_request(repo: Path, target: Target, branch: str, title: str, body
         if current.returncode != 0:
             raise OpenPullRequestRefused(f"gh pr view body failed: {current.stderr.strip()}", found.stdout.strip())
         existing = current.stdout
-        if marker is None:
-            # A run that names no group leaves the open PR's body as it stands.
-            return found.stdout.strip()
         # Only a code-owned group marker is ours; a body may quote `Error-Group:` in prose.
         cleaned = re.sub(
             r"(?m)^[ \t]*Error-Group:[ \t]*projects/[^\n]*?/groups/[^\n]*[ \t]*\n?",
@@ -199,7 +196,13 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
         raise ValueError("ready needs a published pull request: run `finish publish` first")
     if state == "ready" and last.state == "needs_you" and not last.marker_failed:
         raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
-    return _write(out, last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note)}))
+    if last.marker_failed and state == "ready":
+        # Keep the marker failure beside the round note; the fix is up, its group is not.
+        note = f"{note}\n{last.note}".strip()
+    return _write(
+        out,
+        last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note), "marker_failed": False}),
+    )
 
 
 #: The receipt format a target's pre-push hook reads for an actor's subagent review.
