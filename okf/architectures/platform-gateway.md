@@ -1365,7 +1365,9 @@ gateway catalog, the key is not the submitter's OpenRouter key, the launch names
 mirrors the worker's launch check, so local Docker is never held back), the own-key budget
 (`_launch_estimate_usd`, whose blended floor can exceed the direct quote) fails the spend
 ceiling, an active direct job of the same order is still running (it is replayed as it
-started, never refused as a changed gateway intent), or `_litellm_byok_intent` refuses it
+started, never refused as a changed gateway intent; if that job ends before the
+submission lock the order runs direct as before, and a gateway job another request
+started in that window makes a retriable 409), or `_litellm_byok_intent` refuses it
 (no fresh price, a platform-billed judge, an unrunnable key): `submit_task_job` then drops
 the redirect and runs the order direct. A run
 group's aggregate ceiling check still sums each job's stored estimate, so several redirected

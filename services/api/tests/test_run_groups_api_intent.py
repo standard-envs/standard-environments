@@ -3605,12 +3605,14 @@ async def test_a_group_child_is_handed_the_gateway_only_where_its_vm_can_dial_it
     )
 
     async def resolved_sandboxes(_selection, *, tasks, **_kwargs):
+        """Resolve every child to GCP Batch, whatever lane the request named."""
         return [("gcpbatch", {"project_id": "p", "region": "r"}) for _ in tasks]
 
     handed = []
     real_submit = run_groups_router.submit_task_job
 
     async def spy(*args, **kwargs):
+        """Record the gateway lifecycle each child is submitted with."""
         handed.append(kwargs["gateway_lifecycle"])
         return await real_submit(*args, **kwargs)
 
@@ -3628,11 +3630,8 @@ async def test_a_group_child_is_handed_the_gateway_only_where_its_vm_can_dial_it
             "run": {
                 "agents": ["codex"],
                 "models": ["openai/gpt-5.4-mini"],
-                "sandbox": {
-                    "provider": "gcpbatch",
-                    "project_id": "requested-project",
-                    "region": "us-central1",
-                },
+                # The request names Docker; the child's resolved lane is GCP Batch.
+                "sandbox": {"provider": "docker"},
             },
         },
         headers=as_user(USER),

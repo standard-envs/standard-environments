@@ -4608,7 +4608,9 @@ async def submit_task_job(
             ).allowed
         ):
             # An active direct job replays as it started, and the own-key budget is
-            # the higher quote, so the direct route may still fit.
+            # the higher quote, so the direct route may still fit. If that job ends
+            # before the lock, this one runs direct as before; a gateway job started
+            # in that window makes a retriable 409 (named in platform-gateway.md).
             gateway_intent = None
     if redirected and gateway_intent is None:
         # The redirect adds no refusal: what the own-key route would refuse runs direct.
