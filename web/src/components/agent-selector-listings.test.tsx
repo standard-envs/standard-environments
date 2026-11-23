@@ -12,6 +12,7 @@ import { emitChange, installFakeEventSource, liveWrapper, markReady } from "@/li
 
 import { AgentSelector } from "./agent-selector";
 import type { LoadCredentialModels } from "./openrouter-model-combobox";
+import { runTargetRefusal } from "./run-setup";
 import { CREDENTIAL_ID, OTHER_CREDENTIAL_ID, model, openRouterAgent, selectorRoster } from "./agent-selector.test-support";
 
 afterEach(() => {
@@ -289,6 +290,27 @@ describe("AgentSelector keeps a picked model across own keys (T14b)", () => {
     cleanup();
     render(<AgentSelector {...selectorRoster([routedAt()])} targets={[OWN_KEY_TARGET]} onTargetsChange={() => {}} />);
     expect(screen.getByRole("status", { name: "goose model selection" })).toHaveTextContent("✓ Selected model");
+  });
+
+  it("marks a platform-gateway pick a whole gateway list lacks as not offered, never one past a cut page (PR 2707 r1)", () => {
+    const gone: RunTargetSelection = { harness: "goose", providerModelId: "vendor/gone", gateway: "litellm" };
+    const whole: AgentRosterEntry = {
+      ...routedAt(),
+      modelRoutes: [],
+      gatewayModels: { state: "gateway_proven", choices: [], freshness: "fresh", models: [model("vendor/gw")] },
+    };
+    // Run refuses this pick, so the search box says why its selection cannot run.
+    expect(runTargetRefusal([whole], [gone])).toBe(
+      "The platform gateway does not offer vendor/gone; pick a model it lists or another key.",
+    );
+    render(<AgentSelector {...selectorRoster([whole])} targets={[gone]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).toHaveTextContent(
+      "Selected model — not offered",
+    );
+    cleanup();
+    const cut = { ...whole, gatewayModels: { ...whole.gatewayModels!, truncated: true, providerTotal: 739 } };
+    render(<AgentSelector {...selectorRoster([cut])} targets={[gone]} onTargetsChange={() => {}} />);
+    expect(screen.getByRole("status", { name: "goose model selection" })).not.toHaveTextContent("not offered");
   });
 
   it("does not mark a pick not offered when the key's catalog could not be read (PR 2688 r5)", () => {

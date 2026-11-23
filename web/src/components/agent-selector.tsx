@@ -15,6 +15,7 @@ import type {
   UnreadableAgent,
 } from "@/contracts";
 import {
+  gatewayPickNotOffered,
   nativeListIsWhole,
   ownKeyRouteLacksModel,
   agentOffersGatewayModel,
@@ -1813,7 +1814,10 @@ export function AgentSelector({
                       source={pickerSource}
                       devUserId={devUserId}
                       credentialListings={credentialListings}
-                      notOffered={ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId)}
+                      notOffered={
+                        ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
+                        gatewayPickNotOffered(agent, target.providerModelId, target.gateway, target.credentialId)
+                      }
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
                         // so catalog-bound controls still render (Devin, PR 388).

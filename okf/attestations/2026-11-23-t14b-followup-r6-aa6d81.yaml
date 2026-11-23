@@ -68,3 +68,17 @@
   status: pass
   method: "reread"
   details: "Reread the run-setup guide test sentences against test_docs_seed_content.py after adding the unusable-key clause and naming the another-release test."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T18:09:11.155058Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the model-dropdown and combobox paragraph against agent-selector.tsx's notOffered (ownKeyRouteLacksModel, gatewayPickNotOffered) and harness-routing.ts after PR 2707 r1."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/T14b-followup-r6"
+  at: "2026-11-23T18:09:12.125545Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-setup guide test sentences against test_docs_seed_content.py after PR 2707 r1's two new assertions."

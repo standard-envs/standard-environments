@@ -199,7 +199,9 @@ dropdown shows a kept pick no option lists as a disabled row rather than display
 model the card does not hold, adding "— not offered" only where the key's read list or a whole
 native list proves it absent (PR 2700 follow-up), and an own key's model combobox heads such a
 pick "Selected model — not offered" (`notOffered` from `ownKeyRouteLacksModel`, which an
-unreadable catalog never sets; PR 2688 r3, r5). A native pick is kept and refused only
+unreadable catalog never sets; PR 2688 r3, r5), as it heads a keyless platform-gateway pick
+Run refuses because no gateway list offers it (`gatewayPickNotOffered`, never a pick past a
+cut-short page; PR 2707 r1). A native pick is kept and refused only
 where its list is whole and fresh
 (`nativeListIsWhole`, a stored user list taken at the row's own release: since PR 2688 r1 a
 newest-list fallback whose `listedRelease` is another release proves nothing, though since

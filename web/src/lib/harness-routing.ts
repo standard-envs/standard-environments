@@ -441,6 +441,20 @@ export function agentOffersByokModel(
   return route !== undefined && routeListsModel(route, providerModelId);
 }
 
+/** True when Run refuses a keyless platform-gateway pick because no gateway list offers it, by
+ *  the rule runTargetRefusal applies; a pick past a cut-short page is admitted (PR 2707 r1). */
+export function gatewayPickNotOffered(
+  agent: AgentRosterEntry | undefined,
+  providerModelId: string | undefined,
+  gateway: "litellm" | undefined,
+  credentialId: string | undefined,
+): boolean {
+  if (!agent || !providerModelId || gateway !== "litellm" || credentialId || agent.state !== "available") {
+    return false;
+  }
+  return !agentUsesGatewayRoute(agent, providerModelId, gateway, credentialId);
+}
+
 /** True when the own-key route on `credentialId` read its catalog and lacks the model;
  *  an unreadable catalog proves no absence (PR 2688 r5). */
 export function ownKeyRouteLacksModel(
