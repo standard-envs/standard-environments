@@ -1,0 +1,6 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639"
+  at: "2026-11-23T14:10:32.018663Z"
+  kind: reread
+  status: pass
+  method: "Re-read the publish section against the marker and URL behaviour: only code-owned group lines are replaced, and a body with no new marker is left alone."
