@@ -616,6 +616,19 @@ async def test_a_second_build_scores_after_the_first_commits(
         )
         if seeded:
             await build_dataset_rounds(seeding, fixture.dataset)
+        else:
+            # The drain's rebuild made the header; drop it for a first insert.
+            await seeding.execute(
+                sa.delete(StoredDatasetRounds).where(
+                    StoredDatasetRounds.dataset_id == fixture.dataset
+                )
+            )
+        headers = await seeding.scalar(
+            sa.select(sa.func.count()).where(
+                StoredDatasetRounds.dataset_id == fixture.dataset
+            )
+        )
+        assert headers == (1 if seeded else 0)
         await seeding.commit()
     entered, release = asyncio.Event(), asyncio.Event()
     calls: list[UUID] = []
@@ -641,22 +654,28 @@ async def test_a_second_build_scores_after_the_first_commits(
     monkeypatch.setattr(
         stored_dataset_rounds, "dataset_rounds_for_store", paused_after_scoring
     )
+
+    async def write(session) -> None:
+        """One new score, drained and committed; its header mark waits behind a first
+        build's uncommitted header insert."""
+        job = await _run(session, fixture.tasks[0], status=RunStatus.SUCCEEDED)
+        await _score(
+            session,
+            job,
+            fixture.tasks[0],
+            seed="stored-race",
+            config_version="4.0.0",
+            finished_at=STARTED + timedelta(hours=2),
+        )
+        # The drain's own rebuild would queue behind the paused build's header lock.
+        await drain_score_queue(session, rebuild=False)
+        await session.commit()
+
     async with factory() as first, factory() as second, factory() as writer:
         tasks = [asyncio.create_task(build(first))]
         try:
             await asyncio.wait_for(entered.wait(), 10)
-            job = await _run(writer, fixture.tasks[0], status=RunStatus.SUCCEEDED)
-            await _score(
-                writer,
-                job,
-                fixture.tasks[0],
-                seed="stored-race",
-                config_version="4.0.0",
-                finished_at=STARTED + timedelta(hours=2),
-            )
-            # The drain's own rebuild would queue behind the paused build's header lock.
-            await drain_score_queue(writer, rebuild=False)
-            await writer.commit()
+            tasks.append(asyncio.create_task(write(writer)))
             # The database's one-shot deadline proves the wait: a build that needs the
             # header while the first holds it is refused (55P03), none that skips it.
             await second.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
