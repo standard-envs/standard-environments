@@ -142,7 +142,7 @@ git -C <fork checkout> log --oneline <current pin>..origin/patched/<tag>
 ```
 
 A pin move changes only the pin lines and `uv.lock`, which no Harbor test names. The
-push hook runs these ten on any `uv.lock` change (`HARBOR_READERS` in
+push hook runs these thirteen on any `uv.lock` change (`HARBOR_READERS` in
 `scripts/run_touched_tests.py`). Measured 2026-11-11 on two workers: 326 tests in
 22 s for the first five in ge-core (`test_harbor_pin_artifacts.py` adds under a second;
 `test_harbor_pin_refusals.py` ran 14 tests in 1.3 s on 2026-11-16, `test_error_policy.py` 62 in 0.2 s on 2026-11-14), 84 tests in 39 s for the roster.
@@ -154,8 +154,11 @@ push hook runs these ten on any `uv.lock` change (`HARBOR_READERS` in
 | `test_harbor_pin.py` | the pin lines, the lock and the installed Harbor disagree |
 | `test_error_policy.py` | Harbor's error policy table (`harbor/models/trial/error_policy.py`) moved, was renamed or changed a row SE reads at runtime: which agent errors count their reward and which failures retry (issue 1863) |
 | `test_harbor_pin_artifacts.py` | the installed Harbor drops a sidecar's restored reward, no longer holds artifact paths inside the artifacts dir, follows a link swapped into a mounted entry (or skips a host fault as if it were one), or no longer hands a mounted verifier dir back before the reward is read |
+| `test_harbor_pin_judge_cache.py` | RewardKit's own runner no longer grades parts that share a judge in one request, groups guarded parts that read different files, or sends individual criteria one cached prefix (harbor-patches#105) |
+| `test_harbor_pin_multistep.py` | a multi-step `mean` no longer divides by the configured steps, so a chain stopped after 2 of 8 reads 1.0 (harbor-patches#109) |
 | `test_harbor_pin_reasoning.py` | Antigravity reasoning and completion token totals no longer match the agent stream |
 | `test_harbor_pin_refusals.py` | the installed Reward Kit no longer grades a part the provider refused as too large in halves or sends a refused system-only request again with a user turn, Codex has no home when the agent cannot enter `/installed-agent`, Claude Code starts under a task's `LD_PRELOAD`, a refusal is graded instead of scoring 0, a Claude Code run that ends after the fallback event does not raise the refusal, or one that timed out after it stays a timeout |
+| `test_harbor_pin_regrade.py` | a regrade stops planning the verifier phase of a shared step under an allowlist (harbor-patches#104) |
 | `test_harness_host_coverage.py` | a harness GE offers has no host coverage behind an allowlist |
 | `test_launch_options.py` | the launch options Harbor declares no longer fit GE's policy |
 | `test_agents_roster.py` | the launcher's roster no longer matches Harbor's agents and routes |

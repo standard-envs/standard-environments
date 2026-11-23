@@ -26,6 +26,7 @@ how a large on-disk corpus checkout will be run before it is ever ingested.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 from dataclasses import replace
@@ -7840,13 +7841,38 @@ async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
         assert replacement not in masked
 
 
-async def test_a_preview_masks_a_bare_token_printed_from_a_sign_in_file(
-    session, users, bundle_storage, tmp_path
-) -> None:
-    """A task that prints one opaque token out of a Muse sign-in file is masked in the
-    live preview, not only a print of the whole file."""
-    import json
+# Shapeless on purpose: a prefixed key or a JWT is masked by shape anyway.
+_FILE_TOKEN = "M3taT0kenKq8Wm2pZx7Vb4Tn8rLp9Hy5"
 
+
+@pytest.mark.parametrize(
+    ("provider", "agent", "sign_in"),
+    [
+        pytest.param(
+            CredentialProvider.META,
+            "muse-code",
+            json.dumps(
+                {
+                    "providers": {
+                        "meta": {"mechanism": "oauth", "access_token": _FILE_TOKEN}
+                    }
+                }
+            ),
+            id="muse",
+        ),
+        pytest.param(
+            CredentialProvider.CURSOR,
+            "cursor-cli",
+            json.dumps({"accessToken": _FILE_TOKEN}),
+            id="cursor",
+        ),
+    ],
+)
+async def test_every_scrubber_masks_a_bare_token_printed_from_a_file_credential(
+    session, users, bundle_storage, tmp_path, provider, agent, sign_in
+) -> None:
+    """A task that prints one opaque token from a sign-in file is masked in the live
+    preview and in the ingest that persists its artifacts, not only the whole file."""
     from ge_api.db.tables import JobCredential
     from ge_api.services.job_log_redaction import record_job_log_redaction_context
     from ge_core.models.credential import CredentialRole
@@ -7857,18 +7883,13 @@ async def test_a_preview_masks_a_bare_token_printed_from_a_sign_in_file(
         data_dir=tmp_path / "sign-in-scrub-data",
         storage=bundle_storage,
     )
-    # Shapeless on purpose: a prefixed key or a JWT is masked by shape anyway.
-    token = "M3taT0kenKq8Wm2pZx7Vb4Tn8rLp9Hy5"
-    sign_in = json.dumps(
-        {"providers": {"meta": {"mechanism": "oauth", "access_token": token}}}
-    )
     credential = await register_credential(
         session,
         service._services.secrets,
         user_id="dev-contributor",
-        provider=CredentialProvider.META,
+        provider=provider,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="meta_sign_in",
+        label="file_sign_in",
         secret=sign_in,
         salt="sign-in-scrub-test",
     )
@@ -7876,7 +7897,7 @@ async def test_a_preview_masks_a_bare_token_printed_from_a_sign_in_file(
         job_id=uuid4(),
         submitted_by="dev-contributor",
         status=RunStatus.RUNNING,
-        harbor_job_config={"agents": [{"name": "muse-code"}]},
+        harbor_job_config={"agents": [{"name": agent}]},
         gateway_route=None,
         credentials=[
             JobCredential(
@@ -7894,10 +7915,12 @@ async def test_a_preview_masks_a_bare_token_printed_from_a_sign_in_file(
         credential_ids=(credential.credential_id,),
     )
 
+    _, ingest_scrub, _ = await service._credential_provenance(session, job)
     preview_scrub = await service._live_preview_scrubber(session, job)
 
     assert preview_scrub is not None
-    assert token not in preview_scrub(f"agent printed {token}")
+    for scrub in (ingest_scrub, preview_scrub):
+        assert _FILE_TOKEN not in scrub(f"agent printed {_FILE_TOKEN}")
 
 
 async def test_an_unreadable_capture_after_an_edit_skips_preview_and_holds_ingest(

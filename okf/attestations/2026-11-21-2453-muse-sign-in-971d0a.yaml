@@ -193,3 +193,24 @@
   status: pass
   method: "Re-read the #109 entry against Trial._aggregate_step_rewards in the installed Harbor (harbor/trial/trial.py) and the new test_harbor_pin_multistep.py, which runs it on a 2-of-8 chain and a step without a verifier result. Did not re-read the rest of the note."
   details: "The #109 entry names test_harbor_pin_multistep.py, which fails when the mean stops dividing by the configured steps."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:43:06.947390Z"
+  kind: reread
+  status: pass
+  method: "Re-read the TM-05 row against _scrubber_over in ge_worker/service.py (used by _credential_provenance for ingest and _live_preview_scrubber), nested_secrets in ge_core/scrubber.py, and the parametrized test_every_scrubber_masks_a_bare_token_printed_from_a_file_credential (Muse and Cursor). Did not re-read the rest of the note."
+  details: "TM-05 names terminal ingest as the fourth scrubber that takes the nested-token walk, for every file credential kind, so a bare printed token is not persisted in harbor_payload."
+- note: "okf/runbooks/harbor-update.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:45:49.138343Z"
+  kind: reread
+  status: pass
+  method: "Re-read the reader list and table against HARBOR_READERS in scripts/run_touched_tests.py (thirteen entries) and the docstrings of test_harbor_pin_judge_cache.py, test_harbor_pin_multistep.py and test_harbor_pin_regrade.py. Did not re-read the rest of the runbook."
+  details: "The runbook counts thirteen readers and lists the multistep, judge-cache and regrade pin tests with what a red result means."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/lane2-2578"
+  at: "2026-11-23T16:45:50.815385Z"
+  kind: reread
+  status: pass
+  method: "Re-read the HARBOR_READERS sentence against scripts/run_touched_tests.py, which now names thirteen readers. Did not re-read the rest of the note."
+  details: "The note says HARBOR_READERS names thirteen."

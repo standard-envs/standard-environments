@@ -512,6 +512,14 @@ def _reject_untrusted_artifact(_value: str) -> str:
     raise ValueError("exact terminal scrubber is unavailable")
 
 
+def _scrubber_over(secrets: list[str]) -> Scrubber:
+    """A scrubber over *secrets* and each credential-shaped string nested in one, so a
+    token a task prints bare from a sign-in file is masked, not only the whole file."""
+    return Scrubber(
+        [*secrets, *(leaf for secret in secrets for leaf in nested_secrets(secret))]
+    )
+
+
 def _remove_grading_retry_wrapper(wrapper: Path) -> None:
     shutil.rmtree(wrapper)
 
@@ -4410,7 +4418,11 @@ class JobService:
                 )
         # An unreadable capture raises into the terminal retry, not a partial scrub.
         secrets.extend(await self._captured_redaction_materials(session, job) or [])
-        return source, (Scrubber(secrets) if secrets else shape_scrub), provenance_id
+        return (
+            source,
+            (_scrubber_over(secrets) if secrets else shape_scrub),
+            provenance_id,
+        )
 
     async def _reconcile_model_usage(
         self,
@@ -5536,10 +5548,7 @@ class JobService:
         if captured is None:
             return None
         secrets.extend(captured)
-        secrets.extend(
-            leaf for secret in list(secrets) for leaf in nested_secrets(secret)
-        )
-        return Scrubber(secrets)
+        return _scrubber_over(secrets)
 
     async def _captured_redaction_materials(
         self, session: AsyncSession, job: JobSubmission
