@@ -6042,7 +6042,10 @@ class JobService:
         """423: fail a PENDING job whose Studio load failed or timed out."""
         for job_id, (error, retryable) in load_failures.items():
             job = await session.get(
-                JobSubmission, job_id, with_for_update=True, populate_existing=True
+                JobSubmission,
+                job_id,
+                with_for_update={"key_share": True},
+                populate_existing=True,
             )
             if job is None or job.status is not RunStatus.PENDING:
                 continue  # cancelled or already resolved between tick reads
