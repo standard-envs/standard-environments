@@ -72,6 +72,7 @@ gate scores (nop 0.0, oracle 1.0) and admits nothing more; when the task store c
 as it reads the version's view, the route answers 503 "Can't reach task storage right now; retry in
 a moment." and records nothing. An admin benchmark import both publishes and accepts: `benchmark_reference`
 imports land accepted with no per-task review (principal decision, 2026-09-28).
+Owner trust refuses either generated-origin mark. Generated versions use their own receipt checks.
 An environment-image catalog row cannot approve or replace a dependency.
 
 ```toml

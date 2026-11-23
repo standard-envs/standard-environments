@@ -150,6 +150,11 @@ _GROUP_JOBS = """SELECT m.job_id FROM run_group_jobs m WHERE m.group_id = {group
 #: trial does, as the calculator reads the task through the trial (`Trial.task_id`).
 _TASK_RUNS = """SELECT s.job_id FROM job_submissions s WHERE s.task_id = {task}
     UNION SELECT t.job_id FROM trials t WHERE t.task_id = {task}"""
+#: A generated task keys its own runs and every run in a group holding it.
+_ORIGIN_RUNS = f"""{_TASK_RUNS.format(task="{r}.task_id")}
+        UNION SELECT g.job_id FROM run_group_tasks t
+        CROSS JOIN LATERAL ({_GROUP_JOBS.format(group="t.group_id")}) g
+        WHERE t.task_id = {{r}}.task_id"""
 #: Runs of every version of a task family and of the forks returned to it: what
 #: `run_family` counts for a dataset pin and a `family:` key.
 _FAMILY_RUNS = f"""SELECT x.job_id FROM tasks v
@@ -303,6 +308,7 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         (
             "digest",
             "forked_from_digest",
+            "generated_origin",
             "name",
             "org",
             "state",
@@ -353,15 +359,7 @@ ASK_TABLES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
         ("catalog_dataset_id", "family"),
     ),
     ("custom_benchmark_tasks", _TASK_RUNS.format(task="{r}.task_id"), ("task_id",)),
-    (
-        "skill2env_task_origins",
-        # An unapproved task keys every run of each group holding it (unapproved_group).
-        f"""{_TASK_RUNS.format(task="{r}.task_id")}
-        UNION SELECT g.job_id FROM run_group_tasks t
-        CROSS JOIN LATERAL ({_GROUP_JOBS.format(group="t.group_id")}) g
-        WHERE t.task_id = {{r}}.task_id""",
-        ("security_approved_at",),
-    ),
+    ("skill2env_task_origins", _ORIGIN_RUNS, ("security_approved_at",)),
     (
         "run_groups",
         _GROUP_JOBS.format(group="{r}.group_id"),
@@ -478,19 +476,32 @@ def ask_sql(
     update = "NULL"
     if columns:
 
-        def moved(rows: str, side: str, other: str) -> str:
-            """The *rows* with no row of *other* on the same key and *columns*."""
+        def moved(rows: str, side: str, other: str, compared: tuple[str, ...]) -> str:
+            """Rows with no twin sharing the key and the compared columns."""
             on_key = " AND ".join(f"twin.{k} = {side}.{k}" for k in key)
-            theirs = ", ".join(f"twin.{c}" for c in columns)
-            mine = ", ".join(f"{side}.{c}" for c in columns)
+            theirs = ", ".join(f"twin.{c}" for c in compared)
+            mine = ", ".join(f"{side}.{c}" for c in compared)
             return f"""(SELECT {side}.* FROM {rows} {side} WHERE NOT EXISTS (
         SELECT 1 FROM {other} twin WHERE {on_key}
             AND ROW({theirs}) IS NOT DISTINCT FROM ROW({mine})))"""
 
-        update = _walk(
-            f"{each.format(rows=moved(old, 'o', new), seeds=seeds)}"
-            f"\n        UNION {each.format(rows=moved(new, 'n', old), seeds=seeds)}"
-        )
+        def changed(seeds: str, compared: tuple[str, ...]) -> str:
+            """Ask from both sides of a changed row using the given seeds."""
+            before = each.format(rows=moved(old, "o", new, compared), seeds=seeds)
+            after = each.format(rows=moved(new, "n", old, compared), seeds=seeds)
+            return f"{before}\n        UNION {after}"
+
+        if table == "tasks" and "generated_origin" in columns:
+            # A mark update reaches the same runs as its mirrored origin update.
+            mark = ("generated_origin",)
+            task_columns = tuple(column for column in columns if column not in mark)
+            update_seeds = (
+                f"{changed(seeds, task_columns)}\n        UNION "
+                f"{changed(_ORIGIN_RUNS.format(r='r'), mark)}"
+            )
+        else:
+            update_seeds = changed(seeds, columns)
+        update = _walk(update_seeds)
     triggers = [
         ("insert", "INSERT", f"NEW TABLE AS {new}"),
         ("delete", "DELETE", f"OLD TABLE AS {old}"),

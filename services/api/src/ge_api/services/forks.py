@@ -43,7 +43,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
-    Skill2EnvTaskOrigin,
     Task,
     TaskDraft,
 )
@@ -330,13 +329,11 @@ async def fork_task(
     return result
 
 
-async def fork_state(session: AsyncSession, fork: Task, parent: Task) -> ReviewState:
-    """Accepted from an accepted parent, as accepted state opens source builds, unless
-    a generated origin needs its own approval; a draft otherwise, having no gate row."""
-    origin = await session.get(Skill2EnvTaskOrigin, fork.task_id)
+def fork_state(fork: Task, parent: Task) -> ReviewState:
+    """Use the refreshed mark to keep generated forks in draft for review."""
     return (
         ReviewState.ACCEPTED
-        if parent.state is ReviewState.ACCEPTED and origin is None
+        if parent.state is ReviewState.ACCEPTED and fork.generated_origin is None
         else ReviewState.DRAFT
     )
 
@@ -516,7 +513,7 @@ async def fork_for_user(
                 refused = ForkRefused(f"cannot fork task {parent.task_id}: {exc}")
                 refused.task_id = parent.task_id
                 raise refused from exc
-            fork.state = await fork_state(session, fork, parent)
+            fork.state = fork_state(fork, parent)
             made[task_id] = fork
         forks = [made[task_id] for task_id in task_ids]
         await session.flush()

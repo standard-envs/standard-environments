@@ -4,6 +4,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from skill2env_support import stamp_historical_unapproved_tasks
 from test_benchmark_sharing_custom_run_access import _custom
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _group, _trial
 
@@ -55,6 +56,7 @@ async def test_launch_retains_later_hidden_member_identity(
             generation_id=generation.generation_id,
         )
     )
+    await stamp_historical_unapproved_tasks(session, tasks[1])
     session.add(
         CustomBenchmarkTask(
             benchmark_id=benchmark.benchmark_id,

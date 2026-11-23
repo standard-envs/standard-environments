@@ -7,7 +7,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from skill2env_support import add_generation
+from skill2env_support import add_generation, stamp_historical_unapproved_tasks
 from sqlalchemy.dialects import postgresql
 from test_custom_benchmark_rounds_api import (
     ADMIN,
@@ -131,14 +131,26 @@ def _sql(clause: sa.ColumnElement[bool]) -> str:
 
 @pytest.mark.parametrize("viewer", ["visitor", "grant-less account", "operator"])
 def test_the_rule_sends_the_sql_the_old_predicate_sent(viewer):
-    """Hot count and list reads keep the statement shape tuned on 2026-11-13."""
+    """Hot reads keep their SQL shape except for the migrated origin lookup."""
     principal = VIEWERS[viewer]
-    assert _sql(job_visible_to(principal)) == _sql(_old_job_visible_to(principal))
+    expected = _sql(_old_job_visible_to(principal)).replace(
+        "FROM skill2env_task_origins \n"
+        "WHERE skill2env_task_origins.task_id = job_submissions.task_id AND "
+        "skill2env_task_origins.security_approved_at IS NULL",
+        "FROM tasks \nWHERE tasks.task_id = job_submissions.task_id AND "
+        "tasks.generated_origin = 'unapproved'",
+    )
+    assert _sql(job_visible_to(principal)) == expected
 
 
 async def _origin(session, *tasks: Task, approved: bool) -> None:
     """Mark *tasks* as Skill2Env output, security-approved or not."""
     generation = await add_generation(session, OWNER)
+    if approved:
+        for task in tasks:
+            task.generated_origin = "approved"
+    else:
+        await stamp_historical_unapproved_tasks(session, *tasks)
     session.add_all(
         Skill2EnvTaskOrigin(
             task_id=task.task_id,

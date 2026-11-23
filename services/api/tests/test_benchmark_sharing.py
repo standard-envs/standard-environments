@@ -368,6 +368,7 @@ async def test_later_unapproved_generated_evidence_is_not_shared(
     )
     session.add(generation)
     await session.flush()
+    tasks[0].generated_origin = "unapproved"
     session.add(
         Skill2EnvTaskOrigin(
             task_id=tasks[0].task_id,

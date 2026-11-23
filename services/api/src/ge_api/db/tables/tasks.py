@@ -20,7 +20,7 @@ the review pipeline, and two enums over one lifecycle drift (SPEC 7).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -39,6 +39,9 @@ from ge_core.models.task import (
     default_visibility_for_new_tasks,
     gate_outcome,
 )
+
+GENERATED_ORIGIN_APPROVED: Final = "approved"
+GENERATED_ORIGIN_UNAPPROVED: Final = "unapproved"
 
 
 class Task(Base):
@@ -103,6 +106,12 @@ class Task(Base):
         sa.CheckConstraint(
             "follow_origin IS NULL OR forked_from_digest IS NOT NULL",
             name="follow_origin_fork_only",
+        ),
+        sa.CheckConstraint(
+            "generated_origin IS NULL OR "
+            f"generated_origin IN ('{GENERATED_ORIGIN_APPROVED}', "
+            f"'{GENERATED_ORIGIN_UNAPPROVED}')",
+            name="generated_origin_kind",
         ),
         sa.Index("ix_tasks_domain_state", "domain", "state"),
         sa.Index("ix_tasks_category_state", "category", "state"),
@@ -208,6 +217,14 @@ class Task(Base):
         default=default_visibility_for_new_tasks,
         server_default=TaskVisibility.PRIVATE.value,
         index=True,
+    )
+    #: NULL is never generated. Approved and unapproved both keep today's refusals.
+    generated_origin: Mapped[str | None] = mapped_column(
+        sa.Text,
+        comment=(
+            "NULL is never generated; approved and unapproved both keep "
+            "today's refusals."
+        ),
     )
     contributor_id: Mapped[str] = mapped_column(
         sa.Text,

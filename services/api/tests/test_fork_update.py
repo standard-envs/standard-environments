@@ -27,7 +27,7 @@ from ge_api.main import create_app
 from ge_api.services.authoring import manifest_entries_at
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.fork_updates import _complete_folders, merge_paths
-from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, write_bundle
+from ge_api.testing import SHARED_TASK_BUNDLE_DIR, as_user, statement_log, write_bundle
 from ge_core.harbor.authoring_schema import task_authoring_schema
 from ge_core.layer_manifest import LayerEntry
 from ge_core.models.review import ReviewState
@@ -618,13 +618,18 @@ async def test_an_update_of_a_generated_fork_awaits_its_own_approval(
     await session.execute(
         sa.update(Task)
         .where(Task.task_id == UUID(newer_id))
-        .values(state=ReviewState.ACCEPTED)
+        .values(state=ReviewState.ACCEPTED, generated_origin="approved")
     )
 
-    applied = await _update(client, fork_id)
+    with statement_log(session) as statements:
+        applied = await _update(client, fork_id)
 
     assert applied.status_code == 201, applied.text
     assert applied.json()["state"] == "draft"
+    assert not any(
+        statement.partition("\n")[0].strip() == "SELECT tasks.generated_origin"
+        for statement in statements
+    )
     row = await session.get(Skill2EnvTaskOrigin, UUID(applied.json()["task_id"]))
     assert row is not None and row.security_approved_at is None
 

@@ -73,6 +73,7 @@ async def admission_case(isolated_engine, tmp_path, monkeypatch):
             contributor_id="dev-contributor",
             state=ReviewState.DRAFT,
             visibility=TaskVisibility.PRIVATE,
+            generated_origin="unapproved",
         )
         accepted = Task(
             org="reviewed-test",

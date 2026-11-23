@@ -112,8 +112,12 @@ async def test_job_submit_uses_the_configured_estimate_inputs(
     captured: dict[str, object] = {}
 
     class Session:
+        async def execute(self, statement):
+            """The submitted task has no generated-origin mark or receipt."""
+            return []
+
         async def scalars(self, statement):
-            """The submitted task has no generated-origin row."""
+            """The submitted task has no author-trust grant."""
             return []
 
         async def get(self, model, identity):
@@ -171,8 +175,12 @@ async def test_job_submit_freezes_harness_versions_like_the_api(
     frozen_calls: list[dict[str, object]] = []
 
     class Session:
+        async def execute(self, statement):
+            """The submitted task has no generated-origin mark or receipt."""
+            return []
+
         async def scalars(self, statement):
-            """The submitted task has no generated-origin row."""
+            """The submitted task has no author-trust grant."""
             return []
 
         async def get(self, model, identity):
@@ -235,8 +243,12 @@ async def test_job_submit_passes_on_the_level_it_is_given(
     class Session:
         """The one session the command opens."""
 
+        async def execute(self, statement):
+            """The submitted task has no generated-origin mark or receipt."""
+            return []
+
         async def scalars(self, statement):
-            """The submitted task has no generated-origin row."""
+            """The submitted task has no author-trust grant."""
             return []
 
         async def get(self, model, identity):
@@ -831,8 +843,12 @@ async def test_job_submit_freezes_the_named_skill_overlay(monkeypatch) -> None:
     class Session:
         """The one task `job-submit` reads, and nothing else."""
 
+        async def execute(self, statement):
+            """The submitted task has no generated-origin mark or receipt."""
+            return []
+
         async def scalars(self, statement):
-            """The submitted task has no generated-origin row."""
+            """The submitted task has no author-trust grant."""
             return []
 
         async def get(self, _model, _id):

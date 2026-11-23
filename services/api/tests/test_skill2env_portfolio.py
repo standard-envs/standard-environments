@@ -96,6 +96,7 @@ async def test_generated_run_visibility_stays_private_after_task_promotion(
     from datetime import UTC, datetime
 
     origin.security_approved_at = datetime.now(UTC)
+    task.generated_origin = "approved"
     await session.flush()
     job = JobSubmission(
         submitted_by="dev-contributor",
@@ -206,6 +207,7 @@ async def test_generated_trial_visibility_requires_security_approval_and_public_
     task = await generated_task(session, users)
     origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
     origin.security_approved_at = datetime.now(UTC) if approved else None
+    task.generated_origin = "approved" if approved else "unapproved"
     await session.flush()
     task.state = ReviewState.ACCEPTED if approved else ReviewState.DRAFT
     task.visibility = visibility

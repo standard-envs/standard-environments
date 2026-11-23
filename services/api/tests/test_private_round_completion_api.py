@@ -8,6 +8,7 @@ import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
 from run_groups_api_support import USER, _children, _versioned_codex_launch
+from skill2env_support import stamp_historical_unapproved_tasks
 from test_round_completion_api import (  # noqa: F401 (stored_bundle is a fixture)
     ROUND_DIGEST,
     _held_by_campaign,
@@ -116,6 +117,7 @@ async def _hide_from_readers(session, task: Task, job_id: UUID) -> None:
             generation_id=generation.generation_id,
         )
     )
+    await stamp_historical_unapproved_tasks(session, task)
 
 
 def _view_share(benchmark) -> CustomBenchmarkShare:

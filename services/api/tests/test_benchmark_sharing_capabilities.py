@@ -49,6 +49,7 @@ async def test_shared_counts_exclude_hidden_members(session, client, users, can_
     )
     session.add(generation)
     await session.flush()
+    tasks[1].generated_origin = "unapproved"
     session.add(
         Skill2EnvTaskOrigin(
             task_id=tasks[1].task_id,

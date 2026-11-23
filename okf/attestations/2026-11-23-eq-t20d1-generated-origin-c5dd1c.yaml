@@ -1,0 +1,125 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:34.584217Z"
+  kind: reread
+  status: pass
+  method: "Read the generated-task containment and benchmark publishing passages against the D1 migration guards, task and benchmark access predicates, and the real PostgreSQL parity cases. Scoped reread."
+  details: "The same three cases are read from the task mark; old origin rows continue to be written and new successors remain unapproved."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:34.584217Z"
+  kind: reread
+  status: pass
+  method: "Read the generated-task containment and benchmark publishing passages against the D1 migration guards, task and benchmark access predicates, and the real PostgreSQL parity cases. Scoped reread."
+  details: "The same three cases are read from the task mark; old origin rows continue to be written and new successors remain unapproved."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:34.584217Z"
+  kind: reread
+  status: pass
+  method: "Read the generated-task containment and benchmark publishing passages against the D1 migration guards, task and benchmark access predicates, and the real PostgreSQL parity cases. Scoped reread."
+  details: "The same three cases are read from the task mark; old origin rows continue to be written and new successors remain unapproved."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:35.464674Z"
+  kind: reread
+  status: pass
+  method: "Read the generated receipt and owner-trust passages against marked_generated_origins, run_readiness and trust_task. Scoped reread."
+  details: "The task mark chooses generated receipt admission or the owner-trust refusal and retained receipt data preserves exact proof."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:36.337399Z"
+  kind: reread
+  status: pass
+  method: "Read the public pool and catalog build passages against the task gate, stamp and existing origin triggers. Scoped reread."
+  details: "The mark supplies the same decision; retained origin triggers still notify score refresh and catalog rebuild."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:36.337399Z"
+  kind: reread
+  status: pass
+  method: "Read the public pool and catalog build passages against the task gate, stamp and existing origin triggers. Scoped reread."
+  details: "The mark supplies the same decision; retained origin triggers still notify score refresh and catalog rebuild."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:37.210362Z"
+  kind: reread
+  status: pass
+  method: "Read the run-list asks and rollout passages against the migration and runtime trigger generation, the zero-new-asks witness and the preserved Activity reader. Scoped reread."
+  details: "The stamp precedes the new ask; exact mark deltas reuse the old scope and deployment keeps old tables readable."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:37.210362Z"
+  kind: reread
+  status: pass
+  method: "Read the run-list asks and rollout passages against the migration and runtime trigger generation, the zero-new-asks witness and the preserved Activity reader. Scoped reread."
+  details: "The stamp precedes the new ask; exact mark deltas reuse the old scope and deployment keeps old tables readable."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:38.086142Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for generated_origin, skill2env_task_origins, generated approval, run_list_asks, and admitted_by_columns. These notes do not describe the changed approval or ask mechanism. The full dependent notes were not reread."
+  details: "Generated origin is mirrored on tasks for readers. There is no change to campaign, capacity, metering, artifact, Task QA or workflow behavior."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:38.086142Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for generated_origin, skill2env_task_origins, generated approval, run_list_asks, and admitted_by_columns. These notes do not describe the changed approval or ask mechanism. The full dependent notes were not reread."
+  details: "Generated origin is mirrored on tasks for readers. There is no change to campaign, capacity, metering, artifact, Task QA or workflow behavior."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:38.086142Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for generated_origin, skill2env_task_origins, generated approval, run_list_asks, and admitted_by_columns. These notes do not describe the changed approval or ask mechanism. The full dependent notes were not reread."
+  details: "Generated origin is mirrored on tasks for readers. There is no change to campaign, capacity, metering, artifact, Task QA or workflow behavior."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:38.086142Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for generated_origin, skill2env_task_origins, generated approval, run_list_asks, and admitted_by_columns. These notes do not describe the changed approval or ask mechanism. The full dependent notes were not reread."
+  details: "Generated origin is mirrored on tasks for readers. There is no change to campaign, capacity, metering, artifact, Task QA or workflow behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:38.086142Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for generated_origin, skill2env_task_origins, generated approval, run_list_asks, and admitted_by_columns. These notes do not describe the changed approval or ask mechanism. The full dependent notes were not reread."
+  details: "Generated origin is mirrored on tasks for readers. There is no change to campaign, capacity, metering, artifact, Task QA or workflow behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:38.086142Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for generated_origin, skill2env_task_origins, generated approval, run_list_asks, and admitted_by_columns. These notes do not describe the changed approval or ask mechanism. The full dependent notes were not reread."
+  details: "Generated origin is mirrored on tasks for readers. There is no change to campaign, capacity, metering, artifact, Task QA or workflow behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:38.086142Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for generated_origin, skill2env_task_origins, generated approval, run_list_asks, and admitted_by_columns. These notes do not describe the changed approval or ask mechanism. The full dependent notes were not reread."
+  details: "Generated origin is mirrored on tasks for readers. There is no change to campaign, capacity, metering, artifact, Task QA or workflow behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T11:28:38.958834Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for generated_origin and admitted_by_columns and checked the search-admission sentence. It describes the same eligibility. The full note was not reread."
+  details: "The catalog architecture records the new source of generated-task presence; search results keep the same rule."
+- note: "okf/architectures/live-events.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T12:21:01.689845Z"
+  kind: reread
+  status: pass
+  method: "Read the retry-state access facts against unapproved_origin, RETRY_ACCESS, and the live read-set witness. Scoped reread."
+  details: "The task mark replaces the retained origin approval column in the access read set. The read-set witness failed on the missing entry and passes with it placed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/t20d1-generated-origin"
+  at: "2026-11-23T12:22:34.530859Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, retry state, generated origin and approval. Only the dependency link matched. The guide system was not reread."

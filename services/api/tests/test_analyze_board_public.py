@@ -14,7 +14,7 @@ import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from skill2env_support import add_generation
+from skill2env_support import add_generation, stamp_historical_unapproved_tasks
 from sqlalchemy.orm import undefer
 from test_custom_benchmark_rounds_api import STRANGER
 from test_dataset_reads_api import (
@@ -303,6 +303,7 @@ async def test_approving_a_skill2env_tasks_security_review_adds_its_trials(
     dataset, members, families = await _dataset(session)
     group = await _group(session, dataset, members)
     generation = await add_generation(session, READER)
+    await stamp_historical_unapproved_tasks(session, members[0])
     session.add(
         Skill2EnvTaskOrigin(
             task_id=members[0].task_id,
@@ -320,6 +321,8 @@ async def test_approving_a_skill2env_tasks_security_review_adds_its_trials(
         .where(Skill2EnvTaskOrigin.task_id == task)
         .values(security_approved_at=FINISHED)
     )
+    members[0].generated_origin = "approved"
+    await session.flush()
     await drain_score_queue(session)
     assert first in (await _board(session, dataset, group)).trial_ids
 

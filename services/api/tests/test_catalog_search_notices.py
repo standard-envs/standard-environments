@@ -93,6 +93,7 @@ async def _describe_task(session, task: Task) -> None:
         .where(Skill2EnvTaskOrigin.task_id == task.task_id)
         .values(validated_at=sa.func.now(), security_approved_at=sa.func.now())
     )
+    task.generated_origin = "approved"
 
 
 async def _lone_task(session, seed: str, visibility: TaskVisibility) -> Task:

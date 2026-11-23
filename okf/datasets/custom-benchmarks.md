@@ -301,6 +301,7 @@ and makes it private again with `POST .../unpublish`. Both are idempotent and ru
 `ck_custom_benchmarks_published_when_public` pairs them), and its `visibility` change reaches every open trial stream as a `benchmark:<id>` authorization hint (migration
 `7b2e9c41a5d8`). It is refused for an archived or deleting benchmark (409), and,
 with the share dialog's message, while a member is a generated task awaiting security approval (422).
+The publish and share checks read the pinned member version's `tasks.generated_origin` mark.
 
 Publishing gives every signed-in account a View grant on the benchmark, plus launch rights, on every lane,
 for as long as it is live: `public_benchmark()` in `task_access.py` also requires `archived_at` and

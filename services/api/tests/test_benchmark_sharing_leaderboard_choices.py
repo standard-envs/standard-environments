@@ -75,6 +75,7 @@ async def test_shared_settings_hide_later_unapproved_members_and_saved_sources(
     )
     session.add(generation)
     await session.flush()
+    task.generated_origin = "unapproved"
     session.add(
         Skill2EnvTaskOrigin(
             task_id=task.task_id,
@@ -108,6 +109,7 @@ async def test_shared_settings_hide_later_unapproved_members_and_saved_sources(
             .where(Skill2EnvTaskOrigin.task_id == sibling.task_id)
             .values(security_approved_at=datetime.now(UTC))
         )
+        sibling.generated_origin = "approved"
         [saved] = await stored_groups(session, benchmark)
         await store_groups(
             session,

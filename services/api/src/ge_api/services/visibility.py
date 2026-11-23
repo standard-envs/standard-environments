@@ -23,12 +23,12 @@ from ge_api.db.tables import (
     TaskShare,
     Trial,
 )
-from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.task_access import (
     public_benchmark,
     public_member,
     shared_task,
+    unapproved_origin,
 )
 from ge_api.services.task_access import (
     returned_fork as returned_fork,
@@ -273,12 +273,7 @@ def _trial_on(task_clause: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
             .where(JobSubmission.job_id == Trial.job_id, ~job_evidence_allowed(None))
             .correlate(Trial),
             ~ran_a_draft(Trial.job_id).correlate(Trial),
-            ~sa.exists()
-            .where(
-                Skill2EnvTaskOrigin.task_id == Trial.task_id,
-                Skill2EnvTaskOrigin.security_approved_at.is_(None),
-            )
-            .correlate(Trial),
+            ~unapproved_origin(Trial.task_id),
             task_clause,
         )
     )
@@ -404,8 +399,7 @@ async def revoke_share(
 async def _require_security_approval(session: AsyncSession, task_id: UUID) -> None:
     """Require the separate security decision before exposing a generated version."""
     # test_skill2env_portfolio covers public/share refusal and private run visibility.
-    origin = await session.get(Skill2EnvTaskOrigin, task_id)
-    if origin is not None and origin.security_approved_at is None:
+    if await session.scalar(sa.select(unapproved_origin(task_id))):
         raise VisibilityForbidden(
             "Skill2Env sharing requires a security approval; request sharing first"
         )

@@ -83,6 +83,7 @@ IMMUTABLE_TABLES = [
 CHILD_SEEDED_TABLES = ["run_groups", "run_group_tasks", "run_group_attempt_slots"]
 IMMUTABLE, POINTED_AT = "23514", ("23503", "23001")
 MIGRATION = Path("services/api/migrations/versions/20261114_run_list_rows.py")
+MARK_MIGRATION = MIGRATION.with_name("20261123_stamp_generated_origin.py")
 
 
 async def _reviewed_regrade(
@@ -173,34 +174,79 @@ async def test_the_calculator_reads_no_column_without_an_ask_or_a_reason(
         table: set(cols) for table, _s, cols in stored.ASK_TABLES
     }
     assert set(read) - set(registry) == set(NO_ASK)
-    assert not set(registry) - set(read), "a registry row no read needs"
+    # Old API versions still read origins during deploy and rollback.
+    assert set(registry) - set(read) == {"skill2env_task_origins"}
     for table, columns in registry.items():
+        if table not in read:
+            continue
         # A row keeps its key for life: an insert or delete asks for that.
         missing = read[table] - columns - set(stored.ask_key(table))
         assert not missing, (table, sorted(missing))
 
 
-def _migration() -> Any:
-    """The run rows migration module, loaded from its file."""
-    spec = importlib.util.spec_from_file_location(MIGRATION.stem, MIGRATION)
+def _migration(path: Path = MIGRATION) -> Any:
+    """The run rows or generated origin migration, loaded from its file."""
+    spec = importlib.util.spec_from_file_location(path.stem, path)
     assert spec and spec.loader
     installed = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(installed)
     return installed
 
 
+def _unmarked_registry() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """The live registry before the tasks ask started tracking the mark."""
+    return tuple(
+        (
+            table,
+            seeds,
+            tuple(column for column in columns if column != "generated_origin"),
+        )
+        if table == "tasks"
+        else (table, seeds, columns)
+        for table, seeds, columns in stored.ASK_TABLES
+    )
+
+
 def test_the_migration_installed_the_registry_and_its_templates() -> None:
     """The migration is a frozen copy: it installed the live registry's rows on the
     tables' keys with the same trigger SQL, so a change to either copy alone fails."""
     installed = _migration()
+    expected = _unmarked_registry()
 
-    assert installed.ASK_TABLES == stored.ASK_TABLES
-    for table, seeds, columns in stored.ASK_TABLES:
+    assert expected == installed.ASK_TABLES
+    for table, seeds, columns in expected:
         key = stored.ask_key(table)
         assert installed.ASK_KEYS[table] == key
         assert installed.ask_sql(table, key, seeds, columns) == stored.ask_sql(
             table, key, seeds, columns
         )
+
+
+@pytest.mark.parametrize("marked", [False, True], ids=["downgrade", "upgrade"])
+def test_the_origin_migration_replaces_only_the_tasks_ask(
+    monkeypatch: pytest.MonkeyPatch, marked: bool
+) -> None:
+    """The mark migration installs the same tasks ask that the live generator emits."""
+    installed = _migration(MARK_MIGRATION)
+    steps = MagicMock()
+    steps.get_context.return_value.as_sql = True
+    monkeypatch.setattr(installed, "op", steps)
+    if marked:
+        installed.upgrade()
+    else:
+        installed.downgrade()
+
+    registry = stored.ASK_TABLES if marked else _unmarked_registry()
+    table, seeds, columns = next(row for row in registry if row[0] == "tasks")
+    expected = stored.ask_sql(table, stored.ask_key(table), seeds, columns)[0]
+    asks = [
+        args[0]
+        for name, args, _kwargs in steps.mock_calls
+        if name == "execute" and "run_list_ask_" in args[0]
+    ]
+    assert asks == [
+        expected.replace("CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1)
+    ]
 
 
 #: Rows written per asked table over 18 days in production (sample of 2026-11-15);
@@ -262,7 +308,7 @@ def test_upgrade_runs_every_registry_rows_ask_sql_and_no_other(
     )
     expected = sorted(
         statement
-        for table, seeds, columns in stored.ASK_TABLES
+        for table, seeds, columns in _unmarked_registry()
         for statement in stored.ask_sql(table, stored.ask_key(table), seeds, columns)
     )
     assert ran == expected
@@ -1086,8 +1132,11 @@ async def _group_held_unapproved_origin(session, jobs) -> Skill2EnvTaskOrigin | 
     )
 
 
-async def test_unapproved_group_origin_delete_asks_group_run(session, users) -> None:
-    """Deleting an unapproved group-held origin asks its group's run."""
+@pytest.mark.parametrize("source", ["origin deletion", "mark update"])
+async def test_unapproved_group_origin_change_asks_group_run(
+    session, users, source: str
+) -> None:
+    """A mark change asks group, direct and trial-only runs."""
     jobs, _benchmark, _successor = await _parity_corpus(session)
     group_job_id = jobs["unapproved group run"].job_id
     origin = await _group_held_unapproved_origin(session, jobs)
@@ -1105,9 +1154,76 @@ async def test_unapproved_group_origin_delete_asks_group_run(session, users) -> 
         )
     ) is None
     await _asked(session)
-    await session.delete(origin)
-    await session.flush()
-    assert await _asked(session) == {group_job_id}
+    if source == "origin deletion":
+        await session.delete(origin)
+        await session.flush()
+        expected = {group_job_id}
+    else:
+        marked_task = await session.get(Task, origin.task_id)
+        assert marked_task is not None
+        direct = JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            submitted_by=OWNER,
+            task_id=marked_task.task_id,
+            status=RunStatus.PENDING,
+            harbor_job_config={},
+            estimated_usd=None,
+        )
+        session.add(direct)
+
+        group = await session.scalar(
+            sa.select(RunGroup)
+            .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+            .where(RunGroupJob.job_id == group_job_id)
+        )
+        assert group is not None
+        imported, imported_trial = await _graded_trial(
+            session, group, marked_task, member=False, submitted_by=OWNER
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == imported.job_id)
+            .values(task_id=None)
+        )
+        await session.flush()
+        assert (
+            await session.scalar(
+                sa.select(Trial.trial_id).where(Trial.job_id == direct.job_id)
+            )
+            is None
+        )
+        assert (
+            await session.scalar(
+                sa.select(RunGroupJob.job_id).where(RunGroupJob.job_id == direct.job_id)
+            )
+            is None
+        )
+        assert (
+            await session.scalar(
+                sa.select(JobSubmission.task_id).where(
+                    JobSubmission.job_id == imported.job_id
+                )
+            )
+            is None
+        )
+        assert imported_trial.task_id == marked_task.task_id
+        assert (
+            await session.scalar(
+                sa.select(RunGroupJob.job_id).where(
+                    RunGroupJob.job_id == imported.job_id
+                )
+            )
+            is None
+        )
+        await _asked(session)
+        await session.execute(
+            sa.update(Task)
+            .where(Task.task_id == origin.task_id)
+            .values(generated_origin="approved")
+        )
+        expected = {group_job_id, direct.job_id, imported.job_id}
+    assert await _asked(session) == expected
 
 
 async def test_unapproved_task_publication_transition_hits_approval_guard(
