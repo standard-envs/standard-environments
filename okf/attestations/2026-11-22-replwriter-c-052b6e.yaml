@@ -26,3 +26,10 @@
   status: pass
   method: "Reread the two sentences changed in round 2 against the code: the source-only regrade reason against resolve_regrade_roots (regrade.py), which finds a source-only root's failure from the provenance decision or, with none, the source job's trial payloads, and the migration's root CTE, which reads neither; and the walk-origin sentence against _walk_replacements, which takes the root's submitter as origin only when uncut returned the root's whole failure and otherwise the start trial's own submitter, held by test_a_walk_at_a_replacements_own_failure_keeps_it_with_its_submitter. The rest of the note was read at the earlier stamp and not re-read."
   details: "Round 2: a source-only retry's text sits on its source job's agent trial (provenance decision or trial payloads), and a walk keeps a failure the start trial stored with that trial's submitter."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-c"
+  at: "2026-11-23T00:34:21.464969Z"
+  kind: reread
+  status: pass
+  method: "Reread the paragraph changed in round 3 against the code: uncut returns the whole failure when the stored one equals the cut form (replacement_failure.py), so an independent failure with the same fields and no text reads the same; and the migration's new NOT EXISTS over the chain's intermediate trials (a trial between the retry and the root whose message is neither absent, the type name, nor the root's text blocks the restore), held by the distinct_back case in test_restore_owner_failure_messages_migration.py, red before and green after. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 3: the cut-copy test is equality with the cut form, and a retry below a trial that failed on its own text is not restored."
