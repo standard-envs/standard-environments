@@ -11,13 +11,15 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { MARK_KINDS, buildInventory, run } from "./rest-inventory.mjs";
 
 const ROOTS = [];
-const JSON_BODY = { content: { "application/json": { schema: { type: "object" } } } };
+const NO_BODY = { description: "Successful Response" };
+const JSON_BODY = { ...NO_BODY, content: { "application/json": { schema: { type: "object" } } } };
 
 afterEach(() => {
   for (const root of ROOTS.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -34,7 +36,7 @@ function fixtureDocument() {
     paths: {
       "/things": { get: operation("List"), post: operation("Create", { responses: { 201: JSON_BODY } }) },
       "/things/{thing_id}": { get: operation("Read one") },
-      "/things/{thing_id}/download": { get: operation("Download", { responses: { 200: {} } }) },
+      "/things/{thing_id}/download": { get: operation("Download", { responses: { 200: NO_BODY } }) },
       "/things/preview": { post: operation("Preview") },
       "/things/lookup": { post: operation("Lookup") },
       "/other": { get: operation("Other") },
@@ -86,14 +88,21 @@ function tree(document, marks = FIXTURE_MARKS, extra = {}) {
   return { repoRoot: root, webRoot: join(root, "web"), document: join(root, "services/api/openapi.json") };
 }
 
-/** Run a copy of the script placed under `webRoot`, so it takes that folder as its web root, and return the result. */
+/** Run a copy of the script under `webRoot` through a symlink to it, whatever `TMPDIR` holds, and return the result. */
 function cli(webRoot, ...args) {
+  // Review finding shown invalid: `process.cwd()` is the web root under vitest, as in the committed-inventory
+  // tests below; no hung child has been seen (Code rule 12).
   const script = join(webRoot, "scripts", "rest-inventory.mjs");
   copyFileSync(join(process.cwd(), "scripts", "rest-inventory.mjs"), script);
   if (!existsSync(join(webRoot, "node_modules"))) {
     symlinkSync(join(process.cwd(), "node_modules"), join(webRoot, "node_modules"), "dir");
   }
-  return spawnSync(process.execPath, [script, ...args], { cwd: webRoot, encoding: "utf8" });
+  const linked = join(dirname(webRoot), "web-link");
+  if (!existsSync(linked)) symlinkSync(webRoot, linked, "dir");
+  return spawnSync(process.execPath, [join(linked, "scripts", "rest-inventory.mjs"), ...args], {
+    cwd: webRoot,
+    encoding: "utf8",
+  });
 }
 
 describe("buildInventory", () => {
@@ -187,7 +196,7 @@ describe("buildInventory", () => {
   });
 
   it("keeps a GET whose only JSON success has an empty schema as a file or stream", () => {
-    const empty = { content: { "application/json": { schema: {} } } };
+    const empty = { ...NO_BODY, content: { "application/json": { schema: {} } } };
     const document = {
       paths: {
         "/a/stream": { get: operation("Stream", { responses: { 200: empty } }) },
@@ -204,7 +213,7 @@ describe("buildInventory", () => {
   });
 
   it("reads a GET with a typed JSON success as a read even beside a bodyless success", () => {
-    const document = { paths: { "/mixed": { get: operation("Mixed", { responses: { 200: JSON_BODY, 202: {} } }) } } };
+    const document = { paths: { "/mixed": { get: operation("Mixed", { responses: { 200: JSON_BODY, 202: NO_BODY } }) } } };
 
     const rows = byKey(buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources: [] }));
 
@@ -232,9 +241,26 @@ describe("buildInventory", () => {
     expect(rows["GET /x/{id}"].files).toEqual(["src/data/b.ts"]);
   });
 
+  /** The `"/x"` inside the arrow function takes no `method:` from the `retry` call around it, so its GET and POST rows both list the file. */
+  it("does not give a path inside a callback the method of the call that receives the callback", () => {
+    const document = { paths: { "/x": { get: operation("Read"), post: operation("Save") } } };
+    const text = 'retry(async () => { const url = "/x"; return get(url); }, { method: "POST" });';
+
+    const rows = byKey(
+      buildInventory({
+        openapi: document,
+        marks: { tags: {}, routes: {} },
+        sources: [{ file: "src/data/retry.ts", text }],
+      }),
+    );
+
+    expect(rows["GET /x"].files).toEqual(["src/data/retry.ts"]);
+    expect(rows["POST /x"].files).toEqual(["src/data/retry.ts"]);
+  });
+
   it("reads a GET that answers 204 as a read, and a GET with no body as a file", () => {
     const document = {
-      paths: { "/probe": { get: operation("Probe", { responses: { 204: {} } }) }, "/blob": { get: operation("Blob", { responses: { 200: {} } }) } },
+      paths: { "/probe": { get: operation("Probe", { responses: { 204: NO_BODY } }) }, "/blob": { get: operation("Blob", { responses: { 200: NO_BODY } }) } },
     };
 
     const rows = byKey(buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources: [] }));
@@ -243,7 +269,7 @@ describe("buildInventory", () => {
   });
 
   it("labels an operation no rule covers unreviewed", () => {
-    const odd = { summary: "No success", responses: { default: {} } };
+    const odd = { summary: "No success", responses: { default: NO_BODY } };
     const document = { paths: { "/odd": { get: odd, options: operation("Options") } } };
 
     const inventory = buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources: [] });
@@ -275,8 +301,11 @@ describe("run", () => {
     expect(first.split("\n").filter((line) => line.includes('"method"'))).toHaveLength(8);
   });
 
-  it("leaves out test, fixture and test-support files that name a route", () => {
+  /** None of the six data files that name `/other` (two in skipped folders, four by file name) counts as its caller. */
+  it("leaves out test, fixture and test-support files and folders that name a route", () => {
     const sample = {
+      "web/src/data/test-support/helper.ts": 'export const route = "/other";',
+      "web/src/data/__fixtures__/sample.ts": 'export const route = "/other";',
       "web/src/data/sample.fixture.ts": 'export const route = "/other";',
       "web/src/data/test-support.ts": 'export const route = "/other";',
       "web/src/data/sample.test.ts": 'export const route = "/other";',
@@ -297,7 +326,7 @@ describe("run", () => {
     expect(run({ ...paths, check: true }).ok).toBe(true);
 
     const document = fixtureDocument();
-    document.paths["/new"] = { get: { summary: "New", responses: { default: {} } } };
+    document.paths["/new"] = { get: { summary: "New", responses: { default: NO_BODY } } };
     writeFileSync(paths.document, JSON.stringify(document));
 
     const stale = run({ ...paths, check: true });
@@ -308,13 +337,25 @@ describe("run", () => {
     expect(readFileSync(join(paths.webRoot, "rest-inventory.json"), "utf8")).toContain('"path":"/new"');
   });
 
-  it("exits 1 from the --check command on a stale inventory, and 0 once the inventory is rewritten", () => {
+  /** Run through a symlinked path, `--check` exits 1 on a stale file and 0 after a rewrite, so the entry guard still runs `main`. */
+  it("exits 1 from the --check command run through a symlink on a stale inventory, and 0 once it is rewritten", () => {
     const { webRoot } = tree(fixtureDocument());
 
     const stale = cli(webRoot, "--check");
     expect([stale.status, stale.stderr]).toEqual([1, expect.stringContaining("out of date")]);
     expect(cli(webRoot).status).toBe(0);
     expect(cli(webRoot, "--check").status).toBe(0);
+  });
+
+  /** Under `node -e … -- --check`, `argv[1]` is `--check`, which names no file, so the import prints nothing and exits 0. */
+  it("imports without running or throwing when argv[1] names no file, as under node -e with extra arguments", () => {
+    const script = pathToFileURL(join(process.cwd(), "scripts", "rest-inventory.mjs")).href;
+
+    const result = spawnSync(process.execPath, ["-e", `import(${JSON.stringify(script)})`, "--", "--check"], {
+      encoding: "utf8",
+    });
+
+    expect([result.status, result.stdout, result.stderr]).toEqual([0, "", ""]);
   });
 });
 
