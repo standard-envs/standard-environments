@@ -223,8 +223,8 @@ async def _walk_replacements(
     names = _source_names(trial)
     # A worklist, since a retry chain has no depth limit (#2524); each entry names who
     # submitted the agent run its failure came from.
-    origin, whole = await _walk_origin(session, trial)
-    carried = uncut(inherited, whole)
+    origin, whole, between = await _walk_origin(session, trial)
+    carried = uncut(inherited, whole, between)
     if carried == inherited and origin is not None:
         # Not the root's cut copy: the trial's own failure stays with its submitter.
         origin = trial.submitted_by
@@ -314,12 +314,26 @@ def inherited_by(
     return failure._replace(message=kind if kind in GRADED_AGENT_ERROR_TYPES else None)
 
 
-def uncut(failure: AttemptFailure, whole: AttemptFailure | None) -> AttemptFailure:
+def uncut(
+    failure: AttemptFailure,
+    whole: AttemptFailure | None,
+    between: Iterable[Trial] = (),
+) -> AttemptFailure:
     """*whole* when *failure* equals that failure as a replacement cuts it, so the agent
-    run's submitter still reads the text below it; an equal one has none to lose."""
-    if whole is not None and failure == inherited_by(whole, None, None):
-        return whole
-    return failure
+    run's submitter reads the text, unless a trial *between* holds its own."""
+    # Review finding shown invalid: an own failure of the same code with no text
+    # stores the very fields a cut copy does, so no row tells them apart; it has no
+    # text to lose, and the owner reads the failure their own run began with.
+    if whole is None or failure != inherited_by(whole, None, None):
+        return failure
+    return failure if any(_has_own_text(m, whole) for m in between) else whole
+
+
+def _has_own_text(trial: Trial, whole: AttemptFailure) -> bool:
+    """Whether *trial* failed in the agent on a text other than *whole*'s or its cut."""
+    own = recorded_agent_failure(trial.harbor_payload or {})
+    cut = inherited_by(whole, None, None).message
+    return own is not None and own.message not in (None, whole.message, cut)
 
 
 async def inherited_from_source(
@@ -373,28 +387,28 @@ async def _agent_submitter(
 
 async def _walk_origin(
     session: AsyncSession, trial: Trial
-) -> tuple[str | None, AttemptFailure | None]:
-    """Who submitted the agent run *trial*'s lineage grades, and the failure its root
-    stores; *trial*'s own submitter when it grades none."""
+) -> tuple[str | None, AttemptFailure | None, tuple[Trial, ...]]:
+    """Who submitted the agent run *trial*'s lineage grades, the failure its root stores
+    and the trials between; *trial*'s own submitter when it grades none."""
     job = await session.get(JobSubmission, trial.job_id) if trial.job_id else None
     if job is None or (
         job.retry_of_trial_id is None and job.source_agent_job_id is None
     ):
-        return trial.submitted_by, None
+        return trial.submitted_by, None, ()
     root = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
     if root.cyclic:
-        return None, None
+        return None, None, ()
     whole = root.source_failure or recorded_agent_failure(
         root.trial.harbor_payload or {}
     )
     if root.source_agent_job_id is None:
-        return root.trial.submitted_by, whole
+        return root.trial.submitted_by, whole, root.between
     submitter = await session.scalar(
         sa.select(JobSubmission.submitted_by).where(
             JobSubmission.job_id == root.source_agent_job_id
         )
     )
-    return submitter, whole
+    return submitter, whole, root.between
 
 
 def _source_names(trial: Trial) -> set[str]:

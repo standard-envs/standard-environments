@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -412,6 +412,8 @@ class RegradeRoot:
     source_agent_job_id: UUID | None
     source_failure: AttemptFailure | None = None
     cyclic: bool = False
+    #: The trials strictly between the start and this root, the nearest first.
+    between: tuple[Trial, ...] = ()
 
 
 async def resolve_regrade_roots(
@@ -424,6 +426,7 @@ async def resolve_regrade_roots(
     """Walk lineages in batches and check any source-only root's agent."""
     frontier = {trial.trial_id: trial for trial in trials}
     seen = {trial_id: {trial_id} for trial_id in frontier}
+    passed: dict[UUID, list[Trial]] = {trial_id: [] for trial_id in frontier}
     resolved: dict[UUID, RegradeRoot] = {}
     while frontier:
         job_ids = {
@@ -466,13 +469,21 @@ async def resolve_regrade_roots(
             if parent_id is None or (
                 parent_id == trial.trial_id and source_id is not None
             ):
-                resolved[start_id] = RegradeRoot(trial, source_id)
+                resolved[start_id] = RegradeRoot(
+                    trial, source_id, between=tuple(passed[start_id])
+                )
             elif parent_id in seen[start_id]:
-                resolved[start_id] = RegradeRoot(trial, source_id, cyclic=True)
+                resolved[start_id] = RegradeRoot(
+                    trial, source_id, cyclic=True, between=tuple(passed[start_id])
+                )
             elif parent_id not in parents:
-                resolved[start_id] = RegradeRoot(trial, source_id)
+                resolved[start_id] = RegradeRoot(
+                    trial, source_id, between=tuple(passed[start_id])
+                )
             else:
                 seen[start_id].add(parent_id)
+                if trial.trial_id != start_id:
+                    passed[start_id].append(trial)
                 next_frontier[start_id] = parents[parent_id]
         frontier = next_frontier
     if check_source:
@@ -539,7 +550,9 @@ async def resolve_regrade_roots(
                     require_output=False,
                 )
                 if failure is not None:
-                    resolved[start_id] = RegradeRoot(root.trial, None, failure)
+                    resolved[start_id] = replace(
+                        root, source_agent_job_id=None, source_failure=failure
+                    )
                 continue
             if root.source_agent_job_id is not None and not root.cyclic:
                 root_job = (
@@ -554,10 +567,9 @@ async def resolve_regrade_roots(
                     identity = proven_source_identity(
                         root.source_agent_job_id, provenance
                     )
-                    resolved[start_id] = RegradeRoot(
-                        root.trial,
-                        root.source_agent_job_id,
-                        provenance_failure(provenance)
+                    resolved[start_id] = replace(
+                        root,
+                        source_failure=provenance_failure(provenance)
                         or (source_failures.get(identity) if identity else None),
                     )
                     continue
@@ -583,9 +595,7 @@ async def resolve_regrade_roots(
                         gateway_requests=root_requests,
                         require_output=False,
                     )
-                resolved[start_id] = RegradeRoot(
-                    root.trial, root.source_agent_job_id, failure
-                )
+                resolved[start_id] = replace(root, source_failure=failure)
     return resolved
 
 

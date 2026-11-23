@@ -1384,15 +1384,18 @@ A retry's own ingest below another user's replacement reads the failure from its
 root when the parent's stored copy equals that failure as a replacement cuts it
 (`_regrade_source_failure`), and a walk that starts below such a replacement reads the
 whole failure and the agent run's submitter from the same root (`_walk_origin`, `uncut`),
-so the submitter of the agent run keeps the text on a nested retry. The test is equality
+so the submitter of the agent run keeps the text on a nested retry, unless a trial between
+them (`RegradeRoot.between`) failed in the agent on a text of its own: the copy is then
+that trial's cut failure, and neither path reads the root's text. The test is equality
 with the cut form, so an independent failure with the same fields and no text of its own
 reads the same; it has no text to lose, and the owner reads the text of the run it
 submitted. Migration `9e4b7a1c3d62` gives that text back to the retries stored cut before
 that read: each retry of the root agent run whose submitter also submitted it, with the
 same failure code and a message absent or reduced to the counted type name, one UPDATE
-per key-ordered batch, unless a trial between them failed on a text of its own (its
-retry's copy is that failure's). A retry below a source-only regrade is not restored: its
-text sits on its source job's agent trial, which the runtime finds through the provenance
+per key-ordered batch, unless a trial between them failed in the agent on a text of its
+own (its retry's copy is that failure's; a verifier failure does not count, as in
+`uncut`). A retry below a source-only regrade is not restored: its text sits on its
+source job's agent trial, which the runtime finds through the provenance
 decision or, for an older row with none, the source job's trial payloads
 (`resolve_regrade_roots`), and the migration reads neither. `_walk_origin` resolves a
 lineage root only for a trial whose job regrades or retries another, and a walk takes the
