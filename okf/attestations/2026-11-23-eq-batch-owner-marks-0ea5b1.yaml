@@ -46,3 +46,10 @@
   status: pass
   method: "Re-read the score-drain bullet against CountedBy.read_all, identity.read_principals and the four readers that call it (_benchmark_boards, _dataset_boards, _rounds_owners, mark_model_settings_of); the rest of the note was not re-read."
   details: "Builder checks are batched too: one account read and one exists select per reader, so statements grow with neither holders nor distinct owners."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-batch-owner-marks"
+  at: "2026-11-23T20:20:52.905246Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score-drain bullet against mark_boards (insert from unnest), marks_of, mark_setups, setup_boards, CountedBy.read_all per change and _rounds_owners' held_only branch; the rest of the note was not re-read."
+  details: "The mark upsert and setup reads bind one array; the pause path's per-owner read is named."

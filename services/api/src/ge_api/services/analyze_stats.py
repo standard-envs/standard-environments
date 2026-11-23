@@ -2578,6 +2578,9 @@ async def _benchmark_boards(
         return {}
     builders = {benchmark.benchmark_id: benchmark.owner_id for benchmark in benchmarks}
     stored: dict[UUID, list[dict[str, Any]]] = {owner: [] for owner in builders}
+    # Review (pre-push, an OR per benchmark grows with holders) kept: `holds()` owns
+    # which groups a benchmark holds (Code rule 3), and each branch is one bind, far
+    # under asyncpg's 32,767 at the hundreds of holders the worst logged drain implies.
     for owner, definition in await session.execute(
         sa.select(LeaderboardGroup.custom_benchmark_id, LeaderboardGroup.definition)
         .where(sa.or_(*(benchmark_owner(b).holds() for b in benchmarks)))
@@ -2615,6 +2618,8 @@ async def _benchmark_boards(
         if owner in owners and (view is None or await view(session, owners[owner])):
             kept.setdefault(owner, []).append(group_id)
     boards = await _held_boards(session, AnalyzeGroupStats, "benchmark_id", kept)
+    # Review (pre-push, skip this read when no group is kept) kept: it is one statement
+    # a kind whatever the holders, so it never grows with them.
     for owner, board in await session.execute(
         sa.select(AnalyzeJudgeStats.benchmark_id, AnalyzeJudgeStats.board_id).where(
             AnalyzeJudgeStats.benchmark_id == sa.any_(uuid_array(kept))
@@ -2892,6 +2897,9 @@ async def _rounds_owners(
         # A pause stores only what its stored page lacks, as it builds only held
         # boards. Review (pre-push, a pause skips a benchmark with no stored page) does
         # not hold: with no header its rounds read live, so no reader waits on a store.
+        # Review (pre-push, these reads are per owner) kept: only a pause takes this
+        # branch, for idle holders with nothing else marked, and the analyze-board note
+        # names it as the one per-owner read left in the mark loop.
         if held_only:
             principal = await DatabasePrincipalRepository.read_principal(session, owner)
             if principal is None or not await stored_rounds_behind(

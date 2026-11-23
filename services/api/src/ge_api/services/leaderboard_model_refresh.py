@@ -82,7 +82,7 @@ async def setup_boards(
     held = (
         await session.execute(
             sa.select(LeaderboardModelSettings.id, owner).where(
-                LeaderboardModelSettings.id.in_(ids),
+                LeaderboardModelSettings.id == sa.any_(uuid_array(ids)),
                 sa.exists().where(
                     LeaderboardModelGroup.settings_id == LeaderboardModelSettings.id
                 ),
@@ -106,7 +106,9 @@ async def setup_boards(
     # A setup whose groups were all removed keeps its row until the rebuild drops it.
     return list(
         await session.scalars(
-            sa.select(table.board_id).where(table.settings_id.in_(ids))
+            sa.select(table.board_id).where(
+                table.settings_id == sa.any_(uuid_array(ids))
+            )
         )
     )
 
@@ -129,7 +131,7 @@ async def mark_setups(
     if why != SCORE:
         refreshed = await session.scalars(
             sa.update(LeaderboardModelSettings)
-            .where(LeaderboardModelSettings.id.in_(ids))
+            .where(LeaderboardModelSettings.id == sa.any_(uuid_array(ids)))
             .values(dirty=True, updated_at=sa.func.clock_timestamp())
             .returning(LeaderboardModelSettings)
             .execution_options(populate_existing=True, synchronize_session=False)
@@ -246,7 +248,7 @@ async def mark_model_settings_of(
             # A score mark holds a setup's board, never its row (`mark_setups`).
             boards = await session.execute(
                 sa.select(setup.table.settings_id, setup.table.board_id).where(
-                    setup.table.settings_id.in_(list(ids))
+                    setup.table.settings_id == sa.any_(uuid_array(ids))
                 )
             )
             pairs = boards.tuples().all()

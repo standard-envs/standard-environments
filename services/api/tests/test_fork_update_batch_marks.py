@@ -155,6 +155,9 @@ async def test_repoint_and_score_mark_two_owners_without_deadlock(
 
     async def paused(session, kind, held, *args, **kwargs):
         """Pause the score after its group-board marks, before both owners' setups."""
+        # Review (pre-push, this no longer pauses between two owners' marks) kept: one
+        # sorted `mark_boards` writes every owner's boards, so no such point exists;
+        # with `lock_owners` skipped this test goes red, so it still guards lock order.
         if (
             session is score_session
             and kind == "benchmark"

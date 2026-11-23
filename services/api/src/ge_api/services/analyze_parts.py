@@ -13,7 +13,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.dialects.postgresql import JSONB, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -360,10 +360,10 @@ class CountedBy:
     async def read_all(
         session: AsyncSession, asks: Iterable[tuple[CountedBy | None, str | None]]
     ) -> None:
-        """Answer each (view, builder) not yet read: one read of the builders' accounts,
-        then one select holding an `exists` per answer, so later calls read nothing."""
-        missing: dict[
-            tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy
+        """Answer each (view, builder) not yet read: for each change, one read of its
+        builders' accounts, then one select with an `exists` per answer."""
+        changes: dict[
+            int, dict[tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy]
         ] = {}
         for view, builder in asks:
             if view is None or (key := (builder, view.families)) in view._cache.counts:
@@ -371,9 +371,20 @@ class CountedBy:
             if not view.jobs or view.families == frozenset():
                 view._cache.counts[key] = False
             else:
-                missing.setdefault(key, view)
-        if not missing:
-            return
+                # Each change keeps its own answers, so two changes asked together
+                # never share one.
+                changes.setdefault(id(view._cache), {}).setdefault(key, view)
+        for missing in changes.values():
+            await CountedBy._read_change(session, missing)
+
+    @staticmethod
+    async def _read_change(
+        session: AsyncSession,
+        missing: Mapping[
+            tuple[str | None, frozenset[tuple[str, str]] | None], CountedBy
+        ],
+    ) -> None:
+        """Answer one change's unread keys in one account read and one select."""
         cache = next(iter(missing.values()))._cache
         unread = {b for b, _ in missing if b is not None and b not in cache.principals}
         if unread:
@@ -395,6 +406,9 @@ class CountedBy:
                 clauses[builder],
                 view._on_families(),
             )
+        # Review (pre-push, one select can pass the bind or 1,664-column limit) kept: a
+        # key is one (builder, families) pair a change asks, a few hundred at most in
+        # the worst logged drain, and Code rule 12 asks a measured need to split it.
         if checks:
             row = (await session.execute(sa.select(*checks.values()))).one()
             cache.counts.update(zip(checks, map(bool, row), strict=True))
@@ -431,19 +445,26 @@ async def mark_boards(
     # Zero publishes `value` to the board's readers and never `changes`, whose digests
     # can name a run those readers may not see.
     scored = [[org, name, sorted(found)] for org, name, found in changes]
-    rows = [
-        {
-            "board_id": board_id,
-            "part": MARK,
-            "digest": sa.cast(sa.func.clock_timestamp(), sa.Text),
-            "value": {"why": why, "held": True} if why == SCORE else {"why": why},
-            "changes": scored if why == SCORE else sa.null(),
-        }
-        for board_id in sorted(set(board_ids))
-    ]
-    if not rows:
+    ids = sorted(set(board_ids))
+    if not ids:
         return
-    statement = insert(cast(sa.Table, AnalyzeBoardPart.__table__)).values(rows)
+    # One array bind for every board, inserted in sorted order as the row locks need.
+    given = (
+        sa.func.unnest(uuid_array(ids))
+        .table_valued(sa.column("board_id", sa.Uuid), with_ordinality="n")
+        .render_derived(name="given")
+    )
+    value = {"why": why, "held": True} if why == SCORE else {"why": why}
+    rows = sa.select(
+        given.c.board_id,
+        sa.literal(MARK),
+        sa.cast(sa.func.clock_timestamp(), sa.Text),
+        sa.literal(value, JSONB),
+        sa.literal(scored, JSONB) if why == SCORE else sa.null(),
+    ).order_by(given.c.n)
+    statement = insert(cast(sa.Table, AnalyzeBoardPart.__table__)).from_select(
+        ["board_id", "part", "digest", "value", "changes"], rows
+    )
     table = statement.table
     kept, given = table.c.value["why"].astext, statement.excluded.value["why"].astext
     held = _gathered(table.c.changes, table.c.value)
@@ -492,7 +513,7 @@ async def marks_of(
         sa.select(
             AnalyzeBoardPart.board_id, AnalyzeBoardPart.digest, AnalyzeBoardPart.content
         ).where(
-            AnalyzeBoardPart.board_id.in_(list(board_ids)),
+            AnalyzeBoardPart.board_id == sa.any_(uuid_array(board_ids)),
             AnalyzeBoardPart.part == MARK,
             OWED if owed else sa.true(),
         )
@@ -513,7 +534,7 @@ async def scored_changes(
             AnalyzeBoardPart.content,
             _gathered(AnalyzeBoardPart.changes, AnalyzeBoardPart.content),
         ).where(
-            AnalyzeBoardPart.board_id.in_(list(board_ids)),
+            AnalyzeBoardPart.board_id == sa.any_(uuid_array(board_ids)),
             AnalyzeBoardPart.part == MARK,
         )
     )

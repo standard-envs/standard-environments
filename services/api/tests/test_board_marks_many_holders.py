@@ -24,8 +24,9 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services import analyze_parts
-from ge_api.services.analyze_parts import DATA, SCORE
+from ge_api.services.analyze_parts import DATA, SCORE, CountedBy
 from ge_api.services.analyze_stats import mark_family_boards
+from ge_api.services.leaderboard_model_refresh import mark_setups
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
@@ -280,3 +281,32 @@ async def test_a_held_only_mark_reaches_only_holders_with_a_score_mark(
     else:
         assert set(owners) == set(holders.values())
         assert set(marks) == set(every)
+
+
+async def test_one_mark_takes_more_boards_than_one_statement_can_bind(session, users):
+    """A mark over more boards than asyncpg's 32,767 parameters writes and reads them
+    all, as a family's holders now share one statement (review of this PR)."""
+    boards = [uuid4() for _ in range(33_000)]
+    await analyze_parts.mark_boards(session, boards)
+    assert set(await analyze_parts.marks_of(session, boards)) == set(boards)
+
+
+async def test_one_setup_mark_takes_more_setups_than_one_statement_can_bind(
+    session, users
+):
+    """Marking more setups than asyncpg's 32,767 parameters runs, as every holder's
+    setups now share one statement (review of this PR)."""
+    await mark_setups(session, "benchmark", [uuid4() for _ in range(33_000)])
+
+
+async def test_one_ask_of_two_changes_answers_each_from_its_own_jobs(session, users):
+    """Asked together, a change with no trials and one with a pool-counted trial each
+    keep their own answer for the pool (review of this PR)."""
+    benchmark, tasks = await _bench(session, 1)
+    await _public(session, tasks)
+    run = await _run_group(session, benchmark, tasks)
+    job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
+    empty, counted = CountedBy([uuid4()]), CountedBy([job.job_id])
+    await CountedBy.read_all(session, [(empty, "nobody"), (counted, None)])
+    assert await counted(session, None) is True
+    assert await empty(session, None) is False
