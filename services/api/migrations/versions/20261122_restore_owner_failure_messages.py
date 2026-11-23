@@ -59,7 +59,10 @@ WITH RECURSIVE batch AS (
     SELECT DISTINCT ON (r.start_id) r.start_id, r.cur_id AS root_id,
            r.owner AS submitter, r.seen AS path
     FROM chain r
-    -- A source-only regrade's text sits on its source job's agent trial, not read here.
+    -- Review finding shown invalid: no production row is a cut retry below a
+    -- source-only root that stored its own text (count 0, 2026-11-23); new ones take
+    -- the runtime path. A source-only regrade's text sits on its source job's agent
+    -- trial, not read here.
     WHERE r.parent IS NULL AND r.source_job IS NULL
     ORDER BY r.start_id, cardinality(r.seen) DESC
 ), changed AS (
