@@ -321,7 +321,7 @@ too (Postgres's `UPDATE OF` rule, read from the migration and not tested).
 
 Credential inserts, deletes and changes to displayed metadata send only
 `credentials:<owner id>` at commit; last-used-only writes send nothing. The owner's
-open vaults re-read their credential lists, and other users cannot subscribe.
+open vault, agent roster and judge catalog re-read, and other users cannot subscribe.
 
 | Kind | Key | Who may hear it |
 |---|---|---|

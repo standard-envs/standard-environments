@@ -786,7 +786,7 @@ function agentRosterQuery(devUserId: string, pluginPicks = false) {
 export function useAgentRoster(devUserId: string, pluginPicks = false) {
   // A self-hosted re-probe or a platform listing refresh finishes after the roster read returns; either event re-reads it.
   // Review (PR 1906), shown invalid: it fires rarely, as 20261107_drop_studio_progress took Studio load progress off it.
-  useLiveSubjects([liveSubject.endpoints(devUserId), liveSubject.platformModels], queryKeys.agents(devUserId));
+  useLiveSubjects([liveSubject.credentials(devUserId), liveSubject.endpoints(devUserId), liveSubject.platformModels], queryKeys.agents(devUserId));
   return useQuery({ ...agentRosterQuery(devUserId, pluginPicks), staleTime: 60_000 });
 }
 
@@ -946,7 +946,7 @@ export function useJudgeCatalog(devUserId: string, credentialId = "") {
   } | null>(null);
   const catalogKey = queryKeys.judgeCatalog(devUserId, credentialId);
   // A self-hosted re-probe or a platform listing refresh finishes after the read returns; either event re-reads every judge catalog.
-  useLiveSubjects([liveSubject.endpoints(devUserId), liveSubject.platformModels], queryKeys.judgeCatalog(devUserId));
+  useLiveSubjects([liveSubject.credentials(devUserId), liveSubject.endpoints(devUserId), liveSubject.platformModels], queryKeys.judgeCatalog(devUserId));
   const query = useQuery({
     queryKey: catalogKey,
     queryFn: ({ signal }) => api.fetchJudgeCatalog(signal, credentialId),

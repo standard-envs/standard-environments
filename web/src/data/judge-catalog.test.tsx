@@ -46,12 +46,12 @@ it("re-reads a fresh judge credential when its listing is stored, never on a tim
   expect(view.result.current.data?.[0].reason).toBe("listing");
   await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(streamSubjects()).toEqual(["endpoints:contributor", "listings:contributor", "platform_models"]);
+  expect(streamSubjects()).toEqual(["credentials:contributor", "endpoints:contributor", "listings:contributor", "platform_models"]);
   await act(async () => { emitChange(["listings:contributor"]); await vi.advanceTimersByTimeAsync(1); });
   expect(view.result.current.data?.[0].models).toEqual(live.models);
   expect(fetch).toHaveBeenCalledTimes(2);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(streamSubjects()).toEqual(["endpoints:contributor", "platform_models"]);
+  expect(streamSubjects()).toEqual(["credentials:contributor", "endpoints:contributor", "platform_models"]);
   view.unmount(); view.client.clear();
 });
 
@@ -63,7 +63,7 @@ it.each(["credential_unusable", "provider_unavailable"])("stops waiting on a ter
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(view.result.current.data?.[0].reason).toBe(reason);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(streamSubjects()).toEqual(["endpoints:contributor", "platform_models"]);
+  expect(streamSubjects()).toEqual(["credentials:contributor", "endpoints:contributor", "platform_models"]);
   view.unmount(); view.client.clear();
 });
 
@@ -87,12 +87,12 @@ it("bounds listing waits and resets them for retry and a changed credential", as
   expect(view.result.current.data?.[0].listingWait?.stalled).toBe(true);
   expect(view.client.getQueryData<JudgeSourceCatalog[]>(queryKeys.judgeCatalog("contributor", "key-1"))?.[0].listingWait).toBeUndefined();
   // A stalled wait hears nothing more until the viewer retries.
-  expect(streamSubjects()).toEqual(["endpoints:contributor", "platform_models"]);
+  expect(streamSubjects()).toEqual(["credentials:contributor", "endpoints:contributor", "platform_models"]);
   expect(fetch).toHaveBeenCalledTimes(1);
   await act(async () => { await view.result.current.refetch(); });
   expect(view.result.current.data?.[0].listingWait?.stalled).toBe(false);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(streamSubjects()).toEqual(["endpoints:contributor", "listings:contributor", "platform_models"]);
+  expect(streamSubjects()).toEqual(["credentials:contributor", "endpoints:contributor", "listings:contributor", "platform_models"]);
   expect(fetch).toHaveBeenCalledTimes(2);
   view.rerender({ credential: "key-2" });
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
@@ -184,11 +184,69 @@ it("re-reads the judge catalog and the roster when a self-hosted re-probe is sto
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
   expect(judges).toHaveBeenCalledTimes(1);
   expect(roster).toHaveBeenCalledTimes(1);
-  expect(streamSubjects()).toEqual(["endpoints:contributor", "platform_models"]);
+  expect(streamSubjects()).toEqual(["credentials:contributor", "endpoints:contributor", "platform_models"]);
   await act(async () => { emitChange(["endpoints:contributor"]); await vi.advanceTimersByTimeAsync(1); });
   expect(judges).toHaveBeenCalledTimes(2);
   expect(roster).toHaveBeenCalledTimes(2);
   view.unmount(); client.clear();
+});
+
+it("re-reads a passive same-owner roster and judge catalog on its credential event only", async () => {
+  /** One available agent in the roster response. */
+  const rosterResult = (name: string) => ({
+    verdicts: [{
+      name,
+      state: "available" as const,
+      credentialKinds: [],
+      routing: {
+        classification: "subscription-cli" as const,
+        acceptedProviders: [],
+        credentialChannel: "undetermined" as const,
+        evidenceFreshness: "unavailable" as const,
+      },
+    }],
+    unreadable: [],
+  });
+  const roster = vi.spyOn(api, "fetchAgentVerdicts")
+    .mockResolvedValueOnce(rosterResult("old-agent"))
+    .mockResolvedValueOnce(rosterResult("fresh-agent"));
+  const judges = vi.spyOn(api, "fetchJudgeCatalog")
+    .mockResolvedValueOnce([{ ...live, models: [{ slug: "old-model", efforts: [] }] }])
+    .mockResolvedValueOnce([{ ...live, models: [{ slug: "fresh-model", efforts: [] }] }]);
+  const { client, Wrapper } = liveWrapper();
+  const view = renderHook(() => ({
+    roster: useAgentRoster("contributor"),
+    judges: useJudgeCatalog("contributor"),
+  }), { wrapper: Wrapper });
+
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(roster).toHaveBeenCalledTimes(1);
+    expect(judges).toHaveBeenCalledTimes(1);
+    expect(view.result.current.roster.data?.verdicts[0]?.name).toBe("old-agent");
+    expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("old-model");
+
+    await act(async () => {
+      emitChange(["credentials:another-user"]);
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(roster).toHaveBeenCalledTimes(1);
+    expect(judges).toHaveBeenCalledTimes(1);
+    expect(view.result.current.roster.data?.verdicts[0]?.name).toBe("old-agent");
+    expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("old-model");
+
+    await act(async () => {
+      emitChange(["credentials:contributor"]);
+      await vi.advanceTimersByTimeAsync(1);
+    });
+    expect(judges).toHaveBeenCalledTimes(2);
+    expect(roster).toHaveBeenCalledTimes(2);
+    expect(view.result.current.roster.data?.verdicts[0]?.name).toBe("fresh-agent");
+    expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("fresh-model");
+  } finally {
+    view.unmount();
+    client.clear();
+  }
 });
 
 it("re-reads the judge catalog and the roster when a platform listing refresh lands", async () => {

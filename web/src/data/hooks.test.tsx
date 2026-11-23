@@ -4783,13 +4783,13 @@ describe("usePickerRoster", () => {
     });
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
     const reads = models.mock.calls.length;
-    expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "listings:dev-contributor", "platform_models"]);
+    expect(streamSubjects()).toEqual(["credentials:dev-contributor", "endpoints:dev-contributor", "listings:dev-contributor", "platform_models"]);
     await act(async () => { emitChange(["listings:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
     expect(models).toHaveBeenCalledTimes(reads + 1);
     await act(async () => { await vi.advanceTimersByTimeAsync(LISTING_DEADLINE_MS); });
     expect(mounted.result.current.rows.get("codex")?.listingWait?.stalled).toBe(true);
     expect(models).toHaveBeenCalledTimes(reads + 1);
-    expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "platform_models"]);
+    expect(streamSubjects()).toEqual(["credentials:dev-contributor", "endpoints:dev-contributor", "platform_models"]);
     vi.useRealTimers();
   });
 
@@ -4900,7 +4900,7 @@ const listingRow = () => ({
         await vi.advanceTimersByTimeAsync(60_000);
       });
       expect(models).toHaveBeenCalledTimes(1);
-      expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "listings:dev-contributor", "platform_models"]);
+      expect(streamSubjects()).toEqual(["credentials:dev-contributor", "endpoints:dev-contributor", "listings:dev-contributor", "platform_models"]);
       for (let read = 0; read < 2; read += 1) {
         await act(async () => {
           emitChange(["listings:dev-contributor"]);
@@ -4920,7 +4920,7 @@ const listingRow = () => ({
       });
       expect(models).toHaveBeenCalledTimes(settled);
       expect(settled).toBe(3);
-      expect(streamSubjects()).toEqual(["endpoints:dev-contributor", "platform_models"]);
+      expect(streamSubjects()).toEqual(["credentials:dev-contributor", "endpoints:dev-contributor", "platform_models"]);
     } finally {
       vi.useRealTimers();
     }

@@ -2,9 +2,9 @@
   by: "codex/pr-2342-followup"
   at: "2026-11-23T00:22:01.035934Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the trigger and subject passages against the credentials migration, LIVE_KINDS, useVault subscription, and commit, rollback and owner isolation tests; the remaining note was not re-read."
-  details: "Credential changes wake only the owner credential query."
+  details: "Credential changes wake only the owner credential query.\nRetraction: Retract the earlier pass: it predates the roster and judge subscriptions added in review."
 - note: "okf/architectures/docs-authoring.md"
   by: "codex/pr-2342-followup"
   at: "2026-11-23T00:22:02.029213Z"
@@ -23,20 +23,48 @@
   by: "codex/pr-2342-followup"
   at: "2026-11-23T00:22:04.063757Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Searched each body for useVault, credential subject, and vault live updates; none describes this credential query subscription. Other passages were not re-read."
-  details: "The useVault credential query gains an owner-only event subscription."
+  details: "The useVault credential query gains an owner-only event subscription.\nRetraction: Retract the earlier pass: the check searched for relevant passages but did not read these notes against the change."
 - note: "okf/architectures/skill2env-authoring.md"
   by: "codex/pr-2342-followup"
   at: "2026-11-23T00:22:04.063757Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Searched each body for useVault, credential subject, and vault live updates; none describes this credential query subscription. Other passages were not re-read."
-  details: "The useVault credential query gains an owner-only event subscription."
+  details: "The useVault credential query gains an owner-only event subscription.\nRetraction: Retract the earlier pass: the check searched for relevant passages but did not read these notes against the change."
 - note: "okf/datasets/dataset-taxonomy-publication.md"
   by: "codex/pr-2342-followup"
   at: "2026-11-23T00:22:04.063757Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Searched each body for useVault, credential subject, and vault live updates; none describes this credential query subscription. Other passages were not re-read."
-  details: "The useVault credential query gains an owner-only event subscription."
+  details: "The useVault credential query gains an owner-only event subscription.\nRetraction: Retract the earlier pass: the check searched for relevant passages but did not read these notes against the change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/pr-2342-followup"
+  at: "2026-11-23T00:48:43.722248Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useVault, credential subjects, and vault live updates; no relevant passage was found and the notes were not otherwise read."
+  details: "The shared hooks module gains an owner credential event subscription."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/pr-2342-followup"
+  at: "2026-11-23T00:48:43.722248Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useVault, credential subjects, and vault live updates; no relevant passage was found and the notes were not otherwise read."
+  details: "The shared hooks module gains an owner credential event subscription."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/pr-2342-followup"
+  at: "2026-11-23T00:48:43.722248Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for useVault, credential subjects, and vault live updates; no relevant passage was found and the notes were not otherwise read."
+  details: "The shared hooks module gains an owner credential event subscription."
+- note: "okf/architectures/live-events.md"
+  by: "codex/pr-2342-followup"
+  at: "2026-11-23T00:53:09.011034Z"
+  kind: reread
+  status: pass
+  method: "Read the credential trigger and owner-subject passages against the migration, LIVE_KINDS, vault, roster and judge subscriptions, and their tests; the remaining note was not re-read."
+  details: "A credential change wakes the owner vault, roster and judge catalog."
