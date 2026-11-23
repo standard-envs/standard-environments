@@ -34,5 +34,45 @@
  [
   "2026-11-21",
   "This page is saved in the repo at okf/research/randombench-hardening-2026-11/ and is updated there as the work goes on."
+ ],
+ [
+  "2026-11-21",
+  "Rebalance at 22:20 UTC: 12 tasks where every scored model got 1.0 came out of RandomBench, and their runs went back to their original benchmarks. They are listed in source/excluded.json."
+ ],
+ [
+  "2026-11-23",
+  "CyberGym stays out of RandomBench by choice (Dave). It is recorded as a note with no pick."
+ ],
+ [
+  "2026-11-23",
+  "Aider polyglot stays out because its tasks are too easy (Dave). It is recorded as a note with no pick."
+ ],
+ [
+  "2026-11-23",
+  "No swaps: the tasks in RandomBench now may represent their benchmarks, so the new harder picks are added and nothing is removed for them (Dave)."
+ ],
+ [
+  "2026-11-23",
+  "The 6 aider tasks still in RandomBench come out, because aider polyglot is too easy (Dave)."
+ ],
+ [
+  "2026-11-23",
+  "A benchmark with no public per-task score falls back to the difficulty taxonomy in its tasks' task.toml, and the row says so (Dave)."
+ ],
+ [
+  "2026-11-23",
+  "When task.toml has no difficulty either, one task is picked at random, skipping our known-easy ones; a benchmark already in RandomBench is skipped (Dave)."
+ ],
+ [
+  "2026-11-23",
+  "A task that scored 1.0 on every one of our own runs counts as easy and is never a pick. Picks come from public scores, and our runs only rule tasks out."
+ ],
+ [
+  "2026-11-23",
+  "Applied at 14:37 UTC: the 6 aider forks left RandomBench and their runs went back to their original benchmarks, and 20 picks were forked in, so RandomBench holds 369 tasks. The multi-step-swe pick was refused (a Dockerfile over the fork size cap) and BigOBench still needs its task id."
+ ],
+ [
+  "2026-11-23",
+  "An easy task (every one of 10 or more scored models got 1.0) is replaced when a new pick shares its domain, one for one, and stays when none does (Dave). 7 were replaced at 14:52 UTC, their runs returned first, leaving RandomBench at 362; 37 easy tasks stay. No software task qualified."
  ]
 ]
