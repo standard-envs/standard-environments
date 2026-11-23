@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime
+from functools import partial
 from uuid import UUID, uuid4
 
 import pytest
@@ -1782,11 +1783,18 @@ async def _committed_api(api_app, isolated_engine, monkeypatch):
     return factory
 
 
-async def _committed_source(client, api_app, isolated_engine, monkeypatch, key: str):
-    """A run on separate sessions whose one failed task moved, and its newer task."""
+async def _committed_source(
+    client, api_app, isolated_engine, monkeypatch, key: str, *, warm: bool = True
+):
+    """A run on separate sessions whose one failed task moved, and its newer task; the
+    public catalog is stored unless *warm* is False, which a launch then reads live."""
     factory = await _committed_api(api_app, isolated_engine, monkeypatch)
     async with factory() as seed:
         benchmark_id, forks = await _custom_benchmark(seed, count=1)
+        if warm:
+            await store_platform_catalog(
+                seed, "openrouter", _catalog(await database_now(seed), "acme/alpha")
+            )
         await seed.commit()
         first = await _launch(client, benchmark_id, {"mode": "all"}, key)
         await _finish(seed, first)
@@ -2016,6 +2024,90 @@ async def test_run_again_and_use_latest_version_at_once_run_the_newer_task_once(
         "no failed task of this run has a newer version in its benchmark"
     )
     assert await _reruns_holding(factory, first, fixed) == 1
+
+
+async def _loser_selects_first(monkeypatch, loser: str, press_loser, press_winner):
+    """Hold *loser*'s first selection, which a cold catalog makes before the rerun lock,
+    until *press_winner* has answered; return the winner's and the loser's responses."""
+    # Not `_overlapping`: it frees the held press when the other one selects or waits on
+    # the lock, which here would let both presses race; this one frees it on the answer.
+    from ge_api.services import run_group_reruns
+
+    selected, winner_answered = asyncio.Event(), asyncio.Event()
+    original = getattr(run_group_reruns, loser)
+    held = False
+
+    async def recorded(*args):
+        """The first call waits for the winner's answer, the call under the lock not."""
+        nonlocal held
+        first, held = not held, True
+        try:
+            found = await original(*args)
+        finally:
+            if first:
+                selected.set()
+        if first:
+            await asyncio.wait_for(winner_answered.wait(), 30)
+        return found
+
+    monkeypatch.setattr(run_group_reruns, loser, recorded)
+    pressed = asyncio.create_task(press_loser())
+    try:
+        await asyncio.wait_for(selected.wait(), 30)
+        try:
+            winner = await asyncio.wait_for(press_winner(), 30)
+        except TimeoutError:
+            pytest.fail(
+                "the loser's selection no longer runs before the rerun lock; "
+                "rewrite this test"
+            )
+        winner_answered.set()
+        # A raising first selection frees the lock-free winner and `pressed` re-raises
+        # it here, so the winner never times out on a loser that already failed.
+        return winner, await asyncio.wait_for(pressed, 60)
+    finally:
+        winner_answered.set()
+        pressed.cancel()
+        await asyncio.gather(pressed, return_exceptions=True)
+
+
+@pytest.mark.parametrize("winner", ["run_again", "use_latest"])
+async def test_a_cold_catalog_overlap_ends_as_pressing_in_turn_would(
+    winner, client, api_app, isolated_engine, monkeypatch
+) -> None:
+    """The press that commits first decides: Use latest first launches the newer task
+    twice (Run again reruns the whole source); Run again first refuses Use latest."""
+    # The inert gateway lists no models, so the catalog stays cold, the state under
+    # test: the selection that matters runs before any refresh, whatever it returns.
+    factory, first, fixed = await _committed_source(
+        client, api_app, isolated_engine, monkeypatch, f"cold-{winner}", warm=False
+    )
+    again = partial(_rerun, client, first, "tab-run-again")
+    latest = partial(_use_latest, client, first, "tab-latest")
+    if winner == "run_again":
+        won, lost = await _loser_selects_first(
+            monkeypatch, "newer_version_task_ids", latest, again
+        )
+        assert (won.status_code, lost.status_code) == (202, 409), lost.text
+        assert lost.json()["detail"] == (
+            "no failed task of this run has a newer version in its benchmark"
+        )
+        launched = [fixed.task_id]
+    else:
+        won, lost = await _loser_selects_first(
+            monkeypatch, "_rerun_selection", again, latest
+        )
+        assert (won.status_code, lost.status_code) == (202, 202), lost.text
+        launched = [fixed.task_id, fixed.task_id]
+    async with factory() as check:
+        held = (
+            await check.scalars(
+                sa.select(RunGroupTask.task_id)
+                .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+                .where(RunGroup.launch_request["rerun_of"].astext == first["group_id"])
+            )
+        ).all()
+    assert sorted(held) == sorted(launched)
 
 
 def _share_with_lab(session, task: Task) -> None:
