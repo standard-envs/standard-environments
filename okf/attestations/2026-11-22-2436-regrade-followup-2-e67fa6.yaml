@@ -88,6 +88,13 @@
   by: "claude/2436-regrade-followup-2"
   at: "2026-11-23T01:31:18.804434Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Reread the Regrade preview's zero-counter and record-count paragraphs after rebasing onto #2647, against _RegradeEvidence.read in run_group_retries.py, resolve_regrade_roots and source_job_trial_counts in regrade.py, and retry_grading_job in jobs.py. Did not reread the rest of the note."
-  details: "Merged #2647's judge-gateway text with this PR's not-planned-for-more clause, and said the preview counts plain runs and source-only jobs in one batched read while a walked root carries its own count."
+  details: "Merged #2647's judge-gateway text with this PR's not-planned-for-more clause, and said the preview counts plain runs and source-only jobs in one batched read while a walked root carries its own count.\nRetraction: Retracted: that reread recorded c34b0136d's design, which stopped walking plain runs and so read their counts twice; a test caught it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2436-regrade-followup-2"
+  at: "2026-11-23T01:40:05.450053Z"
+  kind: reread
+  status: pass
+  method: "Reread the Regrade preview's zero-counter and record-count paragraphs against _RegradeEvidence.read in run_group_retries.py and resolve_regrade_roots and source_job_trial_counts in regrade.py, after walking plain runs again. Did not reread the rest of the note."
+  details: "The walk counts every record's job, a plain run's included; the preview's one other count read covers only jobs the walk did not count, such as a source-only regrade's source job. Keeps #2647's judge-gateway text with this PR's not-planned-for-more clause."
