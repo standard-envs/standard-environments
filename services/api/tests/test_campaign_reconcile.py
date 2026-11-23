@@ -540,6 +540,21 @@ async def test_a_campaign_of_two_digests_publishes_nothing(
     assert await _community(session, await _dataset_id(session, started)) is None
 
 
+async def test_a_campaign_of_two_harness_versions_publishes_nothing(
+    client, session, users, fake_catalogs
+) -> None:
+    """One digest on two harness versions is still two setups, so nothing publishes."""
+    started, jobs = await _campaign(client, session, fake_catalogs, total=2)
+    await _land(session, jobs[0], version="0.156.1")
+    await _land(session, jobs[1], version=EARLIER_VERSION)
+
+    assert await reconcile_campaigns(session) == 0
+
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.published_at is None
+    assert "more than one setup" in campaign.publish_error
+
+
 @pytest.mark.parametrize(
     "task_fact",
     [{"source_build": True}, {"continues": True}],
