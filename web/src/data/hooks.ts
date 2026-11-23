@@ -2373,6 +2373,7 @@ export function useVault(
   /** The roster the self-hosted-servers module requires; opt-in, and never
    *  gating `isLoading`, so a slow roster cannot hide stored credentials. */
   const roster = useQuery({ ...agentRosterQuery(devUserId), enabled: loadAgentRoster });
+  // The vault displays registry-proven harness names, which credentials do not change.
   useLiveSubjects(
     [loadAgentRoster && liveSubject.endpoints(devUserId), loadAgentRoster && liveSubject.platformModels],
     queryKeys.agents(devUserId),

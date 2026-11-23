@@ -251,10 +251,12 @@ it("re-reads a passive same-owner roster and judge catalog on its credential eve
 
 it("refreshes selected agent and judge models when their credential changes", async () => {
   vi.spyOn(api, "fetchAgentVerdicts").mockResolvedValue({ verdicts: [], unreadable: [] });
+  /** A model row belonging to the selected credential. */
   const agentRow = (choice: string) => ({
-    name: "codex", state: "available" as const, credentialKinds: [],
+    name: "codex", state: "available" as const, credentialKinds: ["oauth_subscription", "api_key"],
     routing: { classification: "subscription-cli", acceptedProviders: [], credentialChannel: "undetermined", evidenceFreshness: "fresh" },
     modelCatalog: { state: "credential_derived" as const, choices: [choice] },
+    satisfyingCredentialId: "key-1",
   });
   const agents = vi.spyOn(api, "fetchAgentModels")
     .mockResolvedValueOnce(agentRow("old-agent-model") as never)
@@ -278,6 +280,8 @@ it("refreshes selected agent and judge models when their credential changes", as
     expect(view.result.current.judges.data?.[0]?.models[0]?.slug).toBe("new-judge-model");
     expect(agents).toHaveBeenCalledTimes(2);
     expect(judges).toHaveBeenCalledTimes(2);
+    expect(agents.mock.calls[1]?.[4]).toEqual(["key-1"]);
+    expect(judges.mock.calls[1]?.[1]).toBe("key-1");
   } finally {
     view.unmount();
     client.clear();
