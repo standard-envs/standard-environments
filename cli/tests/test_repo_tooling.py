@@ -2539,6 +2539,8 @@ def test_review_receipt_accepts_pr_2325_findings_with_braces_in_prose(
     assert _load_review_receipt().reviewed_head(receipt, main) == (reviewed, "")
 
 
+# Review finding declined (PR 2712 r3): these sit beside main's 31 receipt tests in this
+# module; moving only the new ones splits them, and moving all is its own change.
 @pytest.mark.parametrize("shape", ["inline", "prose"])
 def test_review_receipt_accepts_pr_2711_arrays_on_a_line_of_their_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shape: str
@@ -2602,14 +2604,15 @@ _FINDING = {"file": "a.py", "line": 3, "summary": "The lock is taken late."}
         f"```json\n{json.dumps([_FINDING])}\n```\n\n[see above]",
         f"`{json.dumps([_FINDING])}`\n\n```text\nnot json\n```",
         f"`{json.dumps([_FINDING])}`\r\nDone.",
+        f"`{json.dumps([_FINDING])}`\n\n[1]",
     ],
-    ids=["later-bracket-line", "later-text-fence", "crlf"],
+    ids=["later-bracket-line", "later-text-fence", "crlf", "later-non-findings-array"],
 )
 def test_review_receipt_finds_the_array_a_later_line_or_fence_follows(
     text: str,
 ) -> None:
-    """The newest span holding findings counts; a later bracket line, a later fence of
-    prose or a CRLF line end never hides it (PR 2711 follow-up review)."""
+    """The newest span holding findings counts; a later bracket line, fence of prose,
+    valid non-findings array or CRLF line end never hides it (PR 2711, PR 2712 r3)."""
     assert _load_review_receipt()._findings_array(text) == [_FINDING]
 
 
