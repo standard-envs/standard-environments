@@ -414,6 +414,8 @@ class RegradeRoot:
     cyclic: bool = False
     #: The agent failures recorded on the trials strictly between the start and this
     #: root, the nearest first; a trial that recorded none adds nothing.
+    # Review finding shown invalid: this holds failure fields (a few short strings),
+    # never a row or payload, and claims no measured memory saving.
     between: tuple[AttemptFailure, ...] = ()
 
 
