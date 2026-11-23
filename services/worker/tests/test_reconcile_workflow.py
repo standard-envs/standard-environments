@@ -663,10 +663,8 @@ async def test_a_configure_lowering_the_bound_ends_a_run_already_open() -> None:
 async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A run whose history holds a `configure` from before the patch replays that
-    configure with no marker, then a live `configure` lowers its bound. The replay must
-    stay deterministic: a patch id checked once per run would replay `False` for the
-    live configure too."""
+    """A pre-patch `configure` replays with no marker. A live one after it must still
+    lower the bound: the run hands over early, and its replay stays deterministic."""
     request = _input(iterations=180)
     real_patched = workflow.patched
     pre_deploy: list[str] = []
@@ -694,6 +692,7 @@ async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
             id=f"reconcile.{uuid4()}",
             task_queue=QUEUE,
         )
+        started = await env.get_current_time()
         await handle.signal(ReconcileWorkflow.configure, request)
         await env.sleep(timedelta(seconds=2 * request.tick_seconds))
         await handle.signal(
@@ -701,6 +700,7 @@ async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
         )
         with pytest.raises(WorkflowContinuedAsNewError):
             await handle.result(follow_runs=False)
+        assert await env.get_current_time() - started < timedelta(seconds=10)
         # The handle follows the latest run, which is the continuation; read the first.
         history = await env.client.get_workflow_handle(
             handle.id, run_id=handle.result_run_id
