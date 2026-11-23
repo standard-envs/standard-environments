@@ -1,7 +1,0 @@
-- note: "okf/runbooks/main-vm.md"
-  by: "alert-triage/gcp-0.ofc9jm9uh739"
-  at: "2026-11-23T00:40:23.165587Z"
-  kind: reread
-  status: pass
-  method: "Re-read the gateway-alert paragraph after review against the gateway runbook section 1's serving-revision block (project, region, traffic query) and the cpu-throttling annotation the 2026-11-14 attestation read. The revision-level command was not run."
-  details: "The check names the project and reads each serving revision's cpu-throttling annotation."
