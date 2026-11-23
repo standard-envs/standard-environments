@@ -1256,6 +1256,12 @@ async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drift
     )
     assert first.blocked_job_ids == [job_id]
     await load_jobs[endpoint.endpoint_id].task
+    # The restart comes after the refresh window the first tick's status check began.
+    await session.execute(
+        sa.update(ModelEndpoint)
+        .where(ModelEndpoint.endpoint_id == endpoint.endpoint_id)
+        .values(studio_lane_refreshed_at=datetime.now(UTC) - timedelta(minutes=1))
+    )
     session.expire_all()
 
     # The next tick runs in a process that never saw the load.
@@ -1265,6 +1271,62 @@ async def test_a_restarted_worker_still_refuses_a_route_whose_quantization_drift
 
     assert job_id not in second.reservations
     assert second.load_failures[job_id] == (
+        f"self-hosted model {alias} quantization changed from UD-IQ1_M to "
+        "UD-Q4_K_XL; submit a new run",
+        False,
+    )
+
+
+async def test_a_restart_inside_the_refresh_window_never_admits_a_drifted_route(
+    session, users
+) -> None:
+    """Inside the window a restarted worker cannot probe Studio, so it loads again;
+    the run waits on that load, then is refused, never admitted on the drifted build."""
+    alias = "sh-00000148-model"
+    model_id = f"unsloth/{alias}"
+    endpoint, model = await _endpoint(
+        session,
+        users,
+        label="studio-load-w",
+        alias=alias,
+        parallel_slots=None,
+        loaded=False,
+    )
+    endpoint_id = endpoint.endpoint_id
+    model.quantization = "UD-IQ1_M"
+    job = _job(status=RunStatus.PENDING, alias=alias)
+    job.gateway_route.model_quantization = "UD-IQ1_M"
+    session.add(job)
+    await session.flush()
+    job_id = job.job_id
+
+    server = _StudioServer(model_id, alias)
+    server.quant = "UD-Q4_K_XL"
+    sessionmaker = await _session_bound_sessionmaker(session)
+    first_jobs: dict[UUID, StudioLoadJob] = {}
+    await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=first_jobs, transport=server
+    )
+    await first_jobs[endpoint_id].task
+    assert first_jobs[endpoint_id].state == "failed"
+    session.expire_all()
+
+    # Seconds later a fresh process shares the stamp the first tick's check wrote.
+    restarted: dict[UUID, StudioLoadJob] = {}
+    waiting = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=restarted, transport=server
+    )
+    assert job_id not in waiting.reservations
+    assert waiting.blocked_job_ids == [job_id]
+    await restarted[endpoint_id].task
+    session.expire_all()
+
+    settled = await _tick(
+        session, sessionmaker=sessionmaker, load_jobs=restarted, transport=server
+    )
+
+    assert job_id not in settled.reservations
+    assert settled.load_failures[job_id] == (
         f"self-hosted model {alias} quantization changed from UD-IQ1_M to "
         "UD-Q4_K_XL; submit a new run",
         False,

@@ -1360,7 +1360,10 @@ snapshots are both compared with the refreshed facts before admission.
 The endpoint row records each reached Studio lane status attempt, including a
 failed or cut read, so a worker restart keeps its existing refresh window; a
 dispatched load that fails, an API change to facts the worker can overwrite, or a
-route/source change clears the timestamp and advances its version in the same transaction.
+route/source change advances its version and keeps that timestamp. A worker that
+restarts inside the window after a failed load therefore loads again. A run whose
+frozen build drifted is refused once that load settles and is never admitted on the
+drifted build.
 The worker briefly checks due rows with a nonblocking lock and releases it before
 probing; a separate publication lock skips busy or changed endpoints.
 
