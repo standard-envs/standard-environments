@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-qa.md"
+  by: "sonnet/eq-33a-rest-inventory"
+  at: "2026-11-23T14:35:51.972753Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched task-qa.md for package.json, pnpm, scripts, vitest, web/scripts and rest-inventory; the only hit is the covers line naming web/package.json. The change adds two scripts, rest-inventory and rest-inventory:check, to that file. The rest of the note was not read."
+  details: "web/package.json gains two script lines for the REST inventory; nothing this note describes changes."

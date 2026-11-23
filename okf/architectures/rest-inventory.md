@@ -1,0 +1,53 @@
+---
+type: architecture
+title: "REST inventory"
+description: "A generated list of every API operation, its kind, and the web data files that call it."
+resource: "web/scripts/rest-inventory.mjs"
+tags:
+  - architecture
+  - tooling
+timestamp: "2026-11-23T14:35:00Z"
+status: draft
+sources:
+  - resource: "web/scripts/rest-inventory.mjs"
+  - resource: "web/scripts/rest-inventory.marks.json"
+  - resource: "services/api/openapi.json"
+  - resource: "services/api/scripts/export_openapi.py"
+covers:
+  - "web/scripts/rest-inventory.mjs"
+  - "web/scripts/rest-inventory.marks.json"
+  - "web/scripts/rest-inventory.test.mjs"
+  - "web/rest-inventory.json"
+---
+
+`web/rest-inventory.json` holds one row per operation in `services/api/openapi.json`: method, path, tag, summary, kind, and the `web/src/data` files that call it. `pnpm --dir web rest-inventory` rewrites it. `pnpm --dir web rest-inventory:check` writes nothing and exits 1 when the committed file differs from a fresh run. The file carries no commit or time, so a rerun writes the same bytes.
+
+## Kinds
+
+The first rule that fits gives the kind.
+
+1. A `routes` mark in `web/scripts/rest-inventory.marks.json` (key `METHOD /path`, value `[kind, why]`) gives its kind. A `tags` mark does the same for every operation with that tag; `blog` and `health` are `external`, routes outside the web's data layer. A mark's kind is `read`, `write`, `file-or-stream` or `external`; any other kind stops the generator.
+2. An operation with no 2xx response is `unreviewed`.
+3. A GET or HEAD with a 2xx response other than 204, none of which carries a JSON body (no content, a non-JSON type or an empty JSON schema), is `file-or-stream`.
+4. Any other GET or HEAD, and a POST whose path ends in `/preview`, is a read: `page-read` when a data file calls it, else `api-read`.
+5. Any other POST, PUT, PATCH or DELETE is `write`. Any other method is `unreviewed`.
+
+A POST that only reads and does not end in `/preview` is labelled `write` until someone adds a `routes` mark. A mark that names a route no longer in the document is listed under `unusedMarks` and fails nothing.
+
+## Call sites
+
+The scan parses each non-test `.ts` and `.tsx` file under `web/src/data` (not `__fixtures__` or a `test`, `test-support` or `fixture` file, as in `x.test.ts` or `test-support.ts`) and takes every string or template literal that starts with `/`. A `${x}` reads as each string literal its type allows, such as the two branches of a conditional or a parameter typed `"cancel" | "pause"`, so one literal can read as several paths. Any other `${x}` reads as `{}`. The scan types each file by itself and follows no imports, so a type declared in another file reads as `{}`. A leading base URL (an identifier ending in `BASE_URL`, such as `${API_BASE_URL}`) is dropped, and everything from `?` on is ignored. A template that opens with any other expression, such as `${taskPath(id)}/open`, is not read. The literal reaches an operation when its path equals the operation's with each `{name}` read as `{}`.
+
+When the call passes an object with a string `method:`, only operations with that method are reached. With none, every operation at the path is reached, so a file that only reads can appear on a PUT row. A row's `files` says a data file names the route; it does not say which page loads that file. File names read with `/` on every platform.
+
+A literal ending in a glued `${...}` (`/settings${path}`) reaches every operation at the path without it and every operation below it, so the routes a helper builds show their caller. The scan cannot tell which of them the helper calls, so such a file can sit on rows it never reaches.
+
+`unresolved` lists the calls the scan cannot settle: each glued literal, and a literal with a path it can read as whose first segment is an API segment but which matches no operation. The scan reads the declared type, not what each caller passes, so a type wider than its callers use leaves a path here that nothing sends, such as `/datasets/{}/leaderboard/round-gap`. A route reached only through a path built elsewhere, such as `${base}/x`, can still have no `files` entry and read as `api-read`. `unresolved` fails nothing.
+
+## Drift
+
+`--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.
+
+`web/scripts/rest-inventory.test.mjs` runs the check on the repo and names `services/api/openapi.json`, so the pre-push hook selects it when that file changes (`web_readers` in `scripts/run_touched_tests.py`). It also runs the command from a copy under a symlinked temp path and expects exit status 1 on a stale file: the entry guard compares real paths, because a plain path comparison skipped the check there and exited 0. `make contracts-openapi` fails a push that changes `services/api/` or `packages/` without regenerating the document (`contract_targets` in the same script). A changed path under `web/` runs the whole web vitest suite in the gate (`full_web` in the same script), and `web/vitest.config.mts` includes `scripts/**/*.test.mjs`, so a `web/src/data` or marks edit runs this test too. All of these run only in the pre-push gate, so a `--no-verify` push skips them.
+
+No lint rule reads the inventory yet.

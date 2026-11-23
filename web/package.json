@@ -11,6 +11,8 @@
     "type-check": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
+    "rest-inventory": "node scripts/rest-inventory.mjs",
+    "rest-inventory:check": "node scripts/rest-inventory.mjs --check",
     "check": "pnpm type-check && pnpm lint && pnpm test && pnpm build"
   },
   "dependencies": {
