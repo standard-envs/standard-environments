@@ -602,6 +602,17 @@ whole list is embedded and lacks it, or its row is unavailable) is dropped by
 offer <model>; pick a model it lists or another key." (on an own key, that key's label in
 place of the gateway; "The selected model is no longer offered on this route." with no
 model); it is never sent as a native run.
+Two refusals are checked before that one. A key the roster no longer carries (no own-key
+route, native sign-in or satisfying credential has its id) is refused as "The selected
+credential is no longer available." whether or not another key or the gateway lists the
+model, and before an ordered run of several harnesses is told it needs live server models
+(PR 2700 r2). That check reads only an available harness, since an unavailable one may list
+no key route, or only one whose list is unreadable. Such a harness goes on to the later
+checks, which show the ordered-run live-model refusal or else its own reason (PR 2700 r3). Once the vault list has loaded,
+a key it still holds is never called removed: with no own-key route (the gateway is off,
+or the key's fresh list is empty) it is refused as "The platform gateway has no route for
+the selected key on this harness.", as the native path reads the vault (PR 2700 r4). An own key whose model list could not be read is refused with that reason after its
+label (`catalogUnavailableText`, PR 2688 r3 and r5, PR 2700).
 `useDelistedTargetConfirmation` gives such a pick the same exact lookup a page-absent
 native pick gets (the route's retained smoke model excepted), and one the lookup finds
 gone is refused with `"no longer offered"`. The rule is in the form, before a lane is

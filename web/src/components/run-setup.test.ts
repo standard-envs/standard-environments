@@ -1120,6 +1120,78 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
       "The selected credential is no longer available.",
     );
   });
+
+  it("says the key is gone, not that one is missing, when another own key lists its model (PR 2700 r1)", () => {
+    expect(runTargetRefusal([goose], [pick("cred-removed")])).toBe(
+      "The selected credential is no longer available.",
+    );
+  });
+
+  it("says the key is gone, not that ordered runs need live models, for an ordered run on it (PR 2700 r2)", () => {
+    const first = { ...goose, credentialProvider: "anthropic" as const };
+    const second = { ...first, name: "goose-two" };
+    const gone = { ...pick("cred-removed"), providerModelId: "vendor/c" };
+    expect(runTargetRefusal([first, second], [gone, { ...gone, harness: "goose-two" }])).toBe(
+      "The selected credential is no longer available.",
+    );
+  });
+
+  it("gives an unavailable harness's reason, not a removed key, when its roster lists no key routes (PR 2700 r3)", () => {
+    const down = { ...goose, state: "unavailable" as const, reason: "The platform gateway is not configured.", modelRoutes: [] };
+    expect(runTargetRefusal([down], [pick("cred-first")])).toBe("The platform gateway is not configured.");
+  });
+
+  it("says a key the vault still holds has no route, not that it is gone, on an available harness (PR 2700 r4)", () => {
+    const saved: Credential = {
+      id: "cred-first",
+      provider: "openrouter",
+      kind: "api_key",
+      label: "First",
+      fingerprint: "fp-1",
+      hint: "sk-…",
+      credentialSource: "byo_api_key",
+      health: "valid",
+      usable: true,
+      isDefault: false,
+      createdAt: "2026-09-14T00:00:00Z",
+    };
+    const unrouted = { ...goose, modelRoutes: [] };
+    const refusal = "The platform gateway has no route for the selected key on this harness.";
+    expect(runTargetRefusal([unrouted], [pick("cred-first")], undefined, [saved])).toBe(refusal);
+    expect(runTargetRefusal([unrouted], [pick("cred-removed")], undefined, [saved])).toBe(
+      "The selected credential is no longer available.",
+    );
+  });
+
+  it("says the key is gone, not the platform, when a removed key's model is on no route (PR 2688 r5)", () => {
+    expect(runTargetRefusal([goose], [{ ...pick("cred-removed"), providerModelId: "vendor/c" }])).toBe(
+      "The selected credential is no longer available.",
+    );
+  });
+
+  it("keeps the credential wording for a gateway pick no own key routes, not the platform's (PR 2688 r5 review)", () => {
+    const alias = "sh-1a2b3c4d-qwen-qwen3.8-27b";
+    const selfHosted = {
+      ...goose,
+      satisfyingCredentialId: "cred-sub",
+      selfHostedModels: { state: "gateway_proven" as const, choices: [alias], freshness: "fresh" as const },
+    };
+    expect(
+      runTargetRefusal([selfHosted], [{ harness: "goose", providerModelId: alias, credentialId: "cred-sub" }]),
+    ).toBe("The selected credential is no longer available.");
+  });
+
+  it("gives an unreadable key catalog's reason instead of a missing model (PR 2688 r5)", () => {
+    const unread = {
+      ...goose,
+      modelRoutes: goose.modelRoutes?.map((route) =>
+        route.credentialId === "cred-second"
+          ? { ...route, catalog: { state: "gateway_proven" as const, choices: [], freshness: "unavailable" as const, reason: "provider_timeout" as const } }
+          : route,
+      ),
+    };
+    expect(runTargetRefusal([unread], [pick("cred-second")])).toBe("Second: The provider timed out.");
+  });
 });
 
 describe("runTargetRefusal for a gateway pick past the roster's embedded page", () => {

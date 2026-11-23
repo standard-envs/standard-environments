@@ -15,7 +15,7 @@ import type {
   UnreadableAgent,
 } from "@/contracts";
 import {
-  agentOffersByokModel,
+  ownKeyRouteLacksModel,
   agentOffersGatewayModel,
   agentOffersModel,
   agentOffersSelfHostedModel,
@@ -143,6 +143,8 @@ function targetsOnListedModels(
   let changed = false;
   const next = targets.map((target) => {
     const row = rows.get(cardRowKey(target));
+    // Review finding declined: a held pick that another release's list lacks is neither swapped nor
+    // refused, because that list proves no absence at this release (ticket 169 §2, PR 2688 r1).
     if (!row || target.gateway || target.providerModelId) return target;
     const agent = agentForCredential(row, target.credentialId);
     if (!nativeListIsFresh(agent)) return target;
@@ -1802,11 +1804,7 @@ export function AgentSelector({
                       source={pickerSource}
                       devUserId={devUserId}
                       credentialListings={credentialListings}
-                      notOffered={
-                        Boolean(target.providerModelId) &&
-                        byokRoutes.some((route) => route.credentialId === target.credentialId) &&
-                        !agentOffersByokModel(agent, target.providerModelId, target.credentialId)
-                      }
+                      notOffered={ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId)}
                       onSelect={(option: OpenRouterModelOption) => {
                         // A pick beyond the embedded page keeps its tiers here
                         // so catalog-bound controls still render (Devin, PR 388).

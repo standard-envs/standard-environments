@@ -1,0 +1,90 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T15:55:22.006593Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'nativeListIsWhole' and 'removed'; the hits are the native-list refusal (unchanged) and the catalog reason label paragraph (unchanged). The gateway-credential refusal and notOffered live in agent-roster.md, updated in this PR. Rest of both notes not reread."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T15:55:22.006593Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'nativeListIsWhole' and 'removed'; the hits are the native-list refusal (unchanged) and the catalog reason label paragraph (unchanged). The gateway-credential refusal and notOffered live in agent-roster.md, updated in this PR. Rest of both notes not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T15:55:22.950892Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/run-setup.json changed text inside an existing guide section; searched the note for run-setup and guide structure, which this PR does not change (no new slug, target or parent). Rest not reread."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T15:55:23.893566Z"
+  kind: reread
+  status: pass
+  method: "Reread the T14b key-switch paragraph against run-setup.tsx routeLacksModelRefusal, credentialRemoved, gatewayCredentialRefusal and harness-routing.ts ownKeyRouteLacksModel and catalogUnavailableText."
+  details: "The removed-key refusal now covers both gateway branches and names what counts as removed; an unreadable own-key catalog is refused with its reason, and notOffered comes from ownKeyRouteLacksModel, which an unreadable catalog never sets."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:11.772676Z"
+  kind: reread
+  status: pass
+  method: "Reread the gateway-marked pick paragraph (lines 596-612) against run-setup.tsx runTargetRefusal, credentialRemoved, routeLacksModelRefusal and gatewayCredentialRefusal."
+  details: "States that a removed key is refused as no longer available before any other key or the gateway can ask for a credential, and that an unreadable own-key catalog is refused with its reason (PR 2700 r1)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:16:12.741627Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md gained one paragraph on Run setup's removed-key and unreadable-catalog refusals. Searched each note for 'no longer available', 'does not offer', 'not offered', 'catalogUnavailable', 'removed key', 'runTargetRefusal', 'gateway-marked' and 'credentialRemoved'; the only hits are earlier attestation methods and an unrelated campaign rule. Bodies not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:31:35.053484Z"
+  kind: reread
+  status: pass
+  method: "Reread the gateway-marked pick paragraph against runTargetRefusal after PR 2700 r2: the removed-key check now runs after the one-credential check and before the ordered-route check."
+  details: "Adds that a removed key is named before an ordered multi-harness run is told it needs live server models."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T16:46:29.214513Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the refusal-order paragraph against runTargetRefusal after the r3 available-harness condition."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T17:01:49.914152Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-target refusal paragraph against run-setup.tsx credentialRemoved, keySaved, routeLacksModelRefusal and gatewayCredentialRefusal after PR 2700 r4; the vault-held unrouted-key sentence matches the code."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/T14b-followup-r5"
+  at: "2026-11-23T17:14:51.801748Z"
+  kind: reread
+  status: pass
+  method: "reread"
+  details: "Reread the run-target refusal paragraph against runTargetRefusal order (hoisted removed-key check, ordered live-model check, per-target state check) and the unavailable-row roster test after PR 2700 r5."
