@@ -10,6 +10,8 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from alembic import command
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy.orm import Session
 from test_migrations import _alembic_config
 from test_replacement_failure_messages_migration import (
@@ -248,31 +250,29 @@ def test_the_upgrade_restores_only_the_owners_cut_copies(database_url) -> None:
             engine.dispose()
 
 
-def test_a_restore_pass_changes_each_row_once_across_batches(database_url) -> None:
-    """Stepping the statement two trials at a time restores the rows one pass would."""
+def test_the_upgrade_loop_restores_every_row_across_batches(
+    database_url, monkeypatch
+) -> None:
+    """The upgrade's own loop, two trials a batch, restores the rows one batch would."""
     with temporary_migrated_database(database_url, purpose="restore-batches") as url:
         config = _alembic_config(url)
         command.downgrade(config, BEFORE)
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         migration = _migration()
+        monkeypatch.setattr(migration, "BATCH", 2)
         try:
             ids, expected = _seed(engine)
             payloads = _payloads(engine, ids)
-            after, changed, rounds = UUID(int=0), 0, 0
-            with engine.connect().execution_options(
-                isolation_level="AUTOCOMMIT"
-            ) as conn:
-                while True:
-                    last, count = conn.execute(
-                        sa.text(migration._RESTORE),
-                        {"after": after, "size": 2, "graded": migration.GRADED},
-                    ).one()
-                    if last is None:
-                        break
-                    after, changed, rounds = last, changed + count, rounds + 1
+            before = _stored_messages(engine, ids)
+            with (
+                engine.connect() as conn,
+                Operations.context(MigrationContext.configure(conn)),
+            ):
+                migration.upgrade()
 
-            assert rounds > 2
-            assert changed == 3
+            # Three rows change, more than one batch holds, so a loop that stops
+            # after its first batch leaves a cut copy behind.
+            assert sum(before[key] != expected[key] for key in expected) == 3
             assert _stored_messages(engine, ids) == expected
             assert _payloads(engine, ids) == payloads
         finally:
