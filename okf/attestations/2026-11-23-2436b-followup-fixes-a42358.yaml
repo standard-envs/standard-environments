@@ -34,3 +34,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by run_group_retries' requires after the withheld() count change; not re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "lane8/2436b-followup-fixes"
+  at: "2026-11-23T02:02:09.286492Z"
+  kind: reread
+  status: pass
+  method: "Re-read against the shared count read in ingest; the note's source-proof paragraph still holds."
