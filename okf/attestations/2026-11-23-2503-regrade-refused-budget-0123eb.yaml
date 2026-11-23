@@ -1,0 +1,44 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/2503-regrade-refused-budget"
+  at: "2026-11-23T09:00:55.318185Z"
+  kind: reread
+  status: pass
+  method: "Read the Regrade budget paragraph against run_group_retries.py's _operator_source_snapshots walk, _regrade_source_ids_within_budget and the locked loop's unbudgeted_batch skip; the rest of the note was not reread."
+  details: "A source whose read shows its agent failed spends no slot in the budget read, which reads on past it before the retry lock; only a refusal under the lock for another reason leaves a later Batch source unread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/2503-regrade-refused-budget"
+  at: "2026-11-23T09:00:56.969144Z"
+  kind: reread
+  status: pass
+  method: "Read the Retry and rerun guide passage against retry-and-rerun.json's regrade paragraph; the rest of the note was not reread."
+  details: "The guide passage now says a source whose read shows its agent failed is refused without taking a slot and the same press reads on to the next source."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/2503-regrade-refused-budget"
+  at: "2026-11-23T09:00:58.598104Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change rewrites the Regrade budget paragraph so a source refused for a failed agent spends no slot in the pre-lock read. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget, budget read, slot budget, agent failed, _operator_source_snapshots and prefetch with no match; the notes were not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/2503-regrade-refused-budget"
+  at: "2026-11-23T09:00:58.598104Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change rewrites the Regrade budget paragraph so a source refused for a failed agent spends no slot in the pre-lock read. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget, budget read, slot budget, agent failed, _operator_source_snapshots and prefetch with no match; the notes were not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/2503-regrade-refused-budget"
+  at: "2026-11-23T09:00:58.598104Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change rewrites the Regrade budget paragraph so a source refused for a failed agent spends no slot in the pre-lock read. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget, budget read, slot budget, agent failed, _operator_source_snapshots and prefetch with no match; the notes were not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/2503-regrade-refused-budget"
+  at: "2026-11-23T09:00:58.598104Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change rewrites the Regrade budget paragraph so a source refused for a failed agent spends no slot in the pre-lock read. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget, budget read, slot budget, agent failed, _operator_source_snapshots and prefetch with no match; the notes were not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/2503-regrade-refused-budget"
+  at: "2026-11-23T09:00:58.598104Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because run-submission.md changed; that change rewrites the Regrade budget paragraph so a source refused for a failed agent spends no slot in the pre-lock read. Searched each for unbudgeted, replacement_limit, replacement limit, max_replacements, regrade budget, budget read, slot budget, agent failed, _operator_source_snapshots and prefetch with no match; the notes were not read."

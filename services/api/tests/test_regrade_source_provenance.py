@@ -409,11 +409,19 @@ async def test_regrade_prefetch_keeps_the_later_source_the_reason_filter_matches
     assert reads == [later.job_id]
 
 
-async def test_a_refused_batch_source_does_not_read_the_next_tree(
-    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+@pytest.mark.parametrize("refused_count", [1, 2])
+async def test_a_refused_batch_source_leaves_its_slot_to_the_next_batch_tree(
+    client,
+    session,
+    users,
+    monkeypatch,
+    tmp_path,
+    bundle_storage,
+    source_bundle,
+    refused_count,
 ) -> None:
-    """A refused Batch source spends no slot and the next Batch tree stays unread."""
-    from ge_api.db.tables import RunGroupAttemptCurrentExecution
+    """Batch sources whose read shows their agent failed spend no slot, so the same
+    press reads and regrades the next one; later presses refuse only those."""
     from ge_api.services import run_group_retries
 
     group_id, _, sources = await _failed_batch_sources(
@@ -423,43 +431,107 @@ async def test_a_refused_batch_source_does_not_read_the_next_tree(
         tmp_path,
         bundle_storage,
         source_bundle,
-        count=2,
-        key="budget-refused-batch",
+        count=refused_count + 1,
+        key=f"budget-refused-batch-{refused_count}",
     )
-    first = min(sources, key=lambda source: source.task_id)
-    later = max(sources, key=lambda source: source.task_id)
+    *refused, later = sorted(sources, key=lambda source: source.task_id)
+    refused_ids = [source.job_id for source in refused]
     original = run_group_retries.retained_agent_provenance
     reads = []
 
-    async def fail_the_first(job_id, *args):
-        """The first source's evidence reports an agent failure; others stay real."""
+    async def fail_the_refused(job_id, *args):
+        """The refused sources' evidence reports an agent failure; others stay real."""
         reads.append(job_id)
-        if job_id == first.job_id:
+        if job_id in refused_ids:
             return {"outcome": "failed", "trial_id": str(uuid4())}
         return await original(job_id, *args)
 
-    monkeypatch.setattr(run_group_retries, "retained_agent_provenance", fail_the_first)
+    monkeypatch.setattr(
+        run_group_retries, "retained_agent_provenance", fail_the_refused
+    )
+    presses = []
+    for press in range(3):
+        response = await client.post(
+            f"/run-groups/{group_id}/retry",
+            json={
+                "idempotency_key": f"budget-refused-batch-{refused_count}-{press}",
+                "max_replacements": 1,
+                "action": "regrade",
+            },
+            headers=as_user(USER),
+        )
+        assert response.status_code == 202, response.text
+        presses.append((list(reads), response.json()))
+        reads.clear()
+    (first_reads, first_body), *later_presses = presses
+    assert first_reads == [*refused_ids, later.job_id]
+    assert first_body["created_count"] == 1, first_body
+    assert first_body["skipped_reasons"] == {"refused": refused_count}, first_body
+    replacement = await session.get(
+        JobSubmission, UUID(first_body["replacement_job_ids"][0])
+    )
+    assert replacement.source_agent_job_id == later.job_id
+    for press_reads, body in later_presses:
+        assert press_reads == refused_ids
+        assert body["created_count"] == 0, body
+        assert body["skipped_reasons"] == {"refused": refused_count}, body
+
+
+async def test_a_storage_outage_on_a_batch_source_does_not_widen_the_read(
+    client, session, users, monkeypatch, tmp_path, bundle_storage, source_bundle
+) -> None:
+    """A source whose read hits a storage outage still spends its slot, so the press
+    answers the retryable 503 without reading the next Batch tree."""
+    from ge_api.services import run_group_retries
+    from ge_api.services.task_storage import TaskStorageUnreachable
+
+    group_id, _, sources = await _failed_batch_sources(
+        client,
+        session,
+        monkeypatch,
+        tmp_path,
+        bundle_storage,
+        source_bundle,
+        count=2,
+        key="budget-outage-batch",
+    )
+    first = min(sources, key=lambda source: source.task_id)
+    original = run_group_retries.retained_agent_provenance
+    reads = []
+
+    async def outage_on_the_first(job_id, *args):
+        """The store fails the first source's read; others stay real."""
+        reads.append(job_id)
+        if job_id == first.job_id:
+            raise TaskStorageUnreachable()
+        return await original(job_id, *args)
+
+    monkeypatch.setattr(
+        run_group_retries, "retained_agent_provenance", outage_on_the_first
+    )
     response = await client.post(
         f"/run-groups/{group_id}/retry",
         json={
-            "idempotency_key": "budget-refused-batch-1",
+            "idempotency_key": "budget-outage-batch",
             "max_replacements": 1,
             "action": "regrade",
         },
         headers=as_user(USER),
     )
-    assert response.status_code == 202, response.text
-    body = response.json()
-    assert body["created_count"] == 0, body
+    assert response.status_code == 503, response.text
     assert reads == [first.job_id]
-    assert "unavailable" not in response.text
-    assert body["skipped_reasons"].get("replacement_limit", 0) >= 1
-    current = await session.scalar(
-        sa.select(RunGroupAttemptCurrentExecution.job_id).where(
-            RunGroupAttemptCurrentExecution.job_id == later.job_id
-        )
-    )
-    assert current == later.job_id
+
+
+def test_the_regrade_budget_walk_counts_each_sources_slots() -> None:
+    """A refused source that fits is kept without spending; a source that no longer
+    fits is skipped, refused or not, while a later smaller one is still kept."""
+    from ge_api.services.run_group_retries import _regrade_source_ids_within_budget
+
+    a, b, c, d = (uuid4() for _ in range(4))
+    slots = {a: 2, b: 3, c: 2, d: 1}
+    assert _regrade_source_ids_within_budget(slots, 3, set()) == [a, d]
+    assert _regrade_source_ids_within_budget(slots, 3, {a}) == [a, b]
+    assert _regrade_source_ids_within_budget(slots, 2, {b}) == [a]
 
 
 async def test_a_refused_batch_trial_leaves_its_slot_to_a_later_batch_trial(
