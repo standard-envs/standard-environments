@@ -253,11 +253,14 @@ async def test_the_boot_report_reads_a_stored_list_and_asks_no_provider(
 ) -> None:
     """PR 2552: the start-up report reads a platform key's catalog from its stored row,
     on with a row and off without one, and never calls the provider."""
+    from typing import cast
+
     import httpx
 
     from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.adapters.provider_http_catalogs import OpenAIModelsCatalog
     from ge_core.models.model_providers import MODEL_PROVIDERS
+    from ge_core.ports.secrets import SecretStore
 
     asked: list[str] = []
 
@@ -293,7 +296,7 @@ async def test_the_boot_report_reads_a_stored_list_and_asks_no_provider(
 
     source = OpenAIModelsCatalog(
         MODEL_PROVIDERS["openai"],
-        _NoSecrets(),
+        cast(SecretStore, _NoSecrets()),
         transport=httpx.AsyncClient(transport=httpx.MockTransport(refuse)),
         platform_key="sk-operator",
         stored=_Row(),
@@ -359,6 +362,7 @@ async def test_startup_binds_runner_trust_before_capability_probe(
     quiet_lifespan, monkeypatch
 ) -> None:
     """Startup probes see the same publication verifier as API requests."""
+    from dataclasses import replace
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
@@ -366,21 +370,18 @@ async def test_startup_binds_runner_trust_before_capability_probe(
     runners = []
 
     def build_with_runners(*args, **kwargs):
-        """Include a lane and a task-kind runner needing publication trust."""
+        """Include a lane runner needing publication trust."""
         services = build(*args, **kwargs)
-        for registry, name in [
-            (services.runners, "gcpbatch"),
-            (services.kind_runners, "skill2env"),
-        ]:
-            runner = SimpleNamespace(publication_verifier=None, aclose=AsyncMock())
-            registry[name] = runner
-            runners.append(runner)
-        return services
+        runner = SimpleNamespace(publication_verifier=None, aclose=AsyncMock())
+        runners_by_environment = dict(services.runners)
+        runners_by_environment["gcpbatch"] = runner
+        runners.append(runner)
+        return replace(services, runners=runners_by_environment)
 
     def report(services, *_args):
         """Inspect trust before any request dependency has executed."""
-        assert len(runners) == 2
-        assert all(callable(runner.publication_verifier) for runner in runners)
+        assert len(runners) == 1
+        assert callable(runners[0].publication_verifier)
         return []
 
     monkeypatch.setattr(main_module, "build_services", build_with_runners)

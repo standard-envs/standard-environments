@@ -20,7 +20,6 @@ from sqlalchemy.engine import make_url
 
 from ge_core.config import default_mcp_catalog_root
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE
-from ge_core.plugins.registry import task_creation_plugins
 from ge_worker.workflows.retry import STEP_RETRY, attempts_to_ceiling
 
 if TYPE_CHECKING:
@@ -66,7 +65,6 @@ class WorkerSettings(BaseSettings):
             "validity_gate",
             "trial_analyze",
             "image_build",
-            *(plugin.job_kind for plugin in task_creation_plugins()),
         ]
     )
     #: Harbor's `--env` provider for jobs submitted without one: "docker"

@@ -82,7 +82,6 @@ from ge_api.db.tables import (
     ValidityGateRun,
 )
 from ge_api.db.tables.task_qa import TaskQaSession
-from ge_api.plugins.registry import lifecycle_for
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.services.comparison_verdicts import reconcile_comparisons
 from ge_api.services.completed_rounds import register_completed_rounds
@@ -266,7 +265,6 @@ from ge_core.models.model_shapes import (
 from ge_core.models.task_secrets import TASK_SECRET_ENV_NAMES
 from ge_core.models.trial import CostMeasurementSource
 from ge_core.plugin_trigger import google_token
-from ge_core.plugins.registry import plugin_for, task_creation_plugins
 from ge_core.ports.gateway_route import (
     GatewayProtocol,
     GatewayRoute,
@@ -1221,7 +1219,7 @@ class JobService:
         """Sweep every registered remote lane on its interval (121); `0` disables.
         Commits `session` after each lane's reads, before that lane's provider calls."""
         if self._settings.reconcile_interval_seconds <= 0 or not (
-            self._services.runners or self._services.kind_runners
+            self._services.runners
         ):
             return
         registered: list[tuple[str, str | None, JobRunner]] = [
@@ -1230,21 +1228,6 @@ class JobService:
                 for environment, runner in self._services.runners.items()
             ),
         ]
-        plugins = {plugin.job_kind: plugin for plugin in task_creation_plugins()}
-        for creation_kind, runner in self._services.kind_runners.items():
-            plugin = plugins.get(creation_kind)
-            if plugin is None:
-                logger.warning(
-                    "cannot reconcile unregistered creation kind %s", creation_kind
-                )
-                continue
-            registered.append(
-                (
-                    plugin.execution_environment(self._services.settings),
-                    creation_kind,
-                    runner,
-                )
-            )
         for environment, kind, runner in registered:
             reconcile = getattr(runner, "reconcile", None)
             if reconcile is None:
@@ -1449,61 +1432,9 @@ class JobService:
         *,
         session: AsyncSession | None = None,
     ) -> RunHandle:
-        """Poll the runner and checkpoint login rotation and authoring stages."""
+        """Poll the lane runner and observe its status."""
         runner = self._runner_for(job, session=session)
-        await self._reconcile_runner_credential(job, runner, session=session)
-        if session is not None and lifecycle_for(job.kind) is not None:
-            await session.commit()
-        current = await self._with_observer(job, runner, runner.status, handle)
-        if current.status in (
-            RunStatus.SUCCEEDED,
-            RunStatus.FAILED,
-            RunStatus.CANCELLED,
-        ):
-            await self._reconcile_runner_credential(job, runner, session=session)
-        lifecycle = lifecycle_for(job.kind)
-        if lifecycle is not None:
-            run_id = job.workflow_run_id
-            async with self._owned_session(
-                job.job_id, run_id, session=session
-            ) as progress_session:
-                owned = await self._relock_owned(progress_session, job.job_id, run_id)
-                if owned is None:
-                    raise store.StaleRun(f"job {job.job_id} changed workflow owner")
-                await lifecycle.checkpoint(progress_session, owned, current)
-                await progress_session.commit()
-                if (
-                    await self._relock_owned(progress_session, job.job_id, run_id)
-                    is None
-                ):
-                    raise store.StaleRun(f"job {job.job_id} changed workflow owner")
-        return current
-
-    async def _reconcile_runner_credential(
-        self,
-        job: JobSubmission,
-        runner: JobRunner,
-        *,
-        session: AsyncSession | None = None,
-    ) -> None:
-        """Reconcile native login rotation before deleting the private channel."""
-        lifecycle = lifecycle_for(job.kind)
-        if lifecycle is not None:
-            run_id = job.workflow_run_id
-            async with self._owned_session(
-                job.job_id, run_id, session=session
-            ) as credential_session:
-                owned = await self._relock_owned(credential_session, job.job_id, run_id)
-                if owned is None:
-                    raise store.StaleRun(f"job {job.job_id} changed workflow owner")
-                await lifecycle.reconcile_credential(
-                    credential_session, self._services, owned, runner
-                )
-                if (
-                    await self._relock_owned(credential_session, job.job_id, run_id)
-                    is None
-                ):
-                    raise store.StaleRun(f"job {job.job_id} changed workflow owner")
+        return await self._with_observer(job, runner, runner.status, handle)
 
     async def _runner_cancel(
         self,
@@ -1512,11 +1443,9 @@ class JobService:
         *,
         session: AsyncSession | None = None,
     ) -> RunHandle:
-        """Cancel and publish rotation through the caller's fenced transaction."""
+        """Cancel the job on its selected lane runner."""
         runner = self._runner_for(job, session=session)
-        current = await self._with_observer(job, runner, runner.cancel, handle)
-        await self._reconcile_runner_credential(job, runner, session=session)
-        return current
+        return await self._with_observer(job, runner, runner.cancel, handle)
 
     async def _with_placement_candidate(
         self,
@@ -1670,7 +1599,7 @@ class JobService:
         self, job: JobSubmission, *, session: AsyncSession | None = None
     ) -> JobRunner:
         """Resolve the registered runner and bind this operation's phase authority."""
-        runner = self._services.runner_for(job.environment, job.kind)
+        runner = self._services.runner_for(job.environment)
         if runner is None:
             raise UnservedEnvironment(job.environment)
         if isinstance(runner, RunnerLaunchMetering):
@@ -1858,25 +1787,6 @@ class JobService:
             if (row.provider, row.kind) in REFRESHABLE
         }
         if owners:
-            # Review (2026-11-19), shown invalid: main also refused expired
-            # sign-ins held by a creator; waiting needs a new finish event.
-            active_native = await session.scalars(
-                sa.select(JobCredential.credential_id)
-                .join(JobSubmission, JobSubmission.job_id == JobCredential.job_id)
-                .where(
-                    JobSubmission.kind.in_(
-                        plugin.job_kind
-                        for plugin in task_creation_plugins()
-                        if plugin.owns_native_auth
-                    ),
-                    JobSubmission.status == RunStatus.RUNNING,
-                    JobSubmission.job_id != job.job_id,
-                    JobCredential.role == CredentialRole.AGENT,
-                )
-            )
-            for credential_id in active_native:
-                owners.pop(credential_id, None)
-        if owners:
             # Review finding declined: preparation writes stay in this launch
             # transaction; main.database_settings sizes the worker pool for
             # the job connection and the refresh connection per running VM.
@@ -2006,10 +1916,7 @@ class JobService:
                     session, job, JobSpec(job_id=job.job_id, harbor_job_config={})
                 )
                 await session.commit()
-            lifecycle = lifecycle_for(job.kind)
-            if lifecycle is not None:
-                await lifecycle.prepare(session, self._services, job)
-            elif job.kind == GATE_KIND:
+            if job.kind == GATE_KIND:
                 # The gate has a `validity_gate_runs` row naming the task, and
                 # checking it here is what stops a gate result being written
                 # against bytes it did not grade -- so it keeps its own path.
@@ -2394,7 +2301,7 @@ class JobService:
                     if cleanup.provider_blocked
                     else "prior evidence cleanup made no progress"
                 )
-            if job.terminalization_attempts >= self._terminalization_limit(job):
+            if job.terminalization_attempts >= job.max_attempts:
                 logger.warning(
                     "prelaunch cleanup exhausted automatic retries for %s; "
                     "retained state requires janitor or manual remediation",
@@ -2755,25 +2662,13 @@ class JobService:
         return runner.for_runner_image(digest)
 
     def _runner_image_profiles(self) -> dict[str, tuple[str, RunnerImagePreparation]]:
-        """Publish policies for ordinary lanes and registered creation phases."""
+        """Publish policies for ordinary execution lanes."""
         profiles: dict[str, tuple[str, RunnerImagePreparation]] = {
             environment: (environment, runner)
             for environment, runner in self._services.runners.items()
             if environment in RUNNER_IMAGE_LANES
             and isinstance(runner, RunnerImagePreparation)
         }
-        for kind, runner in getattr(self._services, "kind_runners", {}).items():
-            plugin = plugin_for(kind)
-            if plugin is None or not isinstance(runner, RunnerImageProfiles):
-                continue
-            environment = plugin.execution_environment(self._services.settings)
-            if environment in RUNNER_IMAGE_LANES:
-                profiles.update(
-                    {
-                        key: (environment, phase)
-                        for key, phase in runner.runner_image_profiles().items()
-                    }
-                )
         return profiles
 
     async def publish_runner_policy(self) -> None:
@@ -3701,7 +3596,7 @@ class JobService:
             else "runtime cleanup made no progress"
         )
         job.last_error = f"{launch_error}; {reason}"
-        if job.terminalization_attempts >= self._terminalization_limit(job):
+        if job.terminalization_attempts >= job.max_attempts:
             logger.warning(
                 "launch cleanup exhausted automatic retries for %s; "
                 "retained state requires janitor or manual remediation",
@@ -4083,7 +3978,7 @@ class JobService:
         )
         job.terminalization_attempts += 1
         job.last_error = error
-        if job.terminalization_attempts >= self._terminalization_limit(job):
+        if job.terminalization_attempts >= job.max_attempts:
             logger.warning(
                 "cancellation cleanup exhausted automatic retries for %s; "
                 "retained state requires janitor or manual remediation",
@@ -4292,7 +4187,7 @@ class JobService:
         current: RunHandle,
     ) -> PollOutcome:
         """Clean up and persist a terminal Harbor result, cancellation or not."""
-        if job.terminalization_attempts >= self._terminalization_limit(job):
+        if job.terminalization_attempts >= job.max_attempts:
             return await self._finalize_terminalization_failure(session, job)
 
         # The Job row and all trial/reward/cost rows committed atomically before
@@ -4340,18 +4235,10 @@ class JobService:
         output_dir: str | ManifestPath | None = None
         try:
             runner = self._runner_for(job)
-            lifecycle = lifecycle_for(job.kind)
             # This read is one shot. Spend rows land from an async callback,
             # and retrying a short read would poll with no completion signal.
             gateway_usage = await self._gateway_usage(job)
             result = await runner.collect(handle)
-            if lifecycle is not None:
-                await lifecycle.complete(
-                    session, self._services, job, current.status, result
-                )
-                current = await self._record_terminal_failure(session, job, current)
-                await session.commit()
-                return await self._cleanup_and_ack_terminal(session, job, current, None)
             # SN-U11: a remote lane's output is read from its shipped manifests.
             output_dir = job.output_dir
             if job.environment in REMOTE_PHASE_LANES:
@@ -4412,10 +4299,6 @@ class JobService:
                 error = f"harbor reported success but wrote no result: {exc}"
                 return await self._retry_after_terminal_error(session, job, error)
             await record_job_serving_providers(session, job.job_id, gateway_usage)
-            if lifecycle_for(job.kind) is not None:
-                current = await self._record_terminal_failure(session, job, current)
-                await session.commit()
-                return await self._cleanup_and_ack_terminal(session, job, current, None)
         except Exception as exc:  # noqa: BLE001
             if not is_schema_programming_error(exc):
                 logger.exception("ingest failed for job %s", job.job_id)
@@ -4968,19 +4851,13 @@ class JobService:
             _checkpoint_runner_classification(job, current)
             await session.commit()
 
-    def _terminalization_limit(self, job: JobSubmission) -> int:
-        """Creation result processing uses the worker bound without reopening launch."""
-        if any(plugin.job_kind == job.kind for plugin in task_creation_plugins()):
-            return self._settings.max_attempts
-        return job.max_attempts
-
     async def _retry_terminalization(
         self, session: AsyncSession, job: JobSubmission, error: str
     ) -> PollOutcome:
         """Bound result persistence retries without reopening launch spend."""
         job.terminalization_attempts += 1
         job.last_error = error
-        if job.terminalization_attempts >= self._terminalization_limit(job):
+        if job.terminalization_attempts >= job.max_attempts:
             return await self._finalize_terminalization_failure(session, job)
         await session.commit()
         return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
@@ -6030,11 +5907,7 @@ class JobService:
                     ~sa.exists().where(JobLaunchNeed.job_id == job_id),
                 )
             )
-            runner = (
-                None
-                if row is None
-                else self._services.runner_for(row.environment, row.kind)
-            )
+            runner = None if row is None else self._services.runner_for(row.environment)
             derive = getattr(runner, "launch_need", None)
             # Review finding shown invalid: `submit` adds only `dataset` (the boot
             # image) and, for a job naming no type, the group's type marked placement,
@@ -6379,9 +6252,6 @@ class JobService:
                             JobSubmission.deployment == self.deployment,
                             JobSubmission.environment
                             == RunnerEnvironment.GCPBATCH.value,
-                            JobSubmission.kind.not_in(
-                                list(self._services.kind_runners)
-                            ),
                             JobSubmission.status == RunStatus.RUNNING,
                             JobSubmission.workflow_run_id.is_not(None),
                             JobSubmission.external_ref.is_not(None),
@@ -6417,24 +6287,6 @@ class JobService:
             due.append(job_id)
         with pass_lap("batch_marks"):
             async with self._sessionmaker() as session:
-                if settled and self._services.kind_runners:
-                    # Creation runners keep handles of their own shape: the reconcile
-                    # looks at each of their running rows once per pass instead.
-                    due.extend(
-                        await session.scalars(
-                            sa.select(JobSubmission.job_id).where(
-                                JobSubmission.deployment == self.deployment,
-                                JobSubmission.environment
-                                == RunnerEnvironment.GCPBATCH.value,
-                                JobSubmission.kind.in_(
-                                    list(self._services.kind_runners)
-                                ),
-                                JobSubmission.status == RunStatus.RUNNING,
-                                JobSubmission.workflow_run_id.is_not(None),
-                                JobSubmission.look_at.is_(None),
-                            )
-                        )
-                    )
                 if due:
                     await session.execute(
                         sa.update(JobSubmission)
@@ -7231,76 +7083,17 @@ class JobService:
             await self._invalidate_runner_preparations(session, requests)
             await session.commit()
             reservations: list[JobSubmission] = []
-            plugins = {plugin.job_kind: plugin for plugin in task_creation_plugins()}
-            waiting_creation = set(
-                await session.execute(
-                    sa.select(JobSubmission.kind, JobSubmission.environment)
-                    .where(
-                        *store.claim_readiness_conditions(
-                            datetime.now(UTC), self.deployment, requests
-                        ),
-                        JobSubmission.kind.in_(plugins),
-                        JobSubmission.kind.in_(self._settings.kinds),
-                    )
-                    .distinct()
-                )
-            )
-            ready_creation = set()
-            creation_environments = {}
-            for kind in self._settings.kinds:
-                plugin = plugins.get(kind)
-                if plugin is None:
-                    continue
-                environment = plugin.execution_environment(self._services.settings)
-                if (kind, environment) not in waiting_creation:
-                    continue
-                if self._services.settings.runner.lane_refusal(environment) is not None:
-                    continue
-                runner = self._services.runner_for(environment, kind)
-                if runner is None:
-                    continue
-                runner = self._phase_admitted_runner(runner)
-                ensure_ready = getattr(runner, "ensure_ready", None)
-                try:
-                    if ensure_ready is not None:
-                        await ensure_ready()
-                except Exception as exc:  # noqa: BLE001 -- isolate one kind's readiness fault
-                    logger.warning(
-                        "creation runner %s unavailable: %s",
-                        kind,
-                        shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
-                    )
-                    continue
-                ready_creation.add(kind)
-                creation_environments[kind] = environment
             harbor_kinds = [
-                kind
-                for kind in self._settings.kinds
-                if kind != IMAGE_BUILD_KIND and kind not in plugins
+                kind for kind in self._settings.kinds if kind != IMAGE_BUILD_KIND
             ]
             runner_ready = not harbor_kinds or await self._runner_ready()
             local = self._local_environment()
             generic_remote = list(self._remote_environments())
-            remote = list(
-                dict.fromkeys(
-                    [
-                        *generic_remote,
-                        *(
-                            environment
-                            for environment in creation_environments.values()
-                            if environment != local
-                        ),
-                    ]
-                )
-            )
+            remote = list(dict.fromkeys(generic_remote))
             claim_kinds = [
                 kind
                 for kind in self._settings.kinds
-                if (
-                    kind in ready_creation
-                    if kind in plugins
-                    else runner_ready or generic_remote or kind == IMAGE_BUILD_KIND
-                )
+                if runner_ready or generic_remote or kind == IMAGE_BUILD_KIND
             ]
             if claim_kinds:
                 requests = await self._current_runner_requests(session)
@@ -7328,9 +7121,7 @@ class JobService:
                 local_kinds = [
                     kind
                     for kind in claim_kinds
-                    if runner_ready
-                    or kind == IMAGE_BUILD_KIND
-                    or kind in ready_creation
+                    if runner_ready or kind == IMAGE_BUILD_KIND
                 ]
                 # One ceiling over every lane whose running job holds a VM, whatever
                 # its kind: a VM another kind holds is still one of the deployment's.
@@ -7364,23 +7155,7 @@ class JobService:
                                 datetime.now(UTC), self.deployment, requests
                             ),
                             JobSubmission.kind.in_(claim_kinds),
-                            sa.or_(
-                                sa.and_(
-                                    JobSubmission.kind.not_in(plugins),
-                                    JobSubmission.environment.in_(
-                                        self._served_environments()
-                                    ),
-                                ),
-                                *(
-                                    sa.and_(
-                                        JobSubmission.kind == kind,
-                                        JobSubmission.environment == environment,
-                                    )
-                                    for kind, environment in (
-                                        creation_environments.items()
-                                    )
-                                ),
-                            ),
+                            JobSubmission.environment.in_(self._served_environments()),
                         )
                     )
                 )

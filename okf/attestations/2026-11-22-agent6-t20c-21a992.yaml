@@ -1,0 +1,26 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent6-T20C"
+  at: "2026-11-22T10:56:29.020174Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Skill2Env creation-phase paragraph and the What stays paragraph against ge_core.plugins.registry, ge_api.plugins.registry, Services.runner_for, worker admission/reconcile and the lane tests. The rest of both notes was not re-read."
+  details: "Removed unused Skill2Env creation-plugin and lifecycle dispatch; retained ordinary lane admission, reconciliation and image preparation."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/agent6-T20C"
+  at: "2026-11-22T10:56:29.020174Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Skill2Env creation-phase paragraph and the What stays paragraph against ge_core.plugins.registry, ge_api.plugins.registry, Services.runner_for, worker admission/reconcile and the lane tests. The rest of both notes was not re-read."
+  details: "Removed unused Skill2Env creation-plugin and lifecycle dispatch; retained ordinary lane admission, reconciliation and image preparation."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/agent6-T20C"
+  at: "2026-11-22T11:52:17.346219Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the impact map and temporal-orchestration references for capacity-model; did not re-read capacity-model.md."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/agent6-T20C"
+  at: "2026-11-22T11:52:25.301084Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched security-threat-model.md for temporal_control references; did not re-read its threat claims against the source."

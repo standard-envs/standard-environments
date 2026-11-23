@@ -41,21 +41,11 @@ def pytest_configure(config: pytest.Config) -> None:
     )
 
 
-def _decode_gcpbatch_ref(kind: str, ref: str) -> None:
-    """Read a gcpbatch row's ref with the decoder production uses for its kind."""
+def _decode_gcpbatch_ref(ref: str) -> None:
+    """Read a gcpbatch row's ref with the decoder production uses."""
     from ge_core.adapters.gcp_batch_runner import _parse_handle
-    from ge_core.plugins.registry import plugin_for
 
-    # A creation kind's own runner reads its rows; a new kind needs its reader here.
-    readers: dict[str, Callable[[str], object]] = {}
-    if plugin_for(kind) is None:
-        _parse_handle(ref, "external_ref")
-    elif kind in readers:
-        readers[kind](ref)
-    else:
-        # `Failed` is not an `Exception`, so the guard's handler cannot relabel it
-        # as a bad ref.
-        pytest.fail(f"creation kind {kind!r} has no gcpbatch ref reader; add one above")
+    _parse_handle(ref, "external_ref")
 
 
 # ORM writes only: a bulk `sa.update` may set a ref without naming the row's lane,
@@ -73,9 +63,9 @@ def _refuse_undecodable_gcpbatch_ref(
         return
     if job.environment != RunnerEnvironment.GCPBATCH:
         return
-    # Both decoders raise a ValueError; any other error is the guard's own and surfaces.
+    # `_parse_handle` raises ValueError for a bad ref; any other error surfaces.
     try:
-        _decode_gcpbatch_ref(job.kind, job.external_ref)
+        _decode_gcpbatch_ref(job.external_ref)
     except ValueError as exc:
         raise AssertionError(
             f"job {job.job_id}: external_ref {job.external_ref[:60]!r} on a gcpbatch "

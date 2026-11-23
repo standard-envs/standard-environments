@@ -15,7 +15,6 @@ from uuid import UUID
 
 from ge_core.gcp_batch.registry import ImageMetadata, ImageResolver
 from ge_core.lanes import LANES, RUNNER_IMAGE_LANES
-from ge_core.plugins.registry import task_creation_plugins
 from ge_core.runner_contract import (
     CheckoutSourceUnavailable,
     _requirements_ingredient,
@@ -71,6 +70,8 @@ class RunnerImageProfiles(RunnerImagePreparation, Protocol):
 
     def runner_image_profiles(self) -> Mapping[str, RunnerImagePreparation]:
         """Expose each configured phase to the deployment's control holder."""
+        # Review note: `build_services` registers no implementation of this
+        # protocol; this method is not on a current production path.
         ...
 
     def for_preparation(
@@ -87,12 +88,11 @@ class RunnerImageProfiles(RunnerImagePreparation, Protocol):
 
 
 def runner_image_policy_keys() -> frozenset[str]:
-    """Read policy namespaces from the lane and creation registries."""
-    return RUNNER_IMAGE_LANES | frozenset(
-        plugin.image_policy_key(phase)
-        for plugin in task_creation_plugins()
-        for phase, _ in plugin.runner_images
-    )
+    """Read policy namespaces for the execution lanes."""
+    # Review (2026-11-22), shown invalid: these are ordinary lane keys, read
+    # for admission. RunnerImageProfiles has no in-tree registrant, so its
+    # branches do not run; that note is on runner_image_profiles.
+    return RUNNER_IMAGE_LANES
 
 
 def runner_policy_key(runner: RunnerImagePreparation, environment: str) -> str:
@@ -108,10 +108,6 @@ RUNNER_MODULES = {
     spec.environment.value: spec.runner_module
     for spec in LANES.values()
     if spec.runner_module is not None
-} | {
-    plugin.plugin_id: plugin.runner_module
-    for plugin in task_creation_plugins()
-    if plugin.runner_module is not None
 }
 RUNNER_PREPARATION_DEADLINE = timedelta(minutes=45)
 PublicationVerifier = Callable[[str, str, str, str], Awaitable[bool]]
@@ -217,9 +213,6 @@ def repository_of(reference: str) -> str:
 
 def configured_references(provider: str, settings: Any) -> tuple[str, ...]:
     """Authorize build destinations from the provider's registered operator settings."""
-    plugin = next((p for p in task_creation_plugins() if p.plugin_id == provider), None)
-    if plugin is not None:
-        return plugin.image_references(settings)
     reference = getattr(getattr(settings, provider, None), "runner_image", None)
     return (reference,) if reference else ()
 
