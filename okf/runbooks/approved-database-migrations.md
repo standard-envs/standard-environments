@@ -136,9 +136,13 @@ starts again on a fresh connection (`ge_api.db.migration_retry`, called from `mi
   literal values into migrate logs. If the lookup itself fails, the line says
   "lock holder unknown" and the retry goes ahead.
 
-Any other error still fails the run. An attempt that already committed part of a revision through
-an `autocommit_block` is not replayed (`LockLossAfterCommit`), since Alembic stamps a revision
-only at its end.
+The release runner targets `head`, so each completed revision commits with its Alembic
+stamp. A retry reads the stored head and resumes with the first unapplied revision.
+Older and relative targets keep one outer transaction, so a refused downgrade rolls
+back its earlier steps. Standalone version-table setup commits in its outer transaction.
+If an autocommit block already committed part of the failed revision, a lock loss fails
+with `LockLossAfterCommit`. For older and relative targets, that replay guard covers the
+whole attempt. Any other error still fails the run.
 
 A migration that changes many trials in one statement queues one `score_refresh_queue` row
 per job, and the flush that follows fires the stored page flag trigger once per queued row.
