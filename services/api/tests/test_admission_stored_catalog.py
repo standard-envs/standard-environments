@@ -9,8 +9,10 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
+import test_run_groups_drafts as draft_fixtures
 from run_groups_api_support import (
     USER,
     _benchmark,
@@ -21,6 +23,7 @@ from run_groups_api_support import (
 )
 from test_gateway_catalog_reasoning import _intent
 from test_jobs_api import (  # noqa: F401  (task is a fixture)
+    ANTHROPIC_MODELS_BODY,
     _RecordingGatewayRouteLifecycle,
     _with_anthropic_byok,
     _with_gateway_registry,
@@ -69,9 +72,14 @@ from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
     unavailable_catalog,
 )
+from ge_core.adapters.provider_http_catalogs import AnthropicModelsCatalog
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.models.model_providers import MODEL_PROVIDERS
-from ge_core.ports.model_gateway import CatalogUnavailableReason, ModelCatalog
+from ge_core.ports.model_gateway import (
+    CatalogUnavailableReason,
+    FreshnessRequirement,
+    ModelCatalog,
+)
 from ge_core.ports.runner import RunStatus
 
 TIERED = "deepseek/deepseek-v4-flash"
@@ -1081,3 +1089,155 @@ async def test_an_own_key_price_miss_fetches_once_before_the_job_is_written(
         assert replay.json()["job_id"] == response.json()["job_id"]
         assert account_requests.open_transactions == [False]
         assert len(gateway.asked) == 1
+
+
+async def test_a_comparison_lists_same_provider_keys_before_refreshing_a_missing_quote(
+    client, api_app, session, users, bundle_storage, tmp_path
+) -> None:
+    """A fresh public row missing arm one's quote refreshes once after each exact key
+    was listed outside the request transaction, preserving each arm's own route."""
+    account_requests = _AccountListingRequests(session)
+    first_secret = "sk-ant-api03-test-key-A9x_Kd3Qw8Ex2mQw8Ex2m"
+    second_secret = "sk-ant-api03-test-key-B9y_Kd3Qw8Ex2mQw8Ex2m"
+    first_credential = await _with_anthropic_byok(
+        api_app, session, tmp_path, seen=account_requests
+    )
+    second_credential = await register_credential(
+        session,
+        api_app.state.services.secrets,
+        user_id=OWNER,
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="anthropic-second",
+        secret=second_secret,
+        salt="comparison-second-anthropic",
+    )
+    benchmark_id, [comparison_task] = await draft_fixtures._benchmark(
+        session, bundle_storage, count=1
+    )
+    draft = await draft_fixtures._draft(
+        session,
+        bundle_storage,
+        comparison_task,
+        {"instruction.md": b"Use the revised task.\n"},
+    )
+
+    listed_ids = {
+        first_secret: "claude-haiku-5-5",
+        second_secret: "claude-sonnet-5-5",
+    }
+    recorded = json.loads(ANTHROPIC_MODELS_BODY)
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Serve each credential only the model in its recorded account list."""
+        account_requests.append(request)
+        selected = listed_ids[request.headers["x-api-key"]]
+        return httpx.Response(
+            200,
+            json={
+                **recorded,
+                "data": [
+                    model for model in recorded["data"] if model["id"] == selected
+                ],
+            },
+        )
+
+    api_app.state.model_catalogs._sources["anthropic"] = AnthropicModelsCatalog(
+        MODEL_PROVIDERS["anthropic"],
+        api_app.state.services.secrets,
+        transport=httpx.AsyncClient(transport=httpx.MockTransport(respond)),
+    )
+
+    now = await database_now(session)
+    await store_platform_catalog(
+        session,
+        "openrouter",
+        _catalog(now, "anthropic/claude-sonnet-5.5", price="0.000003"),
+    )
+    await session.commit()
+    haiku_catalog = _catalog(now, "anthropic/claude-haiku-5.5", price="0.000007")
+    sonnet_catalog = _catalog(now, "anthropic/claude-sonnet-5.5", price="0.000013")
+    public = replace(
+        haiku_catalog,
+        models=(*haiku_catalog.models, *sonnet_catalog.models),
+        provider_total=2,
+    )
+    gateway = _Gateway(public)
+    api_app.state.model_catalogs._sources["openrouter"] = GatewayCatalogSource(
+        MODEL_PROVIDERS["openrouter"],
+        gateway,
+        stored=StoredPlatformCatalog(worker_sessions(session), "openrouter"),
+    )
+
+    shared_run = {"gateway": "litellm", "sandbox": {"provider": "docker"}}
+
+    def run(credential: UserCredential, model: str, task_drafts: dict | None = None):
+        """One exact own-key run arm on Goose."""
+        return {
+            **shared_run,
+            "targets": [{"harness": "goose", "provider_model_id": model}],
+            "credential_id": str(credential.credential_id),
+            **({"task_drafts": task_drafts} if task_drafts else {}),
+        }
+
+    body = {
+        "custom_benchmark_id": str(benchmark_id),
+        "selection": {"mode": "all"},
+        "idempotency_key": "same-provider-account-comparison",
+        "runs": [
+            run(
+                first_credential,
+                "anthropic/claude-haiku-5-5",
+                {str(comparison_task.task_id): draft_fixtures._pick(draft)},
+            ),
+            run(second_credential, "anthropic/claude-sonnet-5-5"),
+        ],
+    }
+
+    initial = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert initial is not None
+    assert [model["provider_model_id"] for model in initial.models] == [
+        "anthropic/claude-sonnet-5.5"
+    ]
+
+    response = await client.post(
+        "/run-groups/comparisons", json=body, headers=as_user(OWNER)
+    )
+
+    assert response.status_code == 202, response.text
+    assert [request.headers["x-api-key"] for request in account_requests] == [
+        first_secret,
+        second_secret,
+    ]
+    assert account_requests.open_transactions == [False, False]
+    assert gateway.asked == [FreshnessRequirement.ADMISSION_FRESH]
+    refreshed = await session.get(PlatformCatalog, "openrouter", populate_existing=True)
+    assert refreshed is not None and refreshed.observed_at > now
+    assert {model["provider_model_id"] for model in refreshed.models} == {
+        "anthropic/claude-haiku-5.5",
+        "anthropic/claude-sonnet-5.5",
+    }
+
+    routes = list(await session.scalars(sa.select(JobGatewayRoute)))
+    assert [
+        (
+            route.credential_id,
+            route.model,
+            route.input_cost_per_token,
+            route.output_cost_per_token,
+        )
+        for route in sorted(routes, key=lambda route: route.model)
+    ] == [
+        (
+            first_credential.credential_id,
+            "anthropic/claude-haiku-5-5",
+            0.000007,
+            0.000007,
+        ),
+        (
+            second_credential.credential_id,
+            "anthropic/claude-sonnet-5-5",
+            0.000013,
+            0.000013,
+        ),
+    ]
