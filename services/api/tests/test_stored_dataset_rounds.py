@@ -4,6 +4,7 @@ names every trial the rows depend on."""
 from __future__ import annotations
 
 import asyncio
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -22,7 +23,7 @@ from test_dataset_reads_api import (
     two_publications,  # noqa: F401  (fixture)
 )
 from test_leaderboard_versions import _complete_round, _first_alpha_tasks, _republish
-from test_owned_run_deletion_feedback import blocked_by, stop_tasks
+from test_owned_run_deletion_feedback import stop_tasks
 from test_round_lineage_root import _lineages
 
 from ge_api.db.session import SESSION_AUTOFLUSH
@@ -596,7 +597,7 @@ async def test_a_second_build_scores_after_the_first_commits(
     isolated_engine, monkeypatch, seeded: bool
 ) -> None:
     """A build that scored before another committed does not overwrite it: the second
-    waits for the header lock and scores what the first wrote, new header or old."""
+    scores only after the first commits and reads what it wrote, new header or old."""
     factory = async_sessionmaker(
         isolated_engine, expire_on_commit=False, autoflush=SESSION_AUTOFLUSH
     )
@@ -616,15 +617,17 @@ async def test_a_second_build_scores_after_the_first_commits(
         if seeded:
             await build_dataset_rounds(seeding, fixture.dataset)
         await seeding.commit()
-    entered, release = asyncio.Event(), asyncio.Event()
+    entered, release, second_scoring = asyncio.Event(), asyncio.Event(), asyncio.Event()
     calls: list[UUID] = []
     stale: list[int] = []
     original = stored_dataset_rounds.dataset_rounds_for_store
 
     async def paused_after_scoring(session, dataset_id):
-        """Hold the first build between its scoring and its writes."""
+        """Hold the first build between its scoring and its writes; flag the second."""
         first = not calls
         calls.append(dataset_id)
+        if not first:
+            second_scoring.set()
         built = await original(session, dataset_id)
         if first:
             stale.append(len(built.rounds))
@@ -641,8 +644,6 @@ async def test_a_second_build_scores_after_the_first_commits(
         stored_dataset_rounds, "dataset_rounds_for_store", paused_after_scoring
     )
     async with factory() as first, factory() as second, factory() as writer:
-        holder = await first.scalar(sa.text("SELECT pg_backend_pid()"))
-        waiter = await second.scalar(sa.text("SELECT pg_backend_pid()"))
         tasks = [asyncio.create_task(build(first))]
         try:
             await asyncio.wait_for(entered.wait(), 10)
@@ -658,7 +659,11 @@ async def test_a_second_build_scores_after_the_first_commits(
             await drain_score_queue(writer)
             await writer.commit()
             tasks.append(asyncio.create_task(build(second)))
-            waited = await blocked_by(SimpleNamespace(factory=factory), waiter, holder)
+            # One deadline, no repeated read: a second build that scores while the
+            # first holds the header reaches its scoring within milliseconds.
+            with suppress(TimeoutError):
+                await asyncio.wait_for(second_scoring.wait(), 1)
+            scored_while_held = second_scoring.is_set()
             release.set()
             await asyncio.wait_for(asyncio.gather(*tasks), 10)
         finally:
@@ -674,7 +679,56 @@ async def test_a_second_build_scores_after_the_first_commits(
 
     assert len(fresh.rounds) == stale[0] + 1
     assert rows == len(fresh.rounds)
-    assert waited, "the second build did not wait for the first"
+    assert not scored_while_held, (
+        "the second build scored while the first held the header"
+    )
+
+
+async def test_an_unattributed_run_is_stored_as_imported(session, users) -> None:
+    """A run with no submitter is stored as a share with no user and reads back as
+    "Imported" beside the named contributor, as the live board shows it."""
+    dataset = await _publication(
+        session, name="imported", seed="imported", task_count=3
+    )
+    tasks = [
+        await _member(session, dataset, ordinal=ordinal, seed="imported")
+        for ordinal in range(3)
+    ]
+    for position, submitter in enumerate((READER, READER, None)):
+        job = await _run(
+            session,
+            tasks[position],
+            status=RunStatus.SUCCEEDED,
+            submitted_by=submitter,
+        )
+        await _score(
+            session,
+            job,
+            tasks[position],
+            seed=f"imported-{position}",
+            config_version="1.0.0",
+            value=0.5,
+            finished_at=STARTED + timedelta(minutes=position),
+        )
+    await drain_score_queue(session)
+
+    await build_dataset_rounds(session, dataset)
+    payload = await session.scalar(
+        sa.select(StoredDatasetRoundRow.payload).where(
+            StoredDatasetRoundRow.dataset_id == dataset
+        )
+    )
+    live = await _live_board(session, None, dataset)
+    stored = await _stored_board(session, None, dataset)
+
+    assert payload is not None
+    assert sorted(payload["contributors"], key=lambda share: share["attributed"]) == [
+        {"user_id": None, "attributed": False, "task_count": 1},
+        {"user_id": READER, "attributed": True, "task_count": 2},
+    ]
+    shown = [share.model_dump() for share in stored.rows[0].contributors]
+    assert {"name": "Imported", "task_count": 1} in shown
+    assert _shown(stored) == _shown(live)
 
 
 async def test_a_listed_gap_is_where_a_visitor_differs(session, users) -> None:

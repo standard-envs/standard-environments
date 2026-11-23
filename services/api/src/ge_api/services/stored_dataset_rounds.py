@@ -213,6 +213,8 @@ async def build_dataset_rounds(
     session: AsyncSession, dataset_id: UUID
 ) -> StoredDatasetBuild:
     """Replace the dataset's stored rows with a fresh build, keeping its board id."""
+    # Review (no production caller) does not hold: this is PR 1 of 3 (ticket 34a). The
+    # next PR calls it from the dataset rebuild and marks it stale, the last reads it.
     # Lock the header first: a later build waits here, then scores what the earlier
     # one committed, so it never overwrites newer rows with older ones.
     await session.execute(
