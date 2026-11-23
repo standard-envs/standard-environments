@@ -105,6 +105,27 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
             "a",
             text=None,
         )
+        # A verifier failure is no agent failure, so B's retry of one holds the root's
+        # cut copy and A's retry of that gets the text back.
+        ids["verifier_mid"] = _stored(
+            session,
+            _job(session, "b", retry_of_trial_id=ids["source"]),
+            "b",
+            phase="verifier",
+            text="grader crashed",
+        )
+        ids["verifier_cut"] = _stored(
+            session,
+            _job(session, "b", retry_of_trial_id=ids["verifier_mid"]),
+            "b",
+            text=None,
+        )
+        ids["verifier_back"] = _stored(
+            session,
+            _job(session, "a", retry_of_trial_id=ids["verifier_cut"]),
+            "a",
+            text=None,
+        )
         # A row with a text of its own is not a cut copy.
         ids["own"] = _stored(
             session,
@@ -143,6 +164,9 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
         "code_root": TEXT,
         "distinct_mid": "ValueError: B's own",
         "distinct_back": "<absent>",
+        "verifier_mid": "grader crashed",
+        "verifier_cut": "<absent>",
+        "verifier_back": TEXT,
         "own": "ValueError: its own",
         "job_back": "<absent>",
     }
@@ -188,7 +212,11 @@ def test_the_upgrade_restores_only_the_owners_cut_copies(database_url) -> None:
 
             command.upgrade(config, "head")
 
-            assert before == expected | {"back": "<absent>", "graded_back": CUT}
+            assert before == expected | {
+                "back": "<absent>",
+                "graded_back": CUT,
+                "verifier_back": "<absent>",
+            }
             assert _stored_messages(engine, ids) == expected
             assert _payloads(engine, ids) == payloads
         finally:
@@ -219,7 +247,7 @@ def test_a_restore_pass_changes_each_row_once_across_batches(database_url) -> No
                     after, changed, rounds = last, changed + count, rounds + 1
 
             assert rounds > 2
-            assert changed == 2
+            assert changed == 3
             assert _stored_messages(engine, ids) == expected
             assert _payloads(engine, ids) == payloads
         finally:

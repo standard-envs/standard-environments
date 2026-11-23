@@ -77,19 +77,29 @@ WITH RECURSIVE batch AS (
       AND rt.harbor_payload #>> '{_ge_attempt_failure,code}'
           = t.harbor_payload #>> '{_ge_attempt_failure,code}'
       AND jsonb_typeof(rt.harbor_payload #> '{_ge_attempt_failure,message}') = 'string'
+      -- Review finding shown invalid: an own failure of the same code with no text,
+      -- or a counted type alone, is stored as a cut copy is, so no row tells them
+      -- apart; it has no text to lose, and its submitter reads the failure their own
+      -- run began with.
       AND coalesce(
           split_part(rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
           = t.harbor_payload #>> '{_ge_attempt_failure,message}', true)
-      -- A trial between them that failed on a text of its own makes the copy its.
+      -- A trial between them that failed in the agent on a text of its own makes the
+      -- copy its, as `uncut` reads it (a verifier failure does not count).
       AND NOT EXISTS (
           SELECT 1 FROM trials m
           WHERE m.trial_id = ANY(o.path) AND m.trial_id NOT IN (o.start_id, o.root_id)
-            AND NOT coalesce(
-                m.harbor_payload #>> '{_ge_attempt_failure,message}' IN (
-                    rt.harbor_payload #>> '{_ge_attempt_failure,message}',
-                    split_part(
-                        rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
-                ), true)
+            AND m.harbor_payload #>> '{_ge_attempt_failure,phase}' = 'agent'
+            AND m.harbor_payload #>> '{_ge_attempt_failure,message}' IS NOT NULL
+            AND m.harbor_payload #>> '{_ge_attempt_failure,message}'
+                <> rt.harbor_payload #>> '{_ge_attempt_failure,message}'
+            AND m.harbor_payload #>> '{_ge_attempt_failure,message}' IS DISTINCT FROM (
+                CASE WHEN split_part(
+                    rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
+                    = ANY(CAST(:graded AS text[]))
+                THEN split_part(
+                    rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
+                END)
       )
     RETURNING t.trial_id
 )
