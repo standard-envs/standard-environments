@@ -84,6 +84,9 @@ def upgrade() -> None:
     for table, subjects, columns in _tables(WATCHED[0][1], WATCHED[1][1]):
         op.execute(_function(table, subjects, columns))
         # Neither table had a watched column, so neither had an update trigger.
+        # Postgres refuses transition tables with a column list, so the statement
+        # trigger fires on every UPDATE; the function's anti-join still wakes only
+        # rows whose watched columns moved.
         op.execute(
             f"""CREATE TRIGGER live_run_group_retry_update
                 AFTER UPDATE ON {table} REFERENCING OLD TABLE AS retry_old

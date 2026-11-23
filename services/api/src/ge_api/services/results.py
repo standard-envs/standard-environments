@@ -2035,7 +2035,15 @@ async def ingest_trial_result(
     )
     # One count read for the source, shared by the failure check and the proof below.
     reused_counts: Mapping[UUID, int] = {}
-    if lineage is not None and grading_only:
+    read_counts = False
+    if (
+        lineage is not None
+        and grading_only
+        and (
+            evidence.agent_record is not None
+            or not has_provenance_decision(lineage.source_agent_provenance)
+        )
+    ):
         proof_job_id = lineage.source_agent_job_id
         if proof_job_id is None and lineage.retry_of_trial_id is not None:
             parent = await session.get(Trial, lineage.retry_of_trial_id)
@@ -2047,6 +2055,7 @@ async def ingest_trial_result(
         ]
         if counted:
             reused_counts = await source_job_trial_counts(session, counted)
+            read_counts = True
     source_failure = (
         await _regrade_source_failure(
             session,
@@ -2058,7 +2067,7 @@ async def ingest_trial_result(
             trial_result=scrubbed_trial,
             reward_errors=reward_errors,
             scored_error=scored_error,
-            source_counts=reused_counts or None,
+            source_counts=reused_counts if read_counts else None,
         )
         if grading_only and lineage is not None
         else None
