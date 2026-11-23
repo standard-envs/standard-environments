@@ -3769,6 +3769,9 @@ it, since the calculator reads a task through `Trial.task_id` and an imported Ha
 have a trial naming a task while its submission names none. Each insert into `run_list_asks` carries
 `asked_in = pg_current_xact_id()` under `UNIQUE (job_id, asked_in)` with
 `ON CONFLICT DO NOTHING`, so a commit asks once per run, and it sends `queue:run-list`.
+The generated-origin backfill runs before the tasks ask starts watching the mark.
+A mark change addresses the task's existing runs and the groups holding it, the same
+scope as the retained origin ask. Both writes in a normal fork share one transaction.
 Production's widest reach is 62 runs for one task family, 460 for one run group and 2,948 for
 one dataset's pinned tasks. The migration copies the registry as it stood (frozen SQL, asking
 for nothing), and `test_run_list_rows.py` fails when either copy changes alone. Its guard test

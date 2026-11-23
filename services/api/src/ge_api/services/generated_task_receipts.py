@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from types import MappingProxyType
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import Task
 from ge_api.db.tables.skill2env import Skill2EnvGeneration, Skill2EnvTaskOrigin
 from ge_api.services.task_storage import task_storage_reachable
@@ -44,28 +45,37 @@ async def _read_evidence(storage: ObjectStorage, digest: str) -> dict:
     return json.loads(await read_entry(storage, entry, cap=1024 * 1024))
 
 
+async def marked_generated_origins(
+    session: AsyncSession, task_ids: Collection[UUID]
+) -> dict[UUID, Skill2EnvTaskOrigin | None]:
+    """Select generated versions by their mark and include their retained receipts."""
+    rows = await session.execute(
+        sa.select(Task.task_id, Skill2EnvTaskOrigin)
+        .outerjoin(Skill2EnvTaskOrigin, Skill2EnvTaskOrigin.task_id == Task.task_id)
+        .where(
+            Task.task_id == sa.any_(uuid_array(task_ids)),
+            Task.generated_origin.is_not(None),
+        )
+    )
+    return {task_id: origin for task_id, origin in rows}
+
+
 async def runtime_validated_tasks(
     session: AsyncSession, tasks: Sequence[tuple[UUID, str | None]]
 ) -> dict[tuple[UUID, str | None], bool]:
-    """Read generated origins once and apply exact receipts to every subject."""
+    """Read marked tasks once and apply exact receipts to every subject."""
     if not tasks:
         return {}
-    origins = {
-        origin.task_id: origin
-        for origin in await session.scalars(
-            sa.select(Skill2EnvTaskOrigin).where(
-                Skill2EnvTaskOrigin.task_id.in_({task_id for task_id, _ in tasks})
-            )
-        )
-    }
+    origins = await marked_generated_origins(session, {task_id for task_id, _ in tasks})
     return {
         (task_id, digest): (
-            origin.digest == digest
+            (origin := origins[task_id]) is not None
+            and origin.digest == digest
             and origin.validated_at is not None
             and origin.evidence_digest is not None
         )
         for task_id, digest in tasks
-        if (origin := origins.get(task_id)) is not None
+        if task_id in origins
     }
 
 

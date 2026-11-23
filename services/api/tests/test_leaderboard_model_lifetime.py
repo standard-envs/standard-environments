@@ -294,6 +294,7 @@ async def test_reader_demotion_changes_that_readers_next_read(session, users):
     )
     session.add(generation)
     await session.flush()
+    private_tasks[0].generated_origin = "unapproved"
     session.add(
         Skill2EnvTaskOrigin(
             task_id=private_tasks[0].task_id,

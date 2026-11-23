@@ -43,7 +43,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import (
     CustomBenchmark,
     CustomBenchmarkTask,
-    Skill2EnvTaskOrigin,
     Task,
     TaskDraft,
 )
@@ -333,10 +332,12 @@ async def fork_task(
 async def fork_state(session: AsyncSession, fork: Task, parent: Task) -> ReviewState:
     """Accepted from an accepted parent, as accepted state opens source builds, unless
     a generated origin needs its own approval; a draft otherwise, having no gate row."""
-    origin = await session.get(Skill2EnvTaskOrigin, fork.task_id)
+    mark = await session.scalar(
+        sa.select(Task.generated_origin).where(Task.task_id == fork.task_id)
+    )
     return (
         ReviewState.ACCEPTED
-        if parent.state is ReviewState.ACCEPTED and origin is None
+        if parent.state is ReviewState.ACCEPTED and mark is None
         else ReviewState.DRAFT
     )
 

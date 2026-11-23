@@ -9,9 +9,8 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, User
+from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task, User
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
-from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkInvalid,
     CustomBenchmarkNotFound,
@@ -55,10 +54,10 @@ async def require_approved_members(
         sa.select(
             sa.exists().where(
                 sa.or_(
-                    Skill2EnvTaskOrigin.task_id.in_(members),
-                    Skill2EnvTaskOrigin.task_id.in_(list(adding)),
+                    Task.task_id.in_(members),
+                    Task.task_id.in_(list(adding)),
                 ),
-                Skill2EnvTaskOrigin.security_approved_at.is_(None),
+                Task.generated_origin == "unapproved",
             )
         )
     )

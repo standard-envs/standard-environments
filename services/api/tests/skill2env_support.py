@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import UUID, uuid4
 
+import sqlalchemy as sa
+
 from ge_api.db.tables import JobSubmission, Task
 from ge_api.db.tables.skill2env import (
     Skill2EnvGeneration,
@@ -178,6 +180,7 @@ async def generated_task(session, users=None) -> Task:
         contributor_id=OWNER,
         visibility=TaskVisibility.PRIVATE,
         state=ReviewState.DRAFT,
+        generated_origin="unapproved",
     )
     session.add(task)
     await session.flush()
@@ -192,6 +195,22 @@ async def generated_task(session, users=None) -> Task:
     )
     await session.flush()
     return task
+
+
+async def stamp_historical_unapproved_tasks(session, *tasks: Task) -> None:
+    """Reproduce the backfill for historical rows already public or accepted."""
+    async with session.begin_nested():
+        await session.execute(
+            sa.text("ALTER TABLE tasks DISABLE TRIGGER trg_skill2env_task")
+        )
+        await session.execute(
+            sa.update(Task)
+            .where(Task.task_id.in_([task.task_id for task in tasks]))
+            .values(generated_origin="unapproved")
+        )
+        await session.execute(
+            sa.text("ALTER TABLE tasks ENABLE TRIGGER trg_skill2env_task")
+        )
 
 
 async def accepted_parent(
@@ -221,6 +240,7 @@ async def accepted_parent(
             candidates=[candidate(parent, evidence.digest)],
             completed_at=datetime.now(UTC),
         )
+        parent.generated_origin = "approved"
         session.add(
             Skill2EnvTaskOrigin(
                 task_id=parent.task_id,

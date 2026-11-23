@@ -875,7 +875,7 @@ async def apply_prepared_update(
     # The privatising trigger ran inside the database; read back what it stored.
     await session.refresh(new)
     # An owner's edit makes a draft, as a private save does; an all-origin version takes
-    # the origin's state, through the Skill2Env origin row the insert trigger copied.
+    # the stored generated-origin mark set by the insert trigger.
     new.state = (
         ReviewState.DRAFT if prepared.owned else await fork_state(session, new, target)
     )

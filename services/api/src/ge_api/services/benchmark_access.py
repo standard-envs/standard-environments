@@ -22,7 +22,6 @@ from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmark,
     CustomBenchmarkTask,
 )
-from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.task_access import (
     benchmark_grant as benchmark_grant,
 )
@@ -134,15 +133,16 @@ def private_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
 def unapproved_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
     """A group holding a generated task whose security review has not passed, which no
     one but the benchmark's owner may read."""
+    generated = aliased(Task)
     return (
         sa.select(1)
         .select_from(RunGroupTask)
-        .join(Skill2EnvTaskOrigin, Skill2EnvTaskOrigin.task_id == RunGroupTask.task_id)
+        .join(generated, generated.task_id == RunGroupTask.task_id)
         .where(
             RunGroupTask.group_id == group.group_id,
-            Skill2EnvTaskOrigin.security_approved_at.is_(None),
+            generated.generated_origin == "unapproved",
         )
-        .correlate_except(RunGroupTask, Skill2EnvTaskOrigin)
+        .correlate_except(RunGroupTask, generated)
         .exists()
     )
 

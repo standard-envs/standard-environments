@@ -931,7 +931,8 @@ Publishing gives every signed-in account a View grant on the benchmark, plus run
 members (`okf/datasets/custom-benchmarks.md`, Publishing). Anyone signed in can then run another user's tasks
 on their own credentials, so a malicious member could try to read what the agent environment holds. Only
 admins publish today; an owner's request will need a security scan before approval. Publishing refuses
-unapproved generated members, and owner-only and draft groups stay private. Signed-out visitors get nothing.
+unapproved generated members by their task's `generated_origin` mark, and owner-only and
+draft groups stay private. Signed-out visitors get nothing.
 Publish and unpublish clear cached stream grants on every replica. For a repository-kept benchmark, every
 reader's Prompts reads fetch the repository's declared prompt files with the owner's GitHub App installation
 token; `read_prompt_file` serves no other path. Archiving or deleting a published benchmark closes it to

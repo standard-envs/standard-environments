@@ -530,6 +530,8 @@ them from the rows that already exist; `okf/architectures/live-events.md` descri
 - It also counts each `PLUGIN_USE_SOURCES` row's launches and in-flight work. The sources are
   run plugins in `analyses` (an upload has no `agent`), chats in `task_qa_sessions`, and
   `skill2env_generations`.
+- The generated-origin migration adds the task mark and keeps the legacy tables
+  readable from Migrate through Deploy. The lineage writer keeps both records in step.
 - It returns counts only, never task names, run rows or trajectories. For every other viewer
   the `/runs/active` "no global activity projection" ruling stands.
 - The page counts launches over the last 7 or 30 days. While a new window's read is in flight,

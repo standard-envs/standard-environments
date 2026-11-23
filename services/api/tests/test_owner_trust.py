@@ -249,6 +249,7 @@ async def test_a_skill2env_generated_version_is_refused_trust(
     task_id = await upload(client, on_demand_bundle(tmp_path / "b"))
     task = await session.get(Task, UUID(task_id))
     generation = await add_generation(session, "dev-contributor")
+    task.generated_origin = "unapproved"
     session.add(
         Skill2EnvTaskOrigin(
             task_id=task.task_id,

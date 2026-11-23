@@ -824,6 +824,12 @@ keep lineage and require new approval; parent security approval is not copied.
 Database listing/RFQ publication guards prevent an unapproved generated lineage
 from becoming public.
 
+The D1 cutover stamps `tasks.generated_origin` from the retained origin rows.
+`NULL` identifies an ordinary version and the two stored values record approval.
+Visibility checks and the database publication guards read the mark. The existing
+lineage trigger writes both the successor's origin row and its unapproved mark
+in the same transaction. Old API workers can still read origin rows during deployment.
+
 Benchmark append pins the exact owned task version without a preliminary fork.
 Sorted task locks precede the benchmark lock, matching private-save membership
 updates; ownership and live benchmark state are checked under those locks even

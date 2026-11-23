@@ -618,7 +618,7 @@ async def test_an_update_of_a_generated_fork_awaits_its_own_approval(
     await session.execute(
         sa.update(Task)
         .where(Task.task_id == UUID(newer_id))
-        .values(state=ReviewState.ACCEPTED)
+        .values(state=ReviewState.ACCEPTED, generated_origin="approved")
     )
 
     applied = await _update(client, fork_id)

@@ -6,6 +6,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from skill2env_support import stamp_historical_unapproved_tasks
 from test_custom_benchmarks_api import (
     BODY,
     OWNER,
@@ -305,7 +306,7 @@ async def _awaiting_review(session, task, job) -> None:
             generation_id=generation.generation_id,
         )
     )
-    await session.flush()
+    await stamp_historical_unapproved_tasks(session, task)
 
 
 async def test_publish_refuses_an_unapproved_generated_member(

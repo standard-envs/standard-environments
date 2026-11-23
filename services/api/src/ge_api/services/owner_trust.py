@@ -19,7 +19,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
-    Skill2EnvTaskOrigin,
     Task,
     TaskOwnerTrust,
     ValidityGateResult,
@@ -84,7 +83,10 @@ async def trust_task(
         )
     if task.state is ReviewState.ACCEPTED:
         raise TrustRefused("an accepted version already builds its images on demand")
-    if await session.get(Skill2EnvTaskOrigin, task.task_id) is not None:
+    generated = await session.scalar(
+        sa.select(Task.generated_origin).where(Task.task_id == task.task_id)
+    )
+    if generated is not None:
         # Admission checks a generated version's receipts first and never reaches trust.
         raise TrustRefused("a Skill2Env-generated version runs after revalidation")
     gate = await session.get(ValidityGateResult, task.task_id)

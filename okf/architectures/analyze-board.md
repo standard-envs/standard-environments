@@ -393,6 +393,10 @@ A dataset group's board is calculated again when:
   marking a trial owner-only and approving a Skill2Env task's security review each queue
   the family.
 
+The reader takes generated approval from `tasks.generated_origin`. D1 mirrors the
+existing decision without changing which trials can count. The retained origin
+triggers still provide the score queue's notification during this rollout.
+
 Migration `20261027_public_analyze_boards` queued every scored family, so the first
 start-up pass after it stores every public board and rebuilds each custom board with the
 trial lists Export reads.

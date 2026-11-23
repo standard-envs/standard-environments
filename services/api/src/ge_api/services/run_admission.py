@@ -9,9 +9,9 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.base import uuid_array
 from ge_api.db.tables import Skill2EnvTaskOrigin, Task
 from ge_api.schemas import RunAdmission, RunReadinessRead
+from ge_api.services.generated_task_receipts import marked_generated_origins
 from ge_api.services.owner_trust import TRUSTABLE_VISIBILITY, author_scoped_tasks
 from ge_core.harbor.image_sources import POLICY as ON_DEMAND
 from ge_core.models.review import ReviewState
@@ -23,12 +23,16 @@ def source_build_admitted(state: ReviewState, trusted_runtime: bool) -> bool:
     return state is ReviewState.ACCEPTED or trusted_runtime
 
 
-def _generated(origin: Skill2EnvTaskOrigin, task: Task) -> RunReadinessRead:
+def _generated(origin: Skill2EnvTaskOrigin | None, task: Task) -> RunReadinessRead:
     """A Skill2Env version's readiness from its receipts alone."""
     # Not verified against the evidence blob: that is one storage read per listed row,
     # so a creation-only receipt reads runnable with a reason, and the launch verifies
     # the blob (`runnable_generated_tasks`) before it admits the run.
-    if origin.digest == task.digest and origin.evidence_digest is not None:
+    if (
+        origin is not None
+        and origin.digest == task.digest
+        and origin.evidence_digest is not None
+    ):
         if origin.validated_at is not None:
             return RunReadinessRead(runnable=True, admission=RunAdmission.GENERATED)
         return RunReadinessRead(
@@ -58,10 +62,7 @@ def admitted_by_columns() -> sa.ColumnElement[bool]:
     cannot read a receipt per row; a generated task reads as not admitted."""
     return sa.and_(
         Task.archive_digest.is_not(None),
-        ~sa.select(Skill2EnvTaskOrigin.task_id)
-        .where(Skill2EnvTaskOrigin.task_id == Task.task_id)
-        .correlate(Task)
-        .exists(),
+        Task.generated_origin.is_(None),
         sa.or_(
             Task.state == ReviewState.ACCEPTED,
             sa.and_(
@@ -83,26 +84,17 @@ async def run_readiness(
         return {}
     versions = [(task.task_id, task.digest) for task in tasks]
     trusted = await author_scoped_tasks(session, versions)
-    origins = {
-        origin.task_id: origin
-        for origin in await session.scalars(
-            sa.select(Skill2EnvTaskOrigin).where(
-                Skill2EnvTaskOrigin.task_id
-                == sa.any_(uuid_array(task.task_id for task in tasks))
-            )
-        )
-    }
+    origins = await marked_generated_origins(session, [task.task_id for task in tasks])
     readiness: dict[UUID, RunReadinessRead] = {}
     for task in tasks:
-        origin = origins.get(task.task_id)
         if task.archive_digest is None:
             read = RunReadinessRead(
                 runnable=False,
                 admission=RunAdmission.NO_BUNDLE,
                 reason="the version has no stored bundle to run",
             )
-        elif origin is not None:
-            read = _generated(origin, task)
+        elif task.task_id in origins:
+            read = _generated(origins[task.task_id], task)
         elif task.runtime_image_policy != ON_DEMAND and _runtime_indexed(task):
             read = RunReadinessRead(runnable=True, admission=RunAdmission.IMAGE)
         elif task.state is ReviewState.ACCEPTED:

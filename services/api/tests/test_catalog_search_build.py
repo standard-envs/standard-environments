@@ -195,7 +195,7 @@ async def test_each_field_holds_what_its_path_reads(
 
 
 def test_every_task_column_the_index_reads_notifies() -> None:
-    """A column the builder starts reading must join the trigger list."""
+    """Every read column has a notice, including the retained origin-table notice."""
     read = {
         element.name
         for element in visitors.iterate(task_rows())
@@ -204,9 +204,13 @@ def test_every_task_column_the_index_reads_notifies() -> None:
     migration = (
         Path(__file__).parents[1] / "migrations/versions/20261109_catalog_search.py"
     )
-    assert read - {"task_id"} <= set(
-        word.strip(' ",()\n') for word in migration.read_text().split()
-    )
+    source = migration.read_text()
+    assert "generated_origin" in read
+    # In D1 the mark mirrors its origin, whose retained trigger still announces it.
+    assert '"skill2env_task_origins",' in source
+    assert read - {"task_id", "generated_origin"} <= {
+        word.strip(' ",()\n') for word in source.split()
+    }
 
 
 class _Storage:

@@ -78,6 +78,8 @@ it is or was `benchmark`, and a row in a table that names a task fires when that
 shared starts no build, which matters because production creates up to 269 private tasks a day. The
 `tasks` trigger names the columns the builder reads, and
 `test_every_task_column_the_index_reads_notifies` fails when that list falls behind.
+The builder reads `tasks.generated_origin` for generated-task admission. In D1 the
+mark mirrors its origin row, and the retained origin-table trigger provides the notice.
 
 The API starts `CatalogSearchIndexWorkflow` with one ID per deployment and an `ask` signal, so there
 is one builder however many replicas ask, and a stack sharing the Temporal namespace cannot join it. It waits 60 s so a burst shares one snapshot, then the

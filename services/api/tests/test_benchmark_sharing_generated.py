@@ -2,6 +2,7 @@
 
 import pytest
 import sqlalchemy as sa
+from skill2env_support import stamp_historical_unapproved_tasks
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group, _trial
 
 from ge_api.db.tables import (
@@ -43,6 +44,7 @@ async def test_unapproved_generated_member_refuses_new_share(
             generation_id=generation.generation_id,
         )
     )
+    await stamp_historical_unapproved_tasks(session, tasks[0])
     await session.execute(
         sa.update(User)
         .where(User.user_id == STRANGER)
