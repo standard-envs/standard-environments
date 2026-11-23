@@ -2063,13 +2063,9 @@ async def ingest_trial_result(
             or not has_provenance_decision(lineage.source_agent_provenance)
         )
     ):
-        proof_job_id = lineage.source_agent_job_id
-        if proof_job_id is None and lineage.retry_of_trial_id is not None:
-            parent = await session.get(Trial, lineage.retry_of_trial_id)
-            proof_job_id = parent.job_id if parent is not None else None
         counted = [
             job_id
-            for job_id in (proof_job_id, lineage.source_job_id)
+            for job_id in (lineage.source_agent_job_id, lineage.source_job_id)
             if job_id is not None
         ]
         if counted:
