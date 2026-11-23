@@ -59,6 +59,8 @@ function byKey(inventory) {
 
 /** A temp repo tree holding `document`, `marks`, one data file and any `extra` files, as `run` reads it. */
 function tree(document, marks = FIXTURE_MARKS, extra = {}) {
+  // Review finding shown invalid: `tmpdir()` reads `TMPDIR`, which the gate points at its own cache folder
+  // (`use_gate_temp_dir` in scripts/run_touched_tests.py); web/scripts/extract-trials.test.mjs does the same.
   const root = mkdtempSync(join(tmpdir(), "ge-rest-inventory-"));
   ROOTS.push(root);
   const files = {
@@ -117,6 +119,38 @@ describe("buildInventory", () => {
       "/y": "api-read",
     });
     expect(inventory.unresolved).toEqual([{ file: "src/data/x.ts", text: "`/x${tail}`" }]);
+  });
+
+  it("reads a ${} as each string literal its type allows and leaves any other string as {}", () => {
+    const post = (path) => [path, { post: operation(path, { responses: { 200: JSON_BODY } }) }];
+    const document = {
+      paths: Object.fromEntries(
+        ["publish", "unpublish", "cancel", "pause", "resume", "other"].map((action) => post(`/x/{id}/${action}`)),
+      ),
+    };
+    const sources = [
+      {
+        file: "src/data/flip.ts",
+        text: 'export const flip = (id: string, on: boolean) => send(`/x/${id}/${on ? "publish" : "unpublish"}`, { method: "POST" });',
+      },
+      {
+        file: "src/data/control.ts",
+        text: 'export const control = (id: string, action: "cancel" | "pause") => send(`${API_BASE_URL}/x/${id}/${action}`, { method: "POST" });',
+      },
+      { file: "src/data/loose.ts", text: "export const loose = (id: string, tail: string) => send(`/x/${id}/${tail}`);" },
+    ];
+
+    const inventory = buildInventory({ openapi: document, marks: { tags: {}, routes: {} }, sources });
+
+    expect(Object.fromEntries(inventory.rows.map((row) => [row.path, row.files]))).toEqual({
+      "/x/{id}/cancel": ["src/data/control.ts"],
+      "/x/{id}/other": [],
+      "/x/{id}/pause": ["src/data/control.ts"],
+      "/x/{id}/publish": ["src/data/flip.ts"],
+      "/x/{id}/resume": [],
+      "/x/{id}/unpublish": ["src/data/flip.ts"],
+    });
+    expect(inventory.unresolved).toEqual([{ file: "src/data/loose.ts", text: "`/x/${id}/${tail}`" }]);
   });
 
   it("reads a GET with a typed JSON success as a read even beside a bodyless success", () => {
@@ -191,8 +225,11 @@ describe("run", () => {
     expect(first.split("\n").filter((line) => line.includes('"method"'))).toHaveLength(8);
   });
 
-  it("leaves out a fixture file that names a route", () => {
-    const sample = { "web/src/data/sample.fixture.ts": 'export const route = "/other";' };
+  it("leaves out fixture and test-support files that name a route", () => {
+    const sample = {
+      "web/src/data/sample.fixture.ts": 'export const route = "/other";',
+      "web/src/data/test-support.ts": 'export const route = "/other";',
+    };
     const paths = tree(fixtureDocument(), FIXTURE_MARKS, sample);
 
     run({ ...paths, check: false });

@@ -36,17 +36,17 @@ A POST that only reads and does not end in `/preview` is labelled `write` until 
 
 ## Call sites
 
-The scan parses each non-test `.ts` and `.tsx` file under `web/src/data` (not `__fixtures__`, `*.test.*`, `*.test-support.*` or `*.fixture.*`) and takes every string or template literal that starts with `/`. `${x}` reads as `{}`, a leading base URL (an identifier ending in `BASE_URL`, such as `${API_BASE_URL}`) is dropped, and everything from `?` on is ignored. A template that opens with any other expression, such as `${taskPath(id)}/open`, is not read. The literal reaches an operation when its path equals the operation's with each `{name}` read as `{}`.
+The scan parses each non-test `.ts` and `.tsx` file under `web/src/data` (not `__fixtures__` or a `test`, `test-support` or `fixture` file, as in `x.test.ts` or `test-support.ts`) and takes every string or template literal that starts with `/`. A `${x}` reads as each string literal its type allows, such as the two branches of a conditional or a parameter typed `"cancel" | "pause"`, so one literal can read as several paths. Any other `${x}` reads as `{}`. The scan types each file by itself and follows no imports, so a type declared in another file reads as `{}`. A leading base URL (an identifier ending in `BASE_URL`, such as `${API_BASE_URL}`) is dropped, and everything from `?` on is ignored. A template that opens with any other expression, such as `${taskPath(id)}/open`, is not read. The literal reaches an operation when its path equals the operation's with each `{name}` read as `{}`.
 
 When the call passes an object with a string `method:`, only operations with that method are reached. With none, every operation at the path is reached, so a file that only reads can appear on a PUT row. A row's `files` says a data file names the route; it does not say which page loads that file.
 
 A literal ending in a glued `${...}` (`/settings${path}`) reaches every operation at the path without it and every operation below it, so the routes a helper builds show their caller. The scan cannot tell which of them the helper calls, so such a file can sit on rows it never reaches.
 
-`unresolved` lists the calls the scan cannot settle: each glued literal, and a literal whose first segment is an API segment but whose path matches no operation. A route reached only through a path built elsewhere, such as `${base}/x`, can still have no `files` entry and read as `api-read`. `unresolved` fails nothing.
+`unresolved` lists the calls the scan cannot settle: each glued literal, and a literal with a path it can read as whose first segment is an API segment but which matches no operation. A route reached only through a path built elsewhere, such as `${base}/x`, can still have no `files` entry and read as `api-read`. `unresolved` fails nothing.
 
 ## Drift
 
-`--check` fails only when the committed file differs from a fresh run. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.
+`--check` fails when the committed file differs from a fresh run, and stops with an error before comparing when a mark names an unknown kind. A new route fails nothing by itself. Regenerating writes its row, `unreviewed` when no rule covers it.
 
 `web/scripts/rest-inventory.test.mjs` runs the check on the repo and names `services/api/openapi.json`, so the pre-push hook selects it when that file changes (`web_readers` in `scripts/run_touched_tests.py`). `make contracts-openapi` fails a push that changes `services/api/` or `packages/` without regenerating the document (`contract_targets` in the same script). A changed path under `web/` runs the whole web vitest suite in the gate (`full_web` in the same script), and `web/vitest.config.mts` includes `scripts/**/*.test.mjs`, so a `web/src/data` or marks edit runs this test too. All of these run only in the pre-push gate, so a `--no-verify` push skips them.
 

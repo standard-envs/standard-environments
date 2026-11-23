@@ -14,7 +14,7 @@ const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const HTTP_METHODS = ["get", "post", "put", "patch", "delete", "head", "options", "trace"];
 const WRITES = ["POST", "PUT", "PATCH", "DELETE"];
 const SOURCE_FILE = /\.tsx?$/;
-const TEST_SOURCE = /\.(test|test-support|fixture)\.tsx?$/;
+const TEST_SOURCE = /(^|\.)(test|test-support|fixture)\.tsx?$/;
 export const MARK_KINDS = ["read", "write", "file-or-stream", "external"];
 
 /** An OpenAPI path with each `{name}` made `{}`, the form a call's template path takes. */
@@ -61,12 +61,40 @@ function startsWithBase(node) {
   return node.head.text === "" && named && first.literal.text.startsWith("/");
 }
 
-/** The text of a string or template literal, with `${x}` as `{}` and a leading base URL dropped. */
-function pathText(node) {
-  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
-  if (!ts.isTemplateExpression(node)) return null;
-  const text = node.head.text + node.templateSpans.map((span) => `{}${span.literal.text}`).join("");
-  return startsWithBase(node) ? text.slice(2) : text;
+/** The string literals the type of `expression` allows, or `{}` for a value that can be any other string. */
+function literalsOf(checker, expression) {
+  const type = checker.getTypeAtLocation(expression);
+  const members = type.isUnion() ? type.types : [type];
+  return members.every((member) => member.isStringLiteral()) ? members.map((member) => member.value) : ["{}"];
+}
+
+/** The paths a string or template literal can read as: each `${x}` becomes `literalsOf` its type, a leading base URL drops. */
+function pathTexts(checker, node) {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text];
+  if (!ts.isTemplateExpression(node)) return [];
+  const base = startsWithBase(node);
+  return node.templateSpans.reduce((texts, span, index) => {
+    const parts = base && index === 0 ? [""] : literalsOf(checker, span.expression);
+    return texts.flatMap((text) => parts.map((part) => `${text}${part}${span.literal.text}`));
+  }, [node.head.text]);
+}
+
+/** A program over `sources` ({file, text}) that follows no imports, so a type reads only what its file declares. */
+function programOf(sources) {
+  const files = new Map(
+    sources.map(({ file, text }) => [
+      `/${file}`,
+      ts.createSourceFile(`/${file}`, text, ts.ScriptTarget.Latest, true),
+    ]),
+  );
+  const host = {
+    ...ts.createCompilerHost({}),
+    getSourceFile: (name) => files.get(name),
+    fileExists: (name) => files.has(name),
+    getCurrentDirectory: () => "/",
+  };
+  const options = { noResolve: true, noLib: true, types: [], target: ts.ScriptTarget.Latest };
+  return ts.createProgram({ rootNames: [...files.keys()], options, host });
 }
 
 /** The `method:` string in an object argument of the call that `node` is an argument of. */
@@ -87,14 +115,12 @@ function methodNamed(node) {
   return null;
 }
 
-/** Each path literal in `text` as {path, glued, text, method}; `glued` marks a `${}` joined to the end. */
-function callSites(file, text) {
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+/** Each path literal in `source` as {path, glued, text, method}; `glued` marks a `${}` joined to the end. */
+function callSites(checker, source) {
   const found = [];
-  /** Collect the path literals at and under `node`. */
+  /** Collect the path literals at and under `node`, one site for each text a `${x}` can read as. */
   function visit(node) {
-    const raw = pathText(node);
-    if (raw?.startsWith("/")) {
+    for (const raw of pathTexts(checker, node).filter((text) => text.startsWith("/"))) {
       const path = raw.split("?")[0];
       const glued = /[^/]\{\}$/.test(path);
       found.push({
@@ -118,10 +144,12 @@ function attribute(sources, rows) {
   const shaped = rows.map((row) => ({ row, at: shape(row.path) }));
   const roots = new Set(rows.map((row) => row.path.split("/")[1]));
   const unresolved = [];
+  const program = programOf(sources);
+  const checker = program.getTypeChecker();
   // Review finding shown invalid: a literal need not be an argument of a call. The route literals that
   // are not one build URLs a page loads (images, streams, downloads); none is a UI link.
-  for (const { file, text } of sources) {
-    for (const site of callSites(file, text)) {
+  for (const { file } of sources) {
+    for (const site of callSites(checker, program.getSourceFile(`/${file}`))) {
       const reached = shaped
         .filter(({ at }) => at === site.path || (site.glued && at.startsWith(`${site.path}/`)))
         .map(({ row }) => row)
