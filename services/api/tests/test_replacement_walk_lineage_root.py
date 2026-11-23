@@ -208,6 +208,60 @@ async def test_a_walk_does_not_pass_its_failure_below_a_replacement_of_another_a
     assert shown.get("message") is None
 
 
+async def test_a_walk_passes_a_carried_agents_failure_below_its_cut_copy(
+    isolated_engine,
+    held,  # noqa: F811
+) -> None:
+    """A replacement that verified the agent whose failure the walk carries holds that
+    failure's cut copy, so a retry below it by that agent's owner reads the whole."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    source_id, _, (first_id, second_id, last_id) = await _world(
+        factory, "retry", retries=3, owner=OTHER
+    )
+    carried = AttemptFailure(
+        "agent", SOURCE_FAILURE.code, "RuntimeError: carried", False
+    )
+    async with factory() as seed:
+        agent_job = await _batch_job(seed)
+        agent = await _scored_in(seed, _trial(412), agent_job)
+        await _hand_to(seed, "dev-c", agent_job, agent.trial_id)
+        for trial_id in (first_id, second_id):
+            await seed.execute(
+                sa.update(JobSubmission)
+                .where(
+                    JobSubmission.job_id
+                    == sa.select(Trial.job_id).where(Trial.trial_id == trial_id)
+                )
+                .values(
+                    source_agent_job_id=agent_job,
+                    source_agent_provenance={
+                        "outcome": "succeeded",
+                        "trial_id": str(agent.trial_id),
+                    },
+                )
+            )
+        last_job = await seed.scalar(
+            sa.select(Trial.job_id).where(Trial.trial_id == last_id)
+        )
+        assert last_job is not None
+        await _hand_to(seed, "dev-c", last_job, last_id)
+        await seed.commit()
+    await _store_its_own_failure(factory, agent.trial_id, carried)
+    await _store_its_own_failure(
+        factory, second_id, inherited_by(carried, OTHER, "dev-c")
+    )
+    async with factory() as session:
+        source = await session.get(Trial, source_id)
+        assert source is not None
+        await fail_stored_attempt(session, source, ROOT_OWN)
+        await session.commit()
+
+    shown = await _shown_to(factory, last_id, "dev-c")
+
+    assert (shown["phase"], shown["code"]) == ("agent", SOURCE_FAILURE.code)
+    assert shown.get("message") == carried.message
+
+
 @pytest.mark.parametrize(("who", "kept"), [("dev-admin", True), (OTHER, False)])
 async def test_a_walk_in_a_looping_lineage_keeps_a_failure_with_its_own_submitter(
     isolated_engine,

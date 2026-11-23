@@ -229,11 +229,14 @@ async def _walk_replacements(
     if carried == inherited:
         # Review finding shown invalid (cross-tenant text): the trial's stored failure
         # goes only to replacements by its submitter, who holds it already; another
-        # user's gets the cut copy (`..._looping_lineage_keeps_a_failure_with_...`).
+        # user's gets the cut copy.
         origin = trial.submitted_by
-    pending = [(trial, carried, origin)]
+    # Each entry also names the verified agent whose failure it carries, None for the
+    # start trial's own.
+    pending: list[tuple[Trial, AttemptFailure, str | None, tuple[UUID, UUID] | None]]
+    pending = [(trial, carried, origin, None)]
     while pending:
-        source, carried, origin = pending.pop()
+        source, carried, origin, holder = pending.pop()
         if source.trial_id in skipped:
             # The writer skipped it: its own failure's walk owns the replacements
             # below it.
@@ -256,19 +259,21 @@ async def _walk_replacements(
             # rewards.
             rewritable = scored or ATTEMPT_OUTCOME_KEY not in payload
             passed: AttemptFailure | None = carried
-            whose = origin
+            whose, held = origin, holder
             elsewhere = (
                 decided
                 and agent is not None
                 and not (agent[0] == trial.job_id and str(agent[1]) in names)
             )
+            # The agent verified is not the one whose failure this walk carries.
+            foreign = elsewhere and agent != holder
             if decided:
                 # Ingest reads a retry whose provenance verified an agent through that
                 # agent's trial (`recorded_source_failures`), not the trial it retried.
                 if agent is None:
                     passed = None
                 elif not elsewhere:
-                    passed, whose = inherited, trial.submitted_by
+                    passed, whose, held = inherited, trial.submitted_by, None
                 elif rewritable:
                     # A walk started below that agent (a rewalk scoped to a later job)
                     # passes the failure stored on the agent, as ingest reads it.
@@ -281,6 +286,7 @@ async def _walk_replacements(
                     # test covers it (`..._fails_its_verified_retry_before_a_rewalk`).
                     passed = recorded.get(agent)
                     if passed is not None:
+                        held = agent
                         # The agent's job names its submitter, which a Batch grader
                         # trial that only links the agent's id cannot.
                         whose = await session.scalar(
@@ -291,13 +297,13 @@ async def _walk_replacements(
             if passed is not None and rewritable:
                 # The text stays with the submitter of the agent run, down the chain:
                 # the worklist keeps the whole failure and only the stored copy is cut.
-                pending.append((replacement, passed, whose))
+                pending.append((replacement, passed, whose, held))
                 yield replacement, inherited_by(passed, replacement.submitted_by, whose)
             else:
                 # One already failed keeps its failure, and ingest of its own retries
                 # reads that stored agent failure before the root's (#2563).
                 own = recorded_agent_failure(payload)
-                if not elsewhere and own == inherited_by(carried, None, None):
+                if not foreign and own == inherited_by(carried, None, None):
                     # The failure carried, cut: it stays that failure for its retries,
                     # unless the replacement verified another agent, whose copy it is.
                     own = None
@@ -306,6 +312,7 @@ async def _walk_replacements(
                         replacement,
                         own or carried,
                         replacement.submitted_by if own else origin,
+                        None if own else holder,
                     )
                 )
 
@@ -437,6 +444,9 @@ async def _walk_origin(
         job.retry_of_trial_id is None and job.source_agent_job_id is None
     ):
         return trial.submitted_by, None, ()
+    # Review finding shown invalid: a walk holds no retained agent record, so a source
+    # with no stored trial reads as unknown and its text goes to the source job's
+    # submitter, as the OKF note states; only ingest holds the proof of a pass.
     root = (await resolve_regrade_roots(session, [trial]))[trial.trial_id]
     if root.cyclic:
         return None, None, ()

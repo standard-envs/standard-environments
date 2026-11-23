@@ -1427,7 +1427,9 @@ replacement already failed on the failure it carries, cut, treats that copy as t
 failure, so a scored retry below it by the agent run's submitter still gets the text; a
 stored failure of any other text stays with the replacement's submitter, and so does one
 from a replacement whose provenance verified another agent, whose copy it is even when it
-reads like the carried failure cut.
+reads like the carried failure cut. "Another" means an agent other than the one whose
+failure the walk carries: after it passes a replacement that verified agent C, a later
+replacement that also verified C holds C's cut copy, which counts as the carried failure.
 
 Every other writer of a stored trial or job `harbor_payload` patches it by key the same
 way, in one UPDATE (`patch_payload`, which takes a `Trial` or a `Job`; `patched` for an
