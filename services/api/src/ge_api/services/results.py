@@ -1783,7 +1783,11 @@ async def _regrade_source_failure(
     if retry_of_trial_id is None and source_agent_job_id is not None:
         rows = await source_agent_trial_payloads(session, {source_agent_job_id})
         source_payloads = rows.get(source_agent_job_id, [])
-        counts = await source_job_trial_counts(session, [source_agent_job_id])
+        counts = (
+            source_counts
+            if source_counts is not None
+            else await source_job_trial_counts(session, [source_agent_job_id])
+        )
         failure = source_agent_trial_failure(
             source_payloads,
             gateway_requests=source_agent_requests(
@@ -2035,7 +2039,14 @@ async def ingest_trial_result(
     )
     # One count read for the source, shared by the failure check and the proof below.
     reused_counts: Mapping[UUID, int] | None = None
-    if lineage is not None and grading_only and evidence.agent_record is not None:
+    if (
+        lineage is not None
+        and grading_only
+        and (
+            evidence.agent_record is not None
+            or not has_provenance_decision(lineage.source_agent_provenance)
+        )
+    ):
         proof_job_id = lineage.source_agent_job_id
         if proof_job_id is None and lineage.retry_of_trial_id is not None:
             parent = await session.get(Trial, lineage.retry_of_trial_id)

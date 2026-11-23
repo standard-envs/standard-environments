@@ -2619,3 +2619,28 @@ async def test_a_slot_regrade_reads_a_trial_ingested_after_its_first_walk(
         "retained source agent outcome is unavailable": 1
     }, response.text
     assert response.json()["created_count"] == 1, response.text
+
+
+async def test_a_zero_counter_one_trial_regrade_is_offered(
+    client, session, users, tmp_path, bundle_storage
+) -> None:
+    """A stored-trial regrade's proof is its job's validated one-trial count: a
+    zero-counter trial with answered calls is offered, where the old length withheld."""
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="zero-counter-offered"
+    )
+    _fail(jobs[0], stage="grader", reason="grader_transport")
+    trial = await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
+    trial.harbor_payload = {
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-21T00:00:00Z"},
+        "_ge_gateway_usage": {"requests": 2, "scope": "job"},
+        "exception_info": {"exception_type": "VerifierTransportError"},
+    }
+    await session.flush()
+
+    assert (await _state(client, group_id))["regradable_count"] == 1
