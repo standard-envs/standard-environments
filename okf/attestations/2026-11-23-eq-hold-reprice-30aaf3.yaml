@@ -26,3 +26,31 @@
   status: pass
   method: "Read the new Campaigns guide sentence against the worker expiry check and campaign tile return."
   details: "The guide names when a price is read again and when the pledge returns."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T01:55:19.337858Z"
+  kind: reread
+  status: pass
+  method: "Read the modified campaign, gateway and submission sections against the saved estimate inputs, worker price preparation and final gateway activation on the rebased draft."
+  details: "Verified the single-child ceiling, per-child bound in multi-task pledges, legacy rate comparison, and estimate and route update under the launch fence."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T01:55:19.337858Z"
+  kind: reread
+  status: pass
+  method: "Read the modified campaign, gateway and submission sections against the saved estimate inputs, worker price preparation and final gateway activation on the rebased draft."
+  details: "Verified the single-child ceiling, per-child bound in multi-task pledges, legacy rate comparison, and estimate and route update under the launch fence."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T01:55:19.337858Z"
+  kind: reread
+  status: pass
+  method: "Read the modified campaign, gateway and submission sections against the saved estimate inputs, worker price preparation and final gateway activation on the rebased draft."
+  details: "Verified the single-child ceiling, per-child bound in multi-task pledges, legacy rate comparison, and estimate and route update under the launch fence."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/hold-reprice"
+  at: "2026-11-23T01:55:20.228898Z"
+  kind: reread
+  status: pass
+  method: "Read the Campaigns guide paragraph and its OKF index sentence against the held-price eligibility, expiry refusal and campaign task return."
+  details: "The guide describes the saved-key refresh, spend bounds for new and older pledges, and when the task returns to the board."

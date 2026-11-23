@@ -34,6 +34,9 @@ from ge_api.db.tables import (
 )
 from ge_api.services import campaign_cells
 from ge_api.services.credentials import register_credential, replace_credential_secret
+from ge_api.services.jobs import OWN_KEY_BUDGET_CONFIG_KEY
+from ge_core.adapters.noop_meter import NoopCostMeter
+from ge_core.config import MeterSettings
 from ge_core.lanes import VM_LANES
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import login_deployment_alias
@@ -43,6 +46,7 @@ from ge_core.ports.model_gateway import (
     CatalogFreshness,
     CatalogModel,
     CatalogUnavailableReason,
+    FreshnessRequirement,
     ModelCatalog,
     ModelPrice,
 )
@@ -341,74 +345,126 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
 
 @pytest.mark.parametrize(
     "case",
-    ["expired", "fresh", "late", "unavailable", "unpriced", "replaced", "minted"],
+    [
+        "expired",
+        "fresh",
+        "late",
+        "post-fire",
+        "unavailable",
+        "unpriced",
+        "replaced",
+        "minted",
+        "over-ceiling",
+        "borrowed",
+        "legacy-lower",
+        "legacy-higher",
+        "multi-higher",
+        "multi-within",
+    ],
 )
 async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     session, users, bundle_storage, tmp_path, monkeypatch, case: str
 ) -> None:
     """Refresh only an unminted quote that expired while its campaign filled."""
     user_id = users["contributor"]
-    group_id, (job,) = await _seed_capped_group(
+    multiple_children = case in {"multi-higher", "multi-within"}
+    group_id, jobs = await _seed_capped_group(
         session,
         submitted_by=user_id,
         max_concurrency=None,
-        count=1,
+        count=2 if multiple_children else 1,
         environment="docker",
     )
-    campaign_id = await _share_campaign(session, group_id, status="filling")
-    lifecycle = RecordingGatewayRoutes()
+    post_fire_join = case == "post-fire"
+    campaign_id = await _share_campaign(
+        session, group_id, status="open" if post_fire_join else "filling"
+    )
+
+    class PerJobGateway(RecordingGatewayRoutes):
+        """Mint a distinct recorded key for each child."""
+
+        async def prepare(self, request):
+            """Preserve the fake gateway's call recording and use a unique ID."""
+            route = await super().prepare(request)
+            return replace(route, token_id=f"hashed-{request.job_id}")
+
+    lifecycle = PerJobGateway()
     runner = FakeRunner()
+    meter = NoopCostMeter(MeterSettings(default_max_job_usd=2.0))
     service = make_service(
         session,
         runner,
         data_dir=tmp_path / "pledge",
         storage=bundle_storage,
         gateway_route_lifecycle=lifecycle,
+        meter=meter,
+    )
+    provider = (
+        CredentialProvider.ANTHROPIC
+        if case == "borrowed"
+        else CredentialProvider.CHEAPERINFERENCE
     )
     credential = await register_credential(
         session,
         service._services.secrets,
         user_id=user_id,
-        provider=CredentialProvider.CHEAPERINFERENCE,
+        provider=provider,
         kind=CredentialKind.API_KEY,
-        label="cheaperinference",
+        label=provider.value,
         secret="ci-held-pledge-fixture-key",
         salt="held-pledge",
     )
     now = datetime.now(UTC)
     pledged_at = now - (timedelta(minutes=1) if case == "fresh" else timedelta(days=2))
     fire_at = pledged_at + timedelta(minutes=1) if case == "late" else now
-    model_id = "gpt-4.1-nano"
-    model = f"cheaperinference/{model_id}"
-    upstream = f"openai/{model_id}"
-    endpoint = "https://api.cheaperinference.com/v1/models"
-    job.submitted_at = pledged_at
-    job.harbor_job_config = {
-        "n_attempts": 1,
-        "agents": [{"name": "goose", "model_name": f"openai/{model}"}],
-    }
-    route = JobGatewayRoute(
-        job_id=job.job_id,
-        gateway_id=lifecycle.gateway_id,
-        key_alias=f"ge-job-{job.job_id}",
-        model=model,
-        token_id="already-minted" if case == "minted" else None,
-        secret_ref=lifecycle.secret_ref(job.job_id),
-        funding_route="byo_api_key",
-        credential_id=credential.credential_id,
-        credential_secret_ref=credential.secret_ref,
-        provider=credential.provider,
-        upstream_model=upstream,
-        deployment_alias=login_deployment_alias(credential.credential_id, upstream),
-        input_cost_per_token=1e-6,
-        output_cost_per_token=3e-6,
-        catalog_endpoint=endpoint,
-        catalog_observed_at=pledged_at,
-    )
+    if post_fire_join:
+        fire_at = pledged_at - timedelta(minutes=1)
+    model_id = "claude-haiku-5-5" if case == "borrowed" else "gpt-4.1-nano"
+    model = f"{provider.value}/{model_id}"
+    upstream = model if case == "borrowed" else f"openai/{model_id}"
+    endpoint = f"https://api.{provider.value}.com/v1/models"
+    original_estimate = 0.5 if multiple_children else 1.5
+    routes = []
+    for job in jobs:
+        job.estimated_usd = original_estimate
+        job.submitted_at = pledged_at
+        job.harbor_job_config = {
+            "n_attempts": 1,
+            "agents": [{"name": "goose", "model_name": f"openai/{model}"}],
+        }
+        legacy = case.startswith("legacy-")
+        if not legacy:
+            job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] = {
+                "base_estimated_usd": original_estimate,
+                "estimated_tokens": 100_000,
+                "additional_estimated_usd": 0.0,
+            }
+        route = JobGatewayRoute(
+            job_id=job.job_id,
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job.job_id}",
+            model=model,
+            token_id="already-minted" if case == "minted" else None,
+            secret_ref=lifecycle.secret_ref(job.job_id),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
+            provider=credential.provider,
+            upstream_model=upstream,
+            deployment_alias=login_deployment_alias(credential.credential_id, upstream),
+            input_cost_per_token=1e-6,
+            output_cost_per_token=3e-6,
+            catalog_endpoint=endpoint,
+            catalog_observed_at=pledged_at,
+        )
+        session.add(route)
+        routes.append(route)
     campaign = await session.get(Campaign, campaign_id)
-    assert campaign is not None and job.task_id is not None
-    campaign.created_at = pledged_at
-    session.add(route)
+    assert campaign is not None
+    campaign.task_total = len(jobs)
+    campaign.created_at = min(pledged_at, fire_at)
+    if post_fire_join:
+        campaign.fired_at = fire_at
     admitted_ref = credential.secret_ref
     if case == "replaced":
         await replace_credential_secret(
@@ -422,6 +478,30 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     await session.commit()
 
     account_calls: list[tuple[UUID, bool]] = []
+    public_calls: list[tuple[object, FreshnessRequirement, bool]] = []
+    refreshed_rates = (2e-6, 16e-6)
+    if case == "over-ceiling":
+        refreshed_rates = (10e-6, 20e-6)
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.5)).allowed
+        assert not (
+            await meter.check_ceiling(user_id=user_id, estimated_usd=3.0)
+        ).allowed
+    elif case == "borrowed":
+        refreshed_rates = (9e-6, 9e-6)
+    elif case == "multi-higher":
+        refreshed_rates = (2e-6, 10e-6)
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.0)).allowed
+        assert (await meter.check_ceiling(user_id=user_id, estimated_usd=1.2)).allowed
+        assert not (
+            await meter.check_ceiling(user_id=user_id, estimated_usd=2.4)
+        ).allowed
+    elif case == "multi-within":
+        refreshed_rates = (0.5e-6, 4e-6)
+    elif case == "legacy-lower":
+        refreshed_rates = (0.5e-6, 2.5e-6)
+    elif case == "legacy-higher":
+        # The output rate rose even though the sum of the two rates fell.
+        refreshed_rates = (0.5e-6, 3.2e-6)
 
     class AccountListing:
         """Return the current price when the worker asks the saved account."""
@@ -445,10 +525,10 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
                         harbor_model_name=model,
                         display_name=model_id,
                         price=None
-                        if case == "unpriced"
+                        if case in {"unpriced", "borrowed"}
                         else ModelPrice(
-                            input_usd_per_token=Decimal("0.000002"),
-                            output_usd_per_token=Decimal("0.000008"),
+                            input_usd_per_token=Decimal(str(refreshed_rates[0])),
+                            output_usd_per_token=Decimal(str(refreshed_rates[1])),
                             observed_at=now,
                         ),
                     ),
@@ -462,23 +542,57 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
                 provider_total=0 if provider_unavailable else 1,
             )
 
+    class PublicListing:
+        """List a public OpenRouter price for Anthropic's unpriced model."""
+
+        async def list_models(self, ref, freshness) -> ModelCatalog:
+            """Capture the public lookup and answer in OpenRouter's model shape."""
+            public_calls.append((ref, freshness, session.in_transaction()))
+            return ModelCatalog(
+                provider=CredentialProvider.OPENROUTER,
+                credential_id=None,
+                endpoint="https://openrouter.ai/api/v1/models",
+                freshness=CatalogFreshness.FRESH,
+                models=(
+                    CatalogModel(
+                        provider_model_id="anthropic/claude-haiku-5.5",
+                        harbor_model_name="openrouter/anthropic/claude-haiku-5.5",
+                        display_name="Claude Haiku",
+                        price=ModelPrice(
+                            input_usd_per_token=Decimal(str(refreshed_rates[0])),
+                            output_usd_per_token=Decimal(str(refreshed_rates[1])),
+                            observed_at=now,
+                        ),
+                    ),
+                ),
+                observed_at=now,
+                fresh_until=None,
+                stale_until=None,
+                provider_total=1,
+            )
+
     service._model_catalogs._sources[credential.provider.value] = AccountListing()
-    assert job.job_id not in await _ready_job_ids(session)
-    session.add(
-        CampaignTask(
-            campaign_id=campaign_id,
-            task_id=job.task_id,
-            ordinal=0,
-            task_name="pledged task",
-            state="claimed",
-            contributor_user_id=user_id,
-            contributor_ref="pledger",
-            group_id=group_id,
-            join_key="held pledge",
-            job_id=job.job_id,
-            claimed_at=pledged_at,
+    if case == "borrowed":
+        service._model_catalogs._sources["openrouter"] = PublicListing()
+    ready = await _ready_job_ids(session)
+    assert all((job.job_id in ready) is post_fire_join for job in jobs)
+    for ordinal, job in enumerate(jobs):
+        assert job.task_id is not None
+        session.add(
+            CampaignTask(
+                campaign_id=campaign_id,
+                task_id=job.task_id,
+                ordinal=ordinal,
+                task_name="pledged task",
+                state="claimed",
+                contributor_user_id=user_id,
+                contributor_ref="pledger",
+                group_id=group_id,
+                join_key="held pledge",
+                job_id=job.job_id,
+                claimed_at=pledged_at,
+            )
         )
-    )
     await session.flush()
 
     class FireClock(datetime):
@@ -489,38 +603,57 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
             """The instant the fully pledged campaign fired."""
             return fire_at
 
-    with monkeypatch.context() as clock:
-        clock.setattr(campaign_cells, "datetime", FireClock)
-        await campaign_cells.recount_campaigns(session, {campaign_id})
+    if not post_fire_join:
+        with monkeypatch.context() as clock:
+            clock.setattr(campaign_cells, "datetime", FireClock)
+            await campaign_cells.recount_campaigns(session, {campaign_id})
     await session.commit()
 
-    assert await service.admit() == [job.job_id]
-    assert job.workflow_run_id is not None
-    await service.launch(job.job_id, job.workflow_run_id)
-    await session.refresh(job)
-    await session.refresh(route)
+    assert set(await service.admit()) == {job.job_id for job in jobs}
+    for job, route in zip(jobs, routes, strict=True):
+        assert job.workflow_run_id is not None
+        await service.launch(job.job_id, job.workflow_run_id)
+        await session.refresh(job)
+        await session.refresh(route)
 
+    should_read = (
+        legacy
+        or multiple_children
+        or case in {"expired", "unavailable", "unpriced", "over-ceiling", "borrowed"}
+    )
     assert account_calls == (
-        [(credential.credential_id, False)]
-        if case in {"expired", "unavailable", "unpriced"}
+        [(credential.credential_id, False)] * len(jobs) if should_read else []
+    )
+    assert public_calls == (
+        [(None, FreshnessRequirement.ADMISSION_FRESH, False)]
+        if case == "borrowed"
         else []
     )
-    assert route.credential_secret_ref == admitted_ref
-    if case in {"expired", "fresh"}:
-        assert job.last_error is None
-        assert len(runner.submissions) == len(lifecycle.prepared) == 1
-        assert lifecycle.prepared[0].model == model
-    else:
-        assert job.last_error == (
-            "gateway route unusable: CredentialUnusable: "
-            "CheaperInference price expired before gateway launch"
+    repriced = case in {"expired", "borrowed", "legacy-lower", "multi-within"}
+    expected_launches = len(jobs) if repriced or case == "fresh" else 0
+    assert len(runner.submissions) == len(lifecycle.prepared) == expected_launches
+    assert all(call.model == model for call in lifecycle.prepared)
+    if not expected_launches:
+        assert lifecycle.registered == []
+    for job, route in zip(jobs, routes, strict=True):
+        assert route.credential_secret_ref == admitted_ref
+        if expected_launches:
+            assert job.last_error is None
+        else:
+            assert job.last_error == (
+                "gateway route unusable: CredentialUnusable: "
+                "CheaperInference price expired before gateway launch"
+            )
+            assert job.failure_reason == "credential_unusable"
+        assert route.catalog_observed_at == (now if repriced else pledged_at)
+        assert (route.input_cost_per_token, route.output_cost_per_token) == (
+            refreshed_rates if repriced else (1e-6, 3e-6)
         )
-        assert runner.submissions == lifecycle.prepared == []
-        assert job.failure_reason == "credential_unusable"
-    assert route.catalog_observed_at == (now if case == "expired" else pledged_at)
-    assert (route.input_cost_per_token, route.output_cost_per_token) == (
-        (2e-6, 8e-6) if case == "expired" else (1e-6, 3e-6)
-    )
+        assert job.estimated_usd == pytest.approx(
+            1.8
+            if repriced and not legacy and not multiple_children
+            else original_estimate
+        )
 
 
 @pytest.mark.parametrize("max_concurrency", [None, 1])

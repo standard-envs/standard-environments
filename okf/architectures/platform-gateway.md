@@ -445,11 +445,22 @@ it sets one.
 A user-funded route also records the key it was admitted on
 (`job_gateway_routes.credential_secret_ref`, migration 466). The worker's
 `resolve_gateway_api_key` refuses to launch once an edit has replaced that key.
-A campaign pledge whose quote was fresh at submit and expired by the campaign's
-fire can take a fresh quote at worker launch. The worker closes the read
-transaction before listing the original account. It applies the quote only
-to the same unminted and unreleased route under the job and credential locks.
-Without a fresh quote the worker keeps the existing price-expiry refusal.
+Only a held campaign pledge whose own-key quote was fresh at submission and
+expired by `fired_at` can be repriced; the route must still be unminted and
+unreleased. New jobs store `ge_own_key_budget` in the existing
+`harbor_job_config`, with the base estimate, total token allowance and
+additional estimate. The worker closes its read transaction before fetching a
+fresh quote from the original account. Before minting, it rechecks the route and
+credential, recomputes the estimate from those inputs, and calls the same
+account-ceiling check as submission. On acceptance it stores refreshed route
+prices and revised `JobSubmission.estimated_usd` together. Each child of a
+multi-child pledge is limited to its admitted estimate even when siblings
+refresh concurrently. A legacy job without
+saved inputs can refresh only when each input, output, cache-read and cache-write
+price is no higher than its stored counterpart; the existing estimate remains
+the upper bound checked against the same account ceiling before minting. A
+failed or unpriced lookup, ceiling refusal, higher legacy rate, missing,
+replaced or unusable key, or route mismatch keeps the expiry refusal.
 
 The public OpenRouter list is one stored row, not a list each API process holds.
 `platform_catalogs` keeps one row per `catalog_public` provider (`endpoint`,

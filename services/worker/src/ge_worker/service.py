@@ -76,6 +76,7 @@ from ge_api.db.tables import (
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     RunGroupAttemptSlot,
+    RunGroupJob,
     RunnerPreparationPolicy,
     Task,
     Trial,
@@ -146,11 +147,15 @@ from ge_api.services.job_logs import (
 from ge_api.services.job_serving_providers import record_job_serving_providers
 from ge_api.services.jobs import (
     IMAGE_PUBLISH_WAIT_CEILING,
+    OWN_KEY_BUDGET_CONFIG_KEY,
     WORKER_LOCAL_ENVIRONMENTS,
     JobSubmissionRefused,
+    OwnKeyBudget,
     OwnKeyPrice,
     admit_own_key_price,
     bounded_tree_digest,
+    own_key_budget,
+    own_key_estimated_usd,
     prepare_grading_retry,
     prepare_task_job,
     publish_org,
@@ -286,7 +291,7 @@ from ge_core.ports.gateway_route import (
     GatewayRuntime,
     GatewayUsage,
 )
-from ge_core.ports.meter import enforce_ceiling
+from ge_core.ports.meter import SpendRefused, enforce_ceiling
 from ge_core.ports.model_gateway import (
     GatewayKind,
     ModelPrice,
@@ -742,6 +747,41 @@ class _PledgeQuote:
 
     previous_route: tuple[object, ...]
     price: OwnKeyPrice
+    budget: OwnKeyBudget | None
+    estimated_usd: float
+    previous_estimated_usd: float | None
+    group_id: UUID
+    child_count: int
+
+
+def _pledge_price_components(
+    price: OwnKeyPrice | JobGatewayRoute,
+) -> tuple[float, ...] | None:
+    """Read finite nonnegative component rates, treating missing rates as zero."""
+    values = (
+        price.input_cost_per_token,
+        price.output_cost_per_token,
+        price.cache_read_input_token_cost,
+        price.cache_creation_input_token_cost,
+    )
+    if any(
+        value is not None and (not math.isfinite(value) or value < 0)
+        for value in values
+    ):
+        return None
+    return tuple(value if value is not None else 0.0 for value in values)
+
+
+def _pledge_budget_matches(job: JobSubmission, quote: _PledgeQuote) -> bool:
+    """Keep the original budget inputs or legacy upper bound under the launch lock."""
+    if quote.child_count > 1 and job.estimated_usd != quote.previous_estimated_usd:
+        return False
+    if quote.budget is None:
+        return (
+            OWN_KEY_BUDGET_CONFIG_KEY not in job.harbor_job_config
+            and job.estimated_usd == quote.estimated_usd
+        )
+    return own_key_budget(job.harbor_job_config) == quote.budget
 
 
 def _pledge_price_identity(route: JobGatewayRoute) -> tuple[object, ...]:
@@ -879,14 +919,41 @@ class JobService:
             secret_ref=row.secret_ref,
         )
 
+    async def _pledge_group(
+        self, session: AsyncSession, job_id: UUID
+    ) -> tuple[datetime | None, UUID, int] | None:
+        """Read the campaign and original physical child count of this pledge."""
+        child_count = (
+            sa.select(sa.func.count())
+            .select_from(RunGroupJob)
+            .where(RunGroupJob.group_id == RunGroup.group_id)
+            .correlate(RunGroup)
+            .scalar_subquery()
+        )
+        row = (
+            await session.execute(
+                sa.select(Campaign.fired_at, RunGroup.group_id, child_count)
+                .join(RunGroup, RunGroup.campaign_id == Campaign.campaign_id)
+                .join(
+                    RunGroupAttemptExecution,
+                    RunGroupAttemptExecution.group_id == RunGroup.group_id,
+                )
+                .where(RunGroupAttemptExecution.job_id == job_id)
+            )
+        ).first()
+        return (row[0], row[1], row[2]) if row is not None else None
+
     async def _prepare_pledge_quote(
         self, session: AsyncSession, job: JobSubmission
     ) -> _PledgeQuote | None:
         """Fetch a fresh quote for an unminted own-key route that expired while held."""
         route = job.gateway_route
+        budget = own_key_budget(job.harbor_job_config)
+        legacy = OWN_KEY_BUDGET_CONFIG_KEY not in job.harbor_job_config
         lifecycle = self._services.gateway_route_lifecycle
         if (
-            route is None
+            (budget is None and not legacy)
+            or route is None
             or route.credential_id is None
             or route.credential_secret_ref is None
             or route.provider is None
@@ -899,15 +966,21 @@ class JobService:
             or cheaperinference_price_is_fresh(route.catalog_observed_at)
         ):
             return None
-        fired_at = await session.scalar(
-            sa.select(Campaign.fired_at)
-            .join(RunGroup, RunGroup.campaign_id == Campaign.campaign_id)
-            .join(
-                RunGroupAttemptExecution,
-                RunGroupAttemptExecution.group_id == RunGroup.group_id,
-            )
-            .where(RunGroupAttemptExecution.job_id == job.job_id)
-        )
+        previous_estimated_usd = job.estimated_usd
+        previous_prices = _pledge_price_components(route)
+        pledge_group = await self._pledge_group(session, job.job_id)
+        if pledge_group is None:
+            return None
+        fired_at, group_id, child_count = pledge_group
+        if child_count < 1:
+            return None
+        if (legacy or child_count > 1) and (
+            previous_estimated_usd is None
+            or not math.isfinite(previous_estimated_usd)
+            or previous_estimated_usd < 0
+            or previous_prices is None
+        ):
+            return None
         if (
             fired_at is None
             or job.submitted_at >= fired_at
@@ -942,7 +1015,48 @@ class JobService:
             )
         except JobSubmissionRefused:
             return None
-        return _PledgeQuote(previous_route, price)
+        if budget is None:
+            fresh_prices = _pledge_price_components(price)
+            if (
+                previous_estimated_usd is None
+                or fresh_prices is None
+                or previous_prices is None
+                or any(
+                    fresh > previous
+                    for fresh, previous in zip(
+                        fresh_prices, previous_prices, strict=True
+                    )
+                )
+            ):
+                return None
+            estimated_usd = previous_estimated_usd
+        else:
+            try:
+                estimated_usd = (
+                    own_key_estimated_usd(
+                        budget.base_estimated_usd,
+                        price,
+                        estimated_tokens=budget.estimated_tokens,
+                    )
+                    + budget.additional_estimated_usd
+                )
+            except OverflowError:
+                return None
+        if not math.isfinite(estimated_usd):
+            return None
+        if child_count > 1 and (
+            previous_estimated_usd is None or estimated_usd > previous_estimated_usd
+        ):
+            return None
+        return _PledgeQuote(
+            previous_route,
+            price,
+            budget,
+            estimated_usd,
+            previous_estimated_usd,
+            group_id,
+            child_count,
+        )
 
     async def _gateway_runtime(
         self,
@@ -951,6 +1065,7 @@ class JobService:
         *,
         pledge_quote: _PledgeQuote | None = None,
     ) -> GatewayRuntime | None:
+        """Activate the stored route after validating any refreshed pledge quote."""
         row = job.gateway_route
         if row is None:
             return None
@@ -984,7 +1099,7 @@ class JobService:
         byok_row = (
             litellm_byok_provider(row.provider) if row.provider is not None else None
         )
-        price = None
+        approved_quote = None
         if row.credential_id is not None:
             name = provider_display_name(row.provider) if row.provider else "BYOK"
             if not self._services.settings.cheaperinference_byok_enabled:
@@ -1000,6 +1115,7 @@ class JobService:
                     or job.external_ref is not None
                     or job.terminal_status is not None
                     or job.cancel_requested_at is not None
+                    or not _pledge_budget_matches(job, pledge_quote)
                     or _pledge_price_identity(row) != pledge_quote.previous_route
                     or row.credential_secret_ref
                     != pledge_quote.price.credential_secret_ref
@@ -1010,7 +1126,25 @@ class JobService:
                     raise CredentialUnusable(
                         f"{name} price expired before gateway launch"
                     )
-                price = pledge_quote.price
+                current_group = await self._pledge_group(session, job.job_id)
+                if current_group is None or current_group[1:] != (
+                    pledge_quote.group_id,
+                    pledge_quote.child_count,
+                ):
+                    raise CredentialUnusable(
+                        f"{name} price expired before gateway launch"
+                    )
+                try:
+                    await enforce_ceiling(
+                        self._services.meter,
+                        user_id=job.submitted_by,
+                        estimated_usd=pledge_quote.estimated_usd,
+                    )
+                except SpendRefused as exc:
+                    raise CredentialUnusable(
+                        f"{name} price expired before gateway launch"
+                    ) from exc
+                approved_quote = pledge_quote
         if row.token_id is None:
             if job.submitted_by is None:
                 raise RuntimeError("gateway route requires a submitter")
@@ -1024,9 +1158,10 @@ class JobService:
                     user_id=job.submitted_by,
                     admitted_secret_ref=row.credential_secret_ref,
                 )
-                if price is not None:
-                    for field, value in route_price(price).items():
+                if approved_quote is not None:
+                    for field, value in route_price(approved_quote.price).items():
                         setattr(row, field, value)
+                    job.estimated_usd = approved_quote.estimated_usd
                 # The login's entry is written only when its key or price changed.
                 await ensure_login_model(
                     session,

@@ -84,11 +84,20 @@ campaign in that request. A start with Run
 immediately or a join after the campaign fires can use the stored quote. A
 replayed join keeps its original quote.
 
-If a pledge's own-key quote expires while the campaign fills, the worker asks
-the same account for a fresh price as it launches the job after the campaign
-fires. This applies before the gateway key is minted. If the price is still
-unavailable or the original key is unusable, the pledge fails before starting
-and the tile returns to the board.
+Only an unminted, unreleased held pledge whose own-key quote was fresh at
+submission and expired by the campaign's `fired_at` can be repriced. New jobs
+store estimate inputs in `ge_own_key_budget` inside the existing
+`harbor_job_config`; at launch the worker fetches from the original account,
+recomputes the estimate, and checks the account ceiling before minting. On
+acceptance it stores the fresh route prices and revised estimate together.
+Each child of a multi-task pledge stays at or below its admitted estimate,
+preserving the original total across concurrent refreshes.
+Legacy pledges without those inputs can refresh only when every refreshed price
+component is no higher than its stored counterpart; the worker checks their
+original estimate against the account ceiling as the upper bound. A failed or
+unpriced lookup, ceiling refusal, higher legacy price, or missing, unusable or
+replaced key keeps the expiry refusal and returns the tile to the board. See
+[platform gateway](platform-gateway.md) for the route and price checks.
 
 ## What a campaign shows that other pages hide
 

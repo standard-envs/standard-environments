@@ -56,11 +56,13 @@ from ge_api.services.campaigns import (
     neutral_model,
 )
 from ge_api.services.credentials import CredentialNotFound
+from ge_api.services.jobs import OWN_KEY_BUDGET_CONFIG_KEY
 from ge_api.services.platform_catalogs import (
     StoredPlatformCatalog,
     store_platform_catalog,
 )
 from ge_api.services.trial_stream import _may_read_job_stream
+from ge_api.settings import get_api_settings
 from ge_api.testing import as_user, statement_log, worker_sessions
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.model_catalogs import GatewayCatalogSource, unavailable_catalog
@@ -1726,6 +1728,12 @@ async def test_held_own_key_campaign_pledges_refresh_before_waiting_twenty_minut
 ) -> None:
     """Held starts and joins get a new quote before writing, so a later fire admits
     their jobs even after the stored quote they found would have expired."""
+    api_app.state.api_settings = get_api_settings().model_copy(
+        update={
+            "job_estimated_tokens_per_trial": 120_000,
+            "job_blended_usd_per_million_tokens": 8.0,
+        }
+    )
     case = await _aged_anthropic_campaign(
         client, api_app, session, fake_catalogs, tmp_path
     )
@@ -1758,11 +1766,21 @@ async def test_held_own_key_campaign_pledges_refresh_before_waiting_twenty_minut
     job_ids = [cell.job_id for cell in cells]
     assert len(job_ids) == 2
     held = await session.scalars(
-        sa.select(JobSubmission.job_id).where(
+        sa.select(JobSubmission).where(
             JobSubmission.job_id.in_(job_ids), held_from_admission()
         )
     )
-    assert set(held) == set(job_ids)
+    held_jobs = list(held)
+    assert {job.job_id for job in held_jobs} == set(job_ids)
+    budget = {
+        "base_estimated_usd": 0.96,
+        "estimated_tokens": 120_000,
+        "additional_estimated_usd": 0.0,
+    }
+    assert all(
+        job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] == budget for job in held_jobs
+    )
+    assert all(job.estimated_usd == pytest.approx(1.68) for job in held_jobs)
     routes = list(
         await session.scalars(
             sa.select(JobGatewayRoute).where(JobGatewayRoute.job_id.in_(job_ids))
