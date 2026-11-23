@@ -1381,19 +1381,23 @@ grading-only agent failures whose submitter did not submit the agent run to that
 name when it is a counted one, else removes it, except the `source_agent_outcome_unknown`
 code, one UPDATE per key-ordered batch; a test runs the repair over a migrated row.
 A retry's own ingest below another user's replacement reads the failure from its retry
-root when the parent's stored copy is that failure as another user's replacement cut it
+root when the parent's stored copy equals that failure as a replacement cuts it
 (`_regrade_source_failure`), and a walk that starts below such a replacement reads the
 whole failure and the agent run's submitter from the same root (`_walk_origin`, `uncut`),
-so the submitter of the agent run keeps the text on a nested retry. Migration `9e4b7a1c3d62` gives that text back to the retries stored cut before
+so the submitter of the agent run keeps the text on a nested retry. The test is equality
+with the cut form, so an independent failure with the same fields and no text of its own
+reads the same; it has no text to lose, and the owner reads the text of the run it
+submitted. Migration `9e4b7a1c3d62` gives that text back to the retries stored cut before
 that read: each retry of the root agent run whose submitter also submitted it, with the
 same failure code and a message absent or reduced to the counted type name, one UPDATE
-per key-ordered batch. A retry below a source-only regrade is not restored: its text sits
-on its source job's agent trial, which the runtime finds through the provenance decision
-or, for an older row with none, the source job's trial payloads (`resolve_regrade_roots`),
-and the migration reads neither. `_walk_origin` resolves a lineage root only for a trial
-whose job regrades or retries another, and a walk takes the root's submitter as origin
-only for the root's failure as a replacement cut it; a failure the start trial stored
-itself stays with that trial's submitter.
+per key-ordered batch, unless a trial between them failed on a text of its own (its
+retry's copy is that failure's). A retry below a source-only regrade is not restored: its
+text sits on its source job's agent trial, which the runtime finds through the provenance
+decision or, for an older row with none, the source job's trial payloads
+(`resolve_regrade_roots`), and the migration reads neither. `_walk_origin` resolves a
+lineage root only for a trial whose job regrades or retries another, and a walk takes the
+root's submitter as origin only for the root's failure as a replacement cut it; a failure
+the start trial stored itself stays with that trial's submitter.
 
 `--include-score-reasons` also labels a stored refusal `refusal` when ingest would:
 no reason yet, evidence that counts, `refusal_scored_zero` on the stored Harbor result,

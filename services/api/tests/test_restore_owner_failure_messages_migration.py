@@ -91,6 +91,20 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
             "a",
             text=None,
         )
+        # B's replacement failed on its own text: A's retry of it holds a cut copy of
+        # that failure, so A's root text is not its text.
+        ids["distinct_mid"] = _stored(
+            session,
+            _job(session, "b", retry_of_trial_id=ids["source"]),
+            "b",
+            text="ValueError: B's own",
+        )
+        ids["distinct_back"] = _stored(
+            session,
+            _job(session, "a", retry_of_trial_id=ids["distinct_mid"]),
+            "a",
+            text=None,
+        )
         # A row with a text of its own is not a cut copy.
         ids["own"] = _stored(
             session,
@@ -127,6 +141,8 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
         "refusal": REFUSAL,
         "code": "<absent>",
         "code_root": TEXT,
+        "distinct_mid": "ValueError: B's own",
+        "distinct_back": "<absent>",
         "own": "ValueError: its own",
         "job_back": "<absent>",
     }

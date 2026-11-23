@@ -315,8 +315,8 @@ def inherited_by(
 
 
 def uncut(failure: AttemptFailure, whole: AttemptFailure | None) -> AttemptFailure:
-    """*whole* when *failure* is that failure as another user's replacement cut it, so
-    the submitter of the agent run still reads the text below that replacement."""
+    """*whole* when *failure* equals that failure as a replacement cuts it, so the agent
+    run's submitter still reads the text below it; an equal one has none to lose."""
     if whole is not None and failure == inherited_by(whole, None, None):
         return whole
     return failure

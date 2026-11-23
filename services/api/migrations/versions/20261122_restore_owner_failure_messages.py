@@ -57,7 +57,7 @@ WITH RECURSIVE batch AS (
       AND NOT p.trial_id = ANY(c.seen)
 ), root AS (
     SELECT DISTINCT ON (r.start_id) r.start_id, r.cur_id AS root_id,
-           r.owner AS submitter
+           r.owner AS submitter, r.seen AS path
     FROM chain r
     -- A source-only regrade's text sits on its source job's agent trial, not read here.
     WHERE r.parent IS NULL AND r.source_job IS NULL
@@ -80,6 +80,17 @@ WITH RECURSIVE batch AS (
       AND coalesce(
           split_part(rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
           = t.harbor_payload #>> '{_ge_attempt_failure,message}', true)
+      -- A trial between them that failed on a text of its own makes the copy its.
+      AND NOT EXISTS (
+          SELECT 1 FROM trials m
+          WHERE m.trial_id = ANY(o.path) AND m.trial_id NOT IN (o.start_id, o.root_id)
+            AND NOT coalesce(
+                m.harbor_payload #>> '{_ge_attempt_failure,message}' IN (
+                    rt.harbor_payload #>> '{_ge_attempt_failure,message}',
+                    split_part(
+                        rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
+                ), true)
+      )
     RETURNING t.trial_id
 )
 SELECT (SELECT trial_id FROM batch ORDER BY trial_id DESC LIMIT 1) AS last_id,
