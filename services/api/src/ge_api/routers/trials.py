@@ -1546,9 +1546,8 @@ async def get_trial_projected_transcript(
             secrets=None,
         )
         if resolved is None:
-            # No second access check: _stored_trial_projection already 404s a trial
-            # outside trial_traces_visible_to or with a purged run before any row is
-            # read, and owned-run deletion removes these rows.
+            # No second access check: _stored_trial_projection 404s invisible or
+            # purged trials before any row is read; deletion removes these rows.
             stale = await transcript_projection.stale_projection(session, trial_id)
             if stale is not None:
                 return await transcript_projection.masked_off_loop(stale, scrubber)
