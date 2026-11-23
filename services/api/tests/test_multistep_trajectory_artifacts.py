@@ -2082,8 +2082,17 @@ def test_a_blank_heavy_transcript_is_bounded_before_it_is_retained(tmp_path):
 
     log = tmp_path / "trial" / "agent" / "cline.txt"
     log.parent.mkdir(parents=True)
-    log.write_text("x\n\n" * 1000)
+    (log.parent / "trajectory.json").write_text(
+        '{"schema_version":"ATIF-v1.7","agent":{"name":"cline-cli"},"steps":[{"step_id":1,"source":"agent","message":"x"}]}'
+    )
+    log.write_text("x\n\n" * 300)
     assert (
         project_single_step_transcript(tmp_path / "trial", "cline-cli", max_bytes=1024)
         is None
+    )
+    assert (
+        project_single_step_transcript(
+            tmp_path / "trial", "cline-cli", max_bytes=100_000
+        )
+        is not None
     )
