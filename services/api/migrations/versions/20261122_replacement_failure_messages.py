@@ -1,5 +1,5 @@
 """Clear the agent failure text a replacement stored for a source another user ran.
-Revision ID: 5d2c8e1a7b94. Revises: 0fe4b2a49b67."""
+Revision ID: 5d2c8e1a7b94. Revises: 4b8e2c1d9a70."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from alembic import op
 from ge_core.harbor.attempt_outcome import GRADED_AGENT_ERROR_TYPES
 
 revision: str = "5d2c8e1a7b94"
-down_revision: str | None = "0fe4b2a49b67"
+down_revision: str | None = "4b8e2c1d9a70"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

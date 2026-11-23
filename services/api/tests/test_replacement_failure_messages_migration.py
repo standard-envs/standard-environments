@@ -23,7 +23,7 @@ from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
-BEFORE = "0fe4b2a49b67"
+BEFORE = "4b8e2c1d9a70"
 TEXT = "RuntimeError: refused by 10.0.0.5"
 #: How ingest stored a refusal, whose reward Harbor counts (trial 804d2bd2, trimmed).
 REFUSAL = "AgentSafetyRefusalError: Command failed (exit 1): claude --print"
