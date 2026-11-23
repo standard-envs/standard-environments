@@ -200,7 +200,8 @@ async def mark_model_group_settings(
             .where(column == owner_id)
         )
         ids = []
-        # Review #1830: each builder and family set is read once per change.
+        # Review (#1830, batch these per-setup reads) kept: each (builder, families)
+        # answer is read once per change, and Evidence rule 4 asks for measured need.
         # Production held one setup, none personal, on 2026-11-01.
         for settings_id, definition, builder in rows:
             if timing is not None:

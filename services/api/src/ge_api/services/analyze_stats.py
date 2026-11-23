@@ -2836,7 +2836,8 @@ async def mark_family_boards(
         change = (
             None if jobs is None else CountedBy(await lineage_jobs(session, [*jobs]))
         )
-    # Nov 23: stored overlap took under 1 ms median in the one-owner reproduction.
+    # Review (#1830, batch these per-owner reads) kept: the loop already reads per
+    # owner, and the Nov 23 one-owner reproduction put _storing under 1 ms median.
     owners: list[tuple[str, UUID]] = []
     with drain_board_lap("holdings"):
         holdings = [
@@ -2857,8 +2858,9 @@ async def mark_family_boards(
                 counted = None if change is None else change.on(held)
                 boards = await kind.affected(session, owner_id, changed, counted)
                 if counted is not None:
-                    # Review (#1830): a stored trial counts even if its family was not
-                    # asked about, so the board must see the trial's change.
+                    # Review (#1830, family-filter these) does not hold: a board storing
+                    # a trial counts it even if its family was not asked about, so the
+                    # board must see the trial's change.
                     stored = await _storing(session, kind, owner_id, counted)
                     boards = list(dict.fromkeys([*boards, *stored]))
                 if held_only and boards:
