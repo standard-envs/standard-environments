@@ -528,15 +528,19 @@ class LocalHarborRunner:
                 staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
                 # A caller that saw a stage passes its nonce or skips this proof, so a
                 # None *nonce* means no stage was seen; `staged_runtime` still guards.
-                if not staged_runtime and abandon_owned_launch_intent(
-                    runtime_path, run_id=nonce
+                run_id = nonce or self._handle_launch_nonce(job_id)
+                if (
+                    run_id is not None
+                    and not staged_runtime
+                    and abandon_owned_launch_intent(runtime_path, run_id=run_id)
                 ):
                     return RuntimeState.INACTIVE
             elif state is RuntimeState.UNKNOWN:
                 # A test-double or supervisor that died before claiming the
                 # nonce can leave launcher-owned intent beside a durable dead
                 # supervisor handle. Only the exact owner process may retire
-                # that state immediately; every restart uses bounded expiry.
+                # that state immediately, and only for the launch the handle
+                # names; every restart and nonce-less handle uses bounded expiry.
                 try:
                     handle = self.read_handle(job_id)
                 except Exception:  # noqa: BLE001 -- corrupt state fails closed
@@ -556,7 +560,10 @@ class LocalHarborRunner:
                     if (
                         not supervisor_alive
                         and not staged_runtime
-                        and abandon_owned_launch_intent(runtime_path)
+                        and handle.launch_nonce is not None
+                        and abandon_owned_launch_intent(
+                            runtime_path, run_id=handle.launch_nonce
+                        )
                     ):
                         return RuntimeState.INACTIVE
             return state
@@ -1626,6 +1633,7 @@ class LocalHarborRunner:
                     external_ref=str(process.pid),
                     output_dir=self._harbor_output_dir(spec.job_id),
                     started_at=datetime.now(UTC),
+                    launch_nonce=run_id,
                 )
                 self._write_handle(handle)
                 self._waiters.watch_launched_supervisor(self, process, spec.job_id)
@@ -1727,6 +1735,15 @@ class LocalHarborRunner:
 
     def _handle_path(self, job_id: UUID) -> Path:
         return self.job_dir(job_id) / _HANDLE_FILE
+
+    def _handle_launch_nonce(self, job_id: UUID) -> str | None:
+        """The launch nonce the job's handle records; None when the handle is missing,
+        unreadable or written before handles carried one, so nothing retires at once."""
+        try:
+            handle = self.read_handle(job_id)
+        except Exception:  # noqa: BLE001 -- corrupt state fails closed
+            return None
+        return None if handle is None else handle.launch_nonce
 
     def _write_handle(self, handle: RunHandle) -> None:
         """Atomically publish a private handle independent of process umask."""

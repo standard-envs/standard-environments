@@ -828,6 +828,24 @@ def test_stalled_rollback_does_not_delay_asyncio_run_shutdown(
     assert finished.wait(timeout=2)
 
 
+async def test_submit_records_its_launch_nonce_on_the_handle_it_writes(
+    tmp_path: Path,
+) -> None:
+    """The launcher's own handle names the intent it published, before any claim."""
+    runner = LocalHarborRunner(
+        tmp_path, harbor_bin=str(_write_success_harbor(tmp_path / "harbor"))
+    )
+    spec = _spec()
+    written: list[RunHandle] = []
+    write = runner._write_handle
+    runner._write_handle = lambda handle: (written.append(handle), write(handle))[1]  # type: ignore[method-assign]
+
+    await runner.submit(spec)
+
+    runtime = json.loads((runner.job_dir(spec.job_id) / "runtime.json").read_text())
+    assert written[0].launch_nonce == runtime["run_id"]
+
+
 async def test_submit_makes_the_platform_job_directory_owner_only(
     tmp_path: Path,
 ) -> None:
@@ -3368,6 +3386,7 @@ def test_supervisor_publishes_launch_intent_before_wrapper_popen(
     recovered = RunHandle.model_validate_json(recovery_handle.read_text())
     assert recovered.job_id == job_id
     assert recovered.output_dir == output_dir
+    assert recovered.launch_nonce == run_id
     assert stat.S_IMODE(recovery_handle.stat().st_mode) == 0o600
 
 

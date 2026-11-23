@@ -88,6 +88,9 @@ class RunHandle(BaseModel):
     placement_held: bool = False
     #: Confirmed paused with no provider job or reservation.
     parked_for_pause: bool = False
+    #: The local launch's intent nonce, so recovery retires only that launch's intent;
+    #: None for other runners and for handles written before it was recorded.
+    launch_nonce: str | None = None
 
 
 class JobSpec(BaseModel):
