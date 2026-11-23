@@ -2482,6 +2482,34 @@ async def test_regrade_withholds_a_root_whose_judge_shares_its_gateway_as_presse
     assert state["regradable_count"] == 1
 
 
+async def test_regrade_withholds_a_root_whose_job_planned_two_trials_as_pressed(
+    client, session, users, tmp_path, stored_bundle, bundle_storage
+) -> None:
+    """A root's answered calls prove nothing when its job planned two trials and kept
+    one, so the panel withholds that slot for the reason the press skips it."""
+    group_id, tasks, _, roots, regrades = await _two_regraded_slots(
+        client, session, tmp_path, stored_bundle, bundle_storage, "regrade-root-two"
+    )
+    for job, task in zip(regrades, tasks, strict=True):
+        _fail(job, stage="grader", reason="grader_transport")
+        await _keep_trial(session, job, task, tmp_path, bundle_storage)
+    roots[0].harbor_payload = _answered_zero_counter(roots[0].harbor_payload)
+    stats = await session.get(Job, roots[0].job_id)
+    assert stats is not None
+    stats.n_total_trials = 2
+    await session.flush()
+
+    state = await _state(client, group_id)
+    response = await _regrade(client, group_id, "regrade-root-two-again")
+
+    assert response.status_code == 202, response.text
+    skipped = response.json()["skipped_details"]
+    assert response.json()["created_count"] == 1, response.text
+    assert sum(skipped.values()) == 1, response.text
+    assert state["regrade_skipped_details"] == skipped
+    assert state["regradable_count"] == 1
+
+
 async def test_a_regrade_counts_its_roots_trials_once(
     client, session, users, tmp_path, stored_bundle, bundle_storage, monkeypatch
 ) -> None:

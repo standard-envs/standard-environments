@@ -16,7 +16,7 @@ from test_run_groups_api_regrade import (  # noqa: F401  (stored_bundle is a fix
 )
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import Trial
+from ge_api.db.tables import JobSubmission, Trial
 from ge_api.services.regrade import RegradeRoot, resolve_regrade_roots
 from ge_api.services.run_group_retries import _RegradeCandidate, _RegradeEvidence
 from ge_core.ports.runner import RunStatus
@@ -299,14 +299,22 @@ async def test_regrade_evidence_counts_a_source_only_regrades_jobs_once(
 ) -> None:
     """A source-only regrade's walk counts its own job and its source job, and the
     evidence takes both counts from it instead of reading the source job again."""
-    _, tasks, jobs = await _group(
-        client, session, count=2, key="regrade-source-count-once", archive=stored_bundle
+    group_id, tasks, jobs = await _group(
+        client, session, count=1, key="regrade-source-count-once", archive=stored_bundle
     )
-    _fail(jobs[0], stage="grader", reason="grader_transport")
+    _fail(jobs[0], stage="grader", reason="batch_job_failed")
+    jobs[0].retained_output_ref = "cas:sha256:" + "a" * 64 + f":{jobs[0].job_id}"
+    await session.flush()
+    first = await _regrade(client, group_id, "regrade-source-count-once-first")
+    assert first.status_code == 202 and first.json()["created_count"] == 1
+    replacement = await session.get(
+        JobSubmission, UUID(first.json()["replacement_job_ids"][0])
+    )
+    assert replacement is not None
+    assert replacement.source_agent_job_id == jobs[0].job_id
+    _fail(replacement, stage="grader", reason="grader_transport")
     await _keep_trial(session, jobs[0], tasks[0], tmp_path, bundle_storage)
-    _fail(jobs[1], stage="grader", reason="grader_transport")
-    jobs[1].source_agent_job_id = jobs[0].job_id
-    own = await _keep_trial(session, jobs[1], tasks[0], tmp_path, bundle_storage)
+    own = await _keep_trial(session, replacement, tasks[0], tmp_path, bundle_storage)
     await session.flush()
     candidate = _RegradeCandidate(
         trial=own,
@@ -333,6 +341,6 @@ async def test_regrade_evidence_counts_a_source_only_regrades_jobs_once(
     finally:
         sa.event.remove(connection, "before_cursor_execute", capture)
 
-    assert evidence.trial_counts == {jobs[0].job_id: 1, jobs[1].job_id: 1}
+    assert evidence.trial_counts == {jobs[0].job_id: 1, replacement.job_id: 1}
     # `source_job_trial_counts` counts each job's trials grouped by job.
     assert sum("GROUP BY trials.job_id" in statement for statement in statements) == 1
