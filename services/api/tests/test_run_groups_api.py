@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -2073,6 +2074,77 @@ async def test_an_operator_rerun_is_held_to_the_account_ceiling(
         json={
             "idempotency_key": "rerun-over-ceiling-1",
             "max_replacements": 4,
+        },
+        headers=as_user(USER),
+    )
+
+    assert response.status_code == 402, response.text
+    assert (
+        await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
+        == jobs_before
+    )
+
+
+async def test_operator_rerun_uses_accurate_sum_for_unequal_replacement_estimates(
+    client, api_app, session, users
+) -> None:
+    """Tiny persisted estimates push an exact half-ulp total above the ceiling."""
+    from ge_core.adapters.noop_meter import NoopCostMeter
+    from ge_core.config import MeterSettings
+
+    # Every float8 aggregate order rounds to 1.0; the exact total is one ulp higher.
+    estimates = (1.0, 2.0**-53, 2.0**-107)
+    assert sum(estimates) == 1.0
+    accurate_total = math.fsum(estimates)
+    assert accurate_total == math.nextafter(1.0, math.inf)
+
+    dataset_id, tasks = await _benchmark(session, count=3)
+    request = _request(dataset_id, tasks, key="operator-retry-fsum-ceiling")
+    run = request["run"]
+    assert isinstance(run, dict)
+    run["n_attempts"] = 1
+    created = await client.post("/run-groups", json=request, headers=as_user(USER))
+    assert created.status_code == 202, created.text
+    group_id = created.json()["group_id"]
+    children = created.json()["children"]
+    assert len(children) == len(estimates)
+
+    source_ids = [UUID(child["job_id"]) for child in children]
+    for source_id, estimate in zip(source_ids, estimates, strict=True):
+        source = await session.get(JobSubmission, source_id)
+        assert source is not None
+        assert source.submitted_by == USER
+        source.status = RunStatus.FAILED
+        source.terminal_status = RunStatus.SUCCEEDED
+        source.terminalization_attempts = 3
+        source.last_error = "harbor reported success but wrote no result"
+        source.estimated_usd = estimate
+        assert source.failure_stage is None and source.failure_reason is None
+        assert source.failure_retryable is None
+    await session.flush()
+
+    rows = await session.execute(
+        sa.select(JobSubmission.job_id, JobSubmission.estimated_usd).where(
+            JobSubmission.job_id.in_(source_ids)
+        )
+    )
+    persisted_estimates = dict(rows.tuples().all())
+    assert [persisted_estimates[source_id] for source_id in source_ids] == list(
+        estimates
+    )
+    jobs_before = await session.scalar(
+        sa.select(sa.func.count()).select_from(JobSubmission)
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        meter=NoopCostMeter(MeterSettings(default_max_job_usd=1.0)),
+    )
+
+    response = await client.post(
+        f"/run-groups/{group_id}/retry",
+        json={
+            "idempotency_key": "operator-retry-fsum-ceiling-1",
+            "max_replacements": 3,
         },
         headers=as_user(USER),
     )

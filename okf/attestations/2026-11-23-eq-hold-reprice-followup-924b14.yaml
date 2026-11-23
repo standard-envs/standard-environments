@@ -54,3 +54,24 @@
   status: pass
   method: "Read the launch_next and poll-order fixture paragraphs against bind_all, mark_waiting and the explicit owner passed to claim_and_launch."
   details: "The test driver passes its existing bound owner to launch. Its row selection and order are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T05:26:12.864962Z"
+  kind: reread
+  status: pass
+  method: "Read group submission, comparison and retry ceiling calls against the held-pledge check and total_estimated_usd."
+  details: "Operator group retries use the shared total, grouping replacement estimates by submitter."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T05:29:12.874014Z"
+  kind: reread
+  status: pass
+  method: "Read the operator retry and custom benchmark source sections against replacement_estimates and the new retry ceiling test."
+  details: "The retry still checks the original submitter and uses its existing authorization path. The new test covers estimate arithmetic only."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/hold-reprice-followup"
+  at: "2026-11-23T05:29:13.779940Z"
+  kind: reread
+  status: pass
+  method: "Read Normal Harbor runs and output collection and the source reference to test_run_groups_api.py against the retry-only change."
+  details: "The estimate test exercises the ordinary retry API. It changes no retained-task or output collection behavior."
