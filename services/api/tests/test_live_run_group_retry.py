@@ -189,6 +189,7 @@ RETRY_ACCESS: dict[str, dict[str, str]] = {
         "visibility": "`runnable_to`: a public, listed or shared task",
         "contributor_id": "`runnable_to`: the asker's own task",
         "state": "`runnable_to`: a listed task runs once accepted",
+        "generated_origin": "an unapproved generated task runs for no one else",
     },
     "task_shares": {"row": "`runnable_to`: a task shared with the asker"},
     "task_run_returns": {"row": "`visible_to`: a fork whose runs returned to a parent"},
@@ -198,9 +199,6 @@ RETRY_ACCESS: dict[str, dict[str, str]] = {
         "visibility": "a published benchmark's members run for any account",
         "archived_at": "an archived benchmark launches nothing",
         "deletion_started_at": "a benchmark being deleted launches nothing",
-    },
-    "skill2env_task_origins": {
-        "security_approved_at": "an unapproved generated task runs for no one else"
     },
     "run_groups": {
         "submitted_by": "only its submitter, or an admin, reads retry state",

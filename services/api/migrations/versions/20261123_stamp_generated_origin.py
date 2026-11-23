@@ -90,6 +90,8 @@ DECLARE
     mark text;
     previous_mark_task text;
 BEGIN
+    -- The conversion API removed in #2571 was the only direct origin writer.
+    -- The deployed code has no writer for an existing origin's approval.
     IF TG_OP = 'INSERT' THEN
         SELECT origin.* INTO parent FROM skill2env_task_origins origin JOIN tasks t
         ON t.task_id=origin.task_id
@@ -136,6 +138,7 @@ BEGIN
                     FROM skill2env_task_origins WHERE task_id = successor.task_id;
             END IF;
         END IF;
+        -- The backfill and both lineage branches set the mark before exposure.
         IF NEW.generated_origin = 'unapproved'
             AND (NEW.visibility <> 'private' OR NEW.state = 'accepted') THEN
             RAISE EXCEPTION 'Skill2Env publication requires security approval';
