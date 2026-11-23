@@ -2510,9 +2510,9 @@ and deduplicate source-agent receipts. Individual and summed token counts must f
 the database's signed 64-bit range; malformed legacy counts remain partial.
 Recorded and estimated cost aggregates must remain finite; an overflowing total is
 unknown with zero coverage while valid tokens and independent receipt evidence survive.
-The test database rebuild guard excludes only autovacuum workers from its occupied
-connection count; every other backend, including an unknown type, still blocks it.
-Ordinary DROP retains PostgreSQL's own connection safety.
+The test database rebuild guard does not count a NULL backend_type. A visible
+backend other than an autovacuum worker, including a logical replication worker,
+still blocks it. Teardown uses ordinary DROP, never DROP WITH (FORCE).
 Local and manifest-backed trials enumerate at most 1,025 immediate step entries
 before sorting; more than 1,024 leaves retained metadata unknown, including a root
 summary that cannot establish the oversized inventory’s completeness.
