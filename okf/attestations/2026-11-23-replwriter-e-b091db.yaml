@@ -2,9 +2,9 @@
   by: "claude/replwriter-e"
   at: "2026-11-23T02:51:19.266003Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read all 195 lines of the note against services/api/src/ge_api/docs_seed/read-a-trial.json (paragraph read-a-trial-why-a-run-failed-p) and retry-and-rerun.json (paragraph retry-and-rerun-group-regrade) as changed in the branch diff. The note's guide statements on regrades (lines 81-85: Retry agent never shows on a regrade, the trial guide offers Regrade) and on the seed files' checks (test_docs_seed_content.py) say nothing about what fails a retry's run, and still hold. The guide JSON paragraphs themselves were read in full; the web editor and discussion sections were not checked against code."
-  details: "Reread against the two changed guide paragraphs; the note states nothing about them and nothing it states changed."
+  details: "Reread against the two changed guide paragraphs; the note states nothing about them and nothing it states changed.\nRetraction: Retracted: the note is unchanged in this diff and was named only because two guide paragraphs changed, so it was not verified against code; a dependency-only record follows."
 - note: "okf/architectures/run-outcome-classification.md"
   by: "claude/replwriter-e"
   at: "2026-11-23T02:52:18.623665Z"
@@ -12,3 +12,17 @@
   status: pass
   method: "Read the effort-backfill paragraph (the ge-ingest backfill-reasoning-efforts text and the replay sentence) against _backfill_replayed_usage in results.py and test_a_replay_writes_every_trial_row_before_any_digest_row, which fails on the earlier trials, digest, trials order. The rest of the note was not re-read."
   details: "The effort-backfill paragraph now says a replay, which commits once, writes every trial's row before any digest row."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/replwriter-e"
+  at: "2026-11-23T04:40:01.209004Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because docs_seed/read-a-trial.json and retry-and-rerun.json changed. Searched the note for read-a-trial, retry-and-rerun and regrade: the only hit is its regrade sentence (lines 83-85, Retry agent never shows on a regrade, the trial guide offers Regrade), which says nothing about what fails a retry's run. The rest of the note, including the web editor and discussion sections, was not read against code."
+  details: "Named through its dependent; nothing it states changed."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/replwriter-e"
+  at: "2026-11-23T04:41:03.787222Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-outcome-classification.md changed (the effort-backfill paragraph says a receipt replay writes every trial's row before any digest row). Searched the survey for reasoning effort, backfill, replay, digest, receipt and trial row: no hit. The note was not read otherwise."
+  details: "Named through its dependent; nothing it states changed."
