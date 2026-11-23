@@ -605,6 +605,40 @@ async def test_group_authorization_selects_head_after_taking_lock(
     assert after.due_at == after.runner_image_retry_at
 
 
+async def test_settlement_authorizes_head_when_only_follower_is_waiting(
+    lane, sessions
+) -> None:
+    """A committed ready adoption can leave the held head outside settlement's list."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    rows = await _rows(sessions, ids)
+    head = min(rows, key=lambda row: (row.runner_image_held_at, row.job_id))
+    follower = next(row for row in rows if row.job_id != head.job_id)
+    lane.runner.reasons = ["runner_image_behind_contract: old"]
+    await lane.service.prepare_runner_images()
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(wait_reason=None)
+        )
+        await session.commit()
+    lane.runner.reasons = []
+    assert await lane.service.settle_preparation(
+        lane.request.workflow_id, "ready", DIGEST
+    ) == [follower.job_id]
+    [after] = await _rows(sessions, [head.job_id])
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    assert after.runner_image_held_at == head.runner_image_held_at
+    assert (
+        after.runner_image_retry_at is not None and after.runner_image_retry_at <= now
+    )
+    assert after.due_at == after.runner_image_retry_at
+
+
 async def test_settled_replacement_releases_unpinned_follower(lane, sessions) -> None:
     """A follower can use a settled build while an exact-digest head stays held."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
