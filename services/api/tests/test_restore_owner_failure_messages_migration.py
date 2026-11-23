@@ -82,6 +82,11 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
         ids["graded_back"] = _stored(
             session, _job(session, "a", retry_of_trial_id=graded), "a", text=CUT
         )
+        # A cut copy of a counted type keeps its name, so a retry with no text at all
+        # holds a failure of its own and takes none of the root's.
+        ids["graded_bare"] = _stored(
+            session, _job(session, "a", retry_of_trial_id=graded), "a", text=None
+        )
         # A different code is another failure, so the root's text is not its text.
         other_code = _stored(session, _job(session, "a"), "a", code="agent_timeout")
         ids["code_root"] = other_code
@@ -175,6 +180,7 @@ def _seed(engine) -> tuple[dict[str, UUID], dict[str, object]]:
         "back": TEXT,
         "other": "<absent>",
         "graded_back": REFUSAL,
+        "graded_bare": "<absent>",
         "graded": CUT,
         "refusal": REFUSAL,
         "code": "<absent>",

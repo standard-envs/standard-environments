@@ -70,6 +70,15 @@ WITH RECURSIVE batch AS (
     )
     FROM root o
     JOIN trials rt ON rt.trial_id = o.root_id
+    -- The root text as `inherited_by` cuts it: a counted type name, else none.
+    CROSS JOIN LATERAL (
+        SELECT CASE WHEN split_part(
+                       rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
+                       = ANY(CAST(:graded AS text[]))
+                   THEN split_part(
+                       rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
+               END AS cut
+    ) k
     WHERE t.trial_id = o.start_id
       AND o.root_id <> o.start_id
       AND t.submitted_by = o.submitter
@@ -81,13 +90,11 @@ WITH RECURSIVE batch AS (
       AND coalesce(rt.harbor_payload #>> '{_ge_attempt_failure,retryable}', 'false')
           = coalesce(t.harbor_payload #>> '{_ge_attempt_failure,retryable}', 'false')
       AND jsonb_typeof(rt.harbor_payload #> '{_ge_attempt_failure,message}') = 'string'
-      -- Review finding shown invalid: an own failure of the same code with no text,
-      -- or a counted type alone, is stored as a cut copy is, so no row tells them
-      -- apart; it has no text to lose, and its submitter reads the failure their own
-      -- run began with.
-      AND coalesce(
-          split_part(rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
-          = t.harbor_payload #>> '{_ge_attempt_failure,message}', true)
+      -- Review finding shown invalid: an own failure whose text is exactly that cut is
+      -- stored as a cut copy is, so no row tells them apart; it has no text to lose,
+      -- and its submitter reads the failure their own run began with.
+      AND t.harbor_payload #>> '{_ge_attempt_failure,message}'
+          IS NOT DISTINCT FROM k.cut
       -- A trial between them that failed in the agent on a text of its own makes the
       -- copy its, as `uncut` reads it (a verifier failure does not count).
       AND NOT EXISTS (
@@ -97,13 +104,8 @@ WITH RECURSIVE batch AS (
             AND m.harbor_payload #>> '{_ge_attempt_failure,message}' IS NOT NULL
             AND m.harbor_payload #>> '{_ge_attempt_failure,message}'
                 <> rt.harbor_payload #>> '{_ge_attempt_failure,message}'
-            AND m.harbor_payload #>> '{_ge_attempt_failure,message}' IS DISTINCT FROM (
-                CASE WHEN split_part(
-                    rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
-                    = ANY(CAST(:graded AS text[]))
-                THEN split_part(
-                    rt.harbor_payload #>> '{_ge_attempt_failure,message}', ':', 1)
-                END)
+            AND m.harbor_payload #>> '{_ge_attempt_failure,message}'
+                IS DISTINCT FROM k.cut
       )
     RETURNING t.trial_id
 )
