@@ -1188,6 +1188,26 @@ describe("runTargetRefusal for a pick kept on an own key that lacks it (T14b)", 
     ).toBe(refusal);
   });
 
+  it("gives a saved unusable key's own reason, not that the gateway has no route for it (PR 2700 follow-up review)", () => {
+    const expired: Credential = {
+      id: "cred-saved",
+      provider: "openrouter",
+      kind: "api_key",
+      label: "Saved",
+      fingerprint: "fp-3",
+      hint: "sk-…",
+      credentialSource: "byo_api_key",
+      health: "expired",
+      usable: false,
+      unusableReason: "This key has expired; replace it in Credentials.",
+      isDefault: false,
+      createdAt: "2026-09-14T00:00:00Z",
+    };
+    expect(runTargetRefusal([goose], [pick("cred-saved")], undefined, [expired])).toBe(
+      "This key has expired; replace it in Credentials.",
+    );
+  });
+
   it("says the key is gone, not the platform, when a removed key's model is on no route (PR 2688 r5)", () => {
     expect(runTargetRefusal([goose], [{ ...pick("cred-removed"), providerModelId: "vendor/c" }])).toBe(
       "The selected credential is no longer available.",

@@ -569,6 +569,7 @@ def test_run_setup_names_the_unrouted_saved_key_refusal():
         "The platform gateway has no route for the selected key on this harness."
         in text
     )
+    assert "A saved key that is no longer usable gives its own reason instead." in text
 
 
 def test_run_setup_says_another_releases_list_marks_nothing_not_offered():

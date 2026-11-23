@@ -112,7 +112,9 @@ with the pin, so a pin move that changes them fails until the table is edited.
 `test_run_setup_web_search_sentence_follows_the_pinned_harnesses` does the same for the sentence above it: most pinned
 harnesses offer `disable web search`, with the values and default it states.
 `test_run_setup_names_the_unrouted_saved_key_refusal` checks that the Agent paragraph gives Run's words for a key
-still saved that no route reaches, and when they show (PR 2700 follow-up). The Grading guide's Judged criteria section
+still saved that no route reaches, when they show, and that a saved key no longer usable gives its own reason, and
+`test_run_setup_says_another_releases_list_marks_nothing_not_offered` checks that a model missing from another
+release's list is not marked “not offered” (PR 2700 follow-up). The Grading guide's Judged criteria section
 (harbor-patches#105 pin) says the platform grades each rubric file on its own, so files that share a judge never share a
 request. The platform verifier (`ge-rewardkit`, `ge_criteria/verifier.py`) runs each reward alone. In `individual` mode each
 request shows every criterion of the file, the evidence, then the one to score. With a Claude judge, once that shared

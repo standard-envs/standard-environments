@@ -1472,8 +1472,10 @@ export function AgentSelector({
                 ? []
                 : (agent.selfHostedModels?.models ?? []).map((model) => model.providerModelId)),
             ].includes(target.providerModelId);
-          // Only a list that proves absence says "not offered": the key's read list or a whole
-          // native list; another release's or a partial list proves nothing (PR 2700 follow-up).
+          // Review finding declined (PR 2700 follow-up): no gateway list can mark a gateway pick here,
+          // since a row with gateway models gets the search box (`searchesOpenRouter`), whose own flag
+          // marks it. Only a list that proves absence says "not offered": the key's read list or a
+          // whole native list, never another release's.
           const provenAbsent =
             ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
             (showNativeRows && nativeListIsWhole(agent));

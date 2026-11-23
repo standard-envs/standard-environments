@@ -117,8 +117,8 @@ function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
   };
 }
 
-/** Why a gateway target cannot run its pick: its key's catalog is unreadable, or the key (by label)
- *  or the platform gateway does not offer the model; runTargetRefusal names a removed or unrouted key first (T14b). */
+/** Why a gateway target cannot run its pick: its key's catalog is unreadable, or the key
+ *  (by label) or the platform gateway does not offer the model (T14b). */
 function routeLacksModelRefusal(agent: AgentRosterEntry, target: RunTargetSelection): string {
   if (!target.providerModelId) return "The selected model is no longer offered on this route.";
   const route = ownKeyRoute(agent, target);
@@ -139,6 +139,13 @@ function keySaved(target: RunTargetSelection, vault?: readonly Credential[]): bo
   return vault?.some((credential) => credential.id === target.credentialId) === true;
 }
 
+/** Why a saved key no route reaches cannot run: its own unusable reason, else that no route has it. */
+function savedKeyRefusal(target: RunTargetSelection, vault?: readonly Credential[]): string | undefined {
+  const saved = vault?.find((credential) => credential.id === target.credentialId);
+  if (!saved) return undefined;
+  return saved.usable ? KEY_UNROUTED_REFUSAL : (saved.unusableReason ?? "The selected credential is no longer usable.");
+}
+
 /** True when the target's key is one the roster no longer carries as an own-key route, native
  *  sign-in or the credential withSatisfyingCredential puts on a native pick (PR 2688 r3, r5). */
 function credentialRemoved(
@@ -146,11 +153,9 @@ function credentialRemoved(
   target: RunTargetSelection,
   vault?: readonly Credential[],
 ): boolean {
-  // The vault decides, as on the native path: a saved key is only unrouted here, by a gateway
-  // that is off or a fresh list that is empty (PR 2700 r1, r4).
-  // Review finding declined (PR 2700 follow-up): before the vault loads no list tells a removed key
-  // from a saved one and either leaves this route unrunnable, so the roster's answer stands until
-  // the vault arrives; the native path stays silent only because it has no roster answer.
+  // Review finding declined (PR 2700 follow-up): the vault decides once loaded (r1, r4); before it
+  // loads, no list tells a removed key from a saved one, and either leaves this route unrunnable,
+  // so the roster's answer stands. The native path is silent then only for lack of a roster answer.
   const id = target.credentialId;
   if (id === undefined || ownKeyRoute(agent, target) || keySaved(target, vault)) return false;
   return id !== agent.satisfyingCredentialId && !agent.credentialChoices?.some((choice) => choice.credentialId === id);
@@ -164,9 +169,11 @@ function gatewayCredentialRefusal(
 ): string | null {
   if (target.credentialId === undefined) return null;
   if (agentOffersByokModel(agent, target.providerModelId, target.credentialId)) return null;
-  // withSatisfyingCredential skips gateway routes, so an unrouted key the vault lacks is removed (PR 2688 r3).
+  // An unrouted key the vault lacks is removed (PR 2688 r3). Review finding declined (PR 2700
+  // follow-up): a self-hosted pick carrying a saved sign-in stays refused as PR 2688 r5 ruled,
+  // with the vault's wording for a saved key rather than a run the gateway cannot make.
   if (!ownKeyRoute(agent, target)) {
-    return keySaved(target, vault) ? KEY_UNROUTED_REFUSAL : "The selected credential is no longer available.";
+    return savedKeyRefusal(target, vault) ?? "The selected credential is no longer available.";
   }
   return routeLacksModelRefusal(agent, target);
 }
@@ -445,7 +452,8 @@ export function runTargetRefusal(
     const agent = cardRow(roster, target);
     if (target.gateway !== "litellm" || agent?.state !== "available") continue;
     if (credentialRemoved(agent, target, vaultCredentials)) return "The selected credential is no longer available.";
-    if (!ownKeyRoute(agent, target) && keySaved(target, vaultCredentials)) return KEY_UNROUTED_REFUSAL;
+    const savedRefusal = ownKeyRoute(agent, target) ? undefined : savedKeyRefusal(target, vaultCredentials);
+    if (savedRefusal) return savedRefusal;
   }
   if (
     chosenTargets.length > 1 &&

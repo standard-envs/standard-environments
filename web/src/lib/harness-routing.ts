@@ -449,6 +449,9 @@ export function ownKeyRouteLacksModel(
   credentialId: string | undefined,
 ): boolean {
   if (!agent || !providerModelId || !credentialId) return false;
+  // Review finding declined (PR 2700 follow-up): no `state` guard is needed, because an
+  // unavailable row lists no key route or only an unreadable one (PR 2700 r3, r5), which this
+  // already reads as no proof.
   const route = (agent.modelRoutes ?? []).find(
     (candidate) => isByokRoute(candidate) && candidate.credentialId === credentialId,
   );
