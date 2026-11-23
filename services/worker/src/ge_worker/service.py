@@ -821,6 +821,16 @@ def _pledge_price_identity(route: JobGatewayRoute) -> tuple[object, ...]:
     )
 
 
+def _eligible_held_preparation(deployment: str) -> sa.ColumnElement[bool]:
+    """Select owned pending rows still eligible for an image retry."""
+    return sa.and_(
+        JobSubmission.deployment == deployment,
+        JobSubmission.workflow_run_id.is_not(None),
+        JobSubmission.status == RunStatus.PENDING,
+        JobSubmission.cancel_requested_at.is_(None),
+    )
+
+
 def _held_image_group() -> sa.ColumnElement[str]:
     """Group holds by selected image identity and exact pinned digest."""
     return sa.func.concat(
@@ -6629,10 +6639,7 @@ class JobService:
         async with self._sessionmaker() as session:
             await self._lock_held_preparation_group(session, group)
             query = sa.select(JobSubmission).where(
-                JobSubmission.deployment == self.deployment,
-                JobSubmission.workflow_run_id.is_not(None),
-                JobSubmission.status == RunStatus.PENDING,
-                JobSubmission.cancel_requested_at.is_(None),
+                _eligible_held_preparation(self.deployment),
                 _held_image_group() == group,
                 sa.or_(
                     JobSubmission.runner_image_held_at.is_not(None),
@@ -6788,10 +6795,8 @@ class JobService:
         return await session.scalar(
             sa.select(JobSubmission.job_id)
             .where(
-                JobSubmission.deployment == self.deployment,
+                _eligible_held_preparation(self.deployment),
                 _held_image_group() == group,
-                JobSubmission.status == RunStatus.PENDING,
-                JobSubmission.workflow_run_id.is_not(None),
                 JobSubmission.runner_image_held_at.is_not(None),
             )
             .order_by(JobSubmission.runner_image_held_at, JobSubmission.job_id)
@@ -6810,9 +6815,7 @@ class JobService:
                     JobSubmission.due_at,
                 )
                 .where(
-                    JobSubmission.deployment == self.deployment,
-                    JobSubmission.status == RunStatus.PENDING,
-                    JobSubmission.workflow_run_id.is_not(None),
+                    _eligible_held_preparation(self.deployment),
                     JobSubmission.runner_image_held_at.is_not(None),
                 )
                 .distinct(group)

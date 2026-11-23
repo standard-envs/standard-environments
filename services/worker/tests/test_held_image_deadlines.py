@@ -605,6 +605,77 @@ async def test_group_authorization_selects_head_after_taking_lock(
     assert after.due_at == after.runner_image_retry_at
 
 
+async def test_cancel_requested_head_no_longer_blocks_authorization(
+    lane, sessions
+) -> None:
+    """A cancel-requested pending hold cannot block its successor's retry."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    rows = await _rows(sessions, ids)
+    head = min(rows, key=lambda row: (row.runner_image_held_at, row.job_id))
+    successor = next(row for row in rows if row.job_id != head.job_id)
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(cancel_requested_at=sa.func.clock_timestamp())
+        )
+        await session.commit()
+    await lane.service._authorize_held_preparations(ids)
+    [after] = await _rows(sessions, [successor.job_id])
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        selected = await lane.service._held_group_head(
+            session, _held_image_group_of(head)
+        )
+    assert (
+        after.runner_image_retry_at is not None and after.runner_image_retry_at <= now
+    )
+    assert after.due_at == after.runner_image_retry_at
+    assert selected == successor.job_id
+
+
+@pytest.mark.parametrize("already_due", [False, True])
+async def test_sweep_skips_cancel_requested_head(lane, sessions, already_due) -> None:
+    """The sweep arms or wakes the live successor of a cancelled hold."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 2)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    rows = await _rows(sessions, ids)
+    head = min(rows, key=lambda row: (row.runner_image_held_at, row.job_id))
+    successor = next(row for row in rows if row.job_id != head.job_id)
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head.job_id)
+            .values(cancel_requested_at=sa.func.clock_timestamp())
+        )
+        if already_due:
+            await session.execute(
+                sa.update(JobSubmission)
+                .where(JobSubmission.job_id == successor.job_id)
+                .values(
+                    runner_image_retry_at=sa.func.now() - timedelta(seconds=1),
+                    due_at=sa.func.now() - timedelta(seconds=1),
+                )
+            )
+        await session.commit()
+    if already_due:
+        assert await lane.service.held_preparation_heads(due_only=True) == [
+            successor.job_id
+        ]
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service, client, TemporalSettings(), host_queue=None
+    )
+    assert await activities.retry_held_preparation() == 1
+    assert client.woken == [f"job-{successor.job_id}"]
+
+
 async def test_settlement_authorizes_head_when_only_follower_is_waiting(
     lane, sessions
 ) -> None:
