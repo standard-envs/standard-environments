@@ -527,6 +527,34 @@ async def test_cold_job_prepares_in_its_own_transaction(
     assert (job.wait_reason, job.runner_image_digest) == (None, DIGEST)
 
 
+async def test_cold_job_fails_for_a_foreign_runner_digest(
+    lane, sessions, monkeypatch
+) -> None:
+    """A foreign configured digest fails the queued job without starting a build."""
+    [job_id] = await _jobs(sessions, 1)
+    foreign = REPOSITORY.rsplit("/", 1)[0] + "/other@sha256:" + "c" * 64
+
+    async def inspect_foreign(reference: str | None = None) -> tuple[list[str], str]:
+        """Return a correctly shaped digest for another repository."""
+        assert reference is None
+        return [], foreign
+
+    monkeypatch.setattr(lane.runner, "inspect_runner_image", inspect_foreign)
+    assert await lane.service.prepare_wait(job_id, "run-1") is False
+    [job] = await _rows(sessions, [job_id])
+    assert job.status is RunStatus.FAILED
+    assert job.failure_reason == "runner_image_preparation_failed"
+    assert job.failure_retryable is False
+    assert job.last_error == "runner image digest names another image"
+    assert job.runner_image_digest is None
+    assert lane.builds.started == []
+    async with sessions() as session:
+        assert (
+            await session.get(PreparationBuild, (DEPLOYMENT, lane.request.workflow_id))
+            is None
+        )
+
+
 async def test_startup_configuration_refusal_records_under_the_live_lease(
     lane, sessions, monkeypatch
 ) -> None:

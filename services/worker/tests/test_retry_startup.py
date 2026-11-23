@@ -1,7 +1,8 @@
 """Worker startup retry supervision."""
 
 import asyncio
-from datetime import timedelta
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
@@ -50,16 +51,26 @@ async def test_failure_backoff_precedes_the_next_batch(failure_kind: str) -> Non
     )
 
 
-async def test_runner_start_retries_a_transient_failure_then_quits(monkeypatch) -> None:
-    """One failed check retries and a successful check ends the startup pass."""
-    retry = SimpleNamespace(initial_interval=timedelta(0))
-    monkeypatch.setattr(main, "STEP_RETRY", retry)
-    prepare = AsyncMock(side_effect=[True, False])
+async def test_runner_start_waits_after_each_failure_then_quits(monkeypatch) -> None:
+    """Wait on the startup schedule until the registry check succeeds."""
+    expected_delays = [2, 4, 6, 8, 10, 12, 14]
+    delays: list[float] = []
+
+    @asynccontextmanager
+    async def expire_at_next_await(delay: float) -> AsyncIterator[None]:
+        """Record the configured wait and advance its clock at the next await."""
+        delays.append(delay)
+        async with asyncio.timeout(0):
+            yield
+
+    monkeypatch.setattr(main, "asyncio", SimpleNamespace(timeout=expire_at_next_await))
+    prepare = AsyncMock(side_effect=[True] * len(expected_delays) + [False])
     service = SimpleNamespace(prepare_runner_images=prepare)
 
     await main._prepare_runner_images_at_start(service, asyncio.Event())
 
-    assert prepare.await_count == 2
+    assert delays == expected_delays
+    assert prepare.await_count == len(expected_delays) + 1
 
 
 async def test_runner_start_stops_after_losing_control() -> None:
