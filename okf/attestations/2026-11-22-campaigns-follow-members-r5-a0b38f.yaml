@@ -152,3 +152,10 @@
   status: pass
   method: "Reread the Pinned tasks on Community bullet against cancel_unpaired_jobs' started_jobs and sandbox_stage.job_started: the durable Batch handle decides while it is ahead of the reference, and a handle Batch is stopping (CANCELLATION_IN_PROGRESS, DELETION_IN_PROGRESS) is not started, so a stalled placement's replacement is stopped."
   details: "Named the durable-handle decision and the halting state."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-follow-members-r5"
+  at: "2026-11-23T22:51:11.793323Z"
+  kind: reread
+  status: pass
+  method: "Reread the Pinned tasks on Community bullet against sandbox_stage._halting_before_running: only the agent phase, and only before it ran, counts as stopped; a grader phase means the agent finished and the replacement grader must run."
+  details: "Limited the halting rule to an agent that had not run."
