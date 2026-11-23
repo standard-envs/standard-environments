@@ -20,6 +20,7 @@ from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
 )
+from ge_api.services.payload_patch import patch_payload
 from ge_api.services.retained_agent_metadata import _effort_scan
 from ge_api.services.trial_artifacts import (
     Resolve,
@@ -197,6 +198,8 @@ async def backfill_reasoning_efforts(
                 strict=True,
             )
         )
+        # Each row commits alone, so a digest row is never held while a later trial's
+        # lock is awaited, which a writer holding that trial could deadlock with.
         for row in rows:
             if row.retained:
                 found.append(row.trial_id)
@@ -204,6 +207,7 @@ async def backfill_reasoning_efforts(
                     await record_observed_efforts(
                         session, row.evaluation_config_digest, row.retained
                     )
+                    await session.commit()
                 continue
             levels = read[row.trial_id]
             if isinstance(levels, BaseException):
@@ -217,7 +221,7 @@ async def backfill_reasoning_efforts(
                 (found if levels else none_stated).append(row.trial_id)
                 if not dry_run:
                     await _store(session, row, sorted(levels))
-        await session.commit()
+                    await session.commit()
         done += len(rows)
         cursor = rows[-1].trial_id
     more = await session.scalar(
@@ -235,13 +239,11 @@ async def backfill_reasoning_efforts(
 
 
 async def _store(session: AsyncSession, row: Any, levels: list[str]) -> None:
-    """Put the levels on the trial and, when it has any, under its digest."""
+    """Put the levels under the trial's digest, when it has any, and on the trial."""
     trial = await session.get(Trial, row.trial_id)
     if trial is None:
         return
-    trial.harbor_payload = {
-        **trial.harbor_payload,
-        RETAINED_REASONING_EFFORTS_KEY: levels,
-    }
+    # Trial row first, as ingest and receipt replay write them, so none lock oppositely.
+    await patch_payload(session, trial, {RETAINED_REASONING_EFFORTS_KEY: levels})
     if levels and row.evaluation_config_digest:
         await record_observed_efforts(session, row.evaluation_config_digest, levels)

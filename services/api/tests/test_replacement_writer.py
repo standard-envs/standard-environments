@@ -21,6 +21,7 @@ from ge_api.services import replacement_failure
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.regrade import unknown_source_agent_failure
 from ge_api.services.replacement_failure import (
+    ask_demotion,
     fail_stored_attempt,
     inherited_by,
     recheck_replacements,
@@ -380,6 +381,19 @@ async def test_an_equal_recheck_is_queued_once_and_another_trials_beside_it(
         assert len(session.sync_session.info[RECHECK_KEY][1]) == 2
 
 
+async def test_equal_demotion_asks_are_queued_once_whatever_order_the_jobs_come_in(
+    isolated_engine,
+) -> None:
+    """Two asks to demote the same jobs are one ask, so a recheck and an ingest walk in
+    one transaction run one demotion scan."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    first, second = uuid4(), uuid4()
+    async with factory() as session:
+        ask_demotion(session, {first, second})
+        ask_demotion(session, [second, first])
+        assert len(session.sync_session.info[RECHECK_KEY][1]) == 1
+
+
 class _Counted:
     """A trial id that counts every comparison made against another one."""
 
@@ -481,9 +495,10 @@ async def test_a_sources_failure_that_ingest_stores_fails_its_scored_replacement
 
     await _ingest_the_source(factory, source_id, source_job, 0)
 
-    assert recorded_agent_failure(await _payload(factory, source_id)) is not None
+    source = recorded_agent_failure(await _payload(factory, source_id))
+    assert source is not None
     assert await _statuses(factory, replacement_id) == {"errored"}
-    assert recorded_agent_failure(await _payload(factory, replacement_id)) is not None
+    assert recorded_agent_failure(await _payload(factory, replacement_id)) == source
 
 
 async def test_a_sources_failure_that_ingest_stores_fails_its_replacements_job(

@@ -34,6 +34,7 @@ from ge_api.services.attempt_outcome_backfill import (
 )
 from ge_api.services.cli_evidence_policy import protected_projection
 from ge_api.services.evaluation_config_backfill import backfill_evaluation_configs
+from ge_api.services.payload_patch import patch_payload
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.trial_artifacts import Resolve, read_agent_file
 from ge_api.services.trial_policy import timeout_grade_evidence
@@ -206,7 +207,11 @@ async def _repair(
                 status=RewardStatus.SCORED.value,
             )
         )
-    trial.harbor_payload = rewritten
+    owned = {
+        key: rewritten[key]
+        for key in ("exception_info", "verifier_result", SCORE_REASON_KEY, REPAIR_KEY)
+    }
+    await patch_payload(session, trial, owned, clear=_REPLACED_KEYS)
     # A scored agent error keeps no exception type on the row, as ingest stores one.
     trial.exception_type = None
     # Review (66810c89b, `model_name` may differ from Harbor's), shown invalid: both

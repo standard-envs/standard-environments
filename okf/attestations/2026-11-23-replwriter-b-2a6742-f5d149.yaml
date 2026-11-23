@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-23T02:29:24.643194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because docs_seed/read-a-trial.json (paragraph read-a-trial-why-a-run-failed-p) and docs_seed/retry-and-rerun.json (paragraph retry-and-rerun-group-regrade) changed to say a retry's run also turns failed when its source's failure is stored by live ingest or a recheck. Searched the note body for read-a-trial, retry-and-rerun, why-a-run-failed, group-regrade and a backfill or ingest claim about those guides: no hit; its Initial guides text names Read a trial's section table and its bound headings, neither of which changed. Ran test_docs_seed.py and test_docs_seed_content.py (49 passed). The note was not re-read otherwise."
+  details: "Two guide paragraphs now name ingest and recheck beside the backfill as what fails a retry's run."
+- note: "okf/research/reward-scoring-survey-2026-11-11.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-23T02:29:26.200956Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because run-outcome-classification.md changed (a paragraph on how trial and job harbor_payload writers patch by key, and the effort backfill's per-row commit and write order). Searched the survey for replacement, failure text, attempt_failure, harbor_payload, payload writer, retry, regrade and digest row: the only payload hit is one benchmark table row (hard2verify's contract_score in the same payload), which no change here touches. The note was not read otherwise."
+  details: "Named through its dependent; nothing it states changed."

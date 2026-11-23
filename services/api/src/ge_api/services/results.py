@@ -102,6 +102,7 @@ from ge_api.services.evaluation_config_lineage import (
     source_agent_quantization,
 )
 from ge_api.services.job_serving_providers import record_trial_serving_providers
+from ge_api.services.payload_patch import patch_payload
 from ge_api.services.regrade import (
     has_provenance_decision,
     proven_source_identity,
@@ -974,10 +975,9 @@ async def _receipt_replay_outcome(
             # Pre-anchor rows may gain only the keyed identity. Exact equality of
             # the already-scrubbed projection prevents this repair from storing
             # bytes hidden by a changed credential set.
-            existing_job.harbor_payload = {
-                **existing_job.harbor_payload,
-                _EVIDENCE_JOB_HMAC: job_replay_hmac,
-            }
+            await patch_payload(
+                session, existing_job, {_EVIDENCE_JOB_HMAC: job_replay_hmac}
+            )
     else:
         # Conflict evidence has no replay authenticator. The stored platform HMAC
         # keeps this fail-closed without comparing current raw credential bytes.
@@ -1131,20 +1131,22 @@ async def _backfill_replayed_usage(
             catalog_cache=catalog_cache,
             provider=trial.model_provider,
         )
-        payload = {**trial.harbor_payload, RETAINED_METRICS_KEY: summary}
+        owned: dict[str, Any] = {RETAINED_METRICS_KEY: summary}
         # A trial that already has metrics skips this; the effort backfill reads its
         # logs, since it selects on the missing levels alone.
         if candidate.evidence.reasoning_efforts:
-            payload[RETAINED_REASONING_EFFORTS_KEY] = list(
+            owned[RETAINED_REASONING_EFFORTS_KEY] = list(
                 candidate.evidence.reasoning_efforts
             )
+        # Trial row first, as ingest writes them, so the digest row never locks first.
+        await patch_payload(session, trial, owned)
+        if candidate.evidence.reasoning_efforts:
             await record_default_efforts(
                 session,
                 trial.evaluation_config,
                 trial.evaluation_config_digest,
                 candidate.evidence.reasoning_efforts,
             )
-        trial.harbor_payload = payload
         attribution = await session.get(CostAttribution, trial.trial_id)
         preserve_routed_null = (
             attribution is not None
@@ -1196,7 +1198,7 @@ async def _backfill_replayed_usage(
     if job.cost_usd is not None and job.cost_usd > 0 and not copied_estimate:
         summary = with_recorded_job_cost(summary, job.cost_usd)
     if summary is not None:
-        job.harbor_payload = {**job.harbor_payload, RETAINED_METRICS_KEY: summary}
+        await patch_payload(session, job, {RETAINED_METRICS_KEY: summary})
 
 
 async def _agent_route_of(
@@ -1603,7 +1605,6 @@ async def ingest_job_result(
         expected_trials=values["n_total_trials"],
         n_unreadable=n_unreadable,
         quarantined=quarantined,
-        payload=payload,
         trial_candidates=trial_candidates,
         reported_cost=reported_cost,
         previous_cost=previous_cost,
@@ -2969,16 +2970,24 @@ async def ingest_trial_result(
 
     if attempt_failure is not None and attempt_failure.phase == "agent":
         # As the backfills do, fail the scored replacements of a source that stores an
-        # agent failure here; any other failure walks nothing. Review finding shown
-        # invalid: two queries per chain link, the backfills' own, and no measured
-        # chain depth or ingest latency asks for a batch or a skip.
+        # agent failure here; any other failure walks nothing.
         stored = await session.get(Trial, trial_id, populate_existing=True)
         if stored is not None:
+            # Review finding shown invalid: the recheck is asked with no replacement
+            # yet, since one scored after this walk reads is found only by it (see
+            # `..._scored_in_the_ingest_walks_window_...`); two queries per chain link
+            # are the backfills' own, and no measured depth or latency asks for a skip.
             replaced: list[UUID] = []
             jobs: set[UUID] = set()
+            # Review finding shown invalid: a retry's own ingest and the backfills
+            # already store the source's failure, message included; a non-owner's
+            # read drops it (`trial_projection`), so this path stores no more.
             await fail_replacements_of(
                 session, stored, attempt_failure, replaced=replaced, jobs=jobs
             )
+            # Review finding shown invalid: the worker's terminal pass and `finish`
+            # demote the source's own job after this ingest; only a replacement's
+            # job, already succeeded, needs this ask.
             if replaced:
                 ask_demotion(session, jobs)
     if grading_only and lineage is not None and attempt_failure is None:

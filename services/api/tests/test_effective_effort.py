@@ -169,6 +169,42 @@ async def test_a_replayed_trial_labels_its_configuration_too(session, users) -> 
     assert await observed_efforts(session, [digest]) == {digest: ("medium",)}
 
 
+async def test_a_replay_writes_the_trial_row_before_its_digest_row(
+    engine, session, users
+) -> None:
+    """Ingest writes a trial before its digest row, so a replay does too and the two
+    never lock the rows in opposite orders."""
+    trial = await _ingest_claude(session, users, efforts=())
+    evidence = results._TrialEvidence(
+        authority="host_attested",
+        retained_metrics={"total_cost_usd": 0.1},
+        reasoning_efforts=("medium",),
+    )
+    written: list[str] = []
+
+    def record(conn, cursor, statement, *_) -> None:
+        """Keep each statement that writes either row, in the order it was sent."""
+        if statement.startswith("UPDATE trials "):
+            written.append("trials")
+        elif statement.startswith("INSERT INTO configuration_observed_efforts "):
+            written.append("configuration_observed_efforts")
+
+    sa.event.listen(engine.sync_engine, "before_cursor_execute", record)
+    try:
+        await results._backfill_replayed_usage(
+            session,
+            Job(job_id=uuid4(), harbor_payload={}),
+            [results._TrialCandidate({"id": str(trial.trial_id)}, evidence)],
+            None,
+            None,
+        )
+    finally:
+        sa.event.remove(engine.sync_engine, "before_cursor_execute", record)
+
+    assert "configuration_observed_efforts" in written
+    assert written.index("trials") < written.index("configuration_observed_efforts")
+
+
 async def _ran(session, run, task, levels, *, request=PROVIDER_DEFAULT, at=FINISHED):
     """A trial stored as `ingest_trial_result` stores one (`results.py`): the request,
     the digest over it, and the levels its log stated, under that digest."""

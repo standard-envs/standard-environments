@@ -1,0 +1,34 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-22T16:47:07.735421Z"
+  kind: reread
+  status: pass
+  method: "Reread the added paragraph on every other payload writer against payload_patch.py (patch_payload takes a Trial or a Job, patched), the seven ALLOWED entries in test_payload_writers_are_key_patches.py (ingest's two upserts, the two dataset-row manifests, the three response-object copies), and the call sites in attempt_outcome_backfill.py, soft_refusal_backfill.py, results.py, reasoning_effort_backfill.py, harbor_pricing_backfill.py, retained_job_metrics.py and cli_run_import.py. The rest of the note was not re-read."
+  details: "Every other trial and job harbor_payload writer patches by key; the guard test fails for a new whole-payload write outside its list."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-22T16:47:09.784948Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because cli_run_import.py changed: its job totals now write the retained-metrics key with patch_payload. Searched the note body for retained_metrics, _set_one_trial_stats and job payload claims; the only hits are in the attestation history, no claim in the body names the write. The note was not re-read otherwise."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-22T23:41:40.068946Z"
+  kind: reread
+  status: pass
+  method: "Reread the two sentences added in round 1 against the code: the effort backfill's _store (reasoning_effort_backfill.py) now records the digest row before patching the trial, as _backfill_replayed_usage (results.py) calls record_default_efforts before patch_payload, and test_the_effort_backfill_writes_the_digest_row_before_the_trial_row holds the order; and the guard test (test_payload_writers_are_key_patches.py) counts each write per (file, function, kind) and finds a dict keyed by the column attribute or a subscript keyed by the string harbor_payload, each held by a detector case. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 1: the effort backfill writes the digest row before the trial's, and the guard test counts each write and finds two more write shapes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-23T00:30:53.315232Z"
+  kind: reread
+  status: pass
+  method: "Reread the one paragraph changed in round 2 (effort backfill and replay write order) against the code: ingest_trial_result updates the trial row before record_default_efforts (results.py), _backfill_replayed_usage now calls patch_payload before record_default_efforts, and _store patches the trial before record_observed_efforts; the two order tests (test_the_effort_backfill_writes_the_trial_row_before_the_digest_row, test_a_replay_writes_the_trial_row_before_its_digest_row) were red on the digest-first order and are green. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 2: the effort backfill and the replay write a trial's row before its digest row, as ingest does."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/replwriter-b"
+  at: "2026-11-23T00:56:14.840454Z"
+  kind: reread
+  status: pass
+  method: "Reread the one paragraph changed in round 3 (effort backfill commits) against the code: backfill_reasoning_efforts commits after each row's record_observed_efforts or _store (reasoning_effort_backfill.py) instead of once per page, held by test_the_backfill_commits_each_row_before_it_locks_the_next_trial, red before and green after. The rest of the note was read at the earlier stamp and not re-read."
+  details: "Round 3: the effort backfill commits each row alone."
