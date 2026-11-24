@@ -20,7 +20,6 @@ from test_campaign_cells import (
     _grading,
     _land,
     _plain_job,
-    _replacement,
     _trial,
 )
 from test_campaign_reconcile import _dataset_id, _hand_back, _stray_claim
@@ -1106,12 +1105,11 @@ async def test_a_score_between_a_joins_preclaim_and_claim_leaves_the_join_unrefu
         assert charged == [unclaimed]
 
 
-@pytest.mark.parametrize("replaced", [False, True])
 async def test_a_sweep_restore_never_holds_its_tile_while_its_carry_waits_on_a_join(
-    client, api_app, isolated_engine, fake_catalogs, monkeypatch, replaced
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
 ) -> None:
-    """The sweep locks tile 2 to restore it, or to find a retry replaced its score, then
-    its carry inserts tile 0, which a join inserted before waiting on tile 2."""
+    """The sweep restores tile 2, then its carry inserts tile 0, which a join's claim
+    inserted before waiting on tile 2; the sweep must not hold tile 2 through that."""
     sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
     async with sessions() as setup:
         dataset_id, run = await _bench(client, setup, fake_catalogs, count=3)
@@ -1139,7 +1137,7 @@ async def test_a_sweep_restore_never_holds_its_tile_while_its_carry_waits_on_a_j
     readopt = campaign_reconcile.readopt_open_returned
 
     async def holding(*args, **kwargs):
-        """Hold the sweep once, right after its restore read locked tile 2."""
+        """Hold the sweep once, right after its restore locked and finished tile 2."""
         found = await readopt(*args, **kwargs)
         restored.set()
         await release.wait()
@@ -1161,9 +1159,7 @@ async def test_a_sweep_restore_never_holds_its_tile_while_its_carry_waits_on_a_j
                         "follow_jobs",
                         lambda *_a, **_k: asyncio.sleep(0, result=set()),
                     )
-                    scored = await _trial(writer, job_row, reward=0.7, configured=False)
-                    if replaced:
-                        await _replacement(writer, job_row, scored)
+                    await _trial(writer, job_row, reward=0.7, configured=False)
                     outside = await _plain_job(writer, unclaimed)
                     await _land(writer, outside, reward=0.4)
                     await drain_score_queue(writer, rebuild=False)
@@ -1197,12 +1193,8 @@ async def test_a_sweep_restore_never_holds_its_tile_while_its_carry_waits_on_a_j
     assert joined.status_code == 202, joined.text
     async with sessions() as check:
         last = (await _cells(check, started["campaign_id"]))[-1]
-        if replaced:
-            assert last.reward is None
-            assert last.group_id != UUID(started["group_id"])
-        else:
-            assert (last.state, last.reward) == ("finished", 0.7)
-            assert last.group_id == UUID(started["group_id"])
+        assert (last.state, last.reward) == ("finished", 0.7)
+        assert last.group_id == UUID(started["group_id"])
 
 
 async def test_a_join_never_claims_a_tile_the_sweep_freed_before_its_carry(

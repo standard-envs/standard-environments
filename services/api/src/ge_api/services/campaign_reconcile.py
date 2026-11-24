@@ -359,10 +359,10 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         # Counts only, so no campaign completes before the steps below reopen a carry.
         await recount_campaigns(session, restored, settle=False)
     await session.commit()
-    # Review findings shown invalid: this commits with nothing restored too, as the read
-    # locks a tile whose own score a retry replaced, which no carry wait may hold; a
-    # tile freed below stays open, never carried, until the next restore; `now` is the
-    # pass's start, older than in one transaction only by this commit.
+    # Unconditional, the simpler form: it ends the restore read's locks before the
+    # second hold, and with nothing restored it costs one empty commit per pass.
+    # Review findings shown invalid: a tile freed below stays open, never carried, until
+    # the next restore; `now` is the pass's start, older only by this commit.
     # Families project before each hold, as at the top of the pass.
     await project_before_locks(session)
     await hold_campaigns(session)
