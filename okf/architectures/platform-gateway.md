@@ -450,9 +450,12 @@ A user-funded route also records the key it was admitted on
 Only a held campaign pledge whose own-key quote was fresh at submission and
 expired by `fired_at` can be repriced; the route must still be unminted and
 unreleased. New jobs store `ge_own_key_budget` in the existing
-`harbor_job_config`, with the base estimate, total token allowance and
-additional estimate. The worker closes its read transaction before fetching a
-fresh quote from the original account. When that account lists an eligible model
+`harbor_job_config`, with the base estimate, total token allowance,
+additional estimate and trial count. The worker closes its read transaction
+before fetching a fresh quote from the original account. The reprice reads
+the fresh catalog's request fee and that stored trial count, one fee per
+trial, through the same attempt helper as admission. It writes the fresh fee
+onto `job_gateway_routes.request_cost` with the other refreshed prices. When that account lists an eligible model
 without a fresh price, admission can borrow its matching public OpenRouter rate.
 Before minting, the worker rechecks the route and credential and recomputes the
 estimate from those inputs. The worker checks the ceiling against that estimate
@@ -653,9 +656,14 @@ Credential revocation refreshes the locked row before its idempotency check so a
 concurrent completed revoke never repeats secret deletion.
 
 The login's gateway entry carries every available cache-read and
-cache-creation token rate. Admission budgets the conservative highest applicable
-normal/cache input rate plus the output rate; cache prices remain optional because
-not every provider model publishes them.
+cache-creation token rate. Admission budgets each trial with the direct
+OpenRouter attempt helper: the token allowance at the highest of the normal,
+cache-read and cache-write input rates, plus the output rate, plus one request
+fee. Cache prices remain optional because not every provider model publishes
+them. The fee is `job_gateway_routes.request_cost`, so a resubmit rebuilds the
+quote from the stored route. A held pledge stores its trial count on
+`ge_own_key_budget` inside `harbor_job_config`, because the stored agent list is
+the unique harnesses and cannot recover a gateway order's target count.
 Paid admission lists the credential's catalog live on every read and decides on
 that listing; a refresh whose CheaperInference price is past its 24-hour proof
 window reads stale (`cache_expired`), never fresh.

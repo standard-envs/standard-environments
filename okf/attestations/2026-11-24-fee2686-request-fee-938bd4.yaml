@@ -1,0 +1,35 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:28.211179Z"
+  kind: reread
+  status: pass
+  method: "Read the admission budget and held-pledge paragraphs against budgeted_attempt_usd, job_gateway_routes.request_cost and ge_own_key_budget.trial_count. Did not reread the rest of these notes."
+  details: "A litellm own-key quote adds one request fee per trial through the direct attempt helper. The fee is stored on the route. A held pledge stores the trial count because the job spec's agent list is unique harnesses."
+- note: "okf/architectures/campaigns.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:28.211179Z"
+  kind: reread
+  status: pass
+  method: "Read the admission budget and held-pledge paragraphs against budgeted_attempt_usd, job_gateway_routes.request_cost and ge_own_key_budget.trial_count. Did not reread the rest of these notes."
+  details: "A litellm own-key quote adds one request fee per trial through the direct attempt helper. The fee is stored on the route. A held pledge stores the trial count because the job spec's agent list is unique harnesses."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:28.211179Z"
+  kind: reread
+  status: pass
+  method: "Read the admission budget and held-pledge paragraphs against budgeted_attempt_usd, job_gateway_routes.request_cost and ge_own_key_budget.trial_count. Did not reread the rest of these notes."
+  details: "A litellm own-key quote adds one request fee per trial through the direct attempt helper. The fee is stored on the route. A held pledge stores the trial count because the job spec's agent list is unique harnesses."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:30.470063Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched skill2env-authoring.md for request fee, own-key budget, trial count and quote; hits are the jobs.py source entry and older attestation text. Searched local-workos-setup.md for the same words and test_jobs_api; hits are older attestation records and dotenv quoting. Neither note's body was read."
+  details: "jobs.py and test_jobs_api.py are listed sources. Nothing these notes describe changed."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T01:10:30.470063Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched skill2env-authoring.md for request fee, own-key budget, trial count and quote; hits are the jobs.py source entry and older attestation text. Searched local-workos-setup.md for the same words and test_jobs_api; hits are older attestation records and dotenv quoting. Neither note's body was read."
+  details: "jobs.py and test_jobs_api.py are listed sources. Nothing these notes describe changed."

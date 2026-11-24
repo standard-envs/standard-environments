@@ -322,6 +322,7 @@ async def _with_cheaperinference_byok(
     catalog_calls: list[object] | None = None,
     fail_catalog_after: int | None = None,
     cache_write_usd_per_token: str = "0.00000002",
+    request_usd: str | None = None,
 ) -> UserCredential:
     from decimal import Decimal
 
@@ -379,6 +380,11 @@ async def _with_cheaperinference_byok(
                                 cache_write_usd_per_token
                             ),
                             observed_at=observed - price_age,
+                            **(
+                                {}
+                                if request_usd is None
+                                else {"request_usd": Decimal(request_usd)}
+                            ),
                         ),
                     ),
                 ),
@@ -8833,6 +8839,45 @@ async def test_cheaperinference_budget_uses_the_highest_input_or_cache_rate(
 
     assert response.status_code == 202, response.text
     assert response.json()["estimated_usd"] == pytest.approx(0.084)
+
+
+async def test_cheaperinference_budget_adds_one_request_fee_per_trial(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A litellm own-key quote adds the catalog's per-request fee once per trial."""
+    credential = await _with_cheaperinference_byok(
+        api_app,
+        session,
+        tmp_path,
+        cache_write_usd_per_token="0.0000005",
+        request_usd="0.01",
+    )
+    api_settings = get_api_settings().model_copy(
+        update={"job_blended_usd_per_million_tokens": 0.01}
+    )
+    api_app.dependency_overrides[get_api_config] = lambda: api_settings
+
+    try:
+        response = await client.post(
+            "/jobs",
+            json={
+                "task_id": str(task.task_id),
+                "targets": [
+                    {
+                        "harness": "goose",
+                        "provider_model_id": "cheaperinference/gpt-4.1-nano",
+                    }
+                ],
+                "credential_id": str(credential.credential_id),
+                "gateway": "litellm",
+            },
+            headers=as_user("dev-contributor"),
+        )
+    finally:
+        api_app.dependency_overrides.pop(get_api_config)
+
+    assert response.status_code == 202, response.text
+    assert response.json()["estimated_usd"] == pytest.approx(0.094)
 
 
 @pytest.mark.parametrize("model", ["gpt-4.1-nano", "cheaperinference/"])

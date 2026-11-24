@@ -370,6 +370,7 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
     "case",
     [
         "expired",
+        "request-fee",
         "fresh",
         "late",
         "post-fire",
@@ -779,6 +780,11 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
                                 else None
                             ),
                             observed_at=now,
+                            **(
+                                {"request_usd": Decimal("0.01")}
+                                if case == "request-fee"
+                                else {}
+                            ),
                         ),
                     ),
                 ),
@@ -1001,6 +1007,7 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         or case
         in {
             "expired",
+            "request-fee",
             "provider-rate-limited-retry",
             "provider-timeout-retry",
             "provider-unavailable-retry",
@@ -1025,6 +1032,7 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     )
     repriced = case in {
         "expired",
+        "request-fee",
         "borrowed",
         "legacy-lower",
         *retryable_catalog_cases,
@@ -1099,6 +1107,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         expected_estimate = (
             0.4
             if case == "multi-ceiling-within"
+            else 1.81
+            if case == "request-fee"
             else 1.8
             if repriced and not legacy and not multiple_children
             else original_estimate

@@ -39,6 +39,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping, 
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -138,6 +139,7 @@ from ge_api.settings import CredentialModelCatalog
 from ge_core.adapters.cheaperinference_catalog import (
     cheaperinference_price_is_fresh,
 )
+from ge_core.adapters.direct_openrouter_gateway import budgeted_attempt_usd
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import OPENROUTER_PROVIDER_ID, ModelCatalogService
 from ge_core.bundle import (
@@ -253,6 +255,7 @@ from ge_core.ports.model_gateway import (
     ModelTarget,
     ObservedModelUsage,
     UsageDisposition,
+    bound_price,
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
@@ -539,6 +542,8 @@ class PlatformGatewayIntent:
     request_usd: float | None = None
     #: The user key this route was admitted on; an in-place edit swaps it.
     credential_secret_ref: str | None = None
+    #: The catalog's per-request fee. A resubmit reads it back off the route row.
+    request_cost: float | None = None
 
     @property
     def identity(self) -> tuple[object, ...]:
@@ -593,6 +598,7 @@ class PlatformGatewayIntent:
             output_cost_per_token=self.output_cost_per_token,
             cache_read_input_token_cost=self.cache_read_input_token_cost,
             cache_creation_input_token_cost=self.cache_creation_input_token_cost,
+            request_cost=self.request_cost,
             catalog_endpoint=self.catalog_endpoint,
             catalog_observed_at=self.catalog_observed_at,
         )
@@ -608,6 +614,7 @@ class OwnKeyBudget:
     base_estimated_usd: float
     estimated_tokens: int
     additional_estimated_usd: float
+    trial_count: int | None = None
 
 
 def own_key_budget(config: Mapping[str, Any]) -> OwnKeyBudget | None:
@@ -618,11 +625,13 @@ def own_key_budget(config: Mapping[str, Any]) -> OwnKeyBudget | None:
     base = values.get("base_estimated_usd")
     tokens = values.get("estimated_tokens")
     additional = values.get("additional_estimated_usd")
+    trials = values.get("trial_count")
     if (
         type(base) not in (int, float)
         or type(tokens) is not int
         or tokens <= 0
         or type(additional) not in (int, float)
+        or ("trial_count" in values and (type(trials) is not int or trials <= 0))
     ):
         return None
     try:
@@ -637,23 +646,86 @@ def own_key_budget(config: Mapping[str, Any]) -> OwnKeyBudget | None:
         or additional < 0
     ):
         return None
-    return OwnKeyBudget(base, tokens, additional)
+    return OwnKeyBudget(
+        base,
+        tokens,
+        additional,
+        trials if "trial_count" in values else None,
+    )
+
+
+def own_key_request_cost(price: ModelPrice | None) -> float | None:
+    """The catalog's per-request fee as the float a gateway route stores."""
+    if price is None or price.request_usd is None:
+        return None
+    return float(price.request_usd)
+
+
+def own_key_quote_bounds(
+    budget: OwnKeyBudget, config: Mapping[str, Any]
+) -> tuple[int, int]:
+    """Per-trial tokens and the trial count for a stored own-key quote.
+    When the count does not divide the allowance, one trial covers all of it."""
+    trials = budget.trial_count
+    if trials is None:
+        attempts = config.get("n_attempts")
+        agents = config.get("agents")
+        trials = (
+            attempts * len(agents)
+            if type(attempts) is int
+            and attempts > 0
+            and isinstance(agents, list)
+            and agents
+            else 1
+        )
+    if budget.estimated_tokens % trials != 0:
+        return budget.estimated_tokens, 1
+    return budget.estimated_tokens // trials, trials
+
+
+def _quote_model_price(price: PlatformGatewayIntent | OwnKeyPrice) -> ModelPrice:
+    """The stored rates the shared attempt budget multiplies, fee included."""
+    if isinstance(price, OwnKeyPrice):
+        request = own_key_request_cost(price.model.price)
+        observed = price.catalog_observed_at
+    else:
+        request = price.request_cost
+        observed = price.catalog_observed_at or datetime.now(UTC)
+
+    def rate(value: float) -> Decimal:
+        """One stored rate at the route column's scale."""
+        return bound_price(Decimal(str(value)))
+
+    return ModelPrice(
+        input_usd_per_token=rate(price.input_cost_per_token or 0),
+        output_usd_per_token=rate(price.output_cost_per_token or 0),
+        input_cache_read_usd_per_token=(
+            None
+            if price.cache_read_input_token_cost is None
+            else rate(price.cache_read_input_token_cost)
+        ),
+        input_cache_write_usd_per_token=(
+            None
+            if price.cache_creation_input_token_cost is None
+            else rate(price.cache_creation_input_token_cost)
+        ),
+        request_usd=None if request is None else rate(request),
+        observed_at=observed,
+    )
 
 
 def own_key_estimated_usd(
     base_estimated_usd: float,
     price: PlatformGatewayIntent | OwnKeyPrice,
     *,
-    estimated_tokens: int,
+    tokens_per_trial: int,
+    trial_count: int,
 ) -> float:
-    """Budget the highest input/cache rate plus output, keeping the original base."""
-    input_per_token = max(
-        price.input_cost_per_token or 0.0,
-        price.cache_read_input_token_cost or 0.0,
-        price.cache_creation_input_token_cost or 0.0,
+    """The direct attempt budget for every trial, floored at the original base."""
+    total = (
+        budgeted_attempt_usd(_quote_model_price(price), tokens_per_trial) * trial_count
     )
-    per_token = input_per_token + (price.output_cost_per_token or 0.0)
-    return max(base_estimated_usd, per_token * estimated_tokens)
+    return max(base_estimated_usd, float(total))
 
 
 def _with_user_gateway_budget(
@@ -663,13 +735,14 @@ def _with_user_gateway_budget(
     estimated_tokens_per_trial: int,
     trial_count: int,
 ) -> float:
-    """Raise an own-key route's base estimate to cover its exact token allowance."""
+    """Raise an own-key route's base to the shared per-trial attempt budget."""
     if intent is None or intent.credential_id is None:
         return base_estimated_usd
     return own_key_estimated_usd(
         base_estimated_usd,
         intent,
-        estimated_tokens=estimated_tokens_per_trial * trial_count,
+        tokens_per_trial=estimated_tokens_per_trial,
+        trial_count=trial_count,
     )
 
 
@@ -1142,6 +1215,7 @@ async def _litellm_byok_intent(
             cache_creation_input_token_cost=(
                 replay_route.cache_creation_input_token_cost
             ),
+            request_cost=replay_route.request_cost,
             catalog_endpoint=replay_route.catalog_endpoint,
             catalog_observed_at=replay_route.catalog_observed_at,
             model_supports_reasoning=replay_route.model_supports_reasoning,
@@ -1175,6 +1249,7 @@ async def _litellm_byok_intent(
         output_cost_per_token=price.output_cost_per_token,
         cache_read_input_token_cost=price.cache_read_input_token_cost,
         cache_creation_input_token_cost=price.cache_creation_input_token_cost,
+        request_cost=own_key_request_cost(price.model.price),
         catalog_endpoint=price.catalog_endpoint,
         catalog_observed_at=price.catalog_observed_at,
         request_usd=float(price.model.price.request_usd or 0)
@@ -1561,6 +1636,7 @@ async def _retry_gateway_route(
         output_cost_per_token=source.output_cost_per_token,
         cache_read_input_token_cost=source.cache_read_input_token_cost,
         cache_creation_input_token_cost=source.cache_creation_input_token_cost,
+        request_cost=source.request_cost,
         catalog_endpoint=source.catalog_endpoint,
         catalog_observed_at=source.catalog_observed_at,
     )
@@ -5077,6 +5153,7 @@ async def submit_task_job(
             "base_estimated_usd": base_estimated_usd,
             "estimated_tokens": estimated_tokens_per_trial * trial_count,
             "additional_estimated_usd": additional_estimated_usd,
+            "trial_count": trial_count,
         }
     if (
         source := source_build_environment(environment, environment_kwargs)

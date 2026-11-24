@@ -3480,8 +3480,8 @@ job.
 BYOK admission requires a fresh credential-scoped catalog price and retained
 LiteLLM proof for every selected harness. It persists the canonical model and the
 name of the login's gateway entry (shared by that login's jobs on the model, see the
-own-key paragraph above) but never the upstream key. Input/output and available cache prices are frozen with
-the route, and the spend ceiling uses the sum of input and output token rates.
+own-key paragraph above) but never the upstream key. Input, output, available cache prices and the per-request fee are frozen with
+the route (`request_cost`). The spend ceiling uses the direct attempt budget: the highest input or cache rate plus output, plus one request fee per trial.
 Immediately before launch the worker makes sure the login's entry holds the admitted
 key and price (`ensure_login_model`) and mints the virtual key. Harbor sees neither the
 provider key nor a provider-specific environment variable, and the job names the
@@ -3521,10 +3521,12 @@ The advisory lock protects the replay check and final task selection. An
 existing own-key rerun replays its frozen group and quote. See
 [platform gateway](platform-gateway.md) for price freshness and refresh rules.
 For a held own-key campaign job, submission stores estimate inputs in
-`ge_own_key_budget` inside the existing `harbor_job_config`. Only a quote fresh
+`ge_own_key_budget` inside the existing `harbor_job_config`, including the
+trial count. Only a quote fresh
 at submission and expired by campaign fire is eligible, while the route remains
 unminted and unreleased. Before minting, the worker refreshes on the original
-account and checks the estimate and account ceiling; accepted prices and the
+account, adds one fresh request fee per stored trial, and checks the estimate
+and account ceiling; accepted prices, that fee and the
 revised `estimated_usd` are stored together. Initial group submissions,
 comparisons, operator group retries and held-pledge launches all use
 `math.fsum` for account-ceiling estimates. Operator retries total each

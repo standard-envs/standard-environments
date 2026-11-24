@@ -164,6 +164,8 @@ from ge_api.services.jobs import (
     bounded_tree_digest,
     own_key_budget,
     own_key_estimated_usd,
+    own_key_quote_bounds,
+    own_key_request_cost,
     prepare_grading_retry,
     prepare_task_job,
     publish_org,
@@ -1076,11 +1078,15 @@ class JobService:
             estimated_usd = previous_estimated_usd
         else:
             try:
+                tokens_per_trial, trials = own_key_quote_bounds(
+                    budget, job.harbor_job_config
+                )
                 estimated_usd = (
                     own_key_estimated_usd(
                         budget.base_estimated_usd,
                         price,
-                        estimated_tokens=budget.estimated_tokens,
+                        tokens_per_trial=tokens_per_trial,
+                        trial_count=trials,
                     )
                     + budget.additional_estimated_usd
                 )
@@ -1231,6 +1237,9 @@ class JobService:
                 if approved_quote is not None:
                     for field, value in route_price(approved_quote.price).items():
                         setattr(row, field, value)
+                    row.request_cost = own_key_request_cost(
+                        approved_quote.price.model.price
+                    )
                     job.estimated_usd = approved_quote.estimated_usd
                 # The login's entry is written only when its key or price changed.
                 await ensure_login_model(
