@@ -873,8 +873,9 @@ authorization and durable evidence rules.
    inspection window probes.
    The dispatcher delivers that wake; the existing `held-preparation-retry` row
    remains during rollout to recover an unarmed successor. Cancellation and a lost
-   workflow transfer the head's deadline and any later delivery due to its successor
-   in the departure transaction. A preparation failure or identity change arms the
+   workflow transfer the earlier retry in the departure transaction. An unarmed
+   successor inherits any later delivery due; an armed one keeps its own delivery due.
+   A preparation failure or identity change arms the
    old group's next head after the departure commits; a worker crash in that gap is
    recovered by startup, a policy or build event, or the retained sweep.
    A NOT_FOUND wake leaves its owner for orphan reconciliation to confirm and release;

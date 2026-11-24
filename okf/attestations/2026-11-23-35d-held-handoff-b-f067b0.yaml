@@ -33,3 +33,17 @@
   status: pass
   method: "Re-read held-image and orphan recovery passages against the restored NOT_FOUND wake, orphan reconcile and retained sweep code."
   details: "Clarify that only orphan reconciliation releases a vanished owned head and the sweep can recover a successor after release."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:16:35.613647Z"
+  kind: reread
+  status: pass
+  method: "Read the held-image handoff and recovery passages against _transfer_held_head and _arm_held_group on fbe27ca22a."
+  details: "Clarify retry and delivery-due behavior for armed and unarmed successors."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T03:16:35.613647Z"
+  kind: reread
+  status: pass
+  method: "Read the held-image handoff and recovery passages against _transfer_held_head and _arm_held_group on fbe27ca22a."
+  details: "Clarify retry and delivery-due behavior for armed and unarmed successors."

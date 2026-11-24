@@ -6513,6 +6513,8 @@ class JobService:
                         return None
                     return HOLD_RETRY
                 row = await self._relock_owned(session, job_id, run_id)
+                # Review: a cancellation after the token releases the hold on main too;
+                # 35d-held-followup tracks the real-DB witness and fix.
                 if (
                     row is None
                     or _held_image_group_of(row) != group
@@ -6911,6 +6913,8 @@ class JobService:
             {"deployment": f"held-image:{self.deployment}", "group": group},
         )
 
+    # Review: extract this coordinator after the cutover removes its compatibility
+    # recovery path, as tracked in 35d-held-followup.
     def _held_group_query(
         self, group: str, *, include_cancelling: bool = False
     ) -> sa.Select[tuple[JobSubmission]]:
