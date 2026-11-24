@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services import bundles as bundles_module
+from ge_api.services import score_projection
 from ge_api.services.authoring import (
     AuthoringConflict,
     create_or_resume_draft,
@@ -731,3 +732,50 @@ async def test_a_fork_batch_takes_identity_locks_in_name_order(
 
     forks = [name for name in taken if name.endswith("-fork")]
     assert forks == sorted(forks), forks
+
+
+async def test_a_fork_batch_projects_once_deferred_by_its_member_marks(
+    isolated_engine, bundle_storage, tmp_path: Path, monkeypatch
+) -> None:
+    """PR 2773 review: a fork batch projected inline before `append_forks`, whose member
+    marks project again, so its follow ran before the marks; it now projects once."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id=OWNER.user_id, role=Role.CONTRIBUTOR, display_name="L"))
+        await seed.flush()
+        bundle = write_bundle(tmp_path / "parent", name=f"{OWNER.user_id}/parent")
+        parent = (
+            await ingest_bundle(seed, bundle_storage, OWNER, bundle, layered=True)
+        ).task
+        parent.state = ReviewState.ACCEPTED
+        draft = CustomBenchmark(
+            owner_id=OWNER.user_id,
+            name="Fork batch",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add(draft)
+        await seed.commit()
+
+    deferred: list[bool] = []
+    real = score_projection.project_pending
+
+    async def recording(session) -> None:
+        """Note whether this projection defers its follow, then project."""
+        deferred.append(score_projection.DEFER_KEY in session.info)
+        await real(session)
+
+    monkeypatch.setattr(score_projection, "project_pending", recording)
+    async with factory() as session:
+        batch = await fork_for_user(
+            session,
+            bundle_storage,
+            OWNER,
+            [parent.task_id],
+            benchmark_id=draft.benchmark_id,
+        )
+        await session.rollback()
+
+    assert len(batch.forks) == 1
+    assert deferred == [True]
