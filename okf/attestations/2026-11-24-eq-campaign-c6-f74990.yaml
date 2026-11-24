@@ -1,0 +1,62 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:44.705719Z"
+  kind: reread
+  status: pass
+  method: "Partial reread of campaign state and event chain, committed queue notices, and control consumer lifecycle against campaign_expiry, campaign_reconcile, the wake triggers and worker registration. Other sections not reread."
+  details: "Existing start and claim rows own their deadlines. The control worker waits on the committed subject or nearest deadline, shares guarded transitions with the compatibility sweep, and fences refusal cleanup by claim generation."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:44.705719Z"
+  kind: reread
+  status: pass
+  method: "Partial reread of campaign state and event chain, committed queue notices, and control consumer lifecycle against campaign_expiry, campaign_reconcile, the wake triggers and worker registration. Other sections not reread."
+  details: "Existing start and claim rows own their deadlines. The control worker waits on the committed subject or nearest deadline, shares guarded transitions with the compatibility sweep, and fences refusal cleanup by claim generation."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:44.705719Z"
+  kind: reread
+  status: pass
+  method: "Partial reread of campaign state and event chain, committed queue notices, and control consumer lifecycle against campaign_expiry, campaign_reconcile, the wake triggers and worker registration. Other sections not reread."
+  details: "Existing start and claim rows own their deadlines. The control worker waits on the committed subject or nearest deadline, shares guarded transitions with the compatibility sweep, and fences refusal cleanup by claim generation."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:45.561863Z"
+  kind: reread
+  status: pass
+  method: "Read Initial guides against the changed Start or join block in docs_seed/campaigns.json and 15-minute campaign expiry constant. Other authoring sections not reread."
+  details: "The Campaigns guide gives the recovery window for interrupted starts and unbound claims."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent4"
+  at: "2026-11-24T12:09:46.421598Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for Campaigns and docs_seed, and read Starter guides. The change touches Campaigns guide text and a campaign wake subject. Import, rendering, permissions and publishing behavior not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T14:58:34.216403Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign event chain and control-worker expiry in these notes against campaign_expiry, adopt_scored and the committed sweep and join witnesses. Other sections were not reread."
+  details: "The expiry transaction follows newer pinned versions and carries eligible outside scores only onto the reopened ordinals of a live campaign before recount and commit. The worker and sweep use the same transition."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T14:58:34.216403Z"
+  kind: reread
+  status: pass
+  method: "Read the campaign event chain and control-worker expiry in these notes against campaign_expiry, adopt_scored and the committed sweep and join witnesses. Other sections were not reread."
+  details: "The expiry transaction follows newer pinned versions and carries eligible outside scores only onto the reopened ordinals of a live campaign before recount and commit. The worker and sweep use the same transition."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T15:22:53.374252Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep and deadline-consumer paragraphs against reconcile_campaigns and expire_due_campaigns, including the stale and fully scored cases. Other sections were not reread."
+  details: "The sweep preserves atomic expiry adoption and defers firing and completion until its final recount after carry repair."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent4"
+  at: "2026-11-24T15:22:53.374252Z"
+  kind: reread
+  status: pass
+  method: "Read the sweep and deadline-consumer paragraphs against reconcile_campaigns and expire_due_campaigns, including the stale and fully scored cases. Other sections were not reread."
+  details: "The sweep preserves atomic expiry adoption and defers firing and completion until its final recount after carry repair."

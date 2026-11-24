@@ -934,6 +934,100 @@ async def test_a_join_restores_its_groups_returned_score_before_an_outside_carry
     )
 
 
+async def test_an_expired_claim_keeps_its_outside_score_before_a_join_launches(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """A join that missed a still-claimed tile must reuse its eligible outside score."""
+    from test_campaign_returned_scores import _committed_sessions
+
+    from ge_api.db.tables import RunGroup, RunGroupTask
+    from ge_api.services import campaigns
+
+    factory = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
+        dataset_id, run = await _bench(client, seed, fake_catalogs, count=3)
+        await seed.commit()
+        started = await _start(client, dataset_id, run, last=0)
+        campaign_id = UUID(started["campaign_id"])
+        ordinal = await _stray_claim(seed, started, age=timedelta(minutes=16))
+        tile = next(
+            t for t in await _cells(seed, str(campaign_id)) if t.ordinal == ordinal
+        )
+        task_id = tile.task_id
+        trial = await _land(seed, await _plain_job(seed, task_id), reward=0.75)
+        join_run = await _other_run(client, seed, run)
+        await seed.commit()
+
+    missed, resume_join = asyncio.Event(), asyncio.Event()
+    before_carry, resume_sweep = asyncio.Event(), asyncio.Event()
+    adopt = campaigns.adopt_scored
+
+    async def pause_join(*args, **kwargs):
+        """Hold the join after its real outside-score read misses the claimed tile."""
+        result = await adopt(*args, **kwargs)
+        if not missed.is_set():
+            assert not result
+            missed.set()
+            await resume_join.wait()
+        return result
+
+    async def pause_sweep(*args, **kwargs):
+        """Hold the sweep before it carries outside scores, after expiry ran."""
+        before_carry.set()
+        await resume_sweep.wait()
+        return await adopt(*args, **kwargs)
+
+    async def join():
+        """Give the join one open fallback so its pricing preflight can proceed."""
+        return await client.post(
+            f"/campaigns/{campaign_id}/joins",
+            json=_range(join_run, ordinal, 2, "join-expiry-outside", max_tasks=1),
+            headers=as_user(OTHER),
+        )
+
+    async def sweep():
+        """Run the real sweep in a transaction independent of the join."""
+        async with factory() as session:
+            await reconcile_campaigns(session)
+
+    monkeypatch.setattr(campaigns, "adopt_scored", pause_join)
+    monkeypatch.setattr(campaign_reconcile, "adopt_scored", pause_sweep)
+    joining = asyncio.create_task(join())
+    sweeping = None
+    try:
+        await asyncio.wait_for(missed.wait(), 10)
+        sweeping = asyncio.create_task(sweep())
+        await asyncio.wait_for(before_carry.wait(), 10)
+        resume_join.set()
+        response = await asyncio.wait_for(joining, 10)
+        resume_sweep.set()
+        await asyncio.wait_for(sweeping, 10)
+    finally:
+        tasks = [t for t in (joining, sweeping) if t is not None]
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+    async with factory() as check:
+        result = await check.get(CampaignTask, (campaign_id, task_id))
+        launches = await check.scalar(
+            sa.select(sa.func.count())
+            .select_from(RunGroupTask)
+            .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+            .where(
+                RunGroup.campaign_id == campaign_id,
+                RunGroupTask.task_id == task_id,
+            )
+        )
+        assert result is not None
+        assert (result.state, result.trial_id, launches, response.status_code) == (
+            "finished",
+            trial.trial_id,
+            0,
+            202,
+        )
+
+
 async def test_a_join_restore_projects_a_queued_family_before_its_campaign_hold(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:

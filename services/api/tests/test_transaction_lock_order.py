@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
@@ -46,6 +46,8 @@ from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
 from ge_api.services import (
     analyze_stats,
     campaign_cells,
+    campaign_expiry,
+    campaign_reconcile,
     campaigns,
     comparison_verdicts,
     score_projection,
@@ -319,6 +321,174 @@ async def test_a_jobs_end_and_a_campaign_end_finish_without_deadlock(
             await _cross(end_job, end, reached, release, observer, pid)
             assert not deadlocks, deadlocks
             await _settled(observer, world)
+
+
+@pytest.mark.parametrize("writer", ["end", "drain"])
+async def test_a_claim_expiry_and_a_campaign_writer_commit_without_deadlock(
+    writer, isolated_engine, monkeypatch
+):
+    """Cross the writer between expiry's campaign, tile and recount locks."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _graded_world(factory)
+    task = world.t2 if writer == "end" else world.t1
+    campaign_id, task_id = world.campaign.campaign_id, task.task_id
+    now = datetime.now(UTC)
+    key = (CampaignTask.campaign_id == campaign_id, CampaignTask.task_id == task_id)
+    tile = sa.select(CampaignTask).where(*key)
+    claim = {
+        **campaign_cells.open_cell(now),
+        "state": "claimed",
+        "contributor_user_id": OWNER,
+        "contributor_ref": "second-contributor",
+        "join_key": "expired-claim",
+        "claimed_at": now - campaign_expiry.ABANDONED_AFTER - timedelta(seconds=1),
+    }
+    async with factory() as seed:
+        if writer == "end":
+            seed.add(
+                CampaignTask(
+                    campaign_id=campaign_id,
+                    task_id=task_id,
+                    ordinal=1,
+                    task_name=task.name,
+                    **claim,
+                )
+            )
+        else:
+            await seed.execute(
+                sa.update(CampaignTask).where(*key).values(**claim, return_count=1)
+            )
+        await seed.commit()
+
+    reached, release = asyncio.Event(), asyncio.Event()
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with factory() as expiry, factory() as other, factory() as observer:
+            pid = await other.scalar(sa.text("SELECT pg_backend_pid()"))
+            execute = expiry.execute
+
+            async def at_tile_lock(statement, *args, **kwargs):
+                """Pause before the tile SELECT for end and after it for drain."""
+                is_tile_lock = str(statement).startswith(
+                    "SELECT campaign_tasks.task_id, campaign_tasks.join_key"
+                )
+                if is_tile_lock and writer == "end":
+                    reached.set()
+                    await release.wait()
+                result = await execute(statement, *args, **kwargs)
+                if is_tile_lock and writer == "drain":
+                    reached.set()
+                    await release.wait()
+                return result
+
+            monkeypatch.setattr(expiry, "execute", at_tile_lock)
+
+            async def expire():
+                """Expire the claim through its regular transaction."""
+                await campaign_expiry.expire_due_campaigns(expiry, now)
+
+            async def write():
+                """Prove the next lock is free, then run the real competing writer."""
+                async with factory() as probe:
+                    if writer == "end":
+                        await probe.execute(tile.with_for_update(nowait=True))
+                    else:
+                        await probe.execute(
+                            sa.select(Campaign.campaign_id)
+                            .where(Campaign.campaign_id == campaign_id)
+                            .with_for_update(key_share=True, nowait=True)
+                        )
+                if writer == "end":
+                    await end_campaign(other, ADMIN, campaign_id)
+                else:
+                    other.add(_grade(world, "extra", 0.25))
+                await other.commit()
+
+            await _cross(expire, write, reached, release, observer, pid)
+            assert not deadlocks, deadlocks
+            after = await observer.scalar(tile)
+            if writer == "end":
+                assert (after.state, after.claimed_at) == ("open", None)
+                await _settled(observer, world)
+            else:
+                assert (after.state, after.group_id) == (
+                    "finished",
+                    world.group.group_id,
+                )
+
+
+async def test_start_expiry_waits_out_a_sweep_repairing_its_tile(
+    isolated_engine, monkeypatch
+):
+    """A sweep can commit the tile repair while start expiry owns the campaign row."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _graded_world(factory)
+    now = datetime.now(UTC)
+    async with factory() as seed:
+        starting = Campaign(
+            custom_benchmark_id=world.campaign.custom_benchmark_id,
+            started_by=OWNER,
+            status="starting",
+            setup={},
+            harness="codex",
+            harness_version="0.155.0",
+            provider="openai",
+            model="abandoned-start",
+            task_total=2,
+            created_at=now,
+        )
+        seed.add(starting)
+        await seed.flush()
+        campaign_id = starting.campaign_id
+        seed.add(
+            CampaignTask(
+                campaign_id=campaign_id,
+                task_id=world.t2.task_id,
+                ordinal=1,
+                task_name=world.t2.name,
+                state="finished",
+                contributor_user_id=OWNER,
+                contributor_ref="carried",
+                reward=0.5,
+                finished_at=now,
+            )
+        )
+        await seed.commit()
+    reached, release = asyncio.Event(), asyncio.Event()
+    free = campaign_reconcile._free_abandoned
+
+    async def after_tile_repair(session, cutoff):
+        """Pause after the real repair locks the orphaned carry."""
+        touched = await free(session, cutoff)
+        assert campaign_id in touched
+        reached.set()
+        await release.wait()
+        return touched
+
+    monkeypatch.setattr(campaign_reconcile, "_free_abandoned", after_tile_repair)
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with factory() as sweep, factory() as expiry, factory() as observer:
+            pid = await expiry.scalar(sa.text("SELECT pg_backend_pid()"))
+
+            async def expire():
+                """Deliver the deadline after the sweep's earlier cutoff."""
+                await campaign_expiry.expire_due_campaigns(
+                    expiry, now + campaign_expiry.ABANDONED_AFTER
+                )
+
+            await _cross(
+                lambda: campaign_reconcile.reconcile_campaigns(sweep),
+                expire,
+                reached,
+                release,
+                observer,
+                pid,
+            )
+            assert not deadlocks, deadlocks
+            assert await observer.get(Campaign, campaign_id) is None
 
 
 async def test_a_repoint_follows_the_tile_of_a_score_it_projects(

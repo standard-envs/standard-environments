@@ -3,14 +3,14 @@ start as finished tiles, and the converter pledges the rest on the round's setup
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
 from run_groups_api_support import USER, _children
-from test_campaign_cells import _grading, _land
+from test_campaign_cells import _grading, _land, _plain_job
 from test_campaigns_api import _cells, _range
 from test_campaigns_custom_api import _publish
 from test_custom_benchmark_publishing import _awaiting_review
@@ -34,6 +34,7 @@ from test_round_completion_api import (
 
 from ge_api.db.tables import (
     Campaign,
+    CampaignTask,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     CustomBenchmarkTask,
@@ -522,10 +523,12 @@ def _copy(row, **changes):
     return type(row)(**{**values, **changes})
 
 
-async def _convert_older_version(client, session, fake_catalogs) -> tuple:
+async def _convert_older_version(client, session, fake_catalogs, *, count=2) -> tuple:
     """A later publication pins version 2 of the scored task, so converting its round
     carries the trial run on version 1, which stays public until its author hides it."""
-    dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=count
+    )
     dataset = await session.get(Dataset, dataset_id)
     later = _copy(dataset, dataset_id=uuid4(), version="1.1.0")
     session.add(later)
@@ -562,6 +565,7 @@ async def _convert_older_version(client, session, fake_catalogs) -> tuple:
     await session.commit()
     later_id, older_id, newer_id, job_id = ids
     await _own_api_key(client, session, OTHER)
+    await session.commit()
     run = await _plan_run(client, _completion_url(later_id))
     converted = await client.post(
         "/campaigns",
@@ -572,6 +576,7 @@ async def _convert_older_version(client, session, fake_catalogs) -> tuple:
             "convert",
             dataset_id=str(later_id),
             round=LIBRARY_ROUND,
+            max_tasks=1,
         ),
         headers=as_user(OTHER),
     )
@@ -622,6 +627,85 @@ async def test_the_sweep_reopens_a_carried_tile_whose_older_version_turns_privat
 
     tile = await _carried(session, campaign_id, newer)
     assert (tile.state, tile.trial_id, tile.contributor_user_id) == ("open", None, None)
+
+
+@pytest.mark.parametrize("hide", [True, False], ids=["stale", "counted"])
+async def test_sweep_repairs_a_stale_carry_before_completing_on_an_expired_claim(
+    hide, client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """Repair a stale carry before expiry can complete its campaign."""
+    from run_groups_api_support import _versioned_codex_launch
+    from test_campaign_reconcile import _stray_claim
+    from test_campaign_returned_scores import _committed_sessions
+
+    async def committed_launch(client, session, catalogs, **kwargs):
+        """Publish the launch's catalog rows to the route's separate session."""
+        request = await _versioned_codex_launch(client, session, catalogs, **kwargs)
+        await session.commit()
+        return request
+
+    monkeypatch.setattr(
+        "test_round_completion_api._versioned_codex_launch", committed_launch
+    )
+    factory = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with factory() as seed:
+        campaign_id, older, newer, _ = await _convert_older_version(
+            client, seed, fake_catalogs, count=3
+        )
+        carried, bound = await _cells(seed, campaign_id)
+        assert carried.task_id == newer and carried.state == "finished"
+        assert bound.state == "claimed"
+        group = await seed.get_one(RunGroup, bound.group_id)
+        assert group.launch_request is not None
+        run = group.launch_request["run"]
+        bound_job = await seed.get_one(JobSubmission, bound.job_id)
+        await _land(seed, bound_job, version="0.155.0")
+        ordinal = await _stray_claim(
+            seed, {"campaign_id": campaign_id}, age=timedelta(minutes=16)
+        )
+        expired = await seed.scalar(
+            sa.select(CampaignTask).where(
+                CampaignTask.campaign_id == UUID(campaign_id),
+                CampaignTask.ordinal == ordinal,
+            )
+        )
+        assert expired is not None
+        trial = await _land(
+            seed, await _plain_job(seed, expired.task_id), version="0.155.0"
+        )
+        expired_task, outside_trial = expired.task_id, trial.trial_id
+
+    if hide:
+        await _hide(client, older)
+    async with factory() as sweep:
+        assert (await _carried(sweep, campaign_id, newer)).state == "finished"
+        assert (await sweep.get_one(Campaign, UUID(campaign_id))).status in (
+            campaign_cells.LIVE_STATUSES
+        )
+        await reconcile_campaigns(sweep)
+
+    async with factory() as check:
+        carried = await _carried(check, campaign_id, newer)
+        score = await _carried(check, campaign_id, expired_task)
+        campaign = await check.get_one(Campaign, UUID(campaign_id))
+        assert (score.state, score.trial_id) == ("finished", outside_trial)
+        if hide:
+            joined = await client.post(
+                f"/campaigns/{campaign_id}/joins",
+                json=_range(run, carried.ordinal, carried.ordinal, "join-after-sweep"),
+                headers=as_user(OTHER),
+            )
+            assert (
+                carried.state,
+                campaign.status in campaign_cells.LIVE_STATUSES,
+                joined.status_code,
+            ) == ("open", True, 202), joined.text
+        else:
+            assert (carried.state, campaign.status, campaign.finished_count) == (
+                "finished",
+                "complete",
+                3,
+            )
 
 
 async def test_a_carried_tile_whose_run_is_purged_goes_back_to_the_pool(

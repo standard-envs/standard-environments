@@ -343,6 +343,15 @@ merged per comparison, so a measure that always fails leaves one ask per later e
 comparison, each retried on every pass. That is reasoned from the code, not measured, and
 comparisons are rare. Nothing on the page subscribes to it.
 
+A new campaign reservation or a changed unbound claim deadline sends
+`queue:campaign-expiry` in the owning commit. The row retains its deadline across a
+restart. A control worker recovers due work when it starts or reconnects and waits for
+that subject or the nearest deadline. Workers sharing a database recheck the generation
+under row locks before changing it. With no pending deadline the worker waits for a
+notice. A failed pass leaves the rows available for failure-only backoff.
+An error on one campaign ends that pass before later campaigns. The consumer retries
+after its backoff, while the compatibility sweep leaves the remaining work to its next pass.
+
 A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
 `services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,
 once per run per commit, and that insert sends `queue:run-list` to the worker's
@@ -440,9 +449,9 @@ reads it; the ingest upsert at `results.py:2445` can set it after the insert); a
 `reopened_at`, `launch_request` (which names the group and, for a rerun, its `rerun_of`
 source, whose newer versions leave out the rerun's tasks; the whole column, though a QA
 evaluation's `qa_proposal_id` then wakes its group once) or `campaign_id` (its foreign key
-nulls it when the campaign is deleted, at `campaigns.py:1246` after a start whose last
-commit landed but whose acknowledgement was lost, or by the reconcile at
-`campaign_reconcile.py:337`; the campaign's own triggers then find no group to name); a
+nulls it when the campaign is deleted, for example after a start whose last
+commit landed but whose acknowledgement was lost (`start_campaign`); the campaign's
+own triggers then find no group to name); a
 benchmark member's `ordinal`
 (the order newer versions are listed in), `task_id` or `task_digest`; a campaign tile's
 `task_id`, or its `state` entering or leaving `open`; a campaign's `status`; an execution's

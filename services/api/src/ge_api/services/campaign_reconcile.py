@@ -4,7 +4,7 @@ crash left and publish the finished ones. No campaign or cell has a timer of its
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
@@ -36,6 +36,8 @@ from ge_api.services.campaign_cells import (
     recompute_cells,
     recount_campaigns,
 )
+from ge_api.services.campaign_expiry import ABANDONED_AFTER as ABANDONED_AFTER
+from ge_api.services.campaign_expiry import expire_due_campaigns
 from ge_api.services.campaigns import adopt_scored
 from ge_api.services.dataset_groups import lock_dataset_groups, publish_campaign_group
 from ge_api.services.lock_order import lock_campaigns
@@ -44,9 +46,6 @@ from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
 
-#: How long a claim may wait for its launch, and a start for its first commit, before
-#: both count as abandoned; a slower join finds its claims gone and is refused.
-ABANDONED_AFTER = timedelta(minutes=15)
 _FINISHED_JOB = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 _NOT_PUBLISHED = "this campaign's tasks ran under more than one setup"
 _PUBLISH_FAILED = "the leaderboard group could not be saved"
@@ -94,17 +93,13 @@ async def _repair_cells(session: AsyncSession) -> set[UUID]:
 
 
 async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
-    """Reopen every old claim with no group, an ended campaign's too, and a purged
-    group's cell or carried tile, whose key the purge cleared."""
+    """Reopen carried tiles whose source trial was deleted."""
     freed = await session.execute(
         sa.update(CampaignTask)
         .where(
             CampaignTask.group_id.is_(None),
-            CampaignTask.state != "open",
-            sa.or_(
-                CampaignTask.claimed_at < now - ABANDONED_AFTER,
-                sa.and_(carried_tile(), CampaignTask.trial_id.is_(None)),
-            ),
+            carried_tile(),
+            CampaignTask.trial_id.is_(None),
         )
         .values(**open_cell(now))
         .returning(CampaignTask.campaign_id, CampaignTask.task_id)
@@ -358,12 +353,11 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
     if restored := await readopt_open_returned(session, now):
         # Counts only, so no campaign completes before the steps below reopen a carry.
         await recount_campaigns(session, restored, settle=False)
+    # Commit even without a restore so timed expiry holds none of the restore locks.
     await session.commit()
-    # Unconditional, the simpler form: it ends the restore read's locks before the
-    # second hold, and with nothing restored it costs one empty commit per pass.
-    # Review findings shown invalid: a tile freed below stays open, never carried, until
-    # the next restore; `now` is the pass's start, older only by this commit.
-    # Families project before each hold, as at the top of the pass.
+    # Count expiry's carries now and settle after repairing the remaining carries.
+    await expire_due_campaigns(session, now, settle=False)
+    # Keep the pass's original cutoff, and project before taking the repair locks.
     await project_before_locks(session)
     await hold_campaigns(session)
     touched = (
@@ -372,16 +366,17 @@ async def reconcile_campaigns(session: AsyncSession) -> int:
         | await _refollow_carried(session, now)
         | await adopt_scored(session, skip_locked=True)
     )
-    await session.execute(
-        sa.delete(Campaign).where(
-            Campaign.status == "starting",
-            Campaign.created_at < now - ABANDONED_AFTER,
+    # Activation recounts starters. The sweep may hold a tile their expiry is deleting.
+    ids = await session.scalars(
+        sa.select(Campaign.campaign_id).where(
+            Campaign.status != "starting",
+            sa.or_(
+                Campaign.status.in_(("filling", "open")),
+                Campaign.campaign_id.in_(touched),
+            ),
         )
     )
-    open_ids = await session.scalars(
-        sa.select(Campaign.campaign_id).where(Campaign.status.in_(("filling", "open")))
-    )
-    if ids := touched | set(open_ids):
-        await recount_campaigns(session, ids)
+    if due := set(ids):
+        await recount_campaigns(session, due)
     await session.commit()
     return await _publish(session, now)

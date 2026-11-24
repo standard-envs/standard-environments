@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
 from ge_api.db.base import in_arrays, uuid_array
+from ge_api.db.clock import database_now
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
@@ -627,7 +628,7 @@ async def _claim(
     display_name = await session.scalar(
         sa.select(User.display_name).where(User.user_id == principal.user_id)
     )
-    now = datetime.now(UTC)
+    now = await database_now(session)
     members = join.source.members(join.campaign_id)
     fields = {
         "campaign_id": sa.literal(join.campaign_id, sa.Uuid),
@@ -735,21 +736,29 @@ async def _empty_range(session: AsyncSession, join: _Join) -> CampaignRefused:
     )
 
 
-async def _release(session: AsyncSession, join: _Join, principal: Principal) -> None:
-    """Give a refused join's unbound claims back, in a transaction of their own."""
-    await session.rollback()
+async def _release(
+    session: AsyncSession,
+    join: _Join,
+    principal: Principal,
+    generations: Mapping[UUID, tuple[datetime, int]],
+    now: datetime,
+) -> None:
+    """Give back only this launch's still-unbound claim generations."""
+    stamps = {task_id: stamp for task_id, (stamp, _) in generations.items()}
+    if not stamps:
+        return
     freed = await session.scalars(
         sa.update(CampaignTask)
         .where(
             *_this_join(join, principal.user_id),
             CampaignTask.state == "claimed",
             CampaignTask.group_id.is_(None),
+            _matching_claim_stamps(stamps),
         )
-        .values(**open_cell(datetime.now(UTC)))
+        .values(**open_cell(now))
         .returning(CampaignTask.task_id)
     )
     await follow_new_versions(session, [(join.campaign_id, task) for task in freed])
-    await session.commit()
 
 
 async def _release_after_late_score(
@@ -783,24 +792,7 @@ async def _release_after_late_score(
             if return_count > 0
         ]
         restored = await adopt_returned_locked(session, returned_tiles, now)
-    stamps = {task_id: stamp for task_id, (stamp, _) in generations.items()}
-    if stamps:
-        freed = list(
-            await session.scalars(
-                sa.update(CampaignTask)
-                .where(
-                    *_this_join(join, principal.user_id),
-                    CampaignTask.state == "claimed",
-                    CampaignTask.group_id.is_(None),
-                    _matching_claim_stamps(stamps),
-                )
-                .values(**open_cell(now))
-                .returning(CampaignTask.task_id)
-            )
-        )
-        await follow_new_versions(
-            session, [(join.campaign_id, task_id) for task_id in freed]
-        )
+    await _release(session, join, principal, generations, now)
     if restored:
         await recount_campaigns(session, restored)
     await session.commit()
@@ -955,7 +947,9 @@ async def _claim_launch_bind(
         await _release_after_late_score(session, join, principal, generations)
         raise
     except Exception:
-        await _release(session, join, principal)
+        await session.rollback()
+        await _release(session, join, principal, generations, datetime.now(UTC))
+        await session.commit()
         raise
     result = CampaignJoinRead(
         campaign_id=join.campaign_id,
@@ -1253,30 +1247,40 @@ async def adopt_scored(
     *,
     starting: _Locked | None = None,
     skip_locked: bool = False,
+    ordinals: Collection[int] | None = None,
 ) -> set[UUID]:
-    """Finish each open task of these campaigns (every live one when None) on a counted
-    score of its setup that ran in its benchmark; `starting` is a start's own setup."""
+    """Carry counted scores matching the campaign setup and benchmark onto open tasks.
+    With *ordinals*, consider only those existing open tiles."""
     # A task fix moves open tiles under the campaign's row lock, so each campaign is
     # held before the tiles `_carry` writes are read.
     scope = await hold_campaigns(session, campaign_ids)
-    held = aliased(CampaignTask, name="held_tile")
-    # A dataset campaign has a row only for a task someone holds; a custom one pins all.
-    open_tasks = sa.union_all(
+    open_tiles = (
         sa.select(Campaign.campaign_id, CampaignTask.task_id)
         .join(CampaignTask, CampaignTask.campaign_id == Campaign.campaign_id)
-        .where(scope, CampaignTask.state == "open"),
-        sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
-        .join(
-            CanonicalDatasetTask, CanonicalDatasetTask.dataset_id == Campaign.dataset_id
+        .where(scope, CampaignTask.state == "open")
+    )
+    if ordinals is None:
+        # Library stores only held tasks, while Community has a row for each task.
+        held = aliased(CampaignTask, name="held_tile")
+        unmaterialized = (
+            sa.select(Campaign.campaign_id, CanonicalDatasetTask.task_id)
+            .join(
+                CanonicalDatasetTask,
+                CanonicalDatasetTask.dataset_id == Campaign.dataset_id,
+            )
+            .where(
+                scope,
+                ~sa.exists().where(
+                    held.campaign_id == Campaign.campaign_id,
+                    held.task_id == CanonicalDatasetTask.task_id,
+                ),
+            )
         )
-        .where(
-            scope,
-            ~sa.exists().where(
-                held.campaign_id == Campaign.campaign_id,
-                held.task_id == CanonicalDatasetTask.task_id,
-            ),
-        ),
-    ).subquery("open_tasks")
+        open_tasks = sa.union_all(open_tiles, unmaterialized).subquery("open_tasks")
+    else:
+        open_tasks = open_tiles.where(CampaignTask.ordinal.in_(ordinals)).subquery(
+            "open_tasks"
+        )
     config = Trial.evaluation_config
     # Aliased, since the public-pool rule below reads `Task` as the trial's own task.
     tile, ran = aliased(Task, name="tile_task"), aliased(Task, name="ran_task")

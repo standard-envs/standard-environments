@@ -506,6 +506,14 @@ added 2026-11-24) the same way, subscribed to `queue:comparison-asks`, which eac
 comparison's run groups and the score locks of its task families, so a score drain of one of
 its jobs waits for the measure instead of overlapping it. A shared worker does not start it, and a consumer that exits stops the worker.
 
+The control worker also serves `queue:campaign-expiry` in the same `consumers` map.
+Its first pass, reconnect and committed notices read due campaign reservations and
+claim generations. It waits until the earliest remaining deadline or the next notice.
+Each changed campaign commits separately. For live campaigns, the commit includes any
+eligible outside scores for the reopened tiles. The compatibility sweep calls the same
+expiry operations and defers firing and completion to its recount after carry repairs.
+A shared worker leaves this consumer to the control worker.
+
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. Each look (`job_prepare_wait`) reads the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,
