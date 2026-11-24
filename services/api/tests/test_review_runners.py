@@ -165,7 +165,7 @@ class FakeBatch:
         self.deleted: list[str] = []
         self.error = error
         self.refused_deletes = refused_deletes
-        #: A job id held in a state other than `RUNNING`, with no create behind it.
+        #: A job id held in a state other than `RUNNING`: set by a test, or by a delete.
         self.states: dict[str, str] = {}
         #: The runners' Batch jobs a list returns until they are deleted.
         self.pool: list[BatchJobView] = []
@@ -188,11 +188,13 @@ class FakeBatch:
         return BatchJobView(name=name, uid=job_id, state=state)
 
     async def delete_job(self, name: str) -> None:
-        """Record the job deleted, or fail while refused deletes remain."""
+        """Record the job deleted and report it `DELETION_IN_PROGRESS` from then on, as
+        Batch does, or fail while refused deletes remain."""
         if self.refused_deletes:
             self.refused_deletes -= 1
             raise RuntimeError(f"Batch refused to delete {name}")
         self.deleted.append(name)
+        self.states[name.rsplit("/", 1)[1]] = DELETION_IN_PROGRESS
 
     async def list_jobs(
         self, label_filter: str, *, regions: Sequence[str]

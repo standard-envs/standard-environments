@@ -121,9 +121,11 @@ class FakeInstalled(FakeRunners):
         """Every job an idle runner here is named for has ended."""
         return True
 
-    async def listed(self, installation_id: int, repository: str) -> set[str]:
-        """The names registered and not yet removed."""
-        return set(self.registered)
+    async def listed(
+        self, installation_id: int, repository: str, name: str | None = None
+    ) -> set[str]:
+        """The names registered and not yet removed, or only *name* if it is one."""
+        return {n for n in self.registered if name in (None, n)}
 
     async def remove(self, job: ReviewJob, runner_id: int) -> None:
         """Take the runner back by id and free its name, as GitHub does."""
@@ -289,7 +291,7 @@ class Estate:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         """Answer the token, installation, run, job and runner calls; a removed runner
-        leaves the list, as on GitHub."""
+        leaves the list, and a read by `name` lists only that name, as on GitHub."""
         self.seen.append(request)
         path = request.url.path
         if path.endswith("/access_tokens"):
@@ -327,7 +329,9 @@ class Estate:
             return httpx.Response(204)
         if self.unlisted:
             return httpx.Response(502, json={"message": "Server Error"})
-        return httpx.Response(200, json={"runners": _page(request, self.runners)})
+        name = request.url.params.get("name")
+        runners = [r for r in self.runners if name is None or r["name"] == name]
+        return httpx.Response(200, json={"runners": _page(request, runners)})
 
 
 def _job(job_id: int, created_at: str, *, status: str = "queued", labels=LABELS):
@@ -825,3 +829,114 @@ async def test_a_vm_launched_while_the_pass_reads_github_is_left_alone(app_key) 
         assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
 
     assert batch.pool and batch.deleted == []
+
+
+async def test_a_vm_the_sweep_deleted_is_not_deleted_again_by_relaunch() -> None:
+    """An installation's VMs are swept before its jobs relaunch, so relaunch finds the
+    leftover VM deleting and Batch gets one delete."""
+    github, batch = FakeInstalled(waiting=(JOB,)), FakeBatch(BatchJobExists(VM))
+    batch.states[JOB.runner] = RUNNING
+    batch.pool = [_vm(JOB.job_id)]
+
+    assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
+
+    assert batch.deleted == [VM]
+
+
+class Redelivered(FakeBatch):
+    """A late delivery registers the job's runner again and recreates its VM as soon
+    as Batch has deleted the old one."""
+
+    def __init__(self, github: FakeInstalled) -> None:
+        """*github* is where the late delivery registers its runner."""
+        super().__init__(BatchJobExists(VM))
+        self.github = github
+
+    async def delete_job(self, name: str) -> None:
+        """Delete the VM, then let the delivery take its name once."""
+        await super().delete_job(name)
+        if JOB.runner not in self.github.registered:
+            await self.github.register(JOB)
+            self.states[JOB.runner] = QUEUED
+
+
+async def test_a_vm_recreated_under_a_swept_name_is_left_alone() -> None:
+    """The VM a late delivery creates after the leftover is deleted has its runner
+    listed, so the pass leaves that VM and its runner to serve the job."""
+    github = FakeInstalled(waiting=(JOB,))
+    batch = Redelivered(github)
+    batch.states[JOB.runner] = RUNNING
+    batch.pool = [_vm(JOB.job_id)]
+
+    assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
+
+    assert batch.deleted == [VM]
+    assert github.registered == [JOB.runner]
+
+
+class RunnerLeaves(Estate):
+    """One of 101 busy runners leaves GitHub's list just after the pass reads its first
+    page, so the 101st moves onto that page and the second lists nothing."""
+
+    def __init__(self) -> None:
+        """Runners 5000 to 5100, each running a job."""
+        busy = [
+            {"id": n, "name": f"review-runner-{n}", "busy": True}
+            for n in range(5000, 5101)
+        ]
+        super().__init__(runners=busy)
+        self.left = False
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Answer as GitHub does, then drop the first runner after the first page."""
+        response = super().__call__(request)
+        params = request.url.params
+        listing = request.url.path.endswith("/actions/runners") and "name" not in params
+        if listing and params.get("page") == "1" and not self.left:
+            self.runners.pop(0)
+            self.left = True
+        return response
+
+
+async def test_a_runner_a_shifted_page_left_out_keeps_its_vm(app_key) -> None:
+    """The runner list missed runner 5100, but a read by its name lists it, so its VM
+    is left; only that missing runner is read by name."""
+    pem, _ = app_key
+    estate = RunnerLeaves()
+    batch = FakeBatch()
+    batch.pool = [_vm(5100)]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
+        github = GithubRunners(5772031, pem, client)
+        assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
+
+    assert batch.deleted == []
+    by_name = [r.url.params["name"] for r in estate.seen if "name" in r.url.params]
+    assert by_name == ["review-runner-5100"]
+
+
+class NamesRefused(Estate):
+    """GitHub lists the runners but answers each read of one by name with a 502."""
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Refuse a read by name; answer anything else as GitHub does."""
+        if "name" in request.url.params:
+            self.seen.append(request)
+            return httpx.Response(502, json={"message": "Server Error"})
+        return super().__call__(request)
+
+
+async def test_a_failed_read_by_name_keeps_the_vm_and_fails_the_pass(app_key) -> None:
+    """A runner whose read by name failed may still hold the VM, so the VM is left and
+    the pass fails once the rest was tried."""
+    pem, _ = app_key
+    estate = NamesRefused()
+    batch = FakeBatch()
+    batch.pool = [_vm(5006)]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
+        github = GithubRunners(5772031, pem, client)
+        with pytest.raises(RuntimeError, match="review-runner-5006 in acme/widgets"):
+            await relaunch_waiting(github, batch, SHAPE, NOW)
+
+    assert batch.deleted == []

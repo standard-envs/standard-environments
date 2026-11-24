@@ -211,8 +211,11 @@ class Installed(Runners, Protocol):
         """Whether GitHub lists a runner under the job's runner name."""
         ...
 
-    async def listed(self, installation_id: int, repository: str) -> set[str]:
-        """The name of every runner GitHub lists in the repository, busy or idle."""
+    async def listed(
+        self, installation_id: int, repository: str, name: str | None = None
+    ) -> set[str]:
+        """The name of every runner GitHub lists in the repository, busy or idle, or
+        only of those it lists under *name*."""
         ...
 
 
@@ -371,13 +374,19 @@ class GithubRunners:
                 named.append(job)
         return named
 
-    async def listed(self, installation_id: int, repository: str) -> set[str]:
-        """The name of every runner GitHub lists in the repository, busy or idle."""
+    async def listed(
+        self, installation_id: int, repository: str, name: str | None = None
+    ) -> set[str]:
+        """The name of every runner GitHub lists in the repository, busy or idle, or
+        only of those it lists under *name*."""
         # Review finding shown invalid: the pass mints one token per repository and
         # removes runners with it too, which needs `administration: write`.
         headers = await self._headers(installation_id, repository)
         runners = await self._pages(
-            f"{API}/repos/{repository}/actions/runners", "runners", headers
+            f"{API}/repos/{repository}/actions/runners",
+            "runners",
+            headers,
+            None if name is None else {"name": name},
         )
         return {str(runner["name"]) for runner in runners}
 
@@ -689,8 +698,6 @@ async def relaunch_waiting(
     # its VM, so a VM listed here whose runner the reads below miss has lost it.
     vms = jobs.list_jobs(POOL_FILTER, regions=[shape.region])
     pool = await attempt("review runner VMs", vms) or []
-    # The runner names of each installation whose every repository was read.
-    named: dict[str, set[str]] = {}
     for installation in await github.installations():
         listed = github.repositories(installation)
         repositories = await attempt(f"installation {installation}", listed)
@@ -698,10 +705,29 @@ async def relaunch_waiting(
         for repository in repositories or []:
             here = github.listed(installation, repository)
             found = await attempt(f"{repository} runner names", here)
-            # Review finding kept as is: a VM's label names its installation, not its
-            # repository, so one failed read leaves that installation's VMs to end at
-            # MAX_RUN_SECONDS, and the failed read fails the pass.
+            # A VM's label names its installation, not its repository, so one failed
+            # read leaves the installation's VMs to end at MAX_RUN_SECONDS.
             names = None if names is None or found is None else names | found
+        # Sweep before relaunch and retire: `pool` lists a VM they delete as still live.
+        # An unlabelled VM, or a suspended installation's, ends at MAX_RUN_SECONDS.
+        for vm in pool:
+            runner = vm.name.rsplit("/", 1)[1]
+            live = vm.state in LIVE_STATES and vm.state != CANCELLATION_IN_PROGRESS
+            ours = vm.labels.get(INSTALLATION_LABEL) == str(installation)
+            if not (live and ours) or names is None or runner in names:
+                continue
+            # A runner leaving mid-read shifts later pages, so every repository is asked
+            # for the name too; one listing it, or a failed read, keeps the VM.
+            reads = [
+                await attempt(
+                    f"{runner} in {repository}",
+                    github.listed(installation, repository, runner),
+                )
+                for repository in repositories or []
+            ]
+            if all(read is not None and runner not in read for read in reads):
+                await attempt(runner, jobs.delete_job(vm.name))
+        for repository in repositories or []:
             queued_before = now - RELAUNCH_AFTER
             runs = github.runs(installation, repository)
             for run in await attempt(repository, runs) or []:
@@ -714,20 +740,6 @@ async def relaunch_waiting(
             for job in await attempt(f"{repository} runners", idle) or []:
                 if await attempt(job.runner, github.finished(job)):
                     await attempt(job.runner, retire(job, github, jobs, shape))
-        if names is not None:
-            named[str(installation)] = names
-    for vm in pool:
-        # A VM older than its installation label, or of an installation not read in full
-        # (suspended, or a failed read), is not deleted and ends at MAX_RUN_SECONDS.
-        names = named.get(vm.labels.get(INSTALLATION_LABEL, ""))
-        runner = vm.name.rsplit("/", 1)[1]
-        live = vm.state in LIVE_STATES and vm.state != CANCELLATION_IN_PROGRESS
-        # Review findings kept as is: a list that lags a registration costs only a VM
-        # not yet booted (2+ min), whose job the next pass relaunches, and a repository
-        # dropped mid-review loses its VM (OKF note). If production shows either, a
-        # per-runner read by id before the delete is the fix.
-        if live and names is not None and runner not in names:
-            await attempt(runner, jobs.delete_job(vm.name))
     # The pass raises only once every repository, run, job and runner was tried.
     if failed:
         raise RuntimeError("review runner relaunch failed -- " + "; ".join(failed))

@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because temporal-orchestration.md changed (one sentence on what the review-runner-relaunch row does). Searched capacity-model.md for review, relaunch and runner: no match; it cites temporal-orchestration.md as a source only. The rest of the note was not read."
+- note: "okf/architectures/review-runners.md"
+  by: "claude/review-runner-retire-order"
+  at: "2026-11-24T19:52:02.128497Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole note. Checked the relaunch row (A lost delivery), flow step 6 and Still unproven against relaunch_waiting, relaunch, GithubRunners.listed and _pages on this branch and the four new tests in test_review_runner_relaunch.py; read GitHub's REST reference for List self-hosted runners for a repository (name query parameter). Other sections describe code this round did not change and were checked in this PR's 18:41 reread."
+  details: "The leftover-VM sweep now runs per installation before relaunch and retire, and confirms each candidate with a read by name in every repository of its installation; a listing or a failed read keeps the VM. Unproven list updated for the name read and the JIT-list lag."
