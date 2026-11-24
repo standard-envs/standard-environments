@@ -425,7 +425,7 @@ lane pushes with `--no-verify` and names what did not run or was red in the PR b
 the team's logbook. A failure the change caused is still fixed before the push, in a
 test file the change touched or not, and the PR does not merge until every skipped check
 has passed on its head: in a later run of the hook, or in a manual start of `ci.yml`,
-which runs the whole suite. The workflow sets no job or step timeout: Code rule 12 removed every cap that carried no dated incident (2026-11-24), and pytest's per-test `--timeout=60` is the hang guard that bounds a stuck test. Necessary language checks such as `tsc` may still
+which runs the whole suite. The workflow sets no job or step timeout: Code rule 12 removed every cap that carried no dated incident (2026-11-24), and pytest's per-test `--timeout=60` is the hang guard that bounds a stuck test. `cli/tests/test_ci_gate.py` holds that rule: it reads both `.yml` and `.yaml`, a sequence-entry or inline step, and a `timeout` after a shell operator, never quoted prose. Necessary language checks such as `tsc` may still
 require project context; state that scope separately from test selection. The hook
 runs its selection through its own `scripts/lanes/bounded_suite.py` on the gate budget,
 never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1.5 GB (15 GB

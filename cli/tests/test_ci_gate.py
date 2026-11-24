@@ -109,14 +109,25 @@ def test_the_workflow_takes_the_shard_count_from_the_plan():
     assert len(api) == 3
 
 
+def _workflow_files() -> list[Path]:
+    """Every GitHub Actions workflow file, `.yml` or `.yaml` only (no lookalikes)."""
+    return sorted(
+        path
+        for path in (ROOT / ".github/workflows").iterdir()
+        if path.suffix in {".yml", ".yaml"}
+    )
+
+
 def _timeout_key(line: str) -> bool:
-    """A `timeout-minutes` key, including a sequence-entry step's `- ` form."""
-    return bool(re.match(r"^\s*-?\s*timeout-minutes: ", line))
+    """A `timeout-minutes` key in any YAML form: indented, `- `, quoted, inline, or
+    with its value on the next line."""
+    return bool(re.match(r"""^\s*-?\s*[{[]?\s*["']?timeout-minutes["']?\s*:""", line))
 
 
 def _shell_timeout(run: str) -> bool:
-    """A shell command named `timeout`, at a command position, not quoted prose."""
-    return bool(re.search(r"(?m)(?:^|[;&|]\s*)timeout\s", run))
+    """A shell command named `timeout` at a command position, never inside a quote."""
+    unquoted = re.sub(r"'[^']*'|\"[^\"]*\"", "", run)
+    return bool(re.search(r"(?m)(?:^|[;&|])\s*timeout\s", unquoted))
 
 
 def test_the_timeout_matchers_see_every_form():
@@ -127,13 +138,18 @@ def test_the_timeout_matchers_see_every_form():
     assert _shell_timeout("timeout 5m pytest")
     assert _shell_timeout("echo start && timeout 5m pytest")
     assert _shell_timeout("echo start; timeout 5m pytest")
-    assert not _shell_timeout("echo 'timeout 5m pytest'")
+    assert not _shell_timeout("echo 'phase; timeout 5m pytest'")
+    assert _shell_timeout("if true; then\n timeout 5m pytest\nfi")
+    assert _shell_timeout('echo "x"; timeout 5m pytest')
+    assert _timeout_key('    "timeout-minutes": 5')
+    assert _timeout_key("      - {timeout-minutes: 5}")
+    assert _timeout_key("    timeout-minutes:")
 
 
 def test_every_workflow_timeout_has_a_dated_incident():
     """Code rule 12: a job or step timeout needs a dated comment beside it; the
     per-test `--timeout=60` bounds a stuck Python test only, never a legitimate run."""
-    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+    for path in _workflow_files():
         lines = path.read_text().splitlines()
         for index, line in enumerate(lines):
             if not _timeout_key(line):
@@ -164,7 +180,7 @@ def test_every_workflow_timeout_has_a_dated_incident():
     python = workflow()["jobs"]["python-tests"]
     step = next(step for step in python["steps"] if step.get("name") == "Python tests")
     assert "--timeout=60" in step["run"]
-    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
+    for path in _workflow_files():
         for name, job in yaml.safe_load(path.read_text())["jobs"].items():
             for step in job.get("steps") or ():
                 assert not _shell_timeout(step.get("run") or ""), (path.name, name)
