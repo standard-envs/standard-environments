@@ -1,0 +1,90 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:00:30.014415Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CI workflow and hook notes against the removed job/step caps; the per-test timeout remains the hang guard."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:00:30.014415Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CI workflow and hook notes against the removed job/step caps; the per-test timeout remains the hang guard."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:06:38.895812Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CI paragraph after rewriting it: no job/step/command caps; the per-test 60-second pytest limit remains."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:11:05.968365Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow notes against the removal of every undated job/step/command timeout across .github/workflows; the per-test 60-second pytest limit stays."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:11:05.968365Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow notes against the removal of every undated job/step/command timeout across .github/workflows; the per-test 60-second pytest limit stays."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:12:25.092030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for timeout text; neither names a workflow cap, so the removal does not change their words (dependency-only)."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:12:25.092030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for timeout text; neither names a workflow cap, so the removal does not change their words (dependency-only)."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:20:54.135114Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the workflow job caps; neither names one (the migration and deploy timeouts were job-level only), so their words stand (dependency-only)."
+- note: "okf/runbooks/main-vm.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:20:54.135114Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for the workflow job caps; neither names one (the migration and deploy timeouts were job-level only), so their words stand (dependency-only)."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:52:08.800513Z"
+  kind: reread
+  status: pass
+  method: "Re-read the migration note against the new bound (no job cap; GitHub's 360-minute default) and the CI note's timeout paragraph."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:52:08.800513Z"
+  kind: reread
+  status: pass
+  method: "Re-read the migration note against the new bound (no job cap; GitHub's 360-minute default) and the CI note's timeout paragraph."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:54:07.307428Z"
+  kind: reread
+  status: pass
+  method: "Re-read the trials table for the 39-minute run cited beside the kept 60-minute review cap."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:54:09.306465Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for workflow caps; it names no ci.yml timeout, so its text stands (dependency-only)."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T13:03:28.464805Z"
+  kind: reread
+  status: pass
+  method: "Re-read the review step's timeout paragraph against the kept 60-minute job cap and its dated note."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T13:58:18.161364Z"
+  kind: reread
+  status: pass
+  method: "Re-read the manual CI instructions at :427-428 against the removed job caps; the note's suite sentence stands and mentions no cap."

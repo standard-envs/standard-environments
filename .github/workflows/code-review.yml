@@ -36,6 +36,8 @@ jobs:
     # and a fork's pull request runs no workflow in this private repository (the Actions
     # setting is off), so it queues no such job (TM-37).
     runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
+    # Reviews stop at 60 min so GitHub's cancel precedes the runner's 65-min bound
+    # (MAX_RUN_SECONDS); the longest real trial took 39 min (2026-11-19).
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

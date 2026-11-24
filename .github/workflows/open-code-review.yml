@@ -30,6 +30,8 @@ jobs:
     # when a host sysctl reads 1 (not on the Batch VM), and Go, which the action installs; and
     # the launcher removes the runner and VM of a job cancelled as its VM starts.
     runs-on: [self-hosted, review, "review-${{ github.run_id }}-${{ github.run_attempt }}"]
+    # Reviews stop at 60 min so GitHub's cancel precedes the runner's 65-min bound
+    # (MAX_RUN_SECONDS); the longest real trial took 39 min (2026-11-19).
     timeout-minutes: 60
     steps:
       # The order client, runner rows, command table and scripts are this PR's, from the merge

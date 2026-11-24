@@ -26,7 +26,6 @@ jobs:
       actions: write
       contents: read
       deployments: read
-    timeout-minutes: 5
     outputs:
       build: ${{ steps.check.outputs.deploy }}
     steps:
@@ -59,7 +58,6 @@ jobs:
     needs: pending
     if: needs.pending.outputs.build == 'true'
     runs-on: [self-hosted, beast]
-    timeout-minutes: 90
     env:
       COMMIT: ${{ github.event.workflow_run.head_sha }}
       NEXT_PUBLIC_GE_ZERO_URL: ${{ vars.NEXT_PUBLIC_GE_ZERO_URL }}

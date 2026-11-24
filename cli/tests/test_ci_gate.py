@@ -109,22 +109,47 @@ def test_the_workflow_takes_the_shard_count_from_the_plan():
     assert len(api) == 3
 
 
-def test_python_gate_retains_runtime_and_diagnostic_headroom():
-    job = workflow()["jobs"]["python-tests"]
-    step = next(step for step in job["steps"] if step.get("name") == "Python tests")
-    match = re.search(r"timeout .*? (\d+)s uv run pytest", step["run"])
-    assert match is not None
-    process_seconds = int(match.group(1))
-    kill_match = re.search(r"--kill-after=(\d+)s", step["run"])
-    assert kill_match is not None
-    kill_grace_seconds = int(kill_match.group(1))
-    shard_preparation_seconds = 60
-
-    assert process_seconds >= 480
-    assert step["timeout-minutes"] * 60 >= (
-        process_seconds + kill_grace_seconds + shard_preparation_seconds
-    )
-    assert job["timeout-minutes"] >= step["timeout-minutes"] + 2
+def test_every_workflow_timeout_has_a_dated_incident():
+    """Code rule 12: a job or step timeout needs a dated comment beside it; the
+    per-test `--timeout=60` bounds a stuck Python test only, never a legitimate run."""
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        lines = path.read_text().splitlines()
+        for index, line in enumerate(lines):
+            if not re.match(r"^\s+timeout-minutes: ", line):
+                continue
+            above: list[str] = []
+            for row in reversed(lines[:index]):
+                if not row.strip() or not row.strip().startswith("#"):
+                    break
+                above.append(row.strip())
+            assert above and above[0].startswith("#"), (path.name, line.strip())
+            assert any(re.search(r"20\d\d-\d\d-\d\d", row) for row in above), (
+                path.name,
+                line.strip(),
+            )
+            assert any(
+                re.search(r"incident|measured|trial|failure|failed", row, re.I)
+                and not re.search(r"no\s+incident|not\s+recorded", row, re.I)
+                for row in above
+            ), (path.name, line.strip())
+    runner = (ROOT / "services/api/src/ge_api/services/review_runners.py").read_text()
+    bound_minutes = int(re.search(r"MAX_RUN_SECONDS = (\d+) \* 60", runner)[1])
+    for review in ("code-review.yml", "open-code-review.yml"):
+        for job in yaml.safe_load((ROOT / ".github/workflows" / review).read_text())[
+            "jobs"
+        ].values():
+            if job.get("timeout-minutes"):
+                assert job["timeout-minutes"] < bound_minutes, review
+    python = workflow()["jobs"]["python-tests"]
+    step = next(step for step in python["steps"] if step.get("name") == "Python tests")
+    assert "--timeout=60" in step["run"]
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for name, job in yaml.safe_load(path.read_text())["jobs"].items():
+            for step in job.get("steps") or ():
+                assert not re.search(r"(?m)^\s*timeout\s", step.get("run") or ""), (
+                    path.name,
+                    name,
+                )
 
 
 def test_python_type_gate_covers_every_workspace_source_root():
