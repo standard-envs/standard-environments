@@ -420,10 +420,8 @@ async def measure_comparison(
         for group, measure, _, verdict, tasks in stored
         if measure == REWARD_MEASURE.key
     }
-    # Review note: only groups the stored rows say the upsert will FK-check are locked;
-    # a rewrite of stored keys checks none, so locking every group would refuse a write
-    # that never waits. Rows another drain deletes after that read leave this set empty
-    # and the upsert may wait: that window is open.
+    # Lock only the groups the upsert FK-checks; a rewrite of stored keys checks none.
+    # Rows another drain deletes after the read leave the set empty: the window is open.
     if nowait and (checked := _checked_groups(rows, stored)):
         await _key_share_groups(session, checked, nowait=True)
     statement = insert(ComparisonVerdict).values(
