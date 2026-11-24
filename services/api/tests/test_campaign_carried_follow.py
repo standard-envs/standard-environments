@@ -8,7 +8,10 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
-from test_campaigns_api import ADMIN, _cells
+from test_campaign_cells import _land
+from test_campaign_outside_scores import _outside
+from test_campaigns_api import ADMIN, _bench, _cells
+from test_campaigns_api import _start as _start_library
 from test_campaigns_convert_api import (
     _carried,
     _convert_older_version,
@@ -16,16 +19,22 @@ from test_campaigns_convert_api import (
     _hide,
 )
 from test_campaigns_custom_api import _publish
+from test_dataset_reads_api import CURATOR
+from test_fork_origin import _fork_into_benchmark
+from test_round_completion_api import _declares
 
 from ge_api.db.tables import (
     Campaign,
+    CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
     Task,
+    Trial,
 )
-from ge_api.services.custom_benchmarks import replace_owned_tasks
-from ge_api.testing import as_user, drain_score_queue
-from ge_core.ports.identity import Principal, Role
+from ge_api.services import score_projection
+from ge_api.services.campaign_reconcile import reconcile_campaigns
+from ge_api.services.fork_run_returns import undo_return
+from ge_api.testing import as_user, drain_score_queue, worker_sessions
 
 
 async def _finished(session, campaign_id) -> int:
@@ -55,35 +64,8 @@ async def _members(session, campaign_id) -> tuple[UUID, list[UUID]]:
     return benchmark_id, members
 
 
-async def _drop_member(
-    client, benchmark_id: UUID, members, member: UUID, session=None
-) -> None:
-    """An admin removes *member* from the benchmark's task list: by the task-list route,
-    or with *session* as a repository import's sync does (`replace_owned_tasks`)."""
-    if session is not None:
-        # A repository import holds only its owner's versions (`_owned_versions`).
-        owner = sa.select(CustomBenchmark.owner_id).where(
-            CustomBenchmark.benchmark_id == benchmark_id
-        )
-        await session.execute(
-            sa.update(Task)
-            .where(Task.task_id.in_(members))
-            .values(contributor_id=owner.scalar_subquery())
-        )
-        digests = dict(
-            (
-                await session.execute(
-                    sa.select(
-                        CustomBenchmarkTask.task_id, CustomBenchmarkTask.task_digest
-                    ).where(CustomBenchmarkTask.benchmark_id == benchmark_id)
-                )
-            ).all()
-        )
-        admin = Principal(user_id=ADMIN, role=Role.ADMIN)
-        kept = [(task, digests[task]) for task in members if task != member]
-        await replace_owned_tasks(session, admin, benchmark_id, kept)
-        await session.commit()
-        return
+async def _drop_member(client, benchmark_id: UUID, members, member: UUID) -> None:
+    """An admin removes *member* from the benchmark's task list by its route."""
     left = [str(task) for task in members if task != member]
     dropped = await client.put(
         f"/custom-benchmarks/{benchmark_id}/tasks",
@@ -117,20 +99,18 @@ async def test_a_carried_tile_reopens_when_its_older_version_turns_private(
     assert (other.state, other.trial_id, other.updated_at) == kept
 
 
-@pytest.mark.parametrize("writer", ["task_list", "repo_import"])
 async def test_a_carried_tile_reopens_when_its_private_member_leaves_the_benchmark(
-    writer, client, session, users, fake_catalogs
+    client, session, users, fake_catalogs
 ) -> None:
     """A private member reads through its benchmark's publication alone, so dropping
-    it from the member list, by either member writer, reopens its carried tile."""
+    it from the member list reopens its carried tile."""
     campaign_id, member, _ = await _convert_private_member(
         client, session, fake_catalogs
     )
     benchmark_id, members = await _members(session, campaign_id)
     finished = await _finished(session, campaign_id)
 
-    direct = session if writer == "repo_import" else None
-    await _drop_member(client, benchmark_id, members, member, direct)
+    await _drop_member(client, benchmark_id, members, member)
 
     tile = await _carried(session, campaign_id, member)
     assert (tile.state, tile.trial_id) == ("open", None)
@@ -205,3 +185,54 @@ async def test_a_carried_tile_reopens_when_its_owner_deletes_the_run(
     tile = await _carried(session, campaign_id, member)
     assert (tile.state, tile.trial_id) == ("open", None)
     assert await _finished(session, campaign_id) == finished - 1
+
+
+@pytest.mark.parametrize("drain", ["commit", "worker"])
+async def test_a_carried_tile_reopens_when_its_forks_return_is_undone(
+    drain, client, session, users, fake_catalogs, bundle_storage, tmp_path
+) -> None:
+    """Undoing a fork's return reopens the parent's tile carried on the fork's run, by
+    the undo's own commit or the worker's drain, though the parent has no run."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start_library(client, dataset_id, run)
+    parent = await session.scalar(
+        sa.select(Task)
+        .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+        .where(
+            CanonicalDatasetTask.dataset_id == UUID(dataset_id),
+            CanonicalDatasetTask.ordinal == 2,
+        )
+    )
+    parent_id = parent.task_id
+    # The bench's tasks carry no stored bundle; a fork copies one, as imports store it.
+    await _declares(session, bundle_storage, tmp_path, parent_id, "")
+    fork_id, fork_benchmark = await _fork_into_benchmark(client, parent, user=USER)
+    [job] = await _outside(
+        client, session, {"custom_benchmark_id": fork_benchmark}, run, [UUID(fork_id)]
+    )
+    scored = (await _land(session, job, reward=0.5)).trial_id
+    returned = await client.post(
+        f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert returned.status_code == 200, returned.text
+    await reconcile_campaigns(session)
+    tile = await _carried(session, started["campaign_id"], parent_id)
+    assert (tile.state, tile.trial_id) == ("finished", scored)
+    assert not await session.scalar(
+        sa.select(sa.exists().where(Trial.task_id == parent_id))
+    )
+
+    if drain == "commit":
+        undone = await client.delete(
+            f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR)
+        )
+        assert undone.status_code == 204, undone.text
+        await drain_score_queue(session, rebuild=False)
+    else:
+        # Left uncommitted, the row waits for the worker, as a bulk commit's rows do.
+        await undo_return(session, UUID(fork_id))
+        await session.flush()
+        await score_projection.drain_queued(worker_sessions(session))
+
+    tile = await _carried(session, started["campaign_id"], parent_id)
+    assert (tile.state, tile.trial_id) == ("open", None)

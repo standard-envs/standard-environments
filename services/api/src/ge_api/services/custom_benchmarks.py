@@ -1029,6 +1029,7 @@ async def replace_owned_tasks(
     dropped = await _rewrite_members(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
+    # No follow: its one caller imports as a contributor, which `require_unpublished`
+    # refuses on a published benchmark, so no campaign's carry reads a member it drops.
     await _mark_member_boards(session, benchmark, {*added, *dropped})
-    await _follow_dropped(session, dropped)
     return benchmark

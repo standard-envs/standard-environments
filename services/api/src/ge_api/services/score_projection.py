@@ -872,6 +872,7 @@ async def skip_unscored(
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.campaign_cells import follow_queued_jobs
 
     try:
         async with session.begin_nested():
@@ -893,6 +894,8 @@ async def skip_unscored(
             # no trial or job, so no account's run is behind this family-wide mark.
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners, cause="score_data")
+            # As the drain does, the skipped task changes follow their carried tiles.
+            await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
         raise
     except Exception as exc:
@@ -1354,10 +1357,12 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # It restarts whole and sorted, so it cannot deadlock, and rows stamped here would
     # leave the skipped and asked marks below without their owner locks.
     await lock_family_owners(session, boards)
-    failed += await _mark_skipped(session, skipped) if skipped else 0
+    unmarked = await _mark_skipped(session, skipped) if skipped else 0
+    failed += unmarked
     projected = tally.projected
     # A family-wide row (a task change) names no job, so its carries follow by family.
-    changed: set[tuple[str, str]] = set()
+    # Skipped families follow too: a returned fork's carried run sits under the fork.
+    changed: set[tuple[str, str]] = set() if unmarked else set(skipped)
     for (org, name), plan in plans.items():
         ids = [row.queue_id for row in plan.rows]
         error = errors.get((org, name)) or await _isolated(
