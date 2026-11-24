@@ -235,20 +235,9 @@ async def test_an_accepted_receipt_rides_the_publication_transaction(
     users: dict[str, str],
     terminal_case: TerminalCaseFactory,
 ) -> None:
-    """The accepted row is written in the publication's transaction, not beside it.
+    """The accepted receipt is written in the publication scope.
 
-    Asserted by budget rather than by inspection: the publisher is handed a
-    scope that fails the *third* transaction it opens, and an acceptance is
-    allowed two -- the preflight and the publication. So this passes only if
-    the receipt was added to the second one. A publisher that recorded the
-    acceptance in a short transaction of its own would open that third scope
-    and fail here, having already committed a publication whose receipt then
-    never lands: exactly the window -- dataset without receipt -- that putting
-    the write inside the transaction exists to close.
-
-    `commit_failure` in the propagating-failure suite is the other jaw of the
-    same claim, at the other end: when the publication rolls back, the receipt
-    goes with it. Neither test alone pins the placement; together they do.
+    The next scope fails, so a receipt in a later transaction cannot pass.
     """
     scenario = await terminal_case("accepted_no_third")
 

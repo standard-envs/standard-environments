@@ -88,6 +88,7 @@ from ge_api.services.harbor_dataset_publish import (
 )
 from ge_api.services.image_spec import directory_digest
 from ge_api.services.ingest import ManifestEntry, dataset_content_hash
+from ge_api.services.lock_order import forget_for_harness
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.layer_manifest import (
     LayerEntry,
@@ -765,6 +766,8 @@ def session_scope_for(session: AsyncSession) -> SessionScope:
         async with session.begin_nested():
             yield session
         await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
+        # This savepoint stands in for a commit, which starts the next scope clean.
+        forget_for_harness(session)
 
     return scope
 
@@ -778,8 +781,7 @@ def failing_session_scope(session: AsyncSession, *, fail_on_scope: int) -> Sessi
     a row added to this transaction disappears with the publication, a row
     committed in a transaction of its own does not.
 
-    `fail_on_scope` counts scopes in the order the publisher opens them, so 2
-    is the publication transaction -- the preflight is 1.
+    `fail_on_scope` counts scopes in the order the publisher opens them.
     """
     inner = session_scope_for(session)
     entered = 0
@@ -2218,35 +2220,28 @@ def terminal_case(
             )
         if case in {"commit_failure", "refusal_receipt_failure", "accepted_no_third"}:
             validated = await import_of("base", write_base_fixture)
-            if case == "accepted_no_third":
-                # Booby-trapped one scope *past* the accepted path's budget:
-                # a preflight and a publication transaction are the only two
-                # an acceptance is allowed, so this publisher succeeds exactly
-                # when the receipt rode along in the second one and fails the
-                # moment anything opens a third.
-                return TerminalCase(
-                    PostgresDatasetPublisher(
-                        principal=admin_principal(admin),
-                        storage=valid_storage(),
-                        session_scope=failing_session_scope(session, fail_on_scope=3),
-                        allow_legacy_unclassified=True,
-                    ),
-                    validated,
-                    validated.manifest_digest,
-                )
             if case == "refusal_receipt_failure":
-                # Refused in the preflight, so the preflight's own scope ends
-                # by raising and the second scope the publisher opens is the
-                # short one the receipt is written in -- the same ordinal the
-                # publication transaction occupies on the accepted path.
+                # Preflight raises inside scope 2. The receipt is scope 3.
                 await seed_conflicting_task(session, admin, validated, "bundle_digest")
-            publisher = PostgresDatasetPublisher(
-                principal=admin_principal(admin),
-                storage=valid_storage(),
-                session_scope=failing_session_scope(session, fail_on_scope=2),
-                allow_legacy_unclassified=True,
+                scope_number = 3
+            elif case == "accepted_no_third":
+                # One past preload, preflight, preload, and the publication.
+                scope_number = 5
+            else:
+                # The publication write, receipt included, is scope 4.
+                scope_number = 4
+            return TerminalCase(
+                PostgresDatasetPublisher(
+                    principal=admin_principal(admin),
+                    storage=valid_storage(),
+                    session_scope=failing_session_scope(
+                        session, fail_on_scope=scope_number
+                    ),
+                    allow_legacy_unclassified=True,
+                ),
+                validated,
+                validated.manifest_digest,
             )
-            return TerminalCase(publisher, validated, validated.manifest_digest)
         raise AssertionError(case)
 
     return build
