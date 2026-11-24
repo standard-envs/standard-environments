@@ -19,3 +19,10 @@
   status: pass
   method: "Read the outside-score bullet and the reconcile_campaigns paragraph against _carry, returned_finished_tiles, adopt_scored (the attempts == 1 gate), recount_campaigns' settle keyword and reconcile_campaigns on this branch; did not reread the other bullets or paragraphs"
   details: "Every carry drops a tile its own group finished (returned_finished_tiles), one more read per carry; the sweep's first recount only counts, and a freed own-finished tile stays open until the next restore"
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-followup"
+  at: "2026-11-24T09:12:54.159235Z"
+  kind: reread
+  status: pass
+  method: "Read the outside-score bullet's carry-cost sentence against _carry, returned_finished_tiles and finished_cells (_attempts' two reads) on this branch; did not reread the rest of the note"
+  details: "A carry's extra cost is one read over its tiles plus finished_cells' two when its own group scored any of them"

@@ -871,8 +871,8 @@ async def follow_queued_jobs(
     except LockOrderError:
         raise
     except Exception as exc:
-        # A follow lost here leaves its regrade unapplied for good; #2737 removed every
-        # known cause, so a production count of this warning reopens a sweep refollow.
+        # A follow lost here leaves its regrade unapplied for good, so a production
+        # count of this warning reopens a sweep refollow.
         logger.warning(
             "campaign cells failed for %d jobs type=%s",
             len(job_ids),
