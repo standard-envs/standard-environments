@@ -1252,7 +1252,8 @@ async def test_a_model_routed_stream_loads_no_route_rows(
 async def test_the_authorization_recheck_loads_none_of_the_jobs_collections(
     session, users, stream_task, tmp_path
 ) -> None:
-    """At most 5 statements a recheck: job, trial, then evidence, gate, quality."""
+    """`may_continue_trial_stream` takes at most 5 statements for the submitter:
+    job, trial, then evidence, gate, quality."""
     job, trial = await _stream_job(session, stream_task, tmp_path)
     _terminal_stream(job, trial)
     await _add_trial_row(session, stream_task, job, trial)

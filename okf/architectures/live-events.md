@@ -586,16 +586,19 @@ closes (one that sees the loss right after a pass that authorized closes at once
 is refused with 503 before any read. Opening a stream loads the job row without its collections
 (`raiseload("*")`), because the resolve reads none and each one costs a statement; a model route
 adds none. It reads `meta.json` on a thread. A running local job opened by trial id takes at most
-six statements from `resolve_trial_stream` to the first `read_steps`, and no `meta.json` read runs
-on the event loop (`test_a_stream_loads_none_of_the_jobs_seven_eager_collections`,
+six statements from `resolve_trial_stream` to the first `read_steps` for the job's submitter, and no
+`meta.json` read runs on the event loop
+(`test_a_stream_loads_none_of_the_jobs_seven_eager_collections`,
 `test_a_model_routed_stream_loads_no_route_rows`,
 `test_opening_a_local_stream_reads_meta_json_off_the_event_loop`). Each authorization recheck
-loads the row the same way and takes at most five statements for an owner
-(`test_the_authorization_recheck_loads_none_of_the_jobs_collections`). The closing scrubber
-reloads the row whole because it reads `credentials` and `gateway_route`. The local-lane stream
-waits on the native file watcher and `job:<id>`. The watcher is one flat (`recursive=False`) watch
-over the trial's live folder
-(`.ge-live`, which holds `meta.json` and `steps.jsonl`) and over the run folder's parent, filtered
+loads the row the same way: `may_continue_trial_stream` takes at most five statements for the
+submitter (`test_the_authorization_recheck_loads_none_of_the_jobs_collections`). A shared reader
+adds one grant lookup to the open and to each recheck. The router's `reauthorize` also runs
+`trial_stream_subjects` on connect and on authorization hints; this change did not touch those reads.
+The closing scrubber reloads the row whole because it reads `credentials` and `gateway_route`. The
+local-lane stream waits on the native file watcher and `job:<id>`. The watcher is one flat
+(`recursive=False`) watch over the trial's live folder (`.ge-live`, which holds `meta.json` and
+`steps.jsonl`) and over the run folder's parent, filtered
 to the run folder itself (`local_run_folder`). The worker removes the run folder after the ship and
 commits nothing after that, and on macOS a watch of the trial folder never reports an ancestor's
 removal (issue 2304). Writes elsewhere in the trial folder wake nothing. It asks the watcher for no timeout, and clears its

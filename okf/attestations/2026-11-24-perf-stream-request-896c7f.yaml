@@ -26,3 +26,10 @@
   status: pass
   method: "Reread the local-lane stream paragraph (about lines 586-598) after rewording the counts to at most six and at most five and rewrapping one long line, against test_a_stream_loads_none_of_the_jobs_seven_eager_collections, test_a_model_routed_stream_loads_no_route_rows and the recheck test. Did not re-read the rest of the note."
   details: "Wording only: the counts are stated as at most, matching the assertions; no behavior claim added."
+- note: "okf/architectures/live-events.md"
+  by: "lane2/perf-stream-request"
+  at: "2026-11-24T21:10:11.184699Z"
+  kind: reread
+  status: pass
+  method: "Reread the local-lane stream paragraph (about lines 586-602) against may_continue_trial_stream, _may_read_job_stream, resolve_trial_stream and the router's reauthorize and trial_stream_subjects after scoping the six and five statement counts to the job's submitter and naming the shared reader's grant lookup and the reauthorize subject reads. Did not re-read the rest of the note."
+  details: "Wording only, answering a PR review finding: the counts name what the tests measure; the shared reader lookup and the subject reads are read from the code, not measured by these tests."
