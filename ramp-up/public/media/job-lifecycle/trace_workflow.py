@@ -2,7 +2,7 @@
 
 Runs locally against REAL job_submissions rows in the local ge_test_rampup Postgres.
 
-Real:  ge_worker.workflows.{job_workflow,dispatcher,payloads},
+Real:  ge_worker.workflows.{job_workflow,dispatcher,reconcile,payloads},
        ge_worker.phases.phase_of,
        ge_worker.store.{enqueue,claim,record_handle,ack,requeue_interrupted_launch}.
 Fake:  the activity bodies (ge_worker.service cannot be imported: private
@@ -18,12 +18,15 @@ from __future__ import annotations
 
 import asyncio
 import types
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from temporalio import activity
+from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import Worker
@@ -31,8 +34,12 @@ from temporalio.worker import Worker
 import ge_api.db.base as _dbbase
 
 # SHIM: Settings() needs the private `harbor` fork; deployment defaults to "local".
-_dbbase.get_settings = lambda: types.SimpleNamespace(deployment="local")
+_dbbase.get_settings = cast(Any, lambda: types.SimpleNamespace(deployment="local"))
 
+from ge_api.db.session import (  # noqa: E402
+    set_dispatcher_waker,
+    wake_dispatcher_on_commit,
+)
 from ge_api.db.tables import JobSubmission  # noqa: E402
 from ge_core.ports.runner import RunStatus  # noqa: E402
 from ge_worker import store  # noqa: E402
@@ -45,13 +52,15 @@ from ge_worker.workflows.payloads import (  # noqa: E402
     JobLook,
     JobState,
     JobStep,
+    ReconcileInput,
 )
+from ge_worker.workflows.reconcile import ReconcileWorkflow  # noqa: E402
 
 URL = "postgresql+asyncpg://ge:ge@127.0.0.1:62754/ge_test_rampup"
 QUEUE = "ge-demo"
 engine = create_async_engine(URL)
 maker = async_sessionmaker(engine, expire_on_commit=False)
-client = None  # set in main
+client: Client  # set in main
 TIMELINE: list[str] = []
 KNOBS: dict[str, dict] = {}
 #: service.py `_MARK_LOOK_OWNER`: the owning step's own writes set no `look_at`.
@@ -82,6 +91,13 @@ async def owned(s, job_id: str) -> None:
     await s.execute(MARK_OWNER, {"owner": job_id})
 
 
+async def fetch(s: AsyncSession, job_id: UUID | str) -> JobSubmission:
+    """The job's row, re-read from the database; the demo's rows are never gone."""
+    row = await s.get(JobSubmission, UUID(str(job_id)), populate_existing=True)
+    assert row is not None
+    return row
+
+
 async def harbor_ends(job_id: UUID | str) -> None:
     """The fake Harbor run ends: `on_supervisor_exit` -> `_supervisor_exited` sets
     the row's `look_at`, and the dispatcher's due pass wakes it."""
@@ -98,6 +114,12 @@ async def harbor_ends(job_id: UUID | str) -> None:
     await client.get_workflow_handle("job-dispatcher").signal("wake")
 
 
+async def waker() -> None:
+    """The process's dispatcher waker (worker/main.py): the `wake` signal after a commit
+    that flagged a pass."""
+    await client.get_workflow_handle("job-dispatcher").signal("wake")
+
+
 # ---------------------------------------------------------------- per-job activities
 @activity.defn(name="job_bind")
 async def bind(step: JobStep) -> bool:
@@ -108,6 +130,7 @@ async def bind(step: JobStep) -> bool:
             .where(JobSubmission.job_id == UUID(step.job_id))
             .with_for_update()
         )
+        assert row is not None
         if row.workflow_run_id is None:
             row.workflow_run_id = step.run_id
             if (
@@ -134,15 +157,19 @@ async def state(step: JobStep) -> JobState:
 @activity.defn(name="job_mark_waiting")
 async def mark_waiting(step: JobStep) -> None:
     """service.py mark_waiting: PENDING, nothing to prepare, waits for capacity with
-    no due time; only a claim moves it."""
+    no due time and asks for a dispatcher pass when it first queues."""
     async with maker() as s:
         await owned(s, step.job_id)
-        row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
+        row = await fetch(s, step.job_id)
         if row.status is RunStatus.PENDING and row.wait_reason in (
             None,
             *store.ADMISSIBLE_WAIT_REASONS,
         ):
+            queued = row.wait_reason is not None
             row.wait_reason = "capacity"
+            # No wake column changed, so the commit asks for the pass itself.
+            if not queued:
+                wake_dispatcher_on_commit(s.sync_session)
             row.due_at = None
         await s.commit()
     await note("mw", step.job_id, "job_mark_waiting")
@@ -159,7 +186,7 @@ async def look_later(look: JobLook) -> None:
     """service.py look_later: the owner's next due time, before a timerless wait."""
     async with maker() as s:
         await owned(s, look.job_id)
-        due = None
+        due: Any = None
         if look.until_available:
             due = JobSubmission.available_at
         elif look.after_seconds is not None:
@@ -178,7 +205,7 @@ async def launch(step: JobStep) -> None:
     knobs = KNOBS.setdefault(step.job_id, {})
     async with maker() as s:
         await owned(s, step.job_id)
-        row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
+        row = await fetch(s, step.job_id)
         launchable = (
             row.status is RunStatus.RUNNING
             and row.external_ref is None
@@ -203,7 +230,7 @@ async def recover_launch(step: JobStep) -> None:
     """service.py:4992 recover_launch (no durable handle file here, so: requeue)."""
     async with maker() as s:
         await owned(s, step.job_id)
-        row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
+        row = await fetch(s, step.job_id)
         if (
             row.status is RunStatus.RUNNING
             and row.external_ref is None
@@ -222,7 +249,7 @@ async def poll_once(step: JobStep) -> bool:
     attempt = activity.info().attempt
     async with maker() as s:
         await owned(s, step.job_id)
-        row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
+        row = await fetch(s, step.job_id)
         if row.cancel_requested_at is not None or row.workflow_run_id != step.run_id:
             return False
         if knobs.get("poll_dies_once") and attempt == 1 and not knobs.get("died"):
@@ -244,7 +271,8 @@ async def terminalize(step: JobStep) -> None:
     """service.py terminalize -> _finish_terminal -> _cleanup_and_ack_terminal."""
     async with maker() as s:
         await owned(s, step.job_id)
-        row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
+        row = await fetch(s, step.job_id)
+        assert row.terminal_status is not None
         await store.ack(s, row, status=row.terminal_status)
         await s.commit()
     await note("term", step.job_id, "job_terminalize (ack)")
@@ -255,7 +283,7 @@ async def cancel(step: JobStep) -> None:
     """service.py cancel -> _finish_cancellation."""
     async with maker() as s:
         await owned(s, step.job_id)
-        row = await s.get(JobSubmission, UUID(step.job_id), populate_existing=True)
+        row = await fetch(s, step.job_id)
         row.cancellation_started_at = datetime.now(UTC)
         await store.ack(s, row, status=RunStatus.CANCELLED)
         await s.commit()
@@ -266,6 +294,12 @@ async def cancel(step: JobStep) -> None:
 async def finish(step: JobStep) -> None:
     """Record the job_finish step in the timeline."""
     await note("fin", step.job_id, "job_finish")
+
+
+@activity.defn(name="job_release_gateway")
+async def release_gateway(step: JobStep) -> None:
+    """service.py release_gateway: revoke the job's keys; a demo job holds none."""
+    await note("rel", step.job_id, "job_release_gateway")
 
 
 # ---------------------------------------------------------------- dispatcher activities
@@ -309,7 +343,7 @@ async def wake_rows(rows) -> None:
     for job_id, look, due in rows:
         await client.get_workflow_handle(f"job-{job_id}").signal("wake")
         async with maker() as s:
-            row = await s.get(JobSubmission, job_id, populate_existing=True)
+            row = await fetch(s, job_id)
             row.look_at = None if row.look_at == look else row.look_at
             row.due_at = None if row.due_at == due else row.due_at
             await s.commit()
@@ -402,7 +436,7 @@ async def task_qa() -> int:
     return 0
 
 
-ACTIVITIES = [
+ACTIVITIES: list[Callable[..., Any]] = [
     bind,
     state,
     mark_waiting,
@@ -414,6 +448,7 @@ ACTIVITIES = [
     terminalize,
     cancel,
     finish,
+    release_gateway,
     start_workflows,
     admit,
     start_plugin_runs,
@@ -442,13 +477,24 @@ async def submit(**knobs) -> UUID:
 
 
 async def activities_in_history(job_id: UUID) -> list[str]:
-    """Activity names Temporal recorded in the job's workflow history, in order."""
-    hist = await client.get_workflow_handle(f"job-{job_id}").fetch_history()
-    names = []
-    for ev in hist.events:
-        if ev.HasField("activity_task_scheduled_event_attributes"):
-            names.append(ev.activity_task_scheduled_event_attributes.activity_type.name)
-    return names
+    """Activity names Temporal recorded for the job, in order, across the runs a
+    wait continued as new (each run names its predecessor)."""
+    # Review: a terminated job's new chain is not followed; scenario 5 never calls this.
+    names: list[str] = []
+    run_id: str | None = None
+    while True:
+        handle = client.get_workflow_handle(f"job-{job_id}", run_id=run_id)
+        events = (await handle.fetch_history()).events
+        names[:0] = [
+            ev.activity_task_scheduled_event_attributes.activity_type.name
+            for ev in events
+            if ev.HasField("activity_task_scheduled_event_attributes")
+        ]
+        run_id = events[
+            0
+        ].workflow_execution_started_event_attributes.continued_execution_run_id
+        if not run_id:
+            return names
 
 
 async def wait_row(job_id: UUID, pred, what: str, timeout=30.0):
@@ -461,6 +507,13 @@ async def wait_row(job_id: UUID, pred, what: str, timeout=30.0):
                 return row
         await asyncio.sleep(0.1)
     raise TimeoutError(what)
+
+
+async def finished(job_id: UUID, timeout: float = 30.0) -> None:
+    """Wait for the job's workflow to return, so its last steps are in the trace."""
+    # Review: no test runs this demo; running it is the check.
+    handle = client.get_workflow_handle(f"job-{job_id}")
+    await asyncio.wait_for(handle.result(), timeout)
 
 
 def flush(title: str) -> None:
@@ -476,10 +529,11 @@ async def main() -> None:
     global client
     async with await WorkflowEnvironment.start_time_skipping() as env:
         client = env.client
+        set_dispatcher_waker(waker)
         async with Worker(
             client,
             task_queue=QUEUE,
-            workflows=[JobWorkflow, JobDispatcherWorkflow],
+            workflows=[JobWorkflow, JobDispatcherWorkflow, ReconcileWorkflow],
             activities=ACTIVITIES,
         ):
             await client.start_workflow(
@@ -488,13 +542,28 @@ async def main() -> None:
                 id="job-dispatcher",
                 task_queue=QUEUE,
             )
+            # The worker's own reconcile nudges the dispatcher every 3 s here, against
+            # schedules.DISPATCHER_NUDGE in production; the demo's retry is only 5 s.
+            await client.start_workflow(
+                ReconcileWorkflow.run,
+                ReconcileInput(
+                    tick_seconds=1.0,
+                    deployment="local",
+                    # Review: the dispatcher outlives this, so no revive row starts.
+                    rows=[],
+                    dispatcher_id="job-dispatcher",
+                    wake_every_ticks=3,
+                ),
+                id="reconcile",
+                task_queue=QUEUE,
+            )
             created: list[UUID] = []
 
             # 1 happy path
             j = await submit()
             created.append(j)
             await wait_row(j, lambda r: r.status is RunStatus.SUCCEEDED, "happy")
-            await asyncio.sleep(0.3)
+            await finished(j)
             flush("1. happy path: pending row -> succeeded row")
             print(
                 "Temporal history, activities in order:", await activities_in_history(j)
@@ -505,7 +574,7 @@ async def main() -> None:
             j = await submit(die_in_submit=True)
             created.append(j)
             await wait_row(j, lambda r: r.status is RunStatus.SUCCEEDED, "crash-launch")
-            await asyncio.sleep(0.3)
+            await finished(j)
             flush("2. worker dies inside runner.submit (before the handle is written)")
             h = await activities_in_history(j)
             print("Temporal history, activities in order:", h)
@@ -520,7 +589,7 @@ async def main() -> None:
             j = await submit(poll_dies_once=True)
             created.append(j)
             await wait_row(j, lambda r: r.status is RunStatus.SUCCEEDED, "poll-dies")
-            await asyncio.sleep(0.3)
+            await finished(j)
             flush(
                 "3. a status look dies once: Temporal retries it, "
                 "the row already holds the handle"
@@ -533,10 +602,9 @@ async def main() -> None:
             created.append(j)
             await wait_row(j, lambda r: r.external_ref is not None, "launched")
             async with maker() as s:
-                row = await s.get(JobSubmission, j)
-                row.cancel_requested_at = datetime.now(
-                    UTC
-                )  # what the API cancel route writes
+                running = await fetch(s, j)
+                # What the API cancel route writes.
+                running.cancel_requested_at = datetime.now(UTC)
                 await s.commit()
             TIMELINE.append(
                 f"[{str(j)[:4]}] API cancel                  "
@@ -544,7 +612,7 @@ async def main() -> None:
             )
             await client.get_workflow_handle("job-dispatcher").signal("wake")
             await wait_row(j, lambda r: r.status is RunStatus.CANCELLED, "cancel")
-            await asyncio.sleep(0.3)
+            await finished(j)
             flush("4. cancel while running: cancel_requested_at outranks everything")
             print(
                 "Temporal history, activities in order:", await activities_in_history(j)
@@ -598,7 +666,7 @@ async def main() -> None:
                 "orphan-resume",
                 timeout=60,
             )
-            await asyncio.sleep(0.3)
+            await finished(j)
             row = await wait_row(j, lambda r: True, "x")
             flush(
                 "5. a second chain is refused; the owner is lost; the row is released; "
@@ -612,6 +680,8 @@ async def main() -> None:
                 "attempts =", row.attempts, "(the new chain never re-launched Harbor)"
             )
 
+            set_dispatcher_waker(None)
+            await client.get_workflow_handle("reconcile").terminate("demo over")
             await client.get_workflow_handle("job-dispatcher").terminate("demo over")
             async with maker() as s:
                 for jid in created:

@@ -49,6 +49,7 @@ sequenceDiagram
     S->>R: runner.collect(handle)
     S->>DB: ingest_job_result, then store.ack: status=succeeded
     J->>S: job_finish
+    J->>S: job_release_gateway
 ```
 
 *One job: API, row, dispatcher, `JobWorkflow`, `JobService`, runner. Admission is done by the **dispatcher**, not by the job workflow.*
@@ -102,7 +103,7 @@ flowchart TD
 
 | Phase | Row condition | Activity |
 | --- | --- | --- |
-| DONE | row missing, or `status` in succeeded/failed/cancelled | `job_finish`, then the workflow returns |
+| DONE | row missing, or `status` in succeeded/failed/cancelled | `job_finish`, `job_release_gateway`, then the workflow returns |
 | CANCEL | `cancel_requested_at` set | `job_cancel` |
 | TERMINALIZE | `terminal_status` set | `job_terminalize` |
 | POLL | `status=running` and `external_ref` set | `job_poll_once`, then a wait for `wake` (the runtime's event, the batch status sweep, or `due_at`) |
@@ -129,7 +130,7 @@ stateDiagram-v2
     LAUNCH --> CANCEL: cancel_requested_at
     POLL --> CANCEL: cancel_requested_at
     CANCEL --> DONE: job_cancel
-    DONE --> [*]: job_finish
+    DONE --> [*]: job_finish, job_release_gateway
 ```
 
 *The same lifecycle as a state machine, including recover, nack and cancel.*
@@ -237,7 +238,7 @@ Needs the workspace `.venv` and a local Postgres with a migrated `ge_test_rampup
 
 ```sh
 .venv/Scripts/python.exe trace_rows.py        # row-level walk, ~2 s
-.venv/Scripts/python.exe trace_workflow.py    # real workflows, ~60 s, 5 scenarios
+.venv/Scripts/python.exe trace_workflow.py    # real workflows, ~20 s, 5 scenarios
 ```
 
 Scripts: [trace_rows.py](/media/job-lifecycle/trace_rows.py), [trace_workflow.py](/media/job-lifecycle/trace_workflow.py); raw output: [trace_rows.out.txt](/media/job-lifecycle/trace_rows.out.txt), [trace_workflow.out.txt](/media/job-lifecycle/trace_workflow.out.txt). Their paths and database URL are specific to the build machine; adjust them.
