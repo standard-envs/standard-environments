@@ -938,11 +938,15 @@ async def test_a_look_whose_stage_commits_before_its_nonce_read_watches_the_runt
             writer.stdout.close()
 
 
-def _reaped_pid() -> int:
-    """A pid whose process has exited and been reaped."""
-    gone = subprocess.Popen(["true"])
-    gone.wait()
-    return gone.pid
+# Review finding shown invalid (PR 2702 r3): no repo rule caps a test file's
+# length, and these cases share this module's waiter helpers;
+# test_local_runner.py beside it runs 5,064 lines.
+
+
+def _dead_pid() -> int:
+    """A pid no process holds, above Linux's largest pid_max (2**22) and macOS's 99,998;
+    a reaped child's number can be reused before the test probes it (PR 2702 r3)."""
+    return 2**22 + 1
 
 
 def _relaunch(
@@ -977,7 +981,7 @@ async def test_start_pass_leaves_an_intent_this_worker_just_published(
     _wakes(runner)
     job_id, runtime_path, run_b = _relaunch(
         runner,
-        old_pid=_reaped_pid() if old_pid else None,
+        old_pid=_dead_pid() if old_pid else None,
         old_nonce=str(uuid4()),
     )
 
@@ -1025,7 +1029,7 @@ def test_reaper_proof_for_a_leaves_a_relaunch_written_after_it(tmp_path: Path) -
     after the proof (PR 2702 r1)."""
     runner = LocalHarborRunner(tmp_path / "runs")
     job_id, runtime_path, _ = _relaunch(
-        runner, old_pid=_reaped_pid(), old_nonce=str(uuid4())
+        runner, old_pid=_dead_pid(), old_nonce=str(uuid4())
     )
     handle_a = runner.read_handle(job_id)
     assert handle_a is not None
@@ -1045,7 +1049,7 @@ async def test_start_pass_proof_for_a_leaves_a_relaunch_written_after_it(
     runner = LocalHarborRunner(tmp_path / "runs")
     _wakes(runner)
     job_id, runtime_path, _ = _relaunch(
-        runner, old_pid=_reaped_pid(), old_nonce=str(uuid4())
+        runner, old_pid=_dead_pid(), old_nonce=str(uuid4())
     )
     landed: list[str] = []
 
@@ -1064,7 +1068,7 @@ def test_dead_handle_check_leaves_a_relaunchs_intent(tmp_path: Path) -> None:
     """The dead-supervisor check on A's stale handle leaves launch B's intent."""
     runner = LocalHarborRunner(tmp_path / "runs")
     job_id, runtime_path, run_b = _relaunch(
-        runner, old_pid=_reaped_pid(), old_nonce=str(uuid4())
+        runner, old_pid=_dead_pid(), old_nonce=str(uuid4())
     )
 
     assert runner._runtime_state_sync(job_id) is RuntimeState.UNKNOWN
@@ -1082,7 +1086,7 @@ def test_own_launchs_unclaimed_intent_is_still_retired_at_once(
     own = RunHandle(
         job_id=job_id,
         status=RunStatus.RUNNING,
-        external_ref=str(_reaped_pid()),
+        external_ref=str(_dead_pid()),
         launch_nonce=run_b,
     )
     runner._write_handle(own)
@@ -1103,9 +1107,7 @@ def test_handle_without_a_launch_nonce_retires_nothing_at_once(
     """A handle written before launch nonces were recorded retires nothing at once,
     so the run stays unresolved while the intent's owner lives."""
     runner = LocalHarborRunner(tmp_path / "runs")
-    job_id, runtime_path, run_b = _relaunch(
-        runner, old_pid=_reaped_pid(), old_nonce=None
-    )
+    job_id, runtime_path, run_b = _relaunch(runner, old_pid=_dead_pid(), old_nonce=None)
     old = runner.read_handle(job_id)
     assert old is not None
 
