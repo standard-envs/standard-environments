@@ -40,3 +40,17 @@
   status: unknown
   method: "Dependency-only: Searched the notes for Campaigns guide seed handling, the Campaigns rule summary and the live-events dependency. Other sections were not reread."
   details: "The guide explains the existing finished-version rule. Documentation import, publishing and notification still use the existing paths."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:06:05.723808Z"
+  kind: reread
+  status: pass
+  method: "Read the score-event and lock-order paragraphs against return_runs, the ordered Library tile insert and the conflict reread. Checked both return orders, the NOWAIT conflict witness and the three 50-key layouts."
+  details: "Take both score-family keys before queuing a new return. Prepare Library scores together, then insert and lock conflicts by campaign and ordinal."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent4"
+  at: "2026-11-24T20:07:19.614309Z"
+  kind: reread
+  status: pass
+  method: "Read Returning a fork's runs against return_runs, revalidate_returns and both replacement-grade order tests."
+  details: "Registration takes the parent and fork score-family locks before it queues the parent. Image revalidation starts after that transaction commits."

@@ -696,8 +696,11 @@ async def _lock_follow_tiles(
     ordinary: set[tuple[UUID, UUID]],
     outside: set[tuple[UUID, UUID]],
 ) -> tuple[set[UUID], set[tuple[UUID, UUID]]]:
-    """Lock existing tiles and carry absent Library tiles in shared ordinal order."""
-    from ge_api.services.campaigns import adopt_follow_tiles
+    """Insert scored Library tiles and lock existing tiles in shared ordinal order."""
+    from ge_api.services.campaigns import (
+        insert_follow_tiles,
+        prepare_library_follow_tiles,
+    )
 
     if not outside:
         await _lock_existing_tiles(session, ordinary)
@@ -739,15 +742,28 @@ async def _lock_follow_tiles(
             sa.select(positions).order_by(positions.c.campaign_id, positions.c.ordinal)
         )
     ).all()
+    prepared = (
+        await prepare_library_follow_tiles(session, outside)
+        if any(row.absent for row in ordered)
+        else {}
+    )
     moved: set[UUID] = set()
     remaining: set[tuple[UUID, UUID]] = set()
-    for missing, rows in groupby(ordered, key=lambda row: row.absent):
-        pairs = {(row.campaign_id, row.task_id) for row in rows}
-        if missing:
-            moved |= await adopt_follow_tiles(session, pairs)
-        else:
+    for ready, rows in groupby(
+        ordered, key=lambda row: (row.campaign_id, row.task_id) in prepared
+    ):
+        pairs = [
+            (row.campaign_id, row.task_id) for row in rows if ready or not row.absent
+        ]
+        if ready:
+            inserted = await insert_follow_tiles(
+                session, [prepared[key] for key in pairs]
+            )
+            moved.update(campaign_id for campaign_id, _ in inserted)
+            remaining.update(set(pairs) - inserted)
+        elif pairs:
             await _lock_existing_tiles(session, pairs)
-            remaining |= pairs & outside
+            remaining.update(outside.intersection(pairs))
     return moved, remaining
 
 

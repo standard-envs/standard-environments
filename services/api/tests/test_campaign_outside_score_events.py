@@ -3,30 +3,43 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import pytest
 import sqlalchemy as sa
+from run_groups_api_support import USER, _children
+from skill2env_support import add_generation
+from sqlalchemy.dialects.postgresql import Insert
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_campaign_cells import (
+    OTHER_JUDGE,
     _cells,
+    _finish,
     _fresh_campaign,
     _grading,
     _land,
     _plain_job,
     _trial,
 )
-from test_campaign_outside_scores import _outside
+from test_campaign_close_lock_order import CAMPAIGN_LOCK, _statements
+from test_campaign_closed_benchmark_follow import _close
+from test_campaign_outside_scores import OPUS_JUDGE, _outside
 from test_campaign_reconcile import _hand_back, _stray_claim
-from test_campaign_returned_scores import _committed_sessions
-from test_campaigns_api import _bench, _other_run, _range
+from test_campaign_returned_scores import (
+    _committed_sessions,
+    _outside_score_owed_to_the_sweep,
+)
+from test_campaigns_api import ADMIN, _bench, _other_run, _range
 from test_campaigns_api import _start as _start_library
-from test_campaigns_custom_api import _community
+from test_campaigns_custom_api import _community, _publish
 from test_campaigns_custom_api import _start as _start_community
+from test_custom_benchmarks_api import BODY, _create, _versions
 from test_dataset_reads_api import CURATOR
 from test_fork_run_returns import _fork
-from test_round_completion_api import OTHER
+from test_round_completion_api import OTHER, _own_api_key
 from test_transaction_lock_order import _cross, _deadlocks
 
 from ge_api.db.clock import database_now
@@ -37,20 +50,26 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
+    Skill2EnvTaskOrigin,
     Task,
     Trial,
     TrialOutcome,
 )
-from ge_api.services import campaign_cells, campaign_expiry, campaigns
+from ge_api.db.tables.tasks import GENERATED_ORIGIN_UNAPPROVED
+from ge_api.routers import forks
+from ge_api.services import campaign_cells, campaign_expiry, campaigns, score_projection
 from ge_api.services.campaign_follow_asks import drain_follow_asks, finish_ask
 from ge_api.services.lock_order import lock_families
 from ge_api.testing import as_user
+from ge_core.models.review import ReviewState
 from ge_core.ports.runner import RunStatus
 
 
-async def _library(client, session, fake_catalogs) -> tuple[dict, Task]:
+async def _library(
+    client, session, fake_catalogs, *, count: int = 3
+) -> tuple[dict, Task]:
     """Start with the first pledge held and choose an untouched Library task."""
-    dataset, run = await _bench(client, session, fake_catalogs, count=3)
+    dataset, run = await _bench(client, session, fake_catalogs, count=count)
     await session.commit()
     started = await _start_library(client, dataset, run, last=0)
     task = (
@@ -99,6 +118,200 @@ async def test_library_score_creates_a_tile_in_its_commit(
         None,
     )
     assert (await _fresh_campaign(session, started)).finished_count == 1
+
+
+async def test_a_close_locks_its_campaign_with_the_outside_score_campaign(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A close follows a Library score with both campaign locks ahead of the insert."""
+    dataset, run = await _bench(client, session, fake_catalogs, count=3)
+    task = (
+        await session.scalars(
+            sa.select(Task)
+            .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+            .where(
+                CanonicalDatasetTask.dataset_id == UUID(dataset),
+                CanonicalDatasetTask.ordinal == 1,
+            )
+        )
+    ).one()
+    await session.commit()
+    started = await _start_library(client, dataset, run, last=0)
+    holder = await _create(client, {**BODY, "tasks": _versions([task])}, user=ADMIN)
+    holder_id = holder["benchmark_id"]
+    await _publish(client, holder_id)
+    ending = await _start_community(client, holder_id, run, last=0)
+
+    key = (UUID(started["campaign_id"]), task.task_id)
+    ending_id = UUID(ending["campaign_id"])
+    job = await _plain_job(session, task.task_id)
+    trial = await _outside_score_owed_to_the_sweep(
+        session, monkeypatch, job, reward=0.75
+    )
+    await _score_kept(session, trial.trial_id)
+    assert await session.get(CampaignTask, key) is None
+    assert (await _fresh_campaign(session, started)).finished_count == 0
+
+    with _statements(session) as seen:
+        await _close(client, UUID(holder_id), "unpublish")
+
+    tile = await session.get_one(CampaignTask, key)
+    assert (tile.state, tile.trial_id, tile.reward) == (
+        "finished",
+        trial.trial_id,
+        0.75,
+    )
+    campaign = await _fresh_campaign(session, started)
+    assert (campaign.finished_count, campaign.score_so_far) == (1, 0.75)
+    assert (await _fresh_campaign(session, ending)).status == "ended"
+
+    expected = sorted([key[0], ending_id])
+    [insert_at] = [
+        index
+        for index, (sql, _) in enumerate(seen)
+        if sql.startswith("INSERT INTO campaign_tasks") and "AS scored_tiles" in sql
+    ]
+    [(lock_at, lock_sql, campaign_ids)] = [
+        (index, sql, [UUID(str(value)) for value in array])
+        for index, (sql, parameters) in enumerate(seen)
+        if (match := CAMPAIGN_LOCK.match(sql)) and match[1] == "FOR UPDATE"
+        for array in parameters
+        if isinstance(array, list | tuple)
+        and set(map(str, array)) == set(map(str, expected))
+    ]
+    assert lock_at < insert_at
+    assert campaign_ids == expected
+    assert "ORDER BY campaigns.campaign_id FOR UPDATE" in lock_sql
+
+
+async def test_a_library_tile_materialized_during_preparation_is_locked_then_reread(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch
+) -> None:
+    """A conflicting insert locks the new open tile before the existing-row follow."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as scores:
+        started, task = await _library(client, scores, fake_catalogs)
+        key = (UUID(started["campaign_id"]), task.task_id)
+        job = await _plain_job(scores, task.task_id)
+        prepare = campaigns.prepare_library_follow_tiles
+        insert = campaigns.insert_follow_tiles
+        probes = []
+
+        async def materialize_after_read(session, pairs):
+            """Commit the competing row after the scoring transaction saw it absent."""
+            prepared = await prepare(session, pairs)
+            if key in prepared:
+                async with sessions() as other:
+                    other.add(
+                        CampaignTask(
+                            campaign_id=key[0],
+                            task_id=key[1],
+                            ordinal=1,
+                            task_name=task.qualified_name,
+                            **campaigns.open_cell(await database_now(other)),
+                        )
+                    )
+                    await other.commit()
+            return prepared
+
+        async def probe_conflict(session, rows):
+            """Observe the conflict before the existing-tile follow reads it."""
+            inserted = await insert(session, rows)
+            tile = await session.get_one(CampaignTask, key, populate_existing=True)
+            state = None
+            async with sessions() as observer:
+                try:
+                    await observer.scalar(
+                        sa.select(CampaignTask.task_id)
+                        .where(
+                            CampaignTask.campaign_id == key[0],
+                            CampaignTask.task_id == key[1],
+                        )
+                        .with_for_update(nowait=True)
+                    )
+                except DBAPIError as exc:
+                    state = getattr(exc.orig, "sqlstate", None)
+            probes.append((key in inserted, tile.state, tile.trial_id, state))
+            return inserted
+
+        monkeypatch.setattr(
+            campaigns, "prepare_library_follow_tiles", materialize_after_read
+        )
+        monkeypatch.setattr(campaigns, "insert_follow_tiles", probe_conflict)
+        trial = await _land(scores, job, reward=0.75)
+        await _score_kept(scores, trial.trial_id)
+
+    assert probes == [(False, "open", None, "55P03")]
+    async with sessions() as check:
+        tile = await check.get_one(CampaignTask, key)
+        assert (tile.state, tile.trial_id) == ("finished", trial.trial_id)
+
+
+async def test_community_score_from_a_group_with_an_unapproved_sibling_stays_hidden(
+    client, session, users, fake_catalogs
+) -> None:
+    """A retained group stays hidden even when the scored task itself is readable."""
+    benchmark, run, tasks = await _community(client, session, fake_catalogs)
+    await _publish(client, benchmark, published=False)
+    generation = await add_generation(session, ADMIN)
+    pending = await session.get_one(Task, tasks[-1])
+    pending.state = ReviewState.DRAFT
+    pending.generated_origin = GENERATED_ORIGIN_UNAPPROVED
+    session.add(
+        Skill2EnvTaskOrigin(
+            task_id=pending.task_id,
+            digest=pending.digest,
+            generation_id=generation.generation_id,
+            evidence_digest="sha256:" + "b" * 64,
+            validated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+
+    created = await client.post(
+        "/run-groups",
+        json={
+            "custom_benchmark_id": benchmark,
+            "selection": {
+                "mode": "subset",
+                "task_ids": [str(tasks[2]), str(pending.task_id)],
+            },
+            "idempotency_key": "made-while-private",
+            "run": {**run, "credential_id": await _own_api_key(client, session, ADMIN)},
+        },
+        headers=as_user(ADMIN),
+    )
+    assert created.status_code == 202, created.text
+    jobs = {job.task_id: job for job in await _children(session, created)}
+    assert jobs.keys() == {tasks[2], pending.task_id}
+
+    edited = await client.put(
+        f"/custom-benchmarks/{benchmark}/tasks",
+        json={
+            "task_ids": [str(task_id) for task_id in tasks[:-1]],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert edited.status_code == 200, edited.text
+    await _publish(client, benchmark)
+    group_id = created.json()["group_id"]
+    assert not (await session.get_one(RunGroup, UUID(group_id))).owner_only
+    hidden = await client.get(f"/run-groups/{group_id}", headers=as_user(USER))
+    assert hidden.status_code == 404, hidden.text
+    started = await _start_community(client, benchmark, run)
+
+    hidden_trial = await _land(session, jobs[tasks[2]], reward=0.75)
+    await _score_kept(session, hidden_trial.trial_id)
+    [visible] = await _outside(
+        client, session, {"custom_benchmark_id": benchmark}, run, [tasks[3]]
+    )
+    visible_trial = await _land(session, visible, reward=0.25)
+    await _score_kept(session, visible_trial.trial_id)
+
+    tiles = await _cells(session, started["campaign_id"])
+    assert (tiles[2].state, tiles[2].trial_id) == ("open", None)
+    assert (tiles[3].state, tiles[3].trial_id) == ("finished", visible_trial.trial_id)
 
 
 async def test_community_score_fills_only_a_shared_groups_open_tile(
@@ -206,6 +419,142 @@ async def test_registering_a_fork_return_carries_its_existing_score(
         None,
     )
     assert (await _fresh_campaign(session, started)).finished_count == 1
+
+
+@pytest.mark.parametrize(
+    "return_first", [False, True], ids=["grade-first", "return-first"]
+)
+async def test_fork_return_and_replacement_grade_follow_the_fork_family_lock(
+    client, api_app, isolated_engine, fake_catalogs, monkeypatch, return_first
+) -> None:
+    """A return and a replacement grade serialize at the fork's score-family key."""
+    sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
+    async with sessions() as setup:
+        started, parent = await _library(client, setup, fake_catalogs, count=2)
+        key = (UUID(started["campaign_id"]), parent.task_id)
+        fork = await _fork(setup, parent)
+        job = await _plain_job(setup, fork.task_id, by=CURATOR)
+        original = await _land(setup, job, reward=0.5)
+        await _score_kept(setup, original.trial_id)
+        fork_id, job_id, trial_id = fork.task_id, job.job_id, original.trial_id
+        campaign = await _fresh_campaign(setup, started)
+        assert (campaign.status, campaign.fired_at, campaign.claimed_count) == (
+            "filling",
+            None,
+            1,
+        )
+        assert await setup.get(CampaignTask, key) is None
+
+    reached, release = asyncio.Event(), asyncio.Event()
+    return_pid = asyncio.get_running_loop().create_future()
+    return_session = None
+    return_runs = forks.return_runs
+    execute = AsyncSession.execute
+    project = score_projection._project_and_mark
+
+    async def record_return(session, *args):
+        """Identify the backend running the real return request."""
+        nonlocal return_session
+        return_session = session
+        return_pid.set_result(await session.scalar(sa.select(sa.func.pg_backend_pid())))
+        return await return_runs(session, *args)
+
+    async def pause_return_carry(session, statement, *args, **kwargs):
+        """Pause the return after its carry has read the original vote."""
+        if (
+            return_first
+            and session is return_session
+            and isinstance(statement, Insert)
+            and statement.table.name == CampaignTask.__tablename__
+        ):
+            reached.set()
+            await release.wait()
+        return await execute(session, statement, *args, **kwargs)
+
+    async with sessions() as grader, sessions() as observer:
+
+        async def pause_grade_projection(session, *args):
+            """Pause after the grading commit took its real score-family lock."""
+            if not return_first and session is grader:
+                reached.set()
+                await release.wait()
+            return await project(session, *args)
+
+        monkeypatch.setattr(forks, "return_runs", record_return)
+        monkeypatch.setattr(AsyncSession, "execute", pause_return_carry)
+        monkeypatch.setattr(
+            score_projection, "_project_and_mark", pause_grade_projection
+        )
+
+        grader_pid = await grader.scalar(sa.select(sa.func.pg_backend_pid()))
+        job = await grader.get_one(JobSubmission, job_id)
+        original = await grader.get_one(Trial, trial_id)
+        replacement = await _grading(grader, job, original, judge=OTHER_JUDGE["env"])
+        graded = await _trial(grader, replacement, reward=0.75)
+        graded.evaluation_config = {**graded.evaluation_config, "judge": OPUS_JUDGE}
+
+        async def register():
+            """Send the public route through the original service and commit hook."""
+            return await client.post(
+                f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR)
+            )
+
+        holding = asyncio.create_task(
+            register() if return_first else _finish(grader, replacement)
+        )
+        crossing = None
+        blocked = False
+        try:
+            await asyncio.wait_for(reached.wait(), 20)
+            crossing = asyncio.create_task(
+                _finish(grader, replacement) if return_first else register()
+            )
+            returning = holding if return_first else crossing
+            pid = await asyncio.wait_for(return_pid, 20)
+            waiter = grader_pid if return_first else pid
+            blocker = pid if return_first else grader_pid
+            try:
+                await _wait_locked(observer, waiter, crossing)
+            except AssertionError:
+                if not crossing.done():
+                    raise
+            else:
+                waited_on = await observer.scalar(
+                    sa.text(
+                        "SELECT wait_event = 'advisory'"
+                        " AND :blocker = ANY(pg_blocking_pids(pid))"
+                        " FROM pg_stat_activity WHERE pid = :waiter"
+                    ).bindparams(blocker=blocker, waiter=waiter)
+                )
+                blocked = bool(waited_on)
+            release.set()
+            await asyncio.wait_for(asyncio.gather(holding, crossing), 30)
+            response = returning.result()
+            assert response.status_code == 200, response.text
+        finally:
+            release.set()
+            active = [task for task in (holding, crossing) if task is not None]
+            for unfinished in active:
+                if not unfinished.done():
+                    unfinished.cancel()
+            await asyncio.gather(*active, return_exceptions=True)
+
+    async with sessions() as check:
+        assert not (await check.get_one(TrialOutcome, trial_id)).authoritative
+        await _score_kept(check, graded.trial_id)
+        tile = await check.get(CampaignTask, key)
+        campaign = await _fresh_campaign(check, started)
+        if return_first:
+            assert tile is not None
+            assert (tile.state, tile.trial_id) == ("open", None)
+            assert campaign.fired_at is not None
+        else:
+            assert (campaign.status, campaign.fired_at, tile is None) == (
+                "filling",
+                None,
+                True,
+            )
+        assert blocked, "the second writer never waited on the fork score-family lock"
 
 
 async def test_a_failed_outside_follow_replays_the_committed_score(

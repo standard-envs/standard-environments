@@ -781,8 +781,7 @@ async def test_a_drain_that_waited_on_a_sweep_restore_still_follows_its_regrade(
 async def test_a_join_carry_and_a_sweep_restore_on_two_tiles_never_cycle(
     client, api_app, isolated_engine, fake_catalogs, monkeypatch
 ) -> None:
-    """A sweep restores tile 1 while a join carries tile 0 and waits on tile 1; the
-    sweep's carry of tile 0 must then skip it, not wait on the join."""
+    """A join carries tile 0 while a sweep restores tile 1, then skips locked tile 0."""
     sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
     started, (_, first_task), join_run = await _open_with_returned(
         client, sessions, fake_catalogs
@@ -794,50 +793,71 @@ async def test_a_join_carry_and_a_sweep_restore_on_two_tiles_never_cycle(
         own = await _land(setup, own_job, reward=0.25)
         await _hand_back(setup, started, ordinal=1, last_failure="failed")
         outsider = await _plain_job(setup, first_task)
-        outside = await _land(
-            setup, outsider, reward=0.4, at=FINISHED - timedelta(hours=1)
+        outside = await _outside_score_owed_to_the_sweep(
+            setup, monkeypatch, outsider, reward=0.4, at=FINISHED - timedelta(hours=1)
         )
-        await drain_score_queue(setup, rebuild=False)
-        await setup.commit()
+        assert (await _cells(setup, started["campaign_id"]))[0].state == "open"
 
-    reached, release = asyncio.Event(), asyncio.Event()
-    original = campaign_reconcile.readopt_open_returned
+    sweep_restored, release_sweep = asyncio.Event(), asyncio.Event()
+    join_carried, release_join = asyncio.Event(), asyncio.Event()
+    restore = campaign_reconcile.readopt_open_returned
+    adopt = campaigns.adopt_scored
 
-    async def paused(session, *args):
-        """Hold the sweep right after its restore locked tile 1."""
-        restored = await original(session, *args)
-        reached.set()
-        await release.wait()
+    async def pause_restore(session, *args):
+        """Hold the sweep's upper tile until the join has tried its carry."""
+        restored = await restore(session, *args)
+        sweep_restored.set()
+        await release_sweep.wait()
         return restored
 
-    monkeypatch.setattr(campaign_reconcile, "readopt_open_returned", paused)
+    async def pause_carry(session, *args, **kwargs):
+        """Hold the join before its carry commits so the sweep must skip that row."""
+        carried = await adopt(session, *args, **kwargs)
+        join_carried.set()
+        await release_join.wait()
+        return carried
+
+    monkeypatch.setattr(campaign_reconcile, "readopt_open_returned", pause_restore)
+    monkeypatch.setattr(campaigns, "adopt_scored", pause_carry)
+    campaign_id = UUID(started["campaign_id"])
+    lower = (
+        sa.select(CampaignTask.task_id)
+        .where(
+            CampaignTask.campaign_id == campaign_id, CampaignTask.task_id == first_task
+        )
+        .with_for_update(skip_locked=True)
+    )
     with _deadlocks(isolated_engine) as deadlocks:
         async with sessions() as sweeper:
             sweeping = asyncio.create_task(reconcile_campaigns(sweeper))
+            joining = None
             try:
-                await asyncio.wait_for(reached.wait(), 30)
-                async with sessions() as observer:
-                    # The join's restore skips tile 1; its carry takes tile 0, then
-                    # waits on the sweep's lock on tile 1.
-                    joining = asyncio.create_task(
-                        client.post(
-                            f"/campaigns/{started['campaign_id']}/joins",
-                            json=_range(join_run, 0, 2, "carry-against-restore"),
-                            headers=as_user(OTHER),
-                        )
+                await asyncio.wait_for(sweep_restored.wait(), 30)
+                joining = asyncio.create_task(
+                    client.post(
+                        f"/campaigns/{campaign_id}/joins",
+                        json=_range(join_run, 0, 2, "carry-against-restore"),
+                        headers=as_user(OTHER),
                     )
-                    try:
-                        await _waits_on_a_lock(observer, joining)
-                    finally:
-                        release.set()
-                swept, joined = await asyncio.wait_for(
-                    asyncio.gather(sweeping, joining, return_exceptions=True), 60
                 )
+                await asyncio.wait_for(join_carried.wait(), 30)
+                async with sessions() as observer:
+                    assert await observer.scalar(lower) is None, (
+                        "the join did not lock its lower carry tile"
+                    )
+                release_sweep.set()
+                await asyncio.wait_for(sweeping, 30)
+                release_join.set()
+                joined = await asyncio.wait_for(joining, 30)
             finally:
-                release.set()
+                release_sweep.set()
+                release_join.set()
+                active = [task for task in (sweeping, joining) if task is not None]
+                for task in active:
+                    if not task.done():
+                        task.cancel()
+                await asyncio.gather(*active, return_exceptions=True)
     assert not deadlocks, deadlocks
-    assert not isinstance(swept, BaseException), swept
-    assert not isinstance(joined, BaseException), joined
     assert joined.status_code == 202, joined.text
     async with sessions() as check:
         [carried, restored, _] = await _cells(check, started["campaign_id"])

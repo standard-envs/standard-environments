@@ -1053,7 +1053,7 @@ async def _pinned(session: AsyncSession, join: _Join, benchmark_id: UUID) -> _Jo
     return replace(join, task_total=total)
 
 
-async def _carry(
+async def _carry_rows(
     session: AsyncSession,
     campaign_id: UUID,
     source: CampaignSource,
@@ -1062,14 +1062,11 @@ async def _carry(
     version: str,
     options: Mapping[str, Any],
     judge: Mapping[str, str],
-    *,
-    skip_locked: bool = False,
-) -> int:
-    """Write each scored task as a finished tile on a trial of this campaign's setup
-    and `judge`, credited to its submitter; fills open tiles only and counts them."""
+) -> dict[UUID, dict[str, Any]]:
+    """Prepare the finished tile values for scores matching the campaign's setup."""
     trial_tasks = {trial_id: task_id for task_id, trial_id in covered}
     if not trial_tasks:
-        return 0
+        return {}
     # Review finding shown invalid: a regrade landing between a caller's read and this
     # write leaves a tile the next sweep reopens or follows (`_refollow_carried`), and
     # a published campaign reads live trials, so no stale score outlasts a pass.
@@ -1141,6 +1138,25 @@ async def _carry(
             "reward": reward,
             "finished_at": finished_at,
         }
+    return tiles
+
+
+async def _carry(
+    session: AsyncSession,
+    campaign_id: UUID,
+    source: CampaignSource,
+    covered: Sequence[tuple[UUID, UUID]],
+    harness: str,
+    version: str,
+    options: Mapping[str, Any],
+    judge: Mapping[str, str],
+    *,
+    skip_locked: bool = False,
+) -> int:
+    """Write matching scores onto open tiles, credited to each trial's submitter."""
+    tiles = await _carry_rows(
+        session, campaign_id, source, covered, harness, version, options, judge
+    )
     # A restore gives a tile its own group finished back to it; no carry fills one.
     own = await returned_finished_tiles(session, [(campaign_id, t) for t in tiles])
     # Upserted by ordinal, the order every tile lock takes, not in score order.
@@ -1563,10 +1579,8 @@ async def follow_score_candidates(
     return ordinary, outside, setup_campaigns
 
 
-async def adopt_follow_tiles(
-    session: AsyncSession, pairs: Collection[tuple[UUID, UUID]]
-) -> set[UUID]:
-    """Re-read fitting scores for exact pairs under the follow's campaign holds."""
+def _follow_open_tiles(pairs: Collection[tuple[UUID, UUID]]) -> sa.Subquery:
+    """Exact follow keys that an outside score can still finish."""
     keys = (
         sa.func.unnest(
             uuid_array(campaign for campaign, _ in pairs),
@@ -1575,7 +1589,7 @@ async def adopt_follow_tiles(
         .table_valued("campaign_id", "task_id")
         .render_derived()
     )
-    open_tasks = (
+    return (
         sa.select(keys.c.campaign_id, keys.c.task_id)
         .join(Campaign, Campaign.campaign_id == keys.c.campaign_id)
         .outerjoin(
@@ -1596,7 +1610,86 @@ async def adopt_follow_tiles(
         )
         .subquery("follow_open_tiles")
     )
-    return await _adopt_open_tasks(session, open_tasks)
+
+
+async def prepare_library_follow_tiles(
+    session: AsyncSession, pairs: Collection[tuple[UUID, UUID]]
+) -> dict[tuple[UUID, UUID], dict[str, Any]]:
+    """Prepare Library scores together before the ordered insert and row locks."""
+    scored = sa.union_all(
+        *(
+            statement.where(Campaign.dataset_id.is_not(None))
+            for statement in _outside_score_reads(_follow_open_tiles(pairs))
+        )
+    ).subquery()
+    rows = await session.execute(
+        sa.select(
+            aliased(Campaign, scored),
+            scored.c.tile_id,
+            scored.c.trial_id,
+            scored.c.scored_version,
+            scored.c.scored_at,
+            scored.c.scored_model,
+            scored.c.scored_options,
+            scored.c.scored_judge,
+        ).execution_options(populate_existing=True)
+    )
+    prepared: dict[tuple[UUID, UUID], dict[str, Any]] = {}
+    for campaign_id, (campaign, picked) in _pick_outside_scores(list(rows)).items():
+        if not picked:
+            continue
+        options, judge, _ = _locked(campaign.setup)
+        tiles = await _carry_rows(
+            session,
+            campaign_id,
+            CampaignSource.of(campaign),
+            list(picked.items()),
+            campaign.harness,
+            campaign.harness_version,
+            options,
+            judge,
+        )
+        prepared.update(
+            ((campaign_id, task_id), tile) for task_id, tile in tiles.items()
+        )
+    return prepared
+
+
+async def insert_follow_tiles(
+    session: AsyncSession, rows: Sequence[dict[str, Any]]
+) -> set[tuple[UUID, UUID]]:
+    """Insert prepared Library tiles by campaign and ordinal and lock conflicts."""
+    inserted: set[tuple[UUID, UUID]] = set()
+    for start in range(0, len(rows), _CARRY_BATCH):
+        batch = rows[start : start + _CARRY_BATCH]
+        names = tuple(batch[0])
+        tiles = sa.values(
+            *(sa.column(name, CampaignTask.__table__.c[name].type) for name in names),
+            name="scored_tiles",
+        ).data([tuple(row[name] for name in names) for row in batch])
+        result = await session.execute(
+            insert(CampaignTask)
+            .from_select(
+                names,
+                sa.select(*tiles.c).order_by(tiles.c.campaign_id, tiles.c.ordinal),
+            )
+            .on_conflict_do_update(
+                index_elements=[CampaignTask.campaign_id, CampaignTask.task_id],
+                # Postgres locks conflicts even when the UPDATE's WHERE refuses them.
+                set_={"state": CampaignTask.state},
+                where=sa.false(),
+            )
+            .returning(CampaignTask.campaign_id, CampaignTask.task_id)
+        )
+        inserted.update(result.tuples())
+    return inserted
+
+
+async def adopt_follow_tiles(
+    session: AsyncSession, pairs: Collection[tuple[UUID, UUID]]
+) -> set[UUID]:
+    """Re-read fitting scores for exact pairs under the follow's campaign holds."""
+    return await _adopt_open_tasks(session, _follow_open_tiles(pairs))
 
 
 async def adopt_scored(
