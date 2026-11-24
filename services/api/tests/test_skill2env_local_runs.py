@@ -296,6 +296,8 @@ async def test_prebuilt_task_never_resolves_source_helper(
     task = await generated_task(session, users)
     origin = await session.get(Skill2EnvTaskOrigin, task.task_id)
     await session.delete(origin)
+    # An ordinary task has no generated_origin mark and no Skill2EnvTaskOrigin row.
+    task.generated_origin = None
     await session.flush()
     task.archive_digest = "sha256:" + "d" * 64
     root = tmp_path / "prebuilt"
