@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import time
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -346,17 +346,22 @@ async def test_a_failing_ask_stays_and_the_ask_behind_it_finishes_with_one_backo
     assert await _verdicts(session, comparison_id) != {}
 
 
-def _always_failing_measure(monkeypatch) -> list[UUID]:
-    """Make every `measure_comparison` raise; the list fills with each id asked."""
-    asked: list[UUID] = []
+class _Measure:
+    """`measure_comparison` noting each id asked, failing for the ids in `fails`."""
 
-    async def failing(_session, comparison_id: UUID) -> bool:
-        """Note the comparison, then fail as a measure that never succeeds does."""
-        asked.append(comparison_id)
-        raise RuntimeError("measure_comparison failed")
+    def __init__(self, monkeypatch, fails: set[UUID]) -> None:
+        """Stand in for the real measure, which runs for every id not in *fails*."""
+        self.asked: list[UUID] = []
+        self.fails = fails
+        self._real = comparison_verdicts.measure_comparison
+        monkeypatch.setattr(comparison_verdicts, "measure_comparison", self)
 
-    monkeypatch.setattr(comparison_verdicts, "measure_comparison", failing)
-    return asked
+    async def __call__(self, session, comparison_id: UUID) -> bool:
+        """Note the comparison, then fail or measure it for real."""
+        self.asked.append(comparison_id)
+        if comparison_id in self.fails:
+            raise RuntimeError("measure_comparison failed")
+        return await self._real(session, comparison_id)
 
 
 async def test_a_measure_that_keeps_failing_leaves_one_ask_and_is_measured_once_a_pass(
@@ -365,16 +370,100 @@ async def test_a_measure_that_keeps_failing_leaves_one_ask_and_is_measured_once_
     """Three score events of a comparison whose measure never succeeds leave one ask
     for it, and one worker pass measures it once, not once per event."""
     comparison_id, (base, _edit) = await _launched(client, session, fake_catalogs)
-    asked = _always_failing_measure(monkeypatch)
+    measure = _Measure(monkeypatch, {comparison_id})
     await _land_arm(session, base, [0.2, 0.3, 0.1])
-    assert asked == [comparison_id] * 3
-    asked.clear()
+    assert measure.asked == [comparison_id] * 3
+    measure.asked.clear()
 
     assert await drain_comparison_asks(_worker(session)) == (True, True)
 
     asks = await _asks(session)
-    assert (len(asks), len(asked)) == (1, 1)
+    assert (len(asks), len(measure.asked)) == (1, 1)
     assert asks == [([], [comparison_id])]
+
+
+async def test_a_pass_that_measures_a_comparison_deletes_every_ask_it_merged(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Six asks left by a failing measure are all gone after the one pass that
+    measures the comparison, and its verdicts are written."""
+    comparison_id, (base, edit) = await _launched(client, session, fake_catalogs)
+    await _issue(session, comparison_id, base[0])
+    measure = _Measure(monkeypatch, {comparison_id})
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    await _land_arm(session, edit, [0.7, 0.8, 0.75])
+    assert len(await _asks(session)) == 6
+    measure.fails.clear()
+    measure.asked.clear()
+
+    assert await drain_comparison_asks(_worker(session)) == (True, False)
+
+    assert await _asks(session) == []
+    assert measure.asked == [comparison_id]
+    assert await _verdicts(session, comparison_id) != {}
+
+
+async def test_a_failed_merge_keeps_the_first_ask_naming_only_what_failed(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Of the asks merged for a failing comparison and one that has since been deleted,
+    one ask stays: the first, naming the failing comparison and no other."""
+    comparison_id, (base, _edit) = await _launched(client, session, fake_catalogs)
+    gone = uuid4()
+    measure = _Measure(monkeypatch, {comparison_id})
+    await _land_arm(session, base, [0.2, 0.3, 0.1])
+    await ask_for_comparisons(session, comparison_ids=[comparison_id, gone])
+    await session.commit()
+    first = await session.scalar(sa.select(sa.func.min(ComparisonAsk.ask_id)))
+    measure.asked.clear()
+
+    assert await drain_comparison_asks(_worker(session)) == (True, True)
+
+    assert sorted(measure.asked) == sorted([comparison_id, gone])
+    left = await session.execute(
+        sa.select(
+            ComparisonAsk.ask_id, ComparisonAsk.job_ids, ComparisonAsk.comparison_ids
+        )
+    )
+    assert [(ask_id, list(jobs), list(named)) for ask_id, jobs, named in left] == [
+        (first, [], [comparison_id])
+    ]
+
+
+async def test_an_ask_committed_while_the_worker_measures_is_kept_for_the_next_pass(
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+) -> None:
+    """An ask a second session commits after the worker locked its asks survives the
+    worker's commit, and the next pass measures it."""
+    factory, comparison_id, _issue_id, _jobs = await _committed_comparison(
+        client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    )
+    async with factory() as seed:
+        for _ in range(2):
+            await ask_for_comparisons(seed, comparison_ids=[comparison_id])
+        await seed.commit()
+        seed_ids = list(
+            await seed.scalars(
+                sa.select(ComparisonAsk.ask_id).order_by(ComparisonAsk.ask_id)
+            )
+        )
+    async with factory() as worker, worker.begin():
+        reached, release, _measured = await _holding(monkeypatch, worker)
+        finishing = asyncio.create_task(finish_ask(worker, seed_ids[0]))
+        await asyncio.wait_for(reached.wait(), 30)
+        async with factory() as event:
+            await ask_for_comparisons(event, comparison_ids=[comparison_id])
+            await event.commit()
+        release.set()
+        assert await finishing is True
+    async with factory() as check:
+        left = list(await check.scalars(sa.select(ComparisonAsk.ask_id)))
+    assert len(left) == 1
+    assert left[0] not in seed_ids
+
+    assert await drain_comparison_asks(factory) == (True, False)
+    async with factory() as check:
+        assert await _asks(check) == []
 
 
 async def test_the_consumer_locks_every_family_a_drain_of_its_jobs_locks(

@@ -1,0 +1,33 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:19.251350Z"
+  kind: reread
+  status: pass
+  method: "Read each note's comparison-ask paragraphs against finish_ask and drain_comparison_asks in comparison_asks.py and the merge sentence this change adds; did not reread the rest of each note."
+  details: "A comparison's asks are finished together: locked in id order in one statement, measured once, deleted or narrowed to the failures."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:19.251350Z"
+  kind: reread
+  status: pass
+  method: "Read each note's comparison-ask paragraphs against finish_ask and drain_comparison_asks in comparison_asks.py and the merge sentence this change adds; did not reread the rest of each note."
+  details: "A comparison's asks are finished together: locked in id order in one statement, measured once, deleted or narrowed to the failures."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:19.251350Z"
+  kind: reread
+  status: pass
+  method: "Read each note's comparison-ask paragraphs against finish_ask and drain_comparison_asks in comparison_asks.py and the merge sentence this change adds; did not reread the rest of each note."
+  details: "A comparison's asks are finished together: locked in id order in one statement, measured once, deleted or narrowed to the failures."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:20.178895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md and ge-analyze-implementation.md changed; searched docs_seed for comparison_asks (no match) and read analyze-board.md's comparison-ask line; did not read the rest."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/eq-c5-ask-merge"
+  at: "2026-11-24T14:42:20.178895Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md and ge-analyze-implementation.md changed; searched docs_seed for comparison_asks (no match) and read analyze-board.md's comparison-ask line; did not read the rest."
