@@ -63,8 +63,8 @@ and when that task returns to the board. Its Start or join section also gives th
 Its rules table has a Tasks added later row: a task added to a Community benchmark joins its live
 campaigns at the end of the board, and a removed or reordered one stays where it was (2026-11-25).
 The Run setup guide's who-pays row
-for a saved key says a gateway launch on that key includes one request fee
-for each trial in the quote.
+for a saved key says a gateway launch includes a request fee once for each
+trial when that key's catalog price has one.
 The Evaluations guide's fork-update section says other benchmark edits can proceed while files
 are prepared and that access and the draft are checked again before the update saves.
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and

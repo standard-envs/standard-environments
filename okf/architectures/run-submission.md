@@ -3534,7 +3534,7 @@ submitter's estimates separately. Reordering estimates preserves the ceiling
 decision. Each job in a multi-task pledge keeps its admitted estimate as the
 upper bound. A rebuilt own-key estimate equal at one hundred-millionth of a dollar
 keeps that admitted number, so a fee-free resubmit does not 409.
-An ordinary submission compares its estimate exactly. A legacy pledge can refresh
+An ordinary submission compares its estimate exactly, except that an estimate difference does not block the replay when both sides already have a model route. A legacy pledge can refresh
 when every price component is no higher than stored, and a fresh request fee
 refuses it because the stored route has none, with its existing estimate
 as the upper bound for the same account-ceiling check. Other price, ceiling or

@@ -8,6 +8,7 @@ from ge_api.services.jobs import (
     same_stored_estimate,
     stored_estimate_rose,
 )
+from ge_core.models.load_settings import configuration_settings
 
 _TOKENS = 100_000
 _PAIRS = (
@@ -48,6 +49,7 @@ def _active_job(*, estimated: float, credential_id: str | None) -> SimpleNamespa
             model_load_settings=None,
             token_id="minted",
             credential_secret_ref=None,
+            is_byok=True,
         )
     return SimpleNamespace(
         gateway_route=route,
@@ -64,16 +66,38 @@ def _active_job(*, estimated: float, credential_id: str | None) -> SimpleNamespa
     )
 
 
+def _gateway_identity(job: SimpleNamespace) -> tuple | None:
+    """The replay identity the stored route already carries."""
+    route = job.gateway_route
+    if route is None:
+        return None
+    return (
+        route.gateway_id,
+        route.entry_model,
+        route.judge_model,
+        route.model_quantization,
+        route.judge_model_quantization,
+        route.credential_id,
+        route.upstream_model,
+        route.model_sampling or None,
+        route.judge_model_sampling or None,
+        route.model_context_length,
+        route.judge_model_context_length,
+        configuration_settings(route.model_load_settings),
+        tuple(sorted(job.harbor_job_config.get("gateway_compaction") or ())),
+    )
+
+
 def test_replay_accepts_an_own_key_float_rebuild_and_refuses_an_ordinary_one() -> None:
-    """The 409 decision uses the scale for an own-key route and exact compare otherwise.
-    A caller-supplied estimate that only differs past 1e-8 stays a different job."""
+    """Own-key replay uses the scale, and a matching route is not a gateway conflict."""
     stored = (0.00001875 + 0.000075) * _TOKENS
     rebuilt = float(Decimal(_TOKENS) * (Decimal("0.00001875") + Decimal("0.000075")))
 
     def fields(credential_id: str | None, fresh: float) -> list[str]:
         """The replay fields for one stored estimate and one rebuilt estimate."""
+        job = _active_job(estimated=stored, credential_id=credential_id)
         return _incompatible_active_fields(
-            _active_job(estimated=stored, credential_id=credential_id),
+            job,
             config={},
             environment="local",
             estimated_usd=fresh,
@@ -82,8 +106,11 @@ def test_replay_accepts_an_own_key_float_rebuild_and_refuses_an_ordinary_one() -
             bindings={},
             env_rows=[],
             model_route=None,
+            gateway_route_identity=_gateway_identity(job),
         )
 
-    assert "estimated_usd" not in fields("credential", rebuilt)
+    matching = fields("credential", rebuilt)
+    assert "estimated_usd" not in matching
+    assert "gateway_route" not in matching
     assert "estimated_usd" in fields(None, rebuilt)
     assert "estimated_usd" in fields("credential", 1.76)

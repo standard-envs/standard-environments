@@ -4189,10 +4189,7 @@ def _incompatible_active_fields(
         stored_sandbox_kwargs(environment, environment_kwargs),
     ):
         fields.append("sandbox")
-    own_key = (
-        active.gateway_route is not None
-        and active.gateway_route.credential_id is not None
-    )
+    own_key = active.gateway_route is not None and active.gateway_route.is_byok
     estimate_changed = (
         not same_stored_estimate(active.estimated_usd, estimated_usd)
         if own_key

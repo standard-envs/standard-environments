@@ -324,6 +324,7 @@ async def _with_cheaperinference_byok(
     cache_write_usd_per_token: str = "0.00000002",
     request_usd: str | None = None,
 ) -> UserCredential:
+    """One cheaperinference own-key catalog. `request_usd` is its per-request fee."""
     from decimal import Decimal
 
     from ge_core.adapters.model_catalogs import ModelCatalogService
@@ -8857,27 +8858,35 @@ async def test_cheaperinference_budget_adds_one_request_fee_per_trial(
     )
     api_app.dependency_overrides[get_api_config] = lambda: api_settings
 
+    payload = {
+        "task_id": str(task.task_id),
+        "targets": [
+            {
+                "harness": "goose",
+                "provider_model_id": "cheaperinference/gpt-4.1-nano",
+            }
+        ],
+        "credential_id": str(credential.credential_id),
+        "gateway": "litellm",
+    }
     try:
         response = await client.post(
-            "/jobs",
-            json={
-                "task_id": str(task.task_id),
-                "targets": [
-                    {
-                        "harness": "goose",
-                        "provider_model_id": "cheaperinference/gpt-4.1-nano",
-                    }
-                ],
-                "credential_id": str(credential.credential_id),
-                "gateway": "litellm",
-            },
-            headers=as_user("dev-contributor"),
+            "/jobs", json=payload, headers=as_user("dev-contributor")
+        )
+        assert response.status_code == 202, response.text
+        assert response.json()["estimated_usd"] == pytest.approx(0.094)
+        route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
+        assert route is not None
+        assert route.request_cost == pytest.approx(0.01)
+        replay = await client.post(
+            "/jobs", json=payload, headers=as_user("dev-contributor")
         )
     finally:
         api_app.dependency_overrides.pop(get_api_config)
 
-    assert response.status_code == 202, response.text
-    assert response.json()["estimated_usd"] == pytest.approx(0.094)
+    assert replay.status_code == 202, replay.text
+    assert replay.json()["job_id"] == response.json()["job_id"]
+    assert replay.json()["estimated_usd"] == pytest.approx(0.094)
 
 
 async def test_cheaperinference_budget_adds_the_request_fee_for_every_trial(

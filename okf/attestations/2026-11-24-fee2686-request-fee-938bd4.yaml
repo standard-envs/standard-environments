@@ -117,3 +117,24 @@
   status: pass
   method: "Read the Run setup who-pays sentence against docs_seed/run-setup.json. Did not reread the rest of the note."
   details: "The Run setup guide says a gateway launch on a saved key includes one request fee for each trial."
+- note: "okf/architectures/platform-gateway.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T12:03:44.458029Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate sentences in platform-gateway.md and run-submission.md, and the Run setup who-pays sentence in docs-authoring.md, against _incompatible_active_fields and the run-setup guide. Did not reread the rest of these notes."
+  details: "An ordinary submission still compares estimated_usd exactly, except a difference does not block replay when both sides have a model route. The Run setup who-pays row includes a request fee only when the catalog price has one."
+- note: "okf/architectures/run-submission.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T12:03:44.458029Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate sentences in platform-gateway.md and run-submission.md, and the Run setup who-pays sentence in docs-authoring.md, against _incompatible_active_fields and the run-setup guide. Did not reread the rest of these notes."
+  details: "An ordinary submission still compares estimated_usd exactly, except a difference does not block replay when both sides have a model route. The Run setup who-pays row includes a request fee only when the catalog price has one."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane5/fee2686-request-fee"
+  at: "2026-11-24T12:03:44.458029Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key estimate sentences in platform-gateway.md and run-submission.md, and the Run setup who-pays sentence in docs-authoring.md, against _incompatible_active_fields and the run-setup guide. Did not reread the rest of these notes."
+  details: "An ordinary submission still compares estimated_usd exactly, except a difference does not block replay when both sides have a model route. The Run setup who-pays row includes a request fee only when the catalog price has one."

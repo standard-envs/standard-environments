@@ -468,7 +468,7 @@ Each child of a multi-child pledge is limited to its admitted estimate even
 when siblings refresh concurrently. A rebuilt own-key estimate equal to the stored one
 at one hundred-millionth of a dollar keeps that stored number, so a fee-free
 resubmit does not 409 and the pledge is not refused; a larger difference still is.
-An ordinary submission compares `estimated_usd` exactly.
+An ordinary submission compares `estimated_usd` exactly, except that an estimate difference does not block the replay when both sides already have a model route.
 The activation reread includes the request fee in the route identity. A legacy job without saved inputs can
 refresh only when each input, output, cache-read and cache-write
 price is no higher than its stored counterpart, and a fresh request fee

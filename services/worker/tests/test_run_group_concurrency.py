@@ -371,6 +371,7 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
     [
         "expired",
         "request-fee",
+        "request-fee-two-trials",
         "fresh",
         "late",
         "post-fire",
@@ -391,6 +392,7 @@ async def test_a_filling_campaign_holds_its_pledged_jobs(
         "legacy-cache-write-higher",
         "multi-higher",
         "multi-within",
+        "multi-rounding",
         "multi-ceiling-over",
         "multi-ceiling-within",
         "additional-over-ceiling",
@@ -413,6 +415,7 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         in {
             "multi-higher",
             "multi-within",
+            "multi-rounding",
             "multi-ceiling-over",
             "multi-ceiling-within",
             "multi-ceiling-first-fails",
@@ -437,6 +440,11 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         task_count = 6
         original_estimate = 0.01
         ceiling_usd = balance_usd = 0.06
+    elif case == "multi-rounding":
+        task_count = 2
+        original_estimate = (0.00001875 + 0.000075) * 100_000
+        ceiling_usd = 20.0
+        balance_usd = None
     else:
         task_count = 2 if multiple_children else 1
         original_estimate = 0.5 if multiple_children else 1.5
@@ -574,11 +582,14 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         )
         legacy = case.startswith("legacy-")
         if not legacy:
-            job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] = {
+            budget = {
                 "base_estimated_usd": original_base_estimate,
                 "estimated_tokens": 100_000,
                 "additional_estimated_usd": additional_estimated_usd,
             }
+            if case == "request-fee-two-trials":
+                budget["trial_count"] = 2
+            job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY] = budget
         route = JobGatewayRoute(
             job_id=job.job_id,
             gateway_id=lifecycle.gateway_id,
@@ -640,6 +651,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         ).allowed
     elif case == "multi-within":
         refreshed_rates = (0.5e-6, 4e-6)
+    elif case == "multi-rounding":
+        refreshed_rates = (0.00001875, 0.000075)
     elif case == "legacy-lower":
         refreshed_rates = (0.5e-6, 2.5e-6)
     elif case == "legacy-higher":
@@ -785,7 +798,12 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
                             observed_at=now,
                             **(
                                 {"request_usd": Decimal("0.01")}
-                                if case in {"request-fee", "legacy-request-fee"}
+                                if case
+                                in {
+                                    "request-fee",
+                                    "request-fee-two-trials",
+                                    "legacy-request-fee",
+                                }
                                 else {}
                             ),
                         ),
@@ -1011,6 +1029,7 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         in {
             "expired",
             "request-fee",
+            "request-fee-two-trials",
             "provider-rate-limited-retry",
             "provider-timeout-retry",
             "provider-unavailable-retry",
@@ -1036,10 +1055,12 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
     repriced = case in {
         "expired",
         "request-fee",
+        "request-fee-two-trials",
         "borrowed",
         "legacy-lower",
         *retryable_catalog_cases,
         "multi-within",
+        "multi-rounding",
         "multi-ceiling-within",
         "six-cent-ceiling",
     }
@@ -1110,6 +1131,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
         expected_estimate = (
             0.4
             if case == "multi-ceiling-within"
+            else 1.82
+            if case == "request-fee-two-trials"
             else 1.81
             if case == "request-fee"
             else 1.8
@@ -1117,6 +1140,8 @@ async def test_a_fired_campaign_reprices_an_expired_unminted_pledge(
             else original_estimate
         )
         assert job.estimated_usd == pytest.approx(expected_estimate)
+        if case == "multi-rounding":
+            assert job.estimated_usd == original_estimate
         if case == "budget-changed-during-listing":
             assert (
                 job.harbor_job_config[OWN_KEY_BUDGET_CONFIG_KEY]["estimated_tokens"]
