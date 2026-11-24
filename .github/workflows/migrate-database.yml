@@ -22,7 +22,6 @@ jobs:
   pending:
     if: github.ref == 'refs/heads/main' && github.actor_id == '130847618' && github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && vars.DEPLOY_PAUSED != 'true'))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
     outputs:
       migrate: ${{ steps.check.outputs.migrate }}
       commit: ${{ steps.commit.outputs.sha }}
@@ -100,7 +99,6 @@ jobs:
       cancel-in-progress: false
     environment: database-migration-dev
     runs-on: ubuntu-latest
-    timeout-minutes: 60
     env:
       MIGRATION_SHA: ${{ needs.pending.outputs.commit }}
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}

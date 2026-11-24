@@ -59,7 +59,7 @@ def test_migration_runs_on_owner_dispatch_or_after_build_images() -> None:
     assert job["if"] == "needs.pending.outputs.migrate == 'true'"
     assert job["environment"] == "database-migration-dev"
     assert job["env"]["MIGRATION_SHA"] == "${{ needs.pending.outputs.commit }}"
-    assert job["timeout-minutes"] == "60"
+    assert "timeout-minutes" not in job
     first = job["steps"][0]
     assert first["name"] == "Require the configured migration environment"
     assert 'test "$APPROVAL_GATE" = configured' in first["run"]

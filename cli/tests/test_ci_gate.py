@@ -109,18 +109,21 @@ def test_the_workflow_takes_the_shard_count_from_the_plan():
     assert len(api) == 3
 
 
-def test_no_ci_timeout_cap_lacks_a_dated_incident():
-    """Code rule 12: a cap with no dated incident beside it is removed, not raised.
-    No job or step in ci.yml carries one; the per-test `--timeout=60` stays as the
-    hang guard (it never fired on legitimate work in run 45330201594, 2026-11-24)."""
-    for name, job in workflow()["jobs"].items():
-        assert "timeout-minutes" not in job, name
-        for step in job.get("steps") or ():
-            assert "timeout-minutes" not in step, name
+def test_no_workflow_sets_a_timeout_without_a_dated_incident():
+    """Code rule 12: no workflow sets a job, step or command timeout; the per-test
+    `--timeout=60` bounds a stuck Python test only, never a legitimate run."""
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        for name, job in yaml.safe_load(path.read_text())["jobs"].items():
+            assert "timeout-minutes" not in job, (path.name, name)
+            for step in job.get("steps") or ():
+                assert "timeout-minutes" not in step, (path.name, name)
+                assert not re.search(r"(?m)^\s*timeout\s", step.get("run") or ""), (
+                    path.name,
+                    name,
+                )
     python = workflow()["jobs"]["python-tests"]
     step = next(step for step in python["steps"] if step.get("name") == "Python tests")
     assert "--timeout=60" in step["run"]
-    assert "kill-after=" not in step["run"]
 
 
 def test_python_type_gate_covers_every_workspace_source_root():

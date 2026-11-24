@@ -232,12 +232,11 @@ the earlier positional split did (2026-09-23: three new files moved 78 of 133 an
 one shard at 2,114 tests against 1,609). The shard count is derived from the api rows
 in `scripts/ci_test_plan.py`; the workflow reads it from the matrix.
 The `full-tests` aggregate requires planning and static checks to pass and refuses
-failure, cancellation or an unexpected skip in selected test jobs. Python test
-jobs allow twelve minutes, with a ten-minute test step and a bounded 510-second
-pytest command. This retains at least sixty seconds for shard preparation plus
-the ten-second termination grace, and two minutes of job-level setup and cleanup
-headroom. Individual tests retain their 60-second hang limit. Web tests retain
-their nine-minute job, seven-minute step, and 390-second command limits. The
+failure, cancellation or an unexpected skip in selected test jobs. No job, step
+or shell command in `ci.yml` sets a timeout: the caps carried no dated incident,
+so Code rule 12 removed them (2026-11-24). Individual Python tests keep pytest's
+60-second hang limit, which bounds a stuck test rather than a run; a job hung
+outside a test ends at GitHub's 360-minute default. The
 Vitest job links the packages Zero's sources need to web's copies after installing
 them, as `make lint-web` does, since the web imports Zero's sources. Logs and
 JUnit reports are retained for fourteen days; timeouts remain failures, never

@@ -10,3 +10,21 @@
   kind: reread
   status: pass
   method: "Re-read the CI workflow and hook notes against the removed job/step caps; the per-test timeout remains the hang guard."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:06:38.895812Z"
+  kind: reread
+  status: pass
+  method: "Re-read the CI paragraph after rewriting it: no job/step/command caps; the per-test 60-second pytest limit remains."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:11:05.968365Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow notes against the removal of every undated job/step/command timeout across .github/workflows; the per-test 60-second pytest limit stays."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "lane8/ci-caps"
+  at: "2026-11-24T12:11:05.968365Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow notes against the removal of every undated job/step/command timeout across .github/workflows; the per-test 60-second pytest limit stays."

@@ -35,7 +35,6 @@ jobs:
       && github.event.workflow_run.run_attempt == 1
       && (github.event.workflow_run.event == 'workflow_run' || vars.DEPLOY_PAUSED != 'true')))
     runs-on: [self-hosted, beast]
-    timeout-minutes: 5
     outputs:
       deploy: ${{ steps.check.outputs.deploy }}
       commit: ${{ steps.check.outputs.commit }}
@@ -77,7 +76,6 @@ jobs:
     if: needs.pending.outputs.deploy == 'true' && github.event_name == 'workflow_run'
     environment: production
     runs-on: [self-hosted, beast]
-    timeout-minutes: 90
     outputs:
       payload: ${{ steps.payload.outputs.payload }}
     env:
@@ -125,7 +123,6 @@ jobs:
       && (needs.build.result == 'success' || (github.event_name == 'workflow_dispatch' && needs.build.result == 'skipped'))
     environment: production
     runs-on: [self-hosted, beast]
-    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
