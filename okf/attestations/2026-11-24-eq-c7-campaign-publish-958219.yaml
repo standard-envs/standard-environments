@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: Searched each note for operator retry, automatic retry, undecided and settlement; the remaining note was not reread."
   details: "The retry source gains a two-line explanation and its existing behavior gains a guard test."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:27:16.382074Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rebased campaign follow and comparison-ask sections against score_projection, comparison_asks, campaign_follow_asks and the publication code."
+  details: "Re-verify the C3 skipped-family follow and comparison ask merge wording after rebase, alongside durable campaign publication."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T17:27:16.382074Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rebased campaign follow and comparison-ask sections against score_projection, comparison_asks, campaign_follow_asks and the publication code."
+  details: "Re-verify the C3 skipped-family follow and comparison ask merge wording after rebase, alongside durable campaign publication."
