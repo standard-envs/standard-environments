@@ -112,10 +112,10 @@ def test_the_workflow_takes_the_shard_count_from_the_plan():
 def test_every_workflow_timeout_has_a_dated_incident():
     """Code rule 12: a job or step timeout needs a dated comment beside it; the
     per-test `--timeout=60` bounds a stuck Python test only, never a legitimate run."""
-    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
         lines = path.read_text().splitlines()
         for index, line in enumerate(lines):
-            if not re.match(r"^\s+timeout-minutes: ", line):
+            if not re.match(r"^\s*-?\s*timeout-minutes: ", line):
                 continue
             above: list[str] = []
             for row in reversed(lines[:index]):
@@ -143,13 +143,12 @@ def test_every_workflow_timeout_has_a_dated_incident():
     python = workflow()["jobs"]["python-tests"]
     step = next(step for step in python["steps"] if step.get("name") == "Python tests")
     assert "--timeout=60" in step["run"]
-    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+    for path in sorted((ROOT / ".github/workflows").glob("*.y*ml")):
         for name, job in yaml.safe_load(path.read_text())["jobs"].items():
             for step in job.get("steps") or ():
-                assert not re.search(r"(?m)^\s*timeout\s", step.get("run") or ""), (
-                    path.name,
-                    name,
-                )
+                assert not re.search(
+                    r"(?m)(?:^|[;&|]\s*)timeout\s", step.get("run") or ""
+                ), (path.name, name)
 
 
 def test_python_type_gate_covers_every_workspace_source_root():
