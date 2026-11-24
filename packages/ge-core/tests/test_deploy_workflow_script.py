@@ -1401,6 +1401,7 @@ esac""",
     )
     copies = tmp_path / "copies"
     copies.mkdir()
+    stub("date", "echo 1700000000")
     stub(
         "gcloud",
         f"""case "$1 $2" in
@@ -1438,6 +1439,6 @@ esac""",
         group_name, fixing, retry = (
             uploaded.read_text().rstrip().splitlines()[-1].split("\t")
         )
-        assert group_name == group and fixing.isdigit() and int(fixing) > 0, uploaded
+        assert group_name == group and fixing == "1700000000", uploaded
         assert retry == "1", uploaded
     assert "::warning title=Error group not resolved::" in done.stdout

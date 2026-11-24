@@ -75,7 +75,7 @@ def error_group_marker(out: Path) -> str | None:
         return None
     if not isinstance(kept, dict):
         return None
-    shape = re.compile(r"projects/[^/]+/(?:locations/[^/]+/)?groups/[^/]+")
+    shape = re.compile(GROUP_NAME)
     names = [name for name in kept if shape.fullmatch(name)]
     return f"Error-Group: {names[0]}" if len(names) == 1 else None
 
