@@ -77,9 +77,9 @@ from ge_api.services.evaluation_config import (
 )
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.lock_order import (
+    library_score_is_fenced,
     lock_campaigns,
     note_key_shares,
-    returned_score_is_fenced,
 )
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
@@ -1414,10 +1414,9 @@ def _outside_score_reads(
         TrialOutcome.contributor_user_id.is_not(None),
     )
 
-    def scored(version: Any, *, fork: bool = False) -> sa.Select[Any]:
+    def scored(version: Any) -> sa.Select[Any]:
         """Each open task with a column for the score read beside it, counted at
-        `version` of its family, and the lock identity of a returned score."""
-        absent = sa.cast(sa.null(), sa.Text)
+        `version` of its family, with the score's own family for its lock."""
         return (
             sa.select(
                 Campaign,
@@ -1428,8 +1427,8 @@ def _outside_score_reads(
                 config["model_name"].astext.label("scored_model"),
                 config["agent_options"].label("scored_options"),
                 config["judge"].label("scored_judge"),
-                (TrialOutcome.task_org if fork else absent).label("fork_org"),
-                (TrialOutcome.task_name if fork else absent).label("fork_name"),
+                TrialOutcome.task_org.label("source_org"),
+                TrialOutcome.task_name.label("source_name"),
             )
             .join(open_tasks, open_tasks.c.campaign_id == Campaign.campaign_id)
             .join(tile, tile.task_id == open_tasks.c.task_id)
@@ -1458,7 +1457,7 @@ def _outside_score_reads(
     # The Library leaderboard also counts a returned fork's run on its parent, at the
     # parent's version (`run_family`); a Community score runs in the benchmark's group.
     returned = (
-        scored(TaskRunReturn.parent_version, fork=True)
+        scored(TaskRunReturn.parent_version)
         .join(
             TaskRunReturn,
             sa.and_(
@@ -1525,8 +1524,8 @@ def _pick_outside_scores(
         model_name,
         recorded,
         graded_by,
-        fork_org,
-        fork_name,
+        source_org,
+        source_name,
     ) in rows:
         options, judge, attempts = starting or _locked(campaign.setup)
         _, picked = found.setdefault(campaign.campaign_id, (campaign, {}))
@@ -1538,14 +1537,15 @@ def _pick_outside_scores(
             and same_judge(judge, graded_by)
             and _fits(campaign.harness, options, recorded)
         ):
-            if follow_session is not None and fork_org is not None:
-                # The ordinary drain holds the parent dataset owner for both families;
-                # a close straight from publication may hold neither source fence.
-                assert campaign.dataset_id is not None
-                if not returned_score_is_fenced(
-                    follow_session, (fork_org, fork_name), campaign.dataset_id
-                ):
-                    raise RuntimeError("returned-fork score needs a fenced follow")
+            if (
+                follow_session is not None
+                and campaign.dataset_id is not None
+                and not library_score_is_fenced(
+                    follow_session, (source_org, source_name), campaign.dataset_id
+                )
+            ):
+                # A close without queued scores leaves the source locks to replay.
+                raise RuntimeError("Library score needs a fenced follow")
             picked[task_id] = trial_id
     return found
 
@@ -1570,8 +1570,8 @@ async def follow_score_candidates(
         score_rows.c.scored_model,
         score_rows.c.scored_options,
         score_rows.c.scored_judge,
-        score_rows.c.fork_org,
-        score_rows.c.fork_name,
+        score_rows.c.source_org,
+        score_rows.c.source_name,
     )
     no_score = tuple(sa.cast(sa.null(), column.type) for column in detail)
     merged = sa.union_all(
@@ -1679,8 +1679,8 @@ async def prepare_library_follow_tiles(
             scored.c.scored_model,
             scored.c.scored_options,
             scored.c.scored_judge,
-            scored.c.fork_org,
-            scored.c.fork_name,
+            scored.c.source_org,
+            scored.c.source_name,
         ).execution_options(populate_existing=True)
     )
     prepared: dict[tuple[UUID, UUID], dict[str, Any]] = {}

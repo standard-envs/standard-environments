@@ -50,6 +50,7 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupAttemptExecution,
+    ScoreRefreshQueue,
     Skill2EnvTaskOrigin,
     Task,
     TaskRunReturn,
@@ -128,10 +129,11 @@ async def test_library_score_creates_a_tile_in_its_commit(
     assert (await _fresh_campaign(session, started)).finished_count == 1
 
 
-async def test_a_close_locks_its_campaign_with_the_outside_score_campaign(
-    client, session, users, fake_catalogs, monkeypatch
+@pytest.mark.parametrize("fenced", [True, False], ids=["inline", "deferred"])
+async def test_a_close_follows_a_library_score_with_a_source_fence(
+    fenced, client, session, users, fake_catalogs, monkeypatch
 ) -> None:
-    """A close follows a Library score with both campaign locks ahead of the insert."""
+    """A fenced close locks both campaigns before insert, otherwise replay carries."""
     dataset, run = await _bench(client, session, fake_catalogs, count=3)
     task = (
         await session.scalars(
@@ -148,10 +150,9 @@ async def test_a_close_locks_its_campaign_with_the_outside_score_campaign(
     holder = await _create(client, {**BODY, "tasks": _versions([task])}, user=ADMIN)
     holder_id = holder["benchmark_id"]
     await _publish(client, holder_id)
-    ending = await _start_community(client, holder_id, run, last=0)
+    ending = await _start_community(client, holder_id, run, last=0) if fenced else None
 
     key = (UUID(started["campaign_id"]), task.task_id)
-    ending_id = UUID(ending["campaign_id"])
     job = await _plain_job(session, task.task_id)
     trial = await _outside_score_owed_to_the_sweep(
         session, monkeypatch, job, reward=0.75
@@ -160,8 +161,58 @@ async def test_a_close_locks_its_campaign_with_the_outside_score_campaign(
     assert await session.get(CampaignTask, key) is None
     assert (await _fresh_campaign(session, started)).finished_count == 0
 
-    with _statements(session) as seen:
+    old_asks = set(await session.scalars(sa.select(CampaignFollowAsk.ask_id)))
+    family = (task.org, task.name)
+    if fenced:
+        session.add(
+            ScoreRefreshQueue(
+                task_org=family[0], task_name=family[1], job_id=job.job_id
+            )
+        )
+    with monkeypatch.context() as close, _statements(session) as seen:
+        # The real close projects and takes the fence before it locks campaigns.
+        close.setitem(session.info, "score_projector", False)
         await _close(client, UUID(holder_id), "unpublish")
+
+    inserts = [
+        index
+        for index, (sql, _) in enumerate(seen)
+        if sql.startswith("INSERT INTO campaign_tasks") and "AS scored_tiles" in sql
+    ]
+    if ending is not None:
+        assert (await _fresh_campaign(session, ending)).status == "ended"
+        expected = sorted([key[0], UUID(ending["campaign_id"])])
+        [insert_at] = inserts
+        [(lock_at, lock_sql, campaign_ids)] = [
+            (index, sql, [UUID(str(value)) for value in array])
+            for index, (sql, parameters) in enumerate(seen)
+            if (match := CAMPAIGN_LOCK.match(sql)) and match[1] == "FOR UPDATE"
+            for array in parameters
+            if isinstance(array, list | tuple)
+            and set(map(str, array)) == set(map(str, expected))
+        ]
+        [source_at] = [
+            index
+            for index, (sql, parameters) in enumerate(seen)
+            if "pg_advisory_xact_lock" in sql
+            and [f"score:{family[0]}/{family[1]}"] in parameters
+        ]
+        assert source_at < lock_at < insert_at
+        assert campaign_ids == expected
+        assert "ORDER BY campaigns.campaign_id FOR UPDATE" in lock_sql
+    else:
+        assert not inserts
+        assert await session.get(CampaignTask, key) is None
+        assert (await _fresh_campaign(session, started)).finished_count == 0
+        [ask] = await session.scalars(
+            sa.select(CampaignFollowAsk).where(
+                CampaignFollowAsk.ask_id.not_in(old_asks)
+            )
+        )
+        assert (ask.job_ids, ask.campaign_ids) == ([], [])
+        assert list(zip(ask.family_orgs, ask.family_names, strict=True)) == [family]
+        assert await finish_ask(session, ask.ask_id) == []
+        await session.commit()
 
     tile = await session.get_one(CampaignTask, key)
     assert (tile.state, tile.trial_id, tile.reward) == (
@@ -171,25 +222,6 @@ async def test_a_close_locks_its_campaign_with_the_outside_score_campaign(
     )
     campaign = await _fresh_campaign(session, started)
     assert (campaign.finished_count, campaign.score_so_far) == (1, 0.75)
-    assert (await _fresh_campaign(session, ending)).status == "ended"
-
-    expected = sorted([key[0], ending_id])
-    [insert_at] = [
-        index
-        for index, (sql, _) in enumerate(seen)
-        if sql.startswith("INSERT INTO campaign_tasks") and "AS scored_tiles" in sql
-    ]
-    [(lock_at, lock_sql, campaign_ids)] = [
-        (index, sql, [UUID(str(value)) for value in array])
-        for index, (sql, parameters) in enumerate(seen)
-        if (match := CAMPAIGN_LOCK.match(sql)) and match[1] == "FOR UPDATE"
-        for array in parameters
-        if isinstance(array, list | tuple)
-        and set(map(str, array)) == set(map(str, expected))
-    ]
-    assert lock_at < insert_at
-    assert campaign_ids == expected
-    assert "ORDER BY campaigns.campaign_id FOR UPDATE" in lock_sql
 
 
 async def test_a_library_tile_materialized_during_preparation_is_locked_then_reread(

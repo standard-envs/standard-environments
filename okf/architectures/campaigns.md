@@ -74,8 +74,8 @@ Each rule holds on every lane.
 
   A replay locks the families named by the ask or its jobs, including a returned job's parent and the forks returned to each affected parent.
   The candidate read checks that whole scope again under the locks. If the scope grew while the worker waited, it retains the ask for its usual failure backoff.
-  The ordinary drain holds the Library dataset owner's lock before selecting its returned scores. A fork's replacement grade takes that same lock.
-  A benchmark unpublish can reach the same Library follow without that lock. An unfenced returned winner defers the follow through a durable ask before any tile can keep its score.
+  A Library follow keeps a direct or returned score only while its transaction holds the score's own family lock or the dataset owner's lock.
+  The ordinary drain holds the owner lock, and a replacement grade takes it too. An unpublish without either lock defers through a durable ask before any tile can keep the score.
 
   A score event that finds an unmaterialized Library tile prepares its Library carries together after the campaign holds.
   It inserts finished tiles in the same ordinal order as a join, locking existing conflicts for a fresh check of their state and own-group score.

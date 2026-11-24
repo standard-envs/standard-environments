@@ -136,10 +136,10 @@ def _owner_key(owner: UUID) -> str:
     return f"analyze-judge:{owner}"
 
 
-def returned_score_is_fenced(
+def library_score_is_fenced(
     session: AsyncSession, family: Family, dataset_id: UUID
 ) -> bool:
-    """Whether this transaction holds the fork family or its Library owner's lock."""
+    """Whether this transaction holds the score family or its Library owner's lock."""
     chain = _open(session)
     if not chain:
         return False

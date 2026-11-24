@@ -103,3 +103,17 @@
   status: pass
   method: "Read the documented skip rule against unscored_families and the drain failure handling on 2b03dd6d6e."
   details: "A stored trial or job outcome still prevents a skip. Score projection keeps its main behavior and a skipped family is still followed by the campaign hook."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/agent4"
+  at: "2026-11-24T22:29:39.738146Z"
+  kind: reread
+  status: pass
+  method: "Read Library score follow and withdrawal against the shared score source columns, transaction fence and retained ask."
+  details: "The same fence covers direct and returned Library winners. The close retains the member families for replay when neither source lock is held."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent4"
+  at: "2026-11-24T22:29:39.738146Z"
+  kind: reread
+  status: pass
+  method: "Read Library score follow and withdrawal against the shared score source columns, transaction fence and retained ask."
+  details: "The same fence covers direct and returned Library winners. The close retains the member families for replay when neither source lock is held."

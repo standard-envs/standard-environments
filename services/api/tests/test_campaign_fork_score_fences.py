@@ -1,4 +1,4 @@
-"""Real admissions and committed returned-fork scores at campaign follow fences."""
+"""Real admissions and committed Library scores at campaign follow fences."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 from types import SimpleNamespace
 from uuid import UUID
 
+import pytest
 import sqlalchemy as sa
 from run_groups_api_support import USER
 from test_benchmark_sharing_authoring_locks import _wait_locked
@@ -73,10 +74,9 @@ async def _wrong_trial(session, job):
 
 
 async def _starting_gap(
-    client, api_app, sessions, fake_catalogs, monkeypatch, tmp_path
+    client, api_app, sessions, fake_catalogs, monkeypatch, tmp_path, *, returned=True
 ):
-    """Commit the fork score after a real start's adoption and before its launch;
-    the starting campaign receives no score event and keeps its parent tile absent."""
+    """Land a matching score after a real start's adoption and before activation."""
     async with sessions() as seed:
         dataset, run = await _bench(client, seed, fake_catalogs, count=2)
         parent = (
@@ -91,28 +91,35 @@ async def _starting_gap(
                 )
             )
         ).one()
-        fork = await _fork(seed, parent)
-        bundle = write_bundle(tmp_path / "fork-bundle", name=fork.qualified_name)
-        fork.archive_digest = (
+        fork = independent = None
+        scored_task, scorer, own_key = parent, USER, run["credential_id"]
+        if returned:
+            fork = await _fork(seed, parent)
+            scored_task, scorer = fork, CURATOR
+            own_key = await _own_api_key(client, seed, scorer)
+        bundle = write_bundle(
+            tmp_path / "scored-task-bundle", name=scored_task.qualified_name
+        )
+        scored_task.archive_digest = (
             await api_app.state.services.storage.put_dir_layered(bundle)
         ).digest
-        fork_key = await _own_api_key(client, seed, CURATOR)
         await seed.commit()
-        assert (await seed.get_one(User, CURATOR)).role == Role.ADMIN
-        assert fork.contributor_id == CURATOR
         source = await _admitted_job(
-            client, seed, fork, {**run, "credential_id": fork_key}, user=CURATOR
+            client, seed, scored_task, {**run, "credential_id": own_key}, user=scorer
         )
-        independent = await _admitted_job(
-            client,
-            seed,
-            parent,
-            {**run, "env": WRONG_ENV, "judge_credential_id": run["credential_id"]},
-            user=USER,
-        )
-        assert {row.name: row.value for row in independent.env} == WRONG_ENV
-        await _register_fork_return(client, monkeypatch, fork.task_id, defer=False)
-        assert await seed.get(TaskRunReturn, fork.task_id) is not None
+        if fork is not None:
+            assert (await seed.get_one(User, scorer)).role == Role.ADMIN
+            assert fork.contributor_id == scorer
+            independent = await _admitted_job(
+                client,
+                seed,
+                parent,
+                {**run, "env": WRONG_ENV, "judge_credential_id": run["credential_id"]},
+                user=USER,
+            )
+            assert {row.name: row.value for row in independent.env} == WRONG_ENV
+            await _register_fork_return(client, monkeypatch, fork.task_id, defer=False)
+            assert await seed.get(TaskRunReturn, fork.task_id) is not None
         assert not (await seed.scalars(sa.select(CampaignFollowAsk))).all()
 
     claim_launch_bind = campaigns._claim_launch_bind
@@ -153,8 +160,8 @@ async def _starting_gap(
                 landed["original"] = original
             admitted = await client.post(
                 f"/trials/{original.trial_id}/retry-grading",
-                json={"env": WRONG_ENV, "judge_credential_id": fork_key},
-                headers=as_user(CURATOR),
+                json={"env": WRONG_ENV, "judge_credential_id": own_key},
+                headers=as_user(scorer),
             )
             assert admitted.status_code == 202, admitted.text
             landed["replacement_id"] = UUID(admitted.json()["job_id"])
@@ -175,7 +182,9 @@ async def _starting_gap(
             original.trial_id,
             source.job_id,
         )
-        assert replacement.credential_for(CredentialRole.JUDGE) == UUID(fork_key)
+        assert replacement.task_id == original.task_id == scored_task.task_id
+        assert replacement.submitted_by == scorer
+        assert replacement.credential_for(CredentialRole.JUDGE) == UUID(own_key)
         assert {row.name: row.value for row in replacement.env} == WRONG_ENV
         assert same_judge(campaign.setup["judge"], original.evaluation_config["judge"])
         assert not same_judge(campaign.setup["judge"], WRONG_JUDGE)
@@ -189,7 +198,10 @@ async def _starting_gap(
             await check.get(CampaignTask, (campaign.campaign_id, parent.task_id))
             is None
         )
-        assert await check.get(TaskRunReturn, fork.task_id) is not None
+        if fork is not None:
+            assert await check.get(TaskRunReturn, fork.task_id) is not None
+        else:
+            assert await check.get(TaskRunReturn, parent.task_id) is None
         assert not (await check.scalars(sa.select(CampaignFollowAsk))).all()
     return SimpleNamespace(
         started=started,
@@ -203,13 +215,20 @@ async def _starting_gap(
     )
 
 
-async def test_unpublish_defers_an_unfenced_returned_fork_score(
-    client, api_app, isolated_engine, fake_catalogs, monkeypatch, tmp_path
+@pytest.mark.parametrize("returned", [True, False], ids=["returned-fork", "direct"])
+async def test_unpublish_defers_an_unfenced_library_score(
+    returned, client, api_app, isolated_engine, fake_catalogs, monkeypatch, tmp_path
 ) -> None:
-    """A real unpublish defers a returned-fork winner before it can become stale."""
+    """A real unpublish defers an unfenced Library winner before it can become stale."""
     sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
     scene = await _starting_gap(
-        client, api_app, sessions, fake_catalogs, monkeypatch, tmp_path
+        client,
+        api_app,
+        sessions,
+        fake_catalogs,
+        monkeypatch,
+        tmp_path,
+        returned=returned,
     )
     holder = await _create(
         client, {**BODY, "tasks": _versions([scene.parent])}, user=ADMIN
@@ -217,6 +236,8 @@ async def test_unpublish_defers_an_unfenced_returned_fork_score(
     holder_id = UUID(holder["benchmark_id"])
     await _publish(client, str(holder_id))
     parent_family = (scene.parent.org, scene.parent.name)
+    source = "returned-fork" if returned else "direct Library"
+    stale = f"stale {source} score after unpublish"
     async with sessions() as check:
         assert not (
             await check.scalars(
@@ -247,14 +268,14 @@ async def test_unpublish_defers_an_unfenced_returned_fork_score(
             )
             assert (benchmark.visibility, benchmark.published_at) == ("private", None)
             tile = await session.get(CampaignTask, scene.key, populate_existing=True)
-            assert tile is None, "stale returned-fork score after unpublish"
+            assert tile is None, stale
             campaign = await _fresh_campaign(session, scene.started)
             assert (
                 campaign.status,
                 campaign.finished_count,
                 campaign.score_so_far,
                 campaign.fired_at,
-            ) == ("filling", 0, None, None), "stale returned-fork score after unpublish"
+            ) == ("filling", 0, None, None), stale
             [ask] = await session.scalars(sa.select(CampaignFollowAsk))
             assert (ask.job_ids, ask.campaign_ids) == ([], [])
             assert list(zip(ask.family_orgs, ask.family_names, strict=True)) == [

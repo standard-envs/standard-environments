@@ -81,6 +81,8 @@ def _follow_families(
         .correlate(CampaignFollowAsk)
     )
     sources = sa.union(outcomes, physical, retried).subquery()
+    # Review: admin purge excludes scored runs before deleting evidence, so it
+    # cannot invalidate a Library carry left behind by a removed return.
     parents = sa.union(
         sa.select(
             sa.func.unnest(orgs).label("org"), sa.func.unnest(names).label("name")

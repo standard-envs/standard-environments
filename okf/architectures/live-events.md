@@ -313,8 +313,9 @@ one row to `campaign_follow_asks`, naming its jobs, task families (revision `c3a
 and moved campaigns, and the row's trigger sends `queue:campaign-follows`. The job and family
 inputs include outside scores that can fill open tiles. A fork return with an existing score
 names the parent family even when that family has never run. A benchmark close that would
-carry a returned score without its source fence records an ask for its member families. A
-recount of a complete unpublished campaign also writes an ask in its own transaction. The worker's control
+carry a direct or returned Library score without its source fence records an ask for its
+member families. A recount of a complete unpublished campaign also writes an ask in its own
+transaction. The worker's control
 consumer `campaign_follows` first commits the follow and recount, retaining one publication ask
 per eligible campaign, then publishes in a fresh transaction and acknowledges the ask. A
 blocked or split campaign rests until an event asks again; a failed publish keeps its ask for
