@@ -673,7 +673,20 @@ async def set_member_order(
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
     await _mark_member_boards(session, benchmark, dropped)
+    await _follow_dropped(session, dropped)
     return benchmark
+
+
+async def _follow_dropped(session: AsyncSession, dropped: Collection[UUID]) -> None:
+    """Follow the carries a dropped member's publication kept counting, as a task change
+    does; no score row is queued, because the projection reads no member list."""
+    # Local: the campaign and projection modules import this one.
+    from ge_api.services.campaign_cells import follow_queued_jobs
+    from ge_api.services.score_projection import project_before_locks
+
+    if families := set((await _member_families(session, dropped)).values()):
+        await project_before_locks(session)
+        await follow_queued_jobs(session, (), families=families)
 
 
 async def append_forks(
@@ -827,7 +840,7 @@ async def repoint_members(
         return
     # Queued scores project first (`lock_order.STAGES`): their families, turns and
     # owners lock with the moved owners, so nothing below asks an earlier stage.
-    projected = await project_before_locks(session, moved, defer=True)
+    projected, changed = await project_before_locks(session, moved, defer=True)
     await session.execute(
         sa.update(CustomBenchmarkTask)
         .where(
@@ -847,7 +860,9 @@ async def repoint_members(
     )
     # The projection's campaigns and the pinned ones lock in one id order, then its
     # campaign step runs; its comparisons come last, as the drain's issues do.
-    await follow_queued_jobs(session, projected, list(await session.scalars(pinned)))
+    await follow_queued_jobs(
+        session, projected, list(await session.scalars(pinned)), changed
+    )
     # FOR UPDATE waits out a join's key share, so no claim reads a tile this moves; a
     # claimed, running or finished tile keeps the version its run was launched on.
     # Review finding shown invalid: no cycle with a job's tile-then-recount order. Job,
@@ -1011,4 +1026,5 @@ async def replace_owned_tasks(
         session, benchmark_id, [task_id for task_id, _ in references]
     )
     await _mark_member_boards(session, benchmark, {*added, *dropped})
+    await _follow_dropped(session, dropped)
     return benchmark

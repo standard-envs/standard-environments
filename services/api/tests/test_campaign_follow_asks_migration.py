@@ -47,3 +47,39 @@ def test_campaign_follow_asks_migration_round_trip(database_url: str) -> None:
                 assert tuple(connection.execute(WAKE).one()) == (1, 1)
         finally:
             engine.dispose()
+
+
+#: The revision that names each ask's task families.
+FAMILIES = "c3a9e4f1b726"
+
+
+def test_an_ask_written_before_the_families_reads_with_none(database_url: str) -> None:
+    """An ask stored before the family arrays existed reads them empty after upgrade,
+    and downgrade drops only those two columns."""
+    with temporary_migrated_database(database_url, purpose="follow-ask-fams") as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        try:
+            command.downgrade(config, REVISION)
+            with engine.begin() as connection:
+                connection.execute(
+                    sa.text(
+                        f"INSERT INTO {TABLE} (job_ids, campaign_ids)"
+                        " VALUES ('{}', '{}')"
+                    )
+                )
+            command.upgrade(config, FAMILIES)
+            with engine.connect() as connection:
+                row = connection.execute(
+                    sa.text(f"SELECT family_orgs, family_names FROM {TABLE}")
+                ).one()
+                assert tuple(row) == ([], [])
+            command.downgrade(config, REVISION)
+            with engine.connect() as connection:
+                columns = {
+                    column["name"]
+                    for column in sa.inspect(connection).get_columns(TABLE)
+                }
+                assert columns == {"ask_id", "job_ids", "campaign_ids"}
+        finally:
+            engine.dispose()

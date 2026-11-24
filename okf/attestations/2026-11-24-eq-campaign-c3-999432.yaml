@@ -1,0 +1,47 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c3"
+  at: "2026-11-24T13:42:45.812954Z"
+  kind: reread
+  status: unknown
+  method: "Read the lock-order, ask and carried-tile paragraphs against campaign_cells.follow_jobs, follow_queued_jobs and lost_carries, lock_order.lock_campaigns, campaign_follow_asks.finish_ask, custom_benchmarks._follow_dropped, score_projection._drain and migration c3a9e4f1b726; did not reread the rest of either note."
+  details: "Carried tiles follow in their writer's commit; one id-ordered FOR NO KEY UPDATE campaign lock before tiles; asks store task families (c3a9e4f1b726).\nRetraction: Retracted: the lock sentence it vouched for changed to the key-share-first shape after F1."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/eq-campaign-c3"
+  at: "2026-11-24T13:42:45.812954Z"
+  kind: reread
+  status: pass
+  method: "Read the lock-order, ask and carried-tile paragraphs against campaign_cells.follow_jobs, follow_queued_jobs and lost_carries, lock_order.lock_campaigns, campaign_follow_asks.finish_ask, custom_benchmarks._follow_dropped, score_projection._drain and migration c3a9e4f1b726; did not reread the rest of either note."
+  details: "Carried tiles follow in their writer's commit; one id-ordered FOR NO KEY UPDATE campaign lock before tiles; asks store task families (c3a9e4f1b726)."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent1/eq-campaign-c3"
+  at: "2026-11-24T13:42:46.873418Z"
+  kind: reread
+  status: pass
+  method: "Read the 'A run is scored' writer bullet against score_projection._drain (families passed to follow_queued_jobs) and the published-benchmark campaign paragraph against custom_benchmarks.set_member_order, replace_owned_tasks and _follow_dropped; did not reread the rest of either note."
+  details: "Drain passes family-wide rows' families to the campaign follow and a failed follow is repaired by its ask; dropping a member reopens carries that counted only through it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/eq-campaign-c3"
+  at: "2026-11-24T13:42:46.873418Z"
+  kind: reread
+  status: pass
+  method: "Read the 'A run is scored' writer bullet against score_projection._drain (families passed to follow_queued_jobs) and the published-benchmark campaign paragraph against custom_benchmarks.set_member_order, replace_owned_tasks and _follow_dropped; did not reread the rest of either note."
+  details: "Drain passes family-wide rows' families to the campaign follow and a failed follow is repaired by its ask; dropping a member reopens carries that counted only through it."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent1/eq-campaign-c3"
+  at: "2026-11-24T13:42:47.837787Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through live-events.md and custom_benchmarks.py; searched both for campaign, carried, follow and member-removal text (none in skill2env-authoring; in-app-docs names the campaigns guide id only); not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agent1/eq-campaign-c3"
+  at: "2026-11-24T13:42:47.837787Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check through live-events.md and custom_benchmarks.py; searched both for campaign, carried, follow and member-removal text (none in skill2env-authoring; in-app-docs names the campaigns guide id only); not reread."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c3"
+  at: "2026-11-24T15:49:11.160635Z"
+  kind: reread
+  status: pass
+  method: "Reread the Event chain paragraph, as rebased onto C6, against campaign_cells.follow_jobs (hold_campaigns any_status before tiles, lock_campaigns ending for extra), recount_campaigns, campaigns._hold_open and _preclaim_returned, campaign_reconcile.reconcile_campaigns, campaign_expiry._expire_claims and campaign_follow_asks.finish_ask; and the carried-tile paragraph against lost_carries and _refollow_carried; did not reread the rest of the note."
+  details: "The follow key-shares every touched campaign of any status before its tiles and its recount upgrades after them, the order a join, the sweep and claim expiry take; asks store task families (c3a9e4f1b726)."

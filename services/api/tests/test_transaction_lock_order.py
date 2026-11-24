@@ -16,9 +16,10 @@ from harbor_dataset_test_support import (
     write_unique_fixture,
 )
 from run_groups_api_support import USER
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_benchmark_sharing_authoring_locks import _wait_locked
 from test_campaigns_api import _other_run, _range
+from test_campaigns_convert_api import _copy
 from test_campaigns_custom_api import _community, _seed_committed, _start
 from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest, _group, _trial
 from test_live_run_group_retry_writes import _retry_group
@@ -58,6 +59,7 @@ from ge_api.services.custom_benchmarks import repoint_members
 from ge_api.services.harbor_dataset_publish import PostgresDatasetPublisher
 from ge_api.services.lock_order import _LOCKS, PLAN_OWNERS, LockOrderError, reach
 from ge_api.testing import as_user
+from ge_core.models.task import TaskVisibility
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -87,12 +89,12 @@ def _pause_follow(monkeypatch, holder) -> tuple[asyncio.Event, asyncio.Event]:
     reached, release = asyncio.Event(), asyncio.Event()
     original = campaign_cells.follow_queued_jobs
 
-    async def paused(session, job_ids):
+    async def paused(session, job_ids, *rest, **named):
         """Wait where the drain holds its turn and marks, then recount."""
         if session is holder:
             reached.set()
             await release.wait()
-        await original(session, job_ids)
+        await original(session, job_ids, *rest, **named)
 
     monkeypatch.setattr(campaign_cells, "follow_queued_jobs", paused)
     return reached, release
@@ -190,10 +192,11 @@ async def _settled(observer, world) -> None:
     assert outcome is not None and outcome.score_reward == 0.5
 
 
-async def _row_free(probe, query) -> bool:
-    """Whether a second connection takes this row's lock at once, then lets go."""
+async def _row_free(probe, query, **mode) -> bool:
+    """Whether a second connection takes this row's lock (FOR UPDATE, or *mode*) at
+    once, then lets go."""
     try:
-        (await probe.execute(query.with_for_update(nowait=True))).one()
+        (await probe.execute(query.with_for_update(nowait=True, **mode))).one()
     except sa.exc.DBAPIError as error:
         if "could not obtain lock" not in str(error):
             raise
@@ -262,6 +265,15 @@ async def test_follow_jobs_takes_its_campaign_lock_before_it_locks_a_tile(
         assert not await _row_free(probe, campaign), (
             "follow_jobs returned without holding its campaign"
         )
+        # A key share lets a join's later upgrade in; a repoint's FOR UPDATE does not.
+        if extra:
+            assert not await _row_free(probe, campaign, read=True, key_share=True), (
+                "a repoint's follow did not hold its campaign FOR UPDATE"
+            )
+        else:
+            assert await _row_free(probe, campaign, key_share=True), (
+                "a follow held more than a key share on its campaign before the recount"
+            )
 
 
 async def test_a_grades_drain_and_a_campaign_end_finish_without_deadlock(
@@ -489,6 +501,318 @@ async def test_start_expiry_waits_out_a_sweep_repairing_its_tile(
             )
             assert not deadlocks, deadlocks
             assert await observer.get(Campaign, campaign_id) is None
+
+
+@pytest.mark.parametrize(
+    ("intruder", "status"),
+    [("campaign_end", "open"), ("pinned_follow", "ended")],
+)
+async def test_a_task_change_carry_follow_and_a_locking_writer_finish_without_deadlock(
+    intruder, status, isolated_engine, monkeypatch
+):
+    """A task change follows its carried tile with no job, paused after its tile lock;
+    an open campaign's end or an ended one's pinned follow crossing it there commits."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _graded_world(factory)
+    keys = (
+        CampaignTask.campaign_id == world.campaign.campaign_id,
+        CampaignTask.task_id == world.t1.task_id,
+    )
+    async with factory() as seed:
+        if status == "ended":
+            await seed.execute(
+                sa.update(Campaign)
+                .where(Campaign.campaign_id == world.campaign.campaign_id)
+                .values(status="ended", ended_at=datetime.now(UTC))
+            )
+        # A carried tile as a convert writes it: finished on a trial, no claim or group.
+        await seed.execute(
+            sa.update(CampaignTask)
+            .where(*keys)
+            .values(
+                state="finished",
+                group_id=None,
+                claimed_at=None,
+                job_id=world.j1.job_id,
+                trial_id=world.tr.trial_id,
+            )
+        )
+        await seed.commit()
+    reached, release = asyncio.Event(), asyncio.Event()
+    follow, execute, inside = campaign_cells.follow_jobs, AsyncSession.execute, [False]
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with factory() as hide, factory() as ender, factory() as observer:
+
+            async def traced(session, *args, **named):
+                """Mark the task change's follow, which takes both its locks."""
+                inside[0] = inside[0] or session is hide
+                try:
+                    return await follow(session, *args, **named)
+                finally:
+                    inside[0] = inside[0] and session is not hide
+
+            async def paused(self, statement, *args, **named):
+                """Pause the task change once its follow has locked its tile."""
+                result = await execute(self, statement, *args, **named)
+                froms: list = getattr(statement, "get_final_froms", list)()
+                if (
+                    self is hide
+                    and inside[0]
+                    and not reached.is_set()
+                    and getattr(statement, "_for_update_arg", None) is not None
+                    and "campaign_tasks" in {t.name for t in froms}
+                ):
+                    reached.set()
+                    await release.wait()
+                return result
+
+            monkeypatch.setattr(campaign_cells, "follow_jobs", traced)
+            monkeypatch.setattr(AsyncSession, "execute", paused)
+            pid = await ender.scalar(sa.text("SELECT pg_backend_pid()"))
+
+            async def private() -> None:
+                """Make the carried trial's task private, as its author does."""
+                await hide.execute(
+                    sa.update(Task)
+                    .where(Task.task_id == world.t1.task_id)
+                    .values(visibility=TaskVisibility.PRIVATE)
+                )
+                await hide.commit()
+
+            async def end() -> None:
+                """End the campaign, or follow its job with it pinned, and commit."""
+                if intruder == "campaign_end":
+                    await end_campaign(ender, ADMIN, world.campaign.campaign_id)
+                else:
+                    # A deferred drain's follow: its campaign FOR UPDATE, then the tile.
+                    await follow(ender, [world.j1.job_id], [world.campaign.campaign_id])
+                await ender.commit()
+
+            await _cross(private, end, reached, release, observer, pid)
+            assert not deadlocks, deadlocks
+            if intruder == "campaign_end":
+                await _settled(observer, world)
+                reopened = await observer.scalar(
+                    sa.select(CampaignTask)
+                    .where(*keys)
+                    .execution_options(populate_existing=True)
+                )
+                assert reopened is not None
+                assert (reopened.state, reopened.trial_id) == ("open", None)
+
+
+async def test_a_task_change_commit_reopens_its_carried_tile_with_no_sweep(
+    isolated_engine,
+):
+    """Hiding the task a carried trial ran on reopens its tile in the hide's own real
+    commit: no harness drain, sweep or other writer runs."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _graded_world(factory)
+    keys = (
+        CampaignTask.campaign_id == world.campaign.campaign_id,
+        CampaignTask.task_id == world.t1.task_id,
+    )
+    async with factory() as seed:
+        # A carried tile as a convert writes it: finished on a trial, no claim or group.
+        await seed.execute(
+            sa.update(CampaignTask)
+            .where(*keys)
+            .values(
+                state="finished",
+                group_id=None,
+                claimed_at=None,
+                job_id=world.j1.job_id,
+                trial_id=world.tr.trial_id,
+            )
+        )
+        await seed.commit()
+    async with factory() as hide:
+        await hide.execute(
+            sa.update(Task)
+            .where(Task.task_id == world.t1.task_id)
+            .values(visibility=TaskVisibility.PRIVATE)
+        )
+        await hide.commit()
+    async with factory() as observer:
+        tile = await observer.scalar(sa.select(CampaignTask).where(*keys))
+        assert tile is not None
+        assert (tile.state, tile.trial_id) == ("open", None)
+
+
+async def test_a_carry_follow_and_a_repoint_over_ended_and_live_campaigns_finish(
+    isolated_engine, monkeypatch
+):
+    """A task change whose carries sit on a live and an ended campaign pauses after its
+    first campaign lock; a repoint's follow locking both FOR UPDATE crosses it there."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _graded_world(factory)
+    live = world.campaign.campaign_id
+    # Sorted below the live one, so the repoint takes it first.
+    ended = UUID(int=live.int - 1)
+    carried = dict(
+        state="finished",
+        group_id=None,
+        claimed_at=None,
+        job_id=world.j1.job_id,
+        trial_id=world.tr.trial_id,
+    )
+    async with factory() as seed:
+        campaign = await seed.get_one(Campaign, live)
+        tile = await seed.scalar(
+            sa.select(CampaignTask).where(
+                CampaignTask.campaign_id == live,
+                CampaignTask.task_id == world.t1.task_id,
+            )
+        )
+        assert tile is not None
+        for key, value in carried.items():
+            setattr(tile, key, value)
+        seed.add(
+            _copy(
+                campaign,
+                campaign_id=ended,
+                model="ended-copy",
+                status="ended",
+                ended_at=datetime.now(UTC),
+            )
+        )
+        await seed.flush()
+        seed.add(_copy(tile, campaign_id=ended, **carried))
+        await seed.commit()
+    reached, release = asyncio.Event(), asyncio.Event()
+    follow, execute, inside = campaign_cells.follow_jobs, AsyncSession.execute, [False]
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with factory() as hide, factory() as ender, factory() as observer:
+
+            async def traced(session, *args, **named):
+                """Mark the task change's follow, which takes the campaign locks."""
+                inside[0] = inside[0] or session is hide
+                try:
+                    return await follow(session, *args, **named)
+                finally:
+                    inside[0] = inside[0] and session is not hide
+
+            async def paused(self, statement, *args, **named):
+                """Pause the task change once its follow has locked a campaign."""
+                result = await execute(self, statement, *args, **named)
+                froms: list = getattr(statement, "get_final_froms", list)()
+                if (
+                    self is hide
+                    and inside[0]
+                    and not reached.is_set()
+                    and getattr(statement, "_for_update_arg", None) is not None
+                    and "campaigns" in {t.name for t in froms}
+                ):
+                    reached.set()
+                    await release.wait()
+                return result
+
+            monkeypatch.setattr(campaign_cells, "follow_jobs", traced)
+            monkeypatch.setattr(AsyncSession, "execute", paused)
+            pid = await ender.scalar(sa.text("SELECT pg_backend_pid()"))
+
+            async def private() -> None:
+                """Make the carried trial's task private, as its author does."""
+                await hide.execute(
+                    sa.update(Task)
+                    .where(Task.task_id == world.t1.task_id)
+                    .values(visibility=TaskVisibility.PRIVATE)
+                )
+                await hide.commit()
+
+            async def repoint() -> None:
+                """A repoint's follow: its job's campaigns and pinned one FOR UPDATE."""
+                await follow(ender, [world.j1.job_id], [live])
+                await ender.commit()
+
+            await _cross(private, repoint, reached, release, observer, pid)
+            assert not deadlocks, deadlocks
+
+
+@pytest.mark.parametrize("holder", ["join", "sweep"])
+async def test_a_restore_of_a_returned_tile_and_a_follow_of_it_finish(
+    isolated_engine, monkeypatch, holder
+):
+    """A join or sweep key-shares the campaign, locks a returned tile, then recounts; a
+    score's follow of that tile crossing it between tile lock and recount commits."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _graded_world(factory)
+    campaign_id = world.campaign.campaign_id
+    async with factory() as seed:
+        # Scored by the campaign's own group, then returned: the join restores it.
+        await seed.execute(
+            sa.update(CampaignTask)
+            .where(
+                CampaignTask.campaign_id == campaign_id,
+                CampaignTask.task_id == world.t1.task_id,
+            )
+            .values(
+                state="open",
+                return_count=1,
+                contributor_user_id=None,
+                contributor_ref=None,
+                contributor_label=None,
+                group_id=None,
+                job_id=None,
+                trial_id=None,
+                reward=None,
+                claimed_at=None,
+                finished_at=None,
+            )
+        )
+        await seed.commit()
+    reached, release = asyncio.Event(), asyncio.Event()
+    # The join imported its own name; the sweep's restore calls campaign_cells' one.
+    module = campaigns if holder == "join" else campaign_cells
+    adopt = module.adopt_returned_locked
+    join = SimpleNamespace(
+        campaign_id=campaign_id, only=None, from_ordinal=0, to_ordinal=10, key="k"
+    )
+    with _deadlocks(isolated_engine) as deadlocks:
+        async with factory() as joiner, factory() as scorer, factory() as observer:
+            pid = await scorer.scalar(sa.text("SELECT pg_backend_pid()"))
+
+            async def paused(session, tiles, now):
+                """Wait holding the restorer's key share and tile lock, then restore."""
+                if session is joiner and not reached.is_set():
+                    reached.set()
+                    await release.wait()
+                return await adopt(session, tiles, now)
+
+            monkeypatch.setattr(module, "adopt_returned_locked", paused)
+
+            async def restore() -> None:
+                """A join's entry or a sweep pass: hold, restore, recount."""
+                if holder == "join":
+                    await campaigns._hold_open(joiner, join)
+                    await campaigns._preclaim_returned(joiner, join, ADMIN)
+                else:
+                    await campaign_reconcile.reconcile_campaigns(joiner)
+                await joiner.commit()
+
+            async def follow() -> None:
+                """A score commit's follow of the job that scored the tile."""
+                await campaign_cells.follow_jobs(scorer, [world.j1.job_id])
+                await scorer.commit()
+
+            await _cross(restore, follow, reached, release, observer, pid)
+            assert not deadlocks, deadlocks
+        async with factory() as check:
+            state = await check.scalar(
+                sa.select(CampaignTask.state).where(
+                    CampaignTask.campaign_id == campaign_id,
+                    CampaignTask.task_id == world.t1.task_id,
+                )
+            )
+        assert state == "finished"
 
 
 async def test_a_repoint_follows_the_tile_of_a_score_it_projects(

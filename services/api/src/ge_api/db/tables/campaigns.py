@@ -178,3 +178,10 @@ class CampaignFollowAsk(Base):
     job_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
     #: Campaigns the follow already moved, recounted even when no tile moves again.
     campaign_ids: Mapped[list[UUID]] = mapped_column(ARRAY(sa.Uuid), nullable=False)
+    #: The task families the follow was given, as parallel org and name arrays.
+    family_orgs: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )
+    family_names: Mapped[list[str]] = mapped_column(
+        ARRAY(sa.Text), nullable=False, server_default="{}"
+    )

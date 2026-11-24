@@ -25,6 +25,7 @@ from test_transaction_lock_order import (
     _cross,
     _deadlocks,
     _grade,
+    _graded_world,
     _settled,
 )
 
@@ -33,6 +34,7 @@ from ge_api.db.tables import (
     CampaignFollowAsk,
     CampaignTask,
     JobSubmission,
+    Task,
     Trial,
     TrialOutcome,
     TrialReward,
@@ -51,6 +53,7 @@ from ge_api.services.campaigns import end_campaign
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 from ge_api.testing import as_user
+from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
@@ -265,6 +268,91 @@ async def test_a_failed_recount_is_finished_by_its_ask(isolated_engine, monkeypa
     assert await _state(factory, world) == ("finished", 1, [])
 
 
+async def _failed_hide(
+    isolated_engine, monkeypatch
+) -> tuple[Any, Any, Callable[[], Awaitable[tuple[str | None, int | None]]]]:
+    """A carried tile whose task turns private in a commit whose follow fails; returns
+    the factory, the task and a read of the tile's state and the ask count."""
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    world = await _graded_world(factory)
+    keys = (
+        CampaignTask.campaign_id == world.campaign.campaign_id,
+        CampaignTask.task_id == world.t1.task_id,
+    )
+    async with factory() as seed:
+        # A carried tile as a convert writes it: finished on a trial, no claim or group.
+        await seed.execute(
+            sa.update(CampaignTask)
+            .where(*keys)
+            .values(
+                state="finished",
+                group_id=None,
+                claimed_at=None,
+                job_id=world.j1.job_id,
+                trial_id=world.tr.trial_id,
+            )
+        )
+        await seed.commit()
+    _fail_once(monkeypatch, campaign_cells, "follow_jobs")
+    async with factory() as hide:
+        await hide.execute(
+            sa.update(Task)
+            .where(Task.task_id == world.t1.task_id)
+            .values(visibility=TaskVisibility.PRIVATE)
+        )
+        await hide.commit()
+
+    async def committed() -> tuple[str | None, int | None]:
+        """The tile's state and the number of asks, as committed."""
+        async with factory() as check:
+            state = await check.scalar(sa.select(CampaignTask.state).where(*keys))
+            asks = await check.scalar(
+                sa.select(sa.func.count()).select_from(CampaignFollowAsk)
+            )
+        return state, asks
+
+    return factory, world.t1, committed
+
+
+async def test_a_failed_family_follow_is_finished_by_its_ask(
+    isolated_engine, monkeypatch
+):
+    """A task change whose family follow fails before any tile moves keeps an ask, and
+    the worker's pass reopens the carried tile from that ask."""
+    factory, _, committed = await _failed_hide(isolated_engine, monkeypatch)
+    assert await committed() == ("finished", 1)
+    assert await drain_follow_asks(factory) == (True, False)
+    assert await committed() == ("open", 0)
+
+
+@pytest.mark.parametrize(
+    ("names", "failed", "outcome"),
+    [
+        (["no-such-name", "TASK"], False, ("open", 0)),
+        (["TASK"], True, ("finished", 1)),
+    ],
+    ids=["two_families", "skewed_arrays"],
+)
+async def test_an_asks_families_pair_each_org_with_its_own_name(
+    isolated_engine, monkeypatch, names, failed, outcome
+):
+    """Two families pair by position, the changed one second; arrays of unequal length
+    fail the pass and keep the ask rather than pair an org with the wrong name."""
+    factory, task, committed = await _failed_hide(isolated_engine, monkeypatch)
+    async with factory() as edit:
+        await edit.execute(
+            sa.update(CampaignFollowAsk).values(
+                family_orgs=["no-such-org", task.org],
+                family_names=[task.name if n == "TASK" else n for n in names],
+            )
+        )
+        await edit.commit()
+    assert await drain_follow_asks(factory) == (True, failed)
+    assert await committed() == outcome
+
+
 async def _stored_score(factory, world) -> tuple[float | None, int]:
     """`j1`'s trial's projected reward and its reward count, as committed."""
     async with factory() as check:
@@ -322,7 +410,8 @@ async def test_a_failed_ask_write_keeps_no_score(isolated_engine, monkeypatch):
     world = await _claimed_world(factory)
     _fail_once(monkeypatch, campaign_cells, "follow_jobs")
     missing = sa.table(
-        "campaign_follow_asks_missing", sa.column("job_ids"), sa.column("campaign_ids")
+        "campaign_follow_asks_missing",
+        *map(sa.column, ("job_ids", "campaign_ids", "family_orgs", "family_names")),
     )
     monkeypatch.setattr(campaign_cells, "CampaignFollowAsk", missing)
     async with factory() as scorer:

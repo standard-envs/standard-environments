@@ -155,9 +155,10 @@ the commit (see "Marks and the rebuild"). The writers:
 
 - **A run is scored.** `score_projection.drain` projects each queued task family, then
   marks its boards (`mark_family_boards`) unless the change cannot reach one. After its loop
-  it moves campaign tiles (`follow_queued_jobs`) in savepoints of their own, so a campaign
-  failure leaves the scores and marks written and the sweep repairs the tile; a job in no
-  campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
+  it moves campaign tiles (`follow_queued_jobs`) in savepoints of their own, passing the
+  families of its family-wide rows so a task change's carried tiles follow too (2026-11-24).
+  A campaign failure leaves the scores and marks written, and its `campaign_follow_asks` row
+  repairs the tile ([campaigns](campaigns.md)); a job in no campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
   [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
   failed one leaves a `comparison_asks` row that the worker measures by id, and a job in no
   comparison pays one read. That read

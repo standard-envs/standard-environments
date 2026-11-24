@@ -323,16 +323,19 @@ def contributor_ref(campaign_id: UUID, user_id: str) -> str:
 
 
 async def hold_campaigns(
-    session: AsyncSession, campaign_ids: Collection[UUID] | None = None
+    session: AsyncSession,
+    campaign_ids: Collection[UUID] | None = None,
+    *,
+    any_status: bool = False,
 ) -> sa.ColumnElement[bool]:
-    """Hold these campaigns (every live one when None) as a claim does, so no task fix
-    moves their open tiles before this commit; hands back the scope it held."""
+    """Hold these campaigns (every live one when None; pinned ones unless *any_status*)
+    as a claim does, so no task fix moves their open tiles; returns the scope held."""
     scope = (
         Campaign.status.in_(LIVE_STATUSES)
         if campaign_ids is None
         else sa.and_(
             Campaign.campaign_id == sa.any_(uuid_array(campaign_ids)),
-            Campaign.status.in_(PINNED_STATUSES),
+            *(() if any_status else (Campaign.status.in_(PINNED_STATUSES),)),
         )
     )
     held = await session.scalars(
@@ -543,11 +546,27 @@ async def recompute_cells(session: AsyncSession, cells: Sequence[Any]) -> set[UU
 
 
 async def follow_jobs(
-    session: AsyncSession, job_ids: Collection[UUID], extra: Collection[UUID] = ()
+    session: AsyncSession,
+    job_ids: Collection[UUID],
+    extra: Collection[UUID] = (),
+    families: Collection[tuple[str, str]] = (),
 ) -> set[UUID]:
-    """Recompute bound cells, carried regrades and open returned tiles these jobs
-    touch, locking campaigns (with any *extra* FOR UPDATE) before tiles in order."""
+    """Recompute the bound cells, carries and open returned tiles these jobs or task
+    *families* touch, locking campaigns (*extra* FOR UPDATE) before tiles in order."""
     jobs = uuid_array(job_ids)
+    # A carry whose own job or family changed without a new grade stops counting here.
+    lost = [_lost_keys(CampaignTask.job_id == sa.any_(jobs))]
+    if families:
+        orgs, names = zip(*sorted(families), strict=True)
+        texts = sa.ARRAY(sa.Text)
+        named = in_arrays(
+            (Task.org, Task.name),
+            sa.literal(list(orgs), texts),
+            sa.literal(list(names), texts),
+        )
+        lost.append(
+            _lost_keys(CampaignTask.task_id.in_(sa.select(Task.task_id).where(named)))
+        )
     executed = sa.union(
         sa.select(
             RunGroupAttemptExecution.group_id, RunGroupAttemptExecution.task_id
@@ -575,6 +594,7 @@ async def follow_jobs(
         _regraded_carry(
             sa.select(CampaignTask.campaign_id, CampaignTask.task_id), jobs
         ),
+        *lost,
         sa.select(CampaignTask.campaign_id, CampaignTask.task_id)
         .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
         .join(RunGroup, RunGroup.campaign_id == Campaign.campaign_id)
@@ -609,7 +629,9 @@ async def follow_jobs(
         # would deadlock with a join holding its key share and waiting on a tile.
         await lock_campaigns(session, touched_campaigns | set(extra), ending=True)
     else:
-        await hold_campaigns(session, touched_campaigns)
+        # Key-share every campaign of any status before any tile, as a join does;
+        # the recount upgrades it after the tiles, as the sweep's recount does.
+        await hold_campaigns(session, touched_campaigns, any_status=True)
     tiles = in_arrays(
         (CampaignTask.campaign_id, CampaignTask.task_id),
         uuid_array(campaign_id for campaign_id, _ in candidates),
@@ -662,6 +684,20 @@ async def follow_jobs(
     moved = await recompute_cells(session, cells) if cells else set()
     now = datetime.now(UTC)
     carried = [row for row in rows if row.group_id is None and row.graded_trial]
+    seen = {(row.campaign_id, row.task_id) for row in carried}
+    if any(
+        row.group_id is None
+        and row.state == "finished"
+        and (row.campaign_id, row.task_id) not in seen
+        for row in rows
+    ):
+        # Re-read under the tile locks: a carry these jobs did not regrade follows only
+        # if it still fails the sweep's test (`lost_carries`).
+        carried += [
+            row
+            for row in (await session.execute(lost_carries(tiles))).all()
+            if (row.campaign_id, row.task_id) not in seen
+        ]
     if carried:
         moved |= await follow_carried(session, carried, now)
     returned = [
@@ -721,6 +757,53 @@ async def follow_carried(
             reopened.append((row.campaign_id, row.task_id))
     await follow_new_versions(session, reopened)
     return {row.campaign_id for row in rows}
+
+
+def lost_carries(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
+    """Carried tiles (narrowed by *where*) whose trial stops counting or passing
+    `carried_trial_clause`, each with the lineage grade `follow_carried` weighs."""
+    held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
+    counted = sa.exists().where(
+        TrialOutcome.trial_id == CampaignTask.trial_id,
+        TrialOutcome.authoritative,
+        TrialOutcome.eligible,
+        TrialOutcome.score_reward.is_not(None),
+    )
+    return (
+        sa.select(
+            CampaignTask.campaign_id,
+            CampaignTask.task_id,
+            graded.trial_id.label("graded_trial"),
+            graded.job_id.label("graded_job"),
+            graded.eligible.label("graded_eligible"),
+            graded.score_reward.label("graded_reward"),
+            graded.finished_at.label("graded_at"),
+            graded.evaluation_config_digest.label("graded_digest"),
+            held.evaluation_config_digest.label("held_digest"),
+            *CARRIED_GRADE_COLUMNS,
+        )
+        .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
+        .outerjoin(held, held.trial_id == CampaignTask.trial_id)
+        .outerjoin(
+            graded,
+            sa.and_(graded.root_trial_id == held.root_trial_id, graded.authoritative),
+        )
+        .outerjoin(Trial, Trial.trial_id == graded.trial_id)
+        # `Trial` is the graded outcome's trial: the held one whenever `counted`.
+        .where(
+            carried_tile(),
+            CampaignTask.trial_id.is_not(None),
+            ~sa.and_(counted, carried_trial_clause(Campaign.custom_benchmark_id)),
+            *where,
+        )
+    )
+
+
+def _lost_keys(*where: sa.ColumnElement[bool]) -> sa.Select[Any]:
+    """The keys of `lost_carries(*where)`, one arm of a follow's candidate read."""
+    return lost_carries(*where).with_only_columns(
+        CampaignTask.campaign_id, CampaignTask.task_id
+    )
 
 
 def _regraded_carry(select: sa.Select[Any], jobs: Any) -> sa.Select[Any]:
@@ -849,17 +932,20 @@ async def recount_campaigns(
 
 
 async def follow_queued_jobs(
-    session: AsyncSession, job_ids: Collection[UUID], extra: Collection[UUID] = ()
+    session: AsyncSession,
+    job_ids: Collection[UUID],
+    extra: Collection[UUID] = (),
+    families: Collection[tuple[str, str]] = (),
 ) -> None:
     """The step `drain` runs after its loop, each half in its own savepoint. A failure
     writes an ask into the scores' commit, and *extra* campaigns lock FOR UPDATE."""
-    if not job_ids and not extra:
+    if not job_ids and not extra and not families:
         return
     campaigns: set[UUID] = set()
     try:
-        if job_ids:
+        if job_ids or families:
             async with session.begin_nested():
-                campaigns = await follow_jobs(session, job_ids, extra)
+                campaigns = await follow_jobs(session, job_ids, extra, families)
         if campaigns or extra:
             async with session.begin_nested():
                 # An *extra* campaign upgraded from a weaker lock later would deadlock
@@ -872,9 +958,9 @@ async def follow_queued_jobs(
     except LockOrderError:
         raise
     except Exception as exc:
-        # With no jobs and nothing moved only *extra*'s lock failed, and its caller
-        # takes those campaigns FOR UPDATE again, so no ask is left to retry.
-        asked = bool(job_ids or campaigns)
+        # With no jobs, families or moved campaigns, only *extra*'s lock can fail, and
+        # its caller takes those campaigns FOR UPDATE again, so no ask is needed.
+        asked = bool(job_ids or families or campaigns)
         logger.warning(
             "campaign cells failed for %d jobs type=%s asked=%s",
             len(job_ids),
@@ -885,6 +971,9 @@ async def follow_queued_jobs(
         if asked:
             await session.execute(
                 sa.insert(CampaignFollowAsk).values(
-                    job_ids=uuid_array(job_ids), campaign_ids=uuid_array(campaigns)
+                    job_ids=uuid_array(job_ids),
+                    campaign_ids=uuid_array(campaigns),
+                    family_orgs=[org for org, _ in families],
+                    family_names=[name for _, name in families],
                 )
             )
