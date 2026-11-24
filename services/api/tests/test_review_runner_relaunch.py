@@ -281,9 +281,8 @@ class Estate:
         failing: tuple[int, ...] = (),
         unlisted: bool = False,
     ) -> None:
-        """Each argument is what GitHub lists or reports for this repository; a run
-        with no entry in *jobs*, a job in *failing*, and the runner list while
-        *unlisted*, are answered with a 502."""
+        """Each argument is what GitHub lists or reports for this repository; a run not
+        in *jobs*, a job in *failing* and the runner list while *unlisted* get a 502."""
         self.runs, self.jobs = runs or {}, jobs or {}
         self.runners, self.states = runners or [], states or {}
         self.failing, self.unlisted = failing, unlisted
