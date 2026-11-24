@@ -325,14 +325,15 @@ async def test_a_score_read_takes_more_boards_than_one_statement_can_bind(
 async def test_a_change_finds_more_benchmark_holders_than_one_statement_can_bind(
     session, users
 ):
-    """A family listed by more benchmarks than asyncpg's 32,767 parameters still finds
-    each holder's boards, as any contributor may make that many private benchmarks."""
-    benchmark, tasks = await _bench(session, 1)
+    """A family listed by more benchmarks than asyncpg's 32,767 parameters still reads
+    each holder's saved groups: one over the family is found, one over another not."""
+    benchmark, tasks = await _bench(session, 2)
     await _public(session, tasks)
     run = await _run_group(session, benchmark, tasks)
     job, _ = await _trial(session, run, tasks[0], submitted_by=STRANGER)
     family = {(tasks[0].org, tasks[0].name)}
-    held = await _holder(session, tasks, False)
+    held = await _holder(session, tasks[:1], True)
+    other = await _holder(session, tasks[1:], True)
     await _statements(session, family, [job.job_id])
     many = [uuid4() for _ in range(32_768)]
     await session.execute(
@@ -349,8 +350,11 @@ async def test_a_change_finds_more_benchmark_holders_than_one_statement_can_bind
             for b in many
         ],
     )
-    holders = dict.fromkeys([held, *many])
-    assert held in await analyze_stats._benchmark_boards(session, holders, family)
+    holders = dict.fromkeys([held, other, *many])
+    boards = await analyze_stats._benchmark_boards(session, holders, family)
+    assert held in boards
+    # An unread saved group falls back to the legacy group, which compares every task.
+    assert other not in boards
 
 
 def test_each_saved_group_reads_only_its_own_task_rows(monkeypatch):

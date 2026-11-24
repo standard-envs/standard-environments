@@ -389,7 +389,7 @@ def selected_families(
     retained: dict[str, Any] = next(
         (g for g in stored if g["group_id"] == str(group.group_id)), {}
     )
-    # A set, as a drain passes every holder's task rows to each of its groups.
+    # A set, as every saved identity and task row is checked against the group's tasks.
     listed = set(group.task_ids)
     identities = {
         UUID(task_id): (family[0], family[1])
