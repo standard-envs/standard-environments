@@ -555,6 +555,8 @@ async def follow_jobs(
     *families* touch, locking campaigns (*extra* FOR UPDATE) before tiles in order."""
     jobs = uuid_array(job_ids)
     # A carry whose own job or family changed without a new grade stops counting here.
+    # Review finding shown invalid: this arm joins the one candidate statement below; a
+    # bound score commit ran 94 statements both on main and here (2026-11-24 timings).
     lost = [_lost_keys(CampaignTask.job_id == sa.any_(jobs))]
     if families:
         orgs, names = zip(*sorted(families), strict=True)
@@ -692,7 +694,8 @@ async def follow_jobs(
         for row in rows
     ):
         # Re-read under the tile locks: a carry these jobs did not regrade follows only
-        # if it still fails the sweep's test (`lost_carries`).
+        # if it still fails the sweep's test (`lost_carries`). Review finding shown
+        # invalid: `rows`, regrades included, is itself read after the tile locks.
         carried += [
             row
             for row in (await session.execute(lost_carries(tiles))).all()

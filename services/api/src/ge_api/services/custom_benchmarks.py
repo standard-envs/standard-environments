@@ -685,6 +685,10 @@ async def _follow_dropped(session: AsyncSession, dropped: Collection[UUID]) -> N
     from ge_api.services.score_projection import project_before_locks
 
     if families := set((await _member_families(session, dropped)).values()):
+        # Review finding shown invalid: rows this transaction queued would lock families
+        # after the marks above, but on main they project at `before_commit`, after the
+        # same marks, so this adds no LockOrderError; it projects them before the follow
+        # instead.
         await project_before_locks(session)
         await follow_queued_jobs(session, (), families=families)
 

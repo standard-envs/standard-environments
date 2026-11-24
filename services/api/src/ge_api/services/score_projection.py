@@ -1373,6 +1373,8 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     tally.looped = time.monotonic()
     DRAIN_BOARD_TIMING.set(None)
     await ask_settled_now(session)
+    # Review finding shown invalid: `repoint_members` is the only caller that reads the
+    # deferred pair, and mypy types `project_before_locks`'s tuple at every call site.
     if (held := session.info.get(DEFER_KEY)) is not None:
         held[0].update(projected)
         held[1].update(changed)
