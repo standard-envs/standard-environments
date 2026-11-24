@@ -1,0 +1,14 @@
+- note: "okf/architectures/campaigns.md"
+  by: "sonnet/eq-c4-leftovers"
+  at: "2026-11-24T01:38:49.899432Z"
+  kind: reread
+  status: pass
+  method: "Read the reconcile_campaigns paragraph (the _classify and publish_campaign passage, line 127) against the new error-write comment in _publish. Did not read the rest of the note."
+  details: "Comment-only change, so no behavior or statement in the note changed; the note never says the error write waits only for a publisher."
+- note: "okf/architectures/analyze-board.md"
+  by: "sonnet/eq-c4-leftovers"
+  at: "2026-11-24T01:38:50.806576Z"
+  kind: reread
+  status: pass
+  method: "Read the Community group passage (lines 316-323, and the lock_dataset_groups sentence at 323) against the new lock comment in publish_campaign_group. Did not read the rest of the note."
+  details: "Comment-only change; the note already says group writes serialize on lock_dataset_groups."
