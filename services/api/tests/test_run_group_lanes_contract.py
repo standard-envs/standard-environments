@@ -37,7 +37,9 @@ class _FakeGcpRunner(GcpBatchRunner):
         """Return the reference shared with the stored preparation policy."""
         return self._test_runner_image_reference
 
-    async def contract_reason(self) -> str | None:
+    async def inspect_runner_image(
+        self, reference: str | None = None
+    ) -> tuple[list[str], str | None]:
         """Fail the test if readiness bypasses the persisted verdict."""
         raise AssertionError("readiness must not probe the runner registry")
 

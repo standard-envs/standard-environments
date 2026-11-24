@@ -1104,9 +1104,11 @@ never request a runner build. If cancelling after a permanent preparation
 failure raises, polling retries cancellation while preserving the original
 preparation error on the job row. The durable preparation error also converts
 a later provider cancellation acknowledgement into a preparation failure.
-Fresh GCP launch probes HEAD the selected tag or digest without registry caches. Each placement pass keeps its freshly checked immutable image through Batch creation; TTL expiry or another task's probe cannot change that selection. The next preparation still checks the configured reference.
-Replacement contract tags and digests receive the same availability check;
-immutable metadata remains cached only after availability is proven.
+Fresh GCP launch probes HEAD the selected tag or digest without registry caches.
+Each placement pass keeps its freshly checked immutable image through Batch
+creation. A later phase verifies the stored job digest again.
+Replacement contract tags and digests receive the same availability check. The
+inspection uses the replacement metadata it just read to verify the contract.
 Missing images remain repairable. The current policy's stored verdict supplies
 ordinary readiness. Matching persisted verified digests and exact publication runs
 survive registry holds. Current-request identity changes clear prior preparation

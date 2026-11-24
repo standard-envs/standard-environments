@@ -70,20 +70,17 @@ def preparation(monkeypatch):
     runner._probe_mock = AsyncMock(
         side_effect=["runner_image_behind_contract: old", None]
     )
-    runner._prepared_runner_image = None
     runner._publication_verifier = None
-    runner._contract_reason_cache = None
-    runner._contract_reason_generation = 0
     runner._launch_runner_image = ContextVar("test_verified_image", default=None)
 
-    async def captured_probe(self, *, refresh):
-        """Capture metadata on the actual adapter receiving this fresh probe."""
-        reason = await self._probe_mock(refresh=refresh)
-        if reason is None:
-            self._launch_runner_image.set(self._prepared_runner_image or digest)
-        return reason
+    async def captured_inspection(self, reference=None):
+        """Return one fresh reason and digest pair from the adapter under test."""
+        reason = await self._probe_mock(reference=reference)
+        return ([reason] if reason else []), (
+            reference or digest
+        ) if not reason else None
 
-    monkeypatch.setattr(GcpBatchRunner, "contract_reason", captured_probe)
+    monkeypatch.setattr(GcpBatchRunner, "inspect_runner_image", captured_inspection)
     client = SimpleNamespace(
         start_runner_image=AsyncMock(
             return_value=StartedImages(request.workflow_id, "new-run")
@@ -728,10 +725,10 @@ async def test_completed_publication_probe_cannot_run_past_original_deadline(
     runner = service._runner_for(job)
     calls = 0
 
-    async def probe(*, refresh):
-        """Advance time while the registry is checking the completed publication."""
+    async def probe(*, reference):
+        """Advance time while the registry checks the exact completed publication."""
         nonlocal calls
-        assert refresh is True
+        assert reference in (None, digest)
         calls += 1
         if calls == 1:
             reasons = ["runner_image_behind_contract: old"]
@@ -749,9 +746,7 @@ async def test_completed_publication_probe_cannot_run_past_original_deadline(
     client.start_runner_image.assert_not_awaited()
 
 
-async def test_verified_digest_recovers_on_a_fresh_worker_without_temporal(
-    preparation, monkeypatch
-):
+async def test_verified_digest_recovers_on_a_fresh_worker_without_temporal(preparation):
     """The row's verified digest survives a worker change and a signer outage."""
     service, job, runner, client, session, request = preparation
     digest = client.runner_image_result.return_value
@@ -759,15 +754,6 @@ async def test_verified_digest_recovers_on_a_fresh_worker_without_temporal(
     job.runner_image_started_at = None
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = None
-    adopted = []
-
-    def adopt_on_receiver(self, reference):
-        """Record accidental shared adoption while inspecting the private adapter."""
-        self._prepared_runner_image = reference
-        if self is runner:
-            adopted.append(reference)
-
-    monkeypatch.setattr(GcpBatchRunner, "adopt_runner_image", adopt_on_receiver)
     client.runner_image_result.side_effect = ConnectionError("signer unavailable")
     assert await service._prepare_runner_image(session, job) is None
     assert job.runner_image_digest == digest
@@ -775,8 +761,8 @@ async def test_verified_digest_recovers_on_a_fresh_worker_without_temporal(
     assert job.runner_image_workflow_id == preparation_identity(
         request.workflow_id, runner.runner_image_reference
     )
-    assert adopted == []
-    assert runner._prepared_runner_image is None
+    assert runner.runner_image_reference == request.repository + ":main"
+    assert runner._launch_runner_image.get() == digest
     client.runner_image_result.assert_not_awaited()
 
 
@@ -795,26 +781,21 @@ async def test_terminal_failure_survives_another_jobs_successful_build(preparati
     "reason",
     ["gcpbatch_probe_failed: unavailable", "runner_image_behind_contract: bad"],
 )
-async def test_rejected_candidate_never_changes_the_shared_runner(
-    preparation, monkeypatch, reason
-):
+async def test_rejected_candidate_never_changes_the_shared_runner(preparation, reason):
     """Candidate checks cannot expose a delayed or incompatible digest to launches."""
     service, job, runner, _, session, _ = preparation
     original = runner.runner_image_reference
-    runner.selected = original
     runner._probe_mock.side_effect = ["runner_image_behind_contract: old", reason]
 
-    def adopt_on_receiver(self, reference):
-        """Mutate exactly the adapter whose candidate is being inspected."""
-        self.selected = reference
-
-    monkeypatch.setattr(GcpBatchRunner, "adopt_runner_image", adopt_on_receiver)
+    selected: list[str] = []
+    runner.select_runner_image = selected.append
     if reason.startswith("gcpbatch_probe_failed:"):
         assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     else:
         with pytest.raises(RunnerPreparationFailed, match="incompatible"):
             await service._prepare_runner_image(session, job)
-    assert runner.selected == original
+    assert selected == []
+    assert runner.runner_image_reference == original
 
 
 @pytest.mark.parametrize("reason", ["capacity", "studio_lane", "group_concurrency"])

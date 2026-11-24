@@ -27,8 +27,6 @@ REQUIREMENTS_LABEL = "ge.requirements"
 BOOTSTRAP_LABEL = "ge.bootstrap"
 #: OCI label for executable runner recipe inputs.
 RECIPE_LABEL = "ge.recipe"
-#: A readiness poll must not add a registry round trip per call.
-READINESS_CACHE_TTL_SECONDS = 60.0
 #: Managed uv never discovers an environment inside selected source.
 MANAGED_UV_PROJECT_ENVIRONMENT = "/workspace/runner-venv"
 #: Selected source cannot choose or download the managed interpreter.
@@ -730,7 +728,6 @@ def contract_mismatch_reason(
 
 __all__ = [
     "HARBOR_COMMIT_LABEL",
-    "READINESS_CACHE_TTL_SECONDS",
     "BOOTSTRAP_LABEL",
     "REQUIREMENTS_LABEL",
     "RECIPE_LABEL",
