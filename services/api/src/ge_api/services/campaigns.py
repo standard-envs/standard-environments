@@ -1147,8 +1147,13 @@ async def _carry(
             "reward": reward,
             "finished_at": finished_at,
         }
+    # A restore gives a tile its own group finished back to it; no carry fills one.
+    own = await returned_finished_tiles(session, [(campaign_id, t) for t in tiles])
     # Upserted by ordinal, the order every tile lock takes, not in score order.
-    rows = sorted(tiles.values(), key=lambda tile: tile["ordinal"])
+    rows = sorted(
+        (tile for task_id, tile in tiles.items() if (campaign_id, task_id) not in own),
+        key=lambda tile: tile["ordinal"],
+    )
     if skip_locked:
         return await _carry_unheld(session, rows)
     filled = 0

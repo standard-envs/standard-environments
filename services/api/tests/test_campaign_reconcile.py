@@ -36,7 +36,7 @@ from ge_api.db.tables import (
     RunGroupJob,
     ScoreRefreshQueue,
 )
-from ge_api.services import campaign_cells, score_projection
+from ge_api.services import campaign_cells, campaign_reconcile, score_projection
 from ge_api.services.campaign_reconcile import (
     ABANDONED_AFTER,
     _publish,
@@ -714,6 +714,115 @@ async def test_a_handed_back_task_its_group_scored_is_finished_by_the_sweep(
     assert (first.last_failure, first.return_count) == ("not_comparable", 1)
     campaign = await _fresh_campaign(session, started)
     assert (campaign.finished_count, campaign.score_so_far) == (1, 0.5)
+
+
+async def test_a_sweep_that_fails_after_its_restores_keeps_them_and_their_counts(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """The sweep commits its restores first: a failure after that commit keeps tile 0
+    restored and counted, and the next pass repairs tile 1, which the drain missed."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    await _land(session, jobs[0], reward=0.5, configured=False)
+    await _hand_back(session, started)
+
+    async def broken(*_args, **_kwargs):
+        """Fail a step, the drain's cell step or the sweep's repair."""
+        raise RuntimeError("step failed")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_cells, "recompute_cells", broken)
+        await _land(session, jobs[1], reward=0.25)
+    with monkeypatch.context() as patch:
+        patch.setattr(campaign_reconcile, "_repair_cells", broken)
+        with pytest.raises(RuntimeError, match="step failed"):
+            await reconcile_campaigns(session)
+    await session.rollback()
+
+    [first, missed] = await _cells(session, started["campaign_id"])
+    assert (first.state, first.reward) == ("finished", 0.5)
+    assert missed.state == "claimed"
+    campaign = await _fresh_campaign(session, started)
+    assert (campaign.finished_count, campaign.score_so_far) == (1, 0.5)
+
+    await reconcile_campaigns(session)
+
+    [_, repaired] = await _cells(session, started["campaign_id"])
+    assert (repaired.state, repaired.reward) == ("finished", 0.25)
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.finished_count == 2
+
+
+async def _purged_carry(session, started: dict, ordinal: int) -> None:
+    """Leave one tile as a carry whose run a purge removed: the purge's SET NULL clears
+    its trial and job, and the carry's credit stays."""
+    campaign_id = UUID(started["campaign_id"])
+    await session.execute(
+        sa.update(CampaignTask)
+        .where(
+            CampaignTask.campaign_id == campaign_id,
+            CampaignTask.ordinal == ordinal,
+        )
+        .values(
+            **{
+                **campaign_cells.open_cell(datetime.now(UTC)),
+                "state": "finished",
+                "contributor_user_id": USER,
+                "contributor_ref": campaign_cells.contributor_ref(campaign_id, USER),
+                "contributor_label": campaign_cells.contributor_label(
+                    "Outside runner", attributed=True
+                ),
+                "reward": 0.6,
+                "finished_at": datetime.now(UTC),
+                "last_failure": None,
+            }
+        )
+    )
+    await session.commit()
+
+
+@pytest.mark.parametrize("status", ["open", "filling"])
+async def test_a_sweep_restore_completes_nothing_before_a_dead_carry_reopens(
+    client, session, users, fake_catalogs, status
+) -> None:
+    """The pass's restore counts tile 0 but leaves completing or firing to its final
+    recount, after tile 1's purged carry reopens, so the campaign keeps its status."""
+    started, jobs = await _campaign(client, session, fake_catalogs, total=2)
+    await _land(session, jobs[0], reward=0.5, configured=False)
+    await _hand_back(session, started)
+    await _purged_carry(session, started, ordinal=1)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status=status, **({"fired_at": None} if status == "filling" else {}))
+    )
+    await session.commit()
+
+    await reconcile_campaigns(session)
+
+    [restored, reopened] = await _cells(session, started["campaign_id"])
+    assert (restored.state, restored.reward) == ("finished", 0.5)
+    assert (reopened.state, reopened.trial_id) == ("open", None)
+    campaign = await _fresh_campaign(session, started)
+    assert (campaign.status, campaign.finished_count) == (status, 1)
+
+
+async def test_a_returned_tile_whose_dead_carry_reopens_goes_back_to_its_own_group(
+    client, session, users, fake_catalogs
+) -> None:
+    """Tile 0, scored by its own group, handed back and then carried from outside,
+    returns to that group's score once the carry's run is purged, never to a carry."""
+    started, jobs = await _campaign(client, session, fake_catalogs)
+    trial = await _land(session, jobs[0], reward=0.25)
+    await _hand_back(session, started)
+    await _purged_carry(session, started, ordinal=0)
+
+    await reconcile_campaigns(session)
+    await reconcile_campaigns(session)
+
+    [tile, _] = await _cells(session, started["campaign_id"])
+    assert (tile.state, tile.reward) == ("finished", 0.25)
+    assert (tile.trial_id, tile.job_id) == (trial.trial_id, jobs[0].job_id)
+    assert (tile.group_id, tile.return_count) == (UUID(started["group_id"]), 1)
 
 
 async def test_a_join_reuses_its_campaigns_returned_score_before_launch(
