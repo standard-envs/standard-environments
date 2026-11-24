@@ -618,30 +618,38 @@ async def _holding(monkeypatch, holder):
     return reached, release, measured
 
 
+@pytest.mark.parametrize("extra_asks", [0, 2])
 async def test_two_workers_of_one_comparison_ask_measure_it_once(
-    client, api_app, isolated_engine, monkeypatch, fake_catalogs
+    client, api_app, isolated_engine, monkeypatch, fake_catalogs, extra_asks
 ) -> None:
-    """A second worker waits on the ask the first holds, then finds it deleted and
-    measures nothing, so the issue moves once."""
+    """A second worker, starting from the comparison's last ask, waits on the asks the
+    first holds, finds them deleted and measures nothing, so the issue moves once."""
     factory, comparison_id, issue_id, _jobs = await _committed_failed_measure(
         client, api_app, isolated_engine, monkeypatch, fake_catalogs
     )
     async with factory() as probe:
-        (ask_id,) = await probe.scalars(sa.select(ComparisonAsk.ask_id))
+        for _ in range(extra_asks):
+            await ask_for_comparisons(probe, comparison_ids=[comparison_id])
+        await probe.commit()
+        ask_ids = list(
+            await probe.scalars(
+                sa.select(ComparisonAsk.ask_id).order_by(ComparisonAsk.ask_id)
+            )
+        )
     with _deadlocks(isolated_engine) as deadlocks:
         async with factory() as first, factory() as second, factory() as observer:
             reached, release, measured = await _holding(monkeypatch, first)
             pid = await second.scalar(sa.text("SELECT pg_backend_pid()"))
 
-            async def finish(session) -> None:
+            async def finish(session, ask_id) -> None:
                 """Finish the ask as the worker does and commit."""
                 async with session.begin_nested():
                     await finish_ask(session, ask_id)
                 await session.commit()
 
             await _cross(
-                lambda: finish(first),
-                lambda: finish(second),
+                lambda: finish(first, ask_ids[0]),
+                lambda: finish(second, ask_ids[-1]),
                 reached,
                 release,
                 observer,
