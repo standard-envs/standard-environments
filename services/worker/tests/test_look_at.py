@@ -581,7 +581,7 @@ async def test_a_look_that_falls_due_during_the_pass_is_still_reported(
     slowed = False
 
     async def slow(rows, *args, **kwargs):
-        """Let the look pass its time once the due scan has found nothing."""
+        """Hold the first empty due scan long enough for the look to come due."""
         nonlocal slowed
         if not rows and not slowed:
             slowed = True

@@ -383,7 +383,10 @@ owner (`job_look_later`, `poll_once(arm=True)`, `prepare_wait`): `available_at` 
 quota or placement ceiling, a runner that gave no answer. The dispatcher's `dispatch_wake_due`
 pass signals `wake` to each owned row whose `look_at` or `due_at` has come, clears each
 delivered value unless a newer one landed meanwhile, and returns the seconds to the earliest
-future one. A row another transaction holds keeps its value for the next pass, since waiting
+future one. One database `clock_timestamp()` taken before the due scan splits every table's rows
+into due (`<=`) and future (`>`), so a row cannot fall between the two reads and leave the dispatcher
+with no look; the returned wait is read from a fresh clock and floored at 0, which the dispatcher
+raises to its 1 s minimum, so a row that came due during the pass is looked at again. A row another transaction holds keeps its value for the next pass, since waiting
 on a job's transaction would stall every dispatcher pass behind it. The dispatcher holds no timer of its own (patch `reconcile-wake-v1`): after a pass,
 `_until_next_look` waits for a `wake` signal or the earliest stored deadline, when it runs
 only the due pass, and a failed signal keeps its value for the next wake. `JobWorkflow._wait` arms its due
