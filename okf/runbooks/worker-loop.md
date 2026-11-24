@@ -492,6 +492,14 @@ that arrive during a pass start one more at once; a pass with a failed run rests
 seconds, doubling. It and the run group summary consumer run the same loop, `serve_asks` in
 `services/ask_consumer.py`, each passing its own subject, start ask, pass and gap.
 
+The control worker also runs the campaign follow consumer (`campaign_follows`,
+`okf/architectures/campaigns.md`, added 2026-11-24) in the same `consumers` map, on the same
+`serve_asks` loop. It subscribes to `queue:campaign-follows`, which each insert into
+`campaign_follow_asks` sends, and it asks for nothing at its first pass, since every ask is
+already a stored row. It drains at startup, on reconnect and on each notice, finishing each ask
+in its own commit. It has no rest after work, and a pass with a failed ask rests one to 30
+seconds, doubling, keeping that ask. A shared worker does not start it.
+
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. Each look (`job_prepare_wait`) reads the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,

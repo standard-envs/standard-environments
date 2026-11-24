@@ -528,6 +528,7 @@ async def serve(settings: WorkerSettings) -> None:
         await dispose_engine()
         raise
 
+    from ge_api.services.campaign_follow_asks import campaign_follows
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.services.compute_usage_stored import compute_usage_stored
     from ge_api.services.display_preparation import run_display_preparation
@@ -575,6 +576,11 @@ async def serve(settings: WorkerSettings) -> None:
             )
             summaries = (
                 asyncio.create_task(run_group_summaries(sessionmaker, stop))
+                if "control" in queues
+                else None
+            )
+            follows = (
+                asyncio.create_task(campaign_follows(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -730,6 +736,7 @@ async def serve(settings: WorkerSettings) -> None:
                     ("display preparation", preparation),
                     ("cli listing", listings),
                     ("run group summary", summaries),
+                    ("campaign follow", follows),
                     ("compute usage", usage),
                     ("run list rows", run_rows),
                     ("gateway sync", gateway_sync),

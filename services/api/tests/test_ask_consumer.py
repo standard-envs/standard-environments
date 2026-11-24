@@ -11,7 +11,12 @@ from unittest.mock import AsyncMock
 import pytest
 from test_run_group_summary_consumer import WAKE_DEADLINE_SECONDS
 
-from ge_api.services import ask_consumer, run_group_summaries, run_list_rows
+from ge_api.services import (
+    ask_consumer,
+    campaign_follow_asks,
+    run_group_summaries,
+    run_list_rows,
+)
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 
 #: Each consumer: its module, its loop, the names of its start ask and its pass, the
@@ -32,6 +37,14 @@ CONSUMERS: dict[str, tuple[ModuleType, Any, str, str, list[float], str]] = {
         "drain_run_asks",
         [],
         run_list_rows.RUN_LIST_SUBJECT,
+    ),
+    "campaign follows": (
+        campaign_follow_asks,
+        campaign_follow_asks.campaign_follows,
+        "_nothing_stale",
+        "drain_follow_asks",
+        [],
+        campaign_follow_asks.FOLLOW_SUBJECT,
     ),
 }
 

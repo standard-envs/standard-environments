@@ -307,6 +307,14 @@ worker holding its rewrite lock counts as failed. No reconcile row wakes it
 notice and ends a long wait, so after an outage the next try can be as far off as the outage was
 long. Nothing on the page subscribes to it.
 
+A campaign follow that fails after its score commits leaves an ask the same way (revision
+`c2f0a5b1d7e3`, 2026-11-24, `okf/architectures/campaigns.md`). The score's commit appends
+one row to `campaign_follow_asks`, and the row's trigger sends `queue:campaign-follows`. The
+worker's control consumer `campaign_follows` then follows and recounts each ask in its own
+commit and deletes it. A failed pass keeps its ask until the backoff retry, and a start or
+reconnect drains what waits. The consumer has no stale-row pass, because every ask is already
+a stored row. Nothing on the page subscribes to it.
+
 A stored run row works the same way (revision `577af28f5169`, 2026-11-14). Each table in
 `services/run_list_rows.py` `ASK_TABLES` appends to `run_list_asks` in the writer's commit,
 once per run per commit, and that insert sends `queue:run-list` to the worker's

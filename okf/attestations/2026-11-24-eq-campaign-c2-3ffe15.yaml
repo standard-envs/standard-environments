@@ -1,0 +1,45 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/eq-campaign-c2"
+  at: "2026-11-24T11:01:11.481992Z"
+  kind: reread
+  status: pass
+  method: "Reread the score-follow paragraphs (the follow, its savepoints, the recount and its locks, the outside-carry sentence) against campaign_cells.follow_queued_jobs, campaign_follow_asks.py and recount_campaigns; the rest of the note was not reread."
+  details: "A follow that fails after its score commits now leaves a campaign_follow_asks row the worker's campaign_follows consumer finishes; names the owner lock and recount lock; carries the held outside-carry sentence."
+- note: "okf/architectures/live-events.md"
+  by: "claude/eq-campaign-c2"
+  at: "2026-11-24T11:01:12.425031Z"
+  kind: reread
+  status: pass
+  method: "Reread the worker ask-queue paragraphs (compute usage, run list rows, campaign follows) against the migration's trigger, FOLLOW_SUBJECT and serve_asks; the rest of the note was not reread."
+  details: "Adds the queue:campaign-follows ask and its consumer."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/eq-campaign-c2"
+  at: "2026-11-24T11:01:13.365932Z"
+  kind: reread
+  status: pass
+  method: "Reread the control worker consumer paragraphs against ge_worker/main.py's consumers map and ask_consumer.serve_asks; the rest of the runbook was not reread."
+  details: "Adds the campaign follow consumer beside the other control consumers."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/eq-campaign-c2"
+  at: "2026-11-24T11:01:14.266963Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new CampaignFollowAsk export) or live-events.md changed; searched each for tables/__init__, live-events, campaign_follow and CampaignFollow and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/eq-campaign-c2"
+  at: "2026-11-24T11:01:14.266963Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new CampaignFollowAsk export) or live-events.md changed; searched each for tables/__init__, live-events, campaign_follow and CampaignFollow and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/eq-campaign-c2"
+  at: "2026-11-24T11:01:14.266963Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new CampaignFollowAsk export) or live-events.md changed; searched each for tables/__init__, live-events, campaign_follow and CampaignFollow and found only the dependency entries and existing citations; the notes were not reread."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/eq-campaign-c2"
+  at: "2026-11-24T11:01:14.266963Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because tables/__init__.py (one new CampaignFollowAsk export) or live-events.md changed; searched each for tables/__init__, live-events, campaign_follow and CampaignFollow and found only the dependency entries and existing citations; the notes were not reread."
