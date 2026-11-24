@@ -32,9 +32,9 @@ from ge_api.db.tables import (
     Task,
     Trial,
 )
-from ge_api.services import score_projection
+from ge_api.services import campaign_cells, score_projection
 from ge_api.services.campaign_reconcile import reconcile_campaigns
-from ge_api.services.custom_benchmarks import repoint_members
+from ge_api.services.custom_benchmarks import append_owned_tasks, repoint_members
 from ge_api.services.fork_run_returns import undo_return
 from ge_api.testing import as_user, drain_score_queue, worker_sessions
 from ge_core.ports.identity import Principal, Role
@@ -147,6 +147,71 @@ async def test_a_repoint_reopens_a_carried_tile_its_own_transaction_hid(
     )
 
     tile = await _carried(session, campaign_id, newer)
+    assert (tile.state, tile.trial_id) == ("open", None)
+
+
+async def test_a_member_append_follows_a_carried_tile_its_own_transaction_hid(
+    client, session, users, fake_catalogs
+) -> None:
+    """A version hidden earlier in the transaction projects inside a member append, and
+    its carried tile follows after the append's marks, as a repoint's does."""
+    campaign_id, older, newer, _ = await _convert_older_version(
+        client, session, fake_catalogs
+    )
+    [other] = [t for t in await _cells(session, campaign_id) if t.task_id != newer]
+    appended = await session.get(Task, other.task_id)
+    owner = appended.contributor_id
+    draft = CustomBenchmark(
+        owner_id=owner,
+        name=f"draft-{uuid4().hex[:6]}",
+        domain_keys=["software_computing"],
+        capability_keys=["coding_software_maintenance"],
+        taxonomy_version="v1",
+    )
+    session.add(draft)
+    await session.flush()
+    draft_id, member = draft.benchmark_id, (appended.task_id, appended.digest)
+    finished = await _finished(session, campaign_id)
+    await _hide(client, older)
+    # The hide's route only flushes, so its family row waits in this transaction.
+    tile = await _carried(session, campaign_id, newer)
+    assert tile.state == "finished"
+
+    await append_owned_tasks(
+        session, Principal(user_id=owner, role=Role.CONTRIBUTOR), draft_id, [member]
+    )
+
+    tile = await _carried(session, campaign_id, newer)
+    assert (tile.state, tile.trial_id) == ("open", None)
+    assert await _finished(session, campaign_id) == finished - 1
+
+
+async def test_a_reorder_follows_its_dropped_member_once(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """Dropping a private member follows its family in the reorder's one campaign step,
+    after the marks, and its carried tile reopens."""
+    campaign_id, member, _ = await _convert_private_member(
+        client, session, fake_catalogs
+    )
+    benchmark_id, members = await _members(session, campaign_id)
+    task = await session.get(Task, member)
+    family = (task.org, task.name)
+    follows: list[set[tuple[str, str]]] = []
+    real = campaign_cells.follow_queued_jobs
+
+    async def counted(session, job_ids, extra=(), families=()) -> None:
+        """Record each follow that names families, then run it."""
+        if families:
+            follows.append(set(families))
+        await real(session, job_ids, extra, families=families)
+
+    monkeypatch.setattr(campaign_cells, "follow_queued_jobs", counted)
+
+    await _drop_member(client, benchmark_id, members, member)
+
+    assert follows == [{family}]
+    tile = await _carried(session, campaign_id, member)
     assert (tile.state, tile.trial_id) == ("open", None)
 
 

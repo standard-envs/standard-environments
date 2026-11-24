@@ -673,8 +673,7 @@ async def set_member_order(
     dropped = await _rewrite_members(session, benchmark_id, task_ids)
     benchmark.updated_at = datetime.now(UTC)
     await session.flush()
-    await _mark_member_boards(session, benchmark, dropped)
-    await _follow_dropped(session, dropped)
+    await _mark_member_boards(session, benchmark, dropped, follow=True)
     return benchmark
 
 
@@ -688,10 +687,6 @@ async def _follow_dropped(
     from ge_api.services.score_projection import project_before_locks
 
     if families := set((await _member_families(session, dropped)).values()):
-        # Review finding shown invalid (a second projection after a reorder's mark): a
-        # close (`follow_closed`) reaches here with no mark, so it projects here; after
-        # a mark (`_mark_member_boards`) the queue is empty and this reads it in two
-        # statements, asking no family.
         await project_before_locks(session)
         await follow_queued_jobs(session, (), extra, families=families)
 
@@ -764,21 +759,33 @@ async def _append_members(
 
 
 async def _mark_member_boards(
-    session: AsyncSession, benchmark: CustomBenchmark, changed: Iterable[UUID] = ()
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    changed: Iterable[UUID] = (),
+    *,
+    follow: bool = False,
 ) -> None:
-    """Mark the stored boards that compare the member list, after it changed."""
+    """Mark the stored boards that compare the member list, after it changed; with
+    *follow* the changed members' carries follow too, as a task change's do."""
     # Review finding (PR 1174, the import cycle lets leaderboard code break member
     # writes) does not hold: `mark_saved_groups` only writes marks and rebuilds nothing
     # in this commit. Local: the leaderboard imports this.
     from ge_api.services.analyze_stats import mark_member_boards
+    from ge_api.services.campaign_cells import follow_queued_jobs
+    from ge_api.services.comparison_verdicts import follow_comparisons
     from ge_api.services.score_projection import project_before_locks
 
-    # Queued scores project first (`lock_order.STAGES`), this owner locked with theirs,
-    # since neither a family nor an owner may be asked once a mark began.
-    await project_before_locks(session, [benchmark.benchmark_id])
-    await mark_member_boards(
-        session, benchmark, await _member_families(session, changed)
+    # Queued scores project first (`lock_order.STAGES`), this owner locked with theirs;
+    # their campaign and comparison steps wait for the marks, as `repoint_members` does.
+    projected, families = await project_before_locks(
+        session, [benchmark.benchmark_id], defer=True
     )
+    members = await _member_families(session, changed)
+    await mark_member_boards(session, benchmark, members)
+    if follow:
+        families |= set(members.values())
+    await follow_queued_jobs(session, projected, (), families=families)
+    await follow_comparisons(session, projected)
 
 
 async def _mark_member_boards_batch(
