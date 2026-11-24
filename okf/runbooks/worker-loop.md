@@ -1322,6 +1322,8 @@ an image logs `runner image wake delivered job-<id>`. Use those lines to verify 
 deadline and release paths before the separate removal of `held-preparation-retry`;
 the existing 30-second row remains during rollout and recovers unarmed successors.
 Cancellation or a missing workflow transfers the earlier retry to the next head.
+An owned pending registration with a retry follows registered holds in that group and
+can inherit the departing head's deadline before its registration finishes.
 An unarmed successor inherits any later delivery deadline; an armed one keeps its
 own delivery deadline. A preparation failure or identity change commits an owed
 handoff; the dispatcher's start or wake pass drains it and arms an unarmed head

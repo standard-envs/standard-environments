@@ -1,0 +1,35 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T05:29:25.557863Z"
+  kind: reread
+  status: pass
+  method: "Read held-image election, pending registration and durable handoff passages against the group query, per-group drain and release paths."
+  details: "Describe pending registrations following registered holds and inheriting a departing head deadline."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5"
+  at: "2026-11-24T05:29:25.557863Z"
+  kind: reread
+  status: pass
+  method: "Read held-image election, pending registration and durable handoff passages against the group query, per-group drain and release paths."
+  details: "Describe pending registrations following registered holds and inheriting a departing head deadline."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T05:29:25.557863Z"
+  kind: reread
+  status: pass
+  method: "Read held-image election, pending registration and durable handoff passages against the group query, per-group drain and release paths."
+  details: "Describe pending registrations following registered holds and inheriting a departing head deadline."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent5"
+  at: "2026-11-24T05:31:50.332836Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for held-image, runner-image, handoff, pending registration and group; only an unrelated billing run-group line matched. The full notes were not read."
+  details: "The held-group ordering change adds no guide feature or capacity accounting change."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/agent5"
+  at: "2026-11-24T05:31:50.332836Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for held-image, runner-image, handoff, pending registration and group; only an unrelated billing run-group line matched. The full notes were not read."
+  details: "The held-group ordering change adds no guide feature or capacity accounting change."
