@@ -444,7 +444,19 @@ async def test_two_datasets_saving_one_group_id_each_mark_their_board(session, u
     second = await _dataset_copy(session, first, group, "q")
     held = await analyze_stats._dataset_holdings(session, families)
     boards = await analyze_stats._dataset_boards(session, dict.fromkeys(held), families)
-    assert {first, second} <= set(boards)
+    stored = dict(
+        (
+            await session.execute(
+                sa.select(
+                    AnalyzeDatasetStats.dataset_id, AnalyzeDatasetStats.board_id
+                ).where(AnalyzeDatasetStats.group_id == group)
+            )
+        )
+        .tuples()
+        .all()
+    )
+    assert set(stored) == {first, second}
+    assert all(board in boards[owner] for owner, board in stored.items())
 
 
 async def test_a_change_marks_every_dataset_holder_in_statements_that_do_not_grow(

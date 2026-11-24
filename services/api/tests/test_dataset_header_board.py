@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -597,3 +597,15 @@ async def test_headerless_datasets_cost_two_statements_more_however_many_there_a
     assert all([await _marks(session, d, owed=True) for d in held])
     assert (cold_two, cold_seven) == (steady_two + 2, steady_seven + 2)
     assert steady_two == steady_seven
+
+
+async def test_a_header_ask_for_more_datasets_than_one_statement_can_bind(
+    session, users
+):
+    """Naming more datasets than asyncpg's 32,767 parameters still makes the missing
+    header, because every id goes in one array bind."""
+    dataset, _, _ = await _dataset(session)
+    await session.execute(sa.delete(StoredDatasetRounds))
+    ids = [dataset, *(uuid4() for _ in range(40_000))]
+    assert await stored_dataset_rounds.create_dataset_headers(session, ids) == 1
+    assert await _header(session, dataset) is not None
