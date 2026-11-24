@@ -10,3 +10,15 @@
   kind: reread
   status: pass
   method: "Read the in-app docs rule against the new guide sentence; the sentence follows the seed format and names the check."
+- note: "okf/architectures/docs-authoring.md"
+  by: "lane8/2639-followup"
+  at: "2026-11-24T05:13:14.494004Z"
+  kind: reread
+  status: pass
+  method: "Read the guide rule and the alert-triage note against the scoped marker check sentence."
+- note: "okf/architectures/alert-triage.md"
+  by: "lane8/2639-followup"
+  at: "2026-11-24T05:13:14.494004Z"
+  kind: reread
+  status: pass
+  method: "Read the guide rule and the alert-triage note against the scoped marker check sentence."
