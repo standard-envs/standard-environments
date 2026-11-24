@@ -338,8 +338,8 @@ async def test_late_score_at_bind_fence_rolls_back_paid_launch_and_replays_join_
 
 
 async def _open_with_returned(client, sessions, fake_catalogs):
-    """An open campaign over three tasks whose first claimed task was handed back:
-    the start's response, its cells before the hand-back, and a second run."""
+    """An open campaign whose first claimed task was handed back: the start, that
+    task's `(job_id, task_id)` copied before the hand-back, and a second run."""
     async with sessions() as setup:
         dataset_id, run = await _bench(client, setup, fake_catalogs, count=3)
         await setup.commit()
@@ -352,10 +352,12 @@ async def _open_with_returned(client, sessions, fake_catalogs):
         )
         await setup.commit()
         cells = await _cells(setup, started["campaign_id"])
+        # The hand-back clears the tile's job on this same object, so copy it first.
+        first = (cells[0].job_id, cells[0].task_id)
         await _hand_back(setup, started, ordinal=0, last_failure="failed")
         join_run = await _other_run(client, setup, run)
         await setup.commit()
-    return started, cells, join_run
+    return started, first, join_run
 
 
 async def test_a_task_fix_and_a_join_on_its_returned_tile_finish_without_deadlock(
@@ -364,10 +366,12 @@ async def test_a_task_fix_and_a_join_on_its_returned_tile_finish_without_deadloc
     """A task fix's drain locks the returned tile its job scored and ends its pinned
     campaign FOR UPDATE; a join's key share then tile lock waits, never cycles."""
     sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
-    started, cells, _ = await _open_with_returned(client, sessions, fake_catalogs)
-    campaign_id, first = UUID(started["campaign_id"]), cells[0]
+    started, (job_id, task_id), _ = await _open_with_returned(
+        client, sessions, fake_catalogs
+    )
+    campaign_id = UUID(started["campaign_id"])
     async with sessions() as setup:
-        job_row = await setup.get(JobSubmission, first.job_id)
+        job_row = await setup.get(JobSubmission, job_id)
         assert job_row is not None
         # The score commits without its drain following the tile, so it stays open.
         with monkeypatch.context() as patch:
@@ -398,9 +402,7 @@ async def test_a_task_fix_and_a_join_on_its_returned_tile_finish_without_deadloc
 
             async def fix() -> None:
                 """The task fix's drain step, as `repoint_members` runs it."""
-                await campaign_cells.follow_queued_jobs(
-                    fixer, [first.job_id], [campaign_id]
-                )
+                await campaign_cells.follow_queued_jobs(fixer, [job_id], [campaign_id])
                 await fixer.commit()
 
             async def join() -> None:
@@ -410,7 +412,7 @@ async def test_a_task_fix_and_a_join_on_its_returned_tile_finish_without_deadloc
                     sa.select(CampaignTask.task_id)
                     .where(
                         CampaignTask.campaign_id == campaign_id,
-                        CampaignTask.task_id == first.task_id,
+                        CampaignTask.task_id == task_id,
                     )
                     .with_for_update()
                 )
@@ -429,7 +431,7 @@ async def test_a_late_score_release_holds_its_campaign_as_the_bind_fence_does(
     """Both claim re-locks of a late-scored join run under a recorded campaign key
     share, so a family lock asked after either one raises."""
     sessions = await _committed_sessions(api_app, isolated_engine, monkeypatch)
-    started, cells, join_run = await _open_with_returned(
+    started, (job_id, _), join_run = await _open_with_returned(
         client, sessions, fake_catalogs
     )
     real_submit = campaigns_router.submit_group
@@ -441,7 +443,7 @@ async def test_a_late_score_release_holds_its_campaign_as_the_bind_fence_does(
         group = await real_submit(*args, **kwargs)
         if not landed:
             async with sessions() as score_session:
-                job_row = await score_session.get(JobSubmission, cells[0].job_id)
+                job_row = await score_session.get(JobSubmission, job_id)
                 assert job_row is not None
                 await _land(score_session, job_row, reward=0.75, configured=False)
                 await drain_score_queue(score_session, rebuild=False)
