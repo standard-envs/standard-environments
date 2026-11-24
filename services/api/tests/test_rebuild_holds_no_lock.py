@@ -138,7 +138,7 @@ async def _benchmark_case(engine, monkeypatch, compute="group_statistics") -> Ca
 
 async def _dataset_case(engine, monkeypatch, rounds: bool = False) -> Case:
     """A published dataset with a saved group and no board; the pass pauses in the
-    group's compute, or as it scores the marked rounds header when *rounds*."""
+    group's compute, or once it has scored the marked rounds header when *rounds*."""
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as seed:
         await _users(seed)
@@ -152,7 +152,7 @@ async def _dataset_case(engine, monkeypatch, rounds: bool = False) -> Case:
         await drain_score_queue(seed, rebuild=False)
         await seed.commit()
     pause = (
-        _pause_async(monkeypatch, analyze_stats, "dataset_rounds_for_store")
+        _pause_async(monkeypatch, analyze_stats, "dataset_rounds_for_store", after=True)
         if rounds
         else _pause_at(monkeypatch, analyze_stats, "group_statistics")
     )
@@ -558,17 +558,21 @@ async def test_a_group_rebuilt_during_a_first_judge_build_is_not_paired_stale(
     assert await judged() == 2
 
 
-def _pause_async(monkeypatch, module, name) -> tuple[threading.Event, threading.Event]:
-    """Make the coroutine function *module.name* wait for the test where it is called;
-    returns the event that says it began and the one that lets it go on."""
+def _pause_async(
+    monkeypatch, module, name, after: bool = False
+) -> tuple[threading.Event, threading.Event]:
+    """Make the coroutine function *module.name* wait for the test, before it runs or,
+    when *after*, once it returns; returns the began event and the release event."""
     began, release = threading.Event(), threading.Event()
     real = getattr(module, name)
 
     async def paused(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
-        """Say it began, wait to be released, then run the real function."""
+        """Say it began and wait to be released; the real function runs first
+        when *after*."""
+        built = await real(*args, **kwargs) if after else None
         began.set()
         assert await asyncio.to_thread(release.wait, 120), "the test never released"
-        return await real(*args, **kwargs)
+        return built if after else await real(*args, **kwargs)
 
     monkeypatch.setattr(module, name, paused)
     return began, release
@@ -591,11 +595,13 @@ async def test_the_store_reads_nothing_a_migration_would_wait_on(
 async def test_a_benchmark_computing_its_rounds_holds_no_transaction(
     isolated_engine, monkeypatch
 ):
-    """A pass paused as it calculates the stored rounds leaves no session idle in a
-    transaction and no table locked, and the write then stores the rounds."""
+    """A pass paused once it has calculated the stored rounds leaves no session idle in
+    a transaction and no table locked, and the write then stores the rounds."""
     case = await _benchmark_case(isolated_engine, monkeypatch)
     case.pause[1].set()
-    case.pause = _pause_async(monkeypatch, analyze_stats, "rounds_for_store")
+    case.pause = _pause_async(
+        monkeypatch, analyze_stats, "rounds_for_store", after=True
+    )
     found, _ = await _meanwhile(case, lambda: _held(isolated_engine))
     assert found == {"idle in transaction": 0, "tables a migration would wait on": []}
     async with case.factory() as session:
@@ -606,7 +612,7 @@ async def test_a_benchmark_computing_its_rounds_holds_no_transaction(
 async def test_a_dataset_computing_its_rounds_holds_no_transaction(
     isolated_engine, monkeypatch
 ):
-    """A pass paused as it scores the rounds header leaves no session idle in a
+    """A pass paused once it has scored the rounds header leaves no session idle in a
     transaction and no table locked, and the write then stores the rounds."""
     case = await _dataset_case(isolated_engine, monkeypatch, rounds=True)
     found, _ = await _meanwhile(case, lambda: _held(isolated_engine))
