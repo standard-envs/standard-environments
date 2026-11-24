@@ -12,6 +12,7 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import text_array
 from ge_api.db.tables.identity import (
     Contributor,
     Identity,
@@ -369,14 +370,16 @@ class DatabasePrincipalRepository:
             return {}
         users = list(
             await session.scalars(
-                sa.select(User).where(User.user_id.in_(ids), can_sign_in())
+                sa.select(User).where(
+                    User.user_id == sa.any_(text_array(ids)), can_sign_in()
+                )
             )
         )
         granted: dict[str, list[Capability]] = {user.user_id: [] for user in users}
         if granted:
             rows = await session.execute(
                 sa.select(UserCapability.user_id, UserCapability.capability).where(
-                    UserCapability.user_id.in_(sorted(granted))
+                    UserCapability.user_id == sa.any_(text_array(sorted(granted)))
                 )
             )
             for user_id, capability in rows:

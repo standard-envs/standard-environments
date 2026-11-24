@@ -24,3 +24,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because it depends on workos-identity-lifecycle.md. Searched it for read_principal, can_sign_in, principal lookup and tombstone: no passage describes the principal read this change batches, and the batch applies the same can_sign_in rule. Did not reread the note."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/migrate-lockout-long-tx"
+  at: "2026-11-23T19:56:00.451436Z"
+  kind: reread
+  status: pass
+  method: "Reread the lock order paragraph's batched-reads passage against analyze_parts.mark_boards (unnest of one uuid array), marks_of, CountedBy._on_families (in_arrays over text arrays), read_counts, and leaderboard_model_refresh.mark_setups and setup_boards (any of one uuid array); did not reread the other sections."
+  details: "The batched marking statements bind board, setup and account ids and each ask's families as arrays, so asyncpg's 32767-parameter limit does not bound how many owners one drain marks; the pause path's per-benchmark stored rounds check is named."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/migrate-lockout-long-tx"
+  at: "2026-11-23T19:56:05.546196Z"
+  kind: reread
+  status: pass
+  method: "Reread the tombstone and principal lookup paragraph against identity.read_principals, now filtering users and capabilities with any of one text array; did not reread the WorkOS event, reconcile or migration sections."
+  details: "read_principals binds the account ids as one array, so any number of accounts is read in one statement."

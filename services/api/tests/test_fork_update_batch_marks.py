@@ -154,11 +154,13 @@ async def test_repoint_and_score_mark_two_owners_without_deadlock(
     original = analyze_stats.mark_model_group_settings_batch
 
     async def paused(session, kind, marked_owners, *args, **kwargs):
-        """Pause the score holding both owners' locks, before it marks their setups."""
+        """Pause the score holding both owners' locks and their setup marks, before it
+        marks their group boards, so the repoint runs against a partial set of marks."""
+        marked = await original(session, kind, marked_owners, *args, **kwargs)
         if session is score_session and kind == "benchmark":
             reached_second.set()
             await continue_score.wait()
-        return await original(session, kind, marked_owners, *args, **kwargs)
+        return marked
 
     monkeypatch.setattr(analyze_stats, "mark_model_group_settings_batch", paused)
     async with factory() as score_session, factory() as fork, factory() as observer:

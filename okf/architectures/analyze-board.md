@@ -1324,7 +1324,9 @@ together: one benchmark read, one account read (`read_principals`), one statemen
 answers every builder-and-families visibility ask (`analyze_parts.read_counts`), one read per
 stored table, one setup read, then one `mark_boards` and one `mark_setups` call per kind. The
 statements it sends under those locks no longer grow with the number of owners holding the
-family. Until 2026-11-23 it read each owner in turn, about 14 statements per owner. A family
+family. These statements bind their board, setup and account ids, and each ask's families, as
+arrays, so asyncpg's limit of 32767 parameters a statement never bounds how many owners one
+drain marks. Until 2026-11-23 it read each owner in turn, about 14 statements per owner. A family
 held by about 53 owners kept a drain's owner locks for about 10 s. The drains queued behind
 it held their table locks, `trial_outcomes` among them, so every Migrate attempt's 2-second
 `lock_timeout` ran out (Migrate job 137884744239). A pause (`held_only`) still checks each

@@ -2907,6 +2907,8 @@ async def _rounds_owners(
     principals = await DatabasePrincipalRepository.read_principals(
         session, (owner for _, owner in counting)
     )
+    # This reads one stored page per benchmark under the owner locks. Only a pause gets
+    # here, for a benchmark with a finished run on a held family and nothing marked.
     return {
         benchmark_id
         for benchmark_id, owner in counting
@@ -2948,8 +2950,8 @@ async def mark_family_boards(
     # that stops comparing a family marks the group's boards (`DEFINITION`), and
     # their rebuild stops storing its trials, so no board keeps serving one unmarked.
     timing = DRAIN_BOARD_TIMING.get()
-    # Each kind reads all its owners at once, because a drain marks while holding every
-    # owner lock, and per-owner reads kept the next drains waiting (2026-11-23 Migrate).
+    # Each kind reads all its owners at once (a pause's stored-rounds check aside), as a
+    # drain marks holding every owner lock and per-owner reads kept later ones waiting.
     for kind, holders in holdings:
         if not holders:
             continue

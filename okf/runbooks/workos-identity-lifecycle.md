@@ -109,7 +109,8 @@ work.
 
 A tombstone prevents first-login account creation and denies later principal lookup,
 including worker lookup. The batch lookup (`read_principals`) applies the same rule
-through `can_sign_in` in one statement and leaves a denied account out. The Analyze board
+through `can_sign_in` in one statement, with the ids bound as one array, and leaves a
+denied account out. The Analyze board
 marks use it for every holding owner at once. Like `read_principal`, it takes no identity
 lock. Final principal reads take shared identity locks, so an
 in-flight deletion holding the exclusive identity lock must commit before authorization

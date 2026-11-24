@@ -17,7 +17,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.base import uuid_array
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import AnalyzeBoardPart, Task, TaskRunReturn, Trial
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.lock_order import reach
@@ -371,16 +371,19 @@ class CountedBy:
         if self.families is None:
             return sa.true()
         held = sorted(self.families)
+        orgs, names = [org for org, _ in held], [name for _, name in held]
         own = aliased(Task)
+        parent = (TaskRunReturn.parent_org, TaskRunReturn.parent_name)
+        # The families bind as arrays, so `read_counts`' one statement over many asks
+        # has a fixed number of parameters per ask, however many families each compares.
         return sa.or_(
             sa.exists().where(
-                own.task_id == Trial.task_id, sa.tuple_(own.org, own.name).in_(held)
+                own.task_id == Trial.task_id,
+                in_arrays((own.org, own.name), text_array(orgs), text_array(names)),
             ),
             sa.exists().where(
                 TaskRunReturn.fork_task_id == Trial.task_id,
-                sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(
-                    held
-                ),
+                in_arrays(parent, text_array(orgs), text_array(names)),
             ),
         )
 
@@ -415,6 +418,9 @@ async def read_counts(
         asked.append((view, builder))
     if not selects:
         return
+    # Review (headless, jobs bound once per ask) does not hold: the per-owner reads this
+    # replaced bound the same jobs array and planned the same EXISTS once per ask, each
+    # in its own round trip. This statement sends them all in one round trip instead.
     query = selects[0] if len(selects) == 1 else sa.union_all(*selects)
     for index, found in await session.execute(query):
         view, builder = asked[index]
@@ -433,20 +439,32 @@ async def mark_boards(
     # Zero publishes `value` to the board's readers and never `changes`, whose digests
     # can name a run those readers may not see.
     scored = [[org, name, sorted(found)] for org, name, found in changes]
-    rows = [
-        {
-            "board_id": board_id,
-            "part": MARK,
-            "digest": sa.cast(sa.func.clock_timestamp(), sa.Text),
-            "value": {"why": why, "held": True} if why == SCORE else {"why": why},
-            "changes": scored if why == SCORE else sa.null(),
-        }
-        for board_id in sorted(set(board_ids))
-    ]
-    if not rows:
+    ids = sorted(set(board_ids))
+    if not ids:
         return
-    statement = insert(cast(sa.Table, AnalyzeBoardPart.__table__)).values(rows)
-    table = statement.table
+    table = cast(sa.Table, AnalyzeBoardPart.__table__)
+    # The boards bind as one array, so marking every holder at once stays under
+    # asyncpg's 32767 parameters. The rows go in sorted, which keeps the lock order.
+    boards = (
+        sa.func.unnest(uuid_array(ids))
+        .table_valued("board_id", with_ordinality="ordinal")
+        .render_derived()
+    )
+    rows = sa.select(
+        boards.c.board_id,
+        sa.literal(MARK, sa.Text),
+        sa.cast(sa.func.clock_timestamp(), sa.Text),
+        sa.literal(
+            {"why": why, "held": True} if why == SCORE else {"why": why},
+            table.c.value.type,
+        ),
+        sa.literal(scored, table.c.changes.type)
+        if why == SCORE
+        else sa.cast(sa.null(), table.c.changes.type),
+    ).order_by(boards.c.ordinal)
+    statement = insert(table).from_select(
+        ["board_id", "part", "digest", "value", "changes"], rows
+    )
     kept, given = table.c.value["why"].astext, statement.excluded.value["why"].astext
     held = _gathered(table.c.changes, table.c.value)
     # A stronger mark keeps its `why`, minus `changes` an older release stored in it.
@@ -494,7 +512,7 @@ async def marks_of(
         sa.select(
             AnalyzeBoardPart.board_id, AnalyzeBoardPart.digest, AnalyzeBoardPart.content
         ).where(
-            AnalyzeBoardPart.board_id.in_(list(board_ids)),
+            AnalyzeBoardPart.board_id == sa.any_(uuid_array(board_ids)),
             AnalyzeBoardPart.part == MARK,
             OWED if owed else sa.true(),
         )
