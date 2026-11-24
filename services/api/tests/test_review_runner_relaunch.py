@@ -985,3 +985,40 @@ async def test_a_runner_one_repository_lists_keeps_its_vm_with_no_name_read(
     assert batch.deleted == []
     assert [r for r in estate.seen if "name" in r.url.params] == []
     assert any(r.url.path == "/repos/acme/gadgets/actions/runners" for r in estate.seen)
+
+
+class LaterRepositoryLists(SharedInstallation):
+    """Widgets lists no runner; gadgets lists runners 5000 to 5100, and its full list
+    misses runner 5100 to a shifted page, as `RunnerLeaves` does."""
+
+    def __init__(self) -> None:
+        """No runner in widgets; gadgets' runner reads go to a `RunnerLeaves`."""
+        super().__init__()
+        self.runners, self.gadgets = [], RunnerLeaves()
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Answer gadgets' runner reads from the `RunnerLeaves`; the rest as
+        `SharedInstallation` does."""
+        if request.url.path == "/repos/acme/gadgets/actions/runners":
+            self.seen.append(request)
+            return self.gadgets(request)
+        return super().__call__(request)
+
+
+async def test_a_runner_only_a_later_repository_lists_by_name_keeps_its_vm(
+    app_key,
+) -> None:
+    """Every repository of the installation is read by name, so runner 5100 keeps its
+    VM when only gadgets, the second repository, lists it by name."""
+    pem, _ = app_key
+    estate = LaterRepositoryLists()
+    batch = FakeBatch()
+    batch.pool = [_vm(5100)]
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(estate)) as client:
+        github = GithubRunners(5772031, pem, client)
+        assert await relaunch_waiting(github, batch, SHAPE, NOW) == 0
+
+    assert batch.deleted == []
+    by_name = [r.url.path.split("/")[3] for r in estate.seen if "name" in r.url.params]
+    assert by_name == ["widgets", "gadgets"]
