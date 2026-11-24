@@ -129,6 +129,41 @@ async def test_a_failed_comparison_measure_survives_drain_commit_and_restarts_by
     assert issue.state == IssueState.RESOLVED
 
 
+async def test_a_measure_that_fails_after_writing_leaves_no_rows_and_stays_asked(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A measure that writes its verdicts and the issue's move, then raises, leaves
+    neither; its ask stays on that comparison and the next pass finishes it."""
+    comparison_id, _arms, issue = await _failed_measure(
+        session, client, fake_catalogs, monkeypatch
+    )
+    measure = comparison_verdicts.measure_comparison
+    wrote: list[bool] = []
+
+    async def writes_then_fails(worker, owed_id) -> bool:
+        """Run the real measure, note that it wrote verdict rows, then raise."""
+        await measure(worker, owed_id)
+        wrote.append(await _verdicts(worker, owed_id) != {})
+        raise RuntimeError("fails after writing")
+
+    _no_sweep(monkeypatch)
+    monkeypatch.setattr(comparison_verdicts, "measure_comparison", writes_then_fails)
+    assert await drain_comparison_asks(_worker(session)) == (True, True)
+
+    assert wrote == [True]
+    assert await _verdicts(session, comparison_id) == {}
+    assert await _asks(session) == [([], [comparison_id])]
+    await session.refresh(issue)
+    assert issue.state == IssueState.OPEN
+
+    monkeypatch.setattr(comparison_verdicts, "measure_comparison", measure)
+    assert await drain_comparison_asks(_worker(session)) == (True, False)
+    assert await _verdicts(session, comparison_id) != {}
+    assert await _asks(session) == []
+    await session.refresh(issue)
+    assert issue.state == IssueState.RESOLVED
+
+
 async def test_a_failed_comparison_lookup_leaves_an_ask_for_its_jobs(
     client, session, users, fake_catalogs, monkeypatch
 ) -> None:
