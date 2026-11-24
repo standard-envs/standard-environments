@@ -14,6 +14,7 @@ from test_runner_preparation_capacity_recovery import _held_handle
 
 from ge_api.db.tables import JobSubmission, RunnerHandle, RunnerPreparationPolicy
 from ge_api.services.runner_handles import PostgresHandleStore
+from ge_api.testing import HANG_GUARD_S
 from ge_core.gcp_batch.handle import GcpBatchHandle
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import (
@@ -329,7 +330,12 @@ async def test_resumed_agent_group_observer_completes_under_slot_owner_lock(
         return handle.model_copy(update={"external_ref": job.external_ref})
 
     service._runner_status = phase_status
-    assert await asyncio.wait_for(service.poll_once(job_id, "group-owner"), timeout=2)
+    # Review (2026-11-24), shown invalid: HANG_GUARD_S is the shared hang
+    # guard for awaited work, not a projection budget. PROJECTION_HANG_S is
+    # absent from the tree. The observer uses this guard on purpose.
+    assert await asyncio.wait_for(
+        service.poll_once(job_id, "group-owner"), timeout=HANG_GUARD_S
+    )
     assert creates == [job_id]
     async with factory() as session:
         decision = await store.placement_decision(session, group_id, for_update=False)

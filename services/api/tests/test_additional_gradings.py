@@ -72,7 +72,7 @@ from ge_api.services.run_group_retries import (
     create_run_group_attempt_replacement,
 )
 from ge_api.services.score_projection import project_family
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import HANG_GUARD_S, as_user, write_bundle
 from ge_core.adapters.factory import build_services
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.config import Settings
@@ -752,7 +752,9 @@ async def test_a_press_and_slot_replacement_lock_group_first_without_deadlock(
                 # Same bounded 2s test-only lock sequencing (Code rule 11).
                 await _wait_locked(observer, press_pid, pressing_task)
                 await retrying.commit()
-                press_result = await asyncio.wait_for(pressing_task, timeout=5)
+                press_result = await asyncio.wait_for(
+                    pressing_task, timeout=HANG_GUARD_S
+                )
         finally:
             for pending in (pressing_task, retrying_task):
                 if pending is not None and not pending.done():

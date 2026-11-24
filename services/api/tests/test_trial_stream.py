@@ -26,7 +26,7 @@ from ge_api.services.cli_run_artifact_storage import store_cli_trial_artifacts
 from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
 from ge_api.services.trial_stream import current_attempt_failure, resolve_trial_stream
 from ge_api.services.visibility import revoke_share
-from ge_api.testing import as_user, write_bundle
+from ge_api.testing import HANG_GUARD_S, as_user, write_bundle
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import (
     LiveStreamMeta,
@@ -46,9 +46,6 @@ CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
 FINAL_TRIAL_ID = UUID("11111111-2222-4333-8444-555555555555")
 OTHER_TRIAL_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
-# A hang guard, not a speed bound: 2026-11-24 a request took 2-3 s to reach its
-# held read at load 85-150, so a 1 s deadline failed these tests without a code fault.
-STREAM_HANG_GUARD_SECONDS = 30
 
 
 @pytest.fixture
@@ -1007,7 +1004,7 @@ async def test_job_live_discovery_does_not_block_unrelated_requests(
         """Hold the discovery until /health was served, or the hang guard ends."""
         nonlocal timed_out
         entered.set()
-        if not release.wait(timeout=STREAM_HANG_GUARD_SECONDS):
+        if not release.wait(timeout=HANG_GUARD_S):
             timed_out = True
         return []
 
@@ -1015,9 +1012,7 @@ async def test_job_live_discovery_does_not_block_unrelated_requests(
     request = asyncio.create_task(
         client.get(f"/jobs/{job.job_id}", headers=as_user("dev-contributor"))
     )
-    entry = asyncio.create_task(
-        asyncio.to_thread(entered.wait, STREAM_HANG_GUARD_SECONDS)
-    )
+    entry = asyncio.create_task(asyncio.to_thread(entered.wait, HANG_GUARD_S))
     try:
         await asyncio.wait({request, entry}, return_when=asyncio.FIRST_COMPLETED)
         if request.done() and not entered.is_set():
@@ -1053,7 +1048,7 @@ async def test_stream_file_reads_do_not_block_unrelated_requests(
         """Hold the read until /health was served, or the hang guard ends."""
         nonlocal timed_out
         entered.set()
-        if not release.wait(timeout=STREAM_HANG_GUARD_SECONDS):
+        if not release.wait(timeout=HANG_GUARD_S):
             timed_out = True
         return original_read_steps(*args, **kwargs)
 
@@ -1061,9 +1056,7 @@ async def test_stream_file_reads_do_not_block_unrelated_requests(
     request = asyncio.create_task(
         client.get(f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor"))
     )
-    entry = asyncio.create_task(
-        asyncio.to_thread(entered.wait, STREAM_HANG_GUARD_SECONDS)
-    )
+    entry = asyncio.create_task(asyncio.to_thread(entered.wait, HANG_GUARD_S))
     try:
         await asyncio.wait({request, entry}, return_when=asyncio.FIRST_COMPLETED)
         if request.done() and not entered.is_set():

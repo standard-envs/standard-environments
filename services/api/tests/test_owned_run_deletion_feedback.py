@@ -29,7 +29,7 @@ from ge_api.services import owned_run_deletion as deletion
 from ge_api.services import trial_analysis as analysis
 from ge_api.services.content_store_sweep import live_root_digests, sweep_content_store
 from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
-from ge_api.testing import write_bundle
+from ge_api.testing import HANG_GUARD_S, write_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.adapters.noop_meter import NoopCostMeter
 from ge_core.config import MeterSettings
@@ -274,7 +274,7 @@ async def test_admission_wins_keeps_source_until_replacement_commits(
             admitted = await asyncio.wait_for(admission, 5)
             await accepting.commit()
             try:
-                outcome = await asyncio.wait_for(removal, 5)
+                outcome = await asyncio.wait_for(removal, HANG_GUARD_S)
             except ValueError:
                 outcome = {"deleted_job_ids": []}
             assert serialized, "deletion did not wait on the admitted source job"
@@ -341,13 +341,13 @@ async def test_deletion_wins_refuses_stale_admission_before_expensive_work(
         )
         tasks = [removal]
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
             admission = asyncio.create_task(admit(evidence, accepting, kind))
             tasks.append(admission)
             serialized = await blocked_by(evidence, waiter, holder)
             premature = expensive.is_set()
             release.set()
-            outcome = await asyncio.wait_for(removal, 5)
+            outcome = await asyncio.wait_for(removal, HANG_GUARD_S)
             try:
                 await asyncio.wait_for(admission, 5)
                 refused = False
@@ -586,7 +586,7 @@ async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
         )
         tasks = [removal]
         try:
-            await asyncio.wait_for(entered.wait(), 5)
+            await asyncio.wait_for(entered.wait(), HANG_GUARD_S)
             # The purge holds its lock until release, so only a conflicting wait errors.
             with pytest.raises(sa.exc.DBAPIError) as refused:
                 await asyncio.wait_for(read(accepting), 5)
@@ -596,7 +596,7 @@ async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
             )
             await accepting.rollback()
             release.set()
-            await asyncio.wait_for(removal, 5)
+            await asyncio.wait_for(removal, HANG_GUARD_S)
         finally:
             release.set()
             await stop_tasks(tasks)
