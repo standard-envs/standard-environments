@@ -575,17 +575,24 @@ async def test_a_look_that_falls_due_during_the_pass_is_still_reported(
 ) -> None:
     """A look due between the due scan and the future read is reported at zero, so
     the dispatcher looks again instead of sleeping with nothing to wake it."""
-    await _row(sessions, look_at=await _db_now(sessions) + timedelta(seconds=1))
+    job_id = await _row(sessions)
     activities = _activities(sessions, _Client())
     wake_rows = activities._wake_rows
     slowed = False
 
     async def slow(rows, *args, **kwargs):
-        """Hold the first empty due scan long enough for the look to come due."""
+        """After the empty due scan, stamp a look 0.2 s ahead and let it pass."""
         nonlocal slowed
         if not rows and not slowed:
             slowed = True
-            await asyncio.sleep(1.5)
+            async with sessions() as session:
+                await session.execute(
+                    sa.update(JobSubmission)
+                    .where(JobSubmission.job_id == job_id)
+                    .values(look_at=sa.func.clock_timestamp() + timedelta(seconds=0.2))
+                )
+                await session.commit()
+            await asyncio.sleep(0.5)
         return await wake_rows(rows, *args, **kwargs)
 
     monkeypatch.setattr(activities, "_wake_rows", slow)

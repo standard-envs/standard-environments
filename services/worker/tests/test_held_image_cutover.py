@@ -170,10 +170,8 @@ async def test_pending_registration_future_retry_wakes_without_sweep(
             [a] = await _rows(sessions, [pending_a])
             assert a.runner_image_retry_at == old_retry
             async with sessions() as session:
-                # Re-stamped after the slow release so setup cannot spend the
-                # 6 s. It stays before registration, which writes the due_at
-                # that wakes the dispatcher; stamping after it would skip that
-                # write. Gap to the first pass: 0.3-2.1 s (2026-11-24, load 30-76).
+                # Re-stamped after the slow release so setup cannot spend the 6 s; it
+                # stays before registration, whose due_at write wakes the dispatcher.
                 later_retry = await session.scalar(
                     sa.select(sa.func.clock_timestamp() + timedelta(seconds=6))
                 )
