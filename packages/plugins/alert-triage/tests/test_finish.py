@@ -547,6 +547,49 @@ def test_ready_accepts_deploy_spacing_and_refuses_a_missing_blank_line(repo, run
         report(run_dir / "out", state="ready", rounds=1, note="")
 
 
+def test_the_marker_shape_matches_deploys():
+    """finish's trailer regex is deploy's own shape, not a lookalike."""
+    from alert_triage.execute.finish import TRAILING_MARKER
+    from scripts.resolve_error_groups import TRAILING
+
+    assert TRAILING_MARKER.pattern == TRAILING.pattern
+    for body, matched in (
+        ("## x\n\nError-Group: projects/p/groups/g", True),
+        ("## x\nError-Group: projects/p/groups/g", False),
+        ("## x\n\nError-Group:  projects/p/groups/g", True),
+        ("## x\r\n\r\nError-Group: projects/p/groups/g", False),
+    ):
+        assert bool(TRAILING_MARKER.search(body)) is matched, body
+
+
+def test_a_lone_marker_body_is_replaced_on_republish(repo, run_dir, target, signed_in, gh):
+    """A body that is only an old marker is still the deploy's and gets replaced."""
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/new": {}}))
+    (repo / "a.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = "Error-Group: projects/p/groups/old"
+    publish_in(repo, run_dir, target)
+    edited = [stdin for args, stdin in gh.calls if args[:2] == ("pr", "edit")]
+    assert edited and "projects/p/groups/old" not in edited[-1]
+    assert edited[-1].rstrip().endswith("projects/p/groups/new")
+
+
+def test_ready_reports_a_body_read_failure_not_a_missing_marker(repo, run_dir, target, signed_in, gh):
+    """A transient gh failure is named as such, not as a missing marker."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    group = "projects/p/groups/abc123"
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({group: {}}))
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    gh.body_fail = "HTTP 502"
+    with pytest.raises(ValueError, match="gh pr view body failed: HTTP 502"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
 def test_ready_is_refused_after_a_failed_publish(repo, run_dir, target, gh, signed_in):
     """A republish that failed keeps the earlier PR's link, but the fix it carried never
     went up, so `ready` is refused until a publish succeeds (PR 1773 review)."""
