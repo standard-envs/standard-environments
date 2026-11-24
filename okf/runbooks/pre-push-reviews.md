@@ -183,7 +183,12 @@ else is refused. The array counts when it is the whole result, or else the newes
 or array that opens a line and ends one, maybe across several lines or in inline code
 (2026-11-23, PR 2711's two clean reviews wrote `` `[]` `` beside prose); an array
 mid-sentence is prose, a `[]` inside another array is part of it, even one opened
-mid-sentence or one that is not JSON (PR 2712 r5), and a `{}` in prose is no report; a result that is all JSON but no report,
+mid-sentence or one that is not JSON (PR 2712 r5), though a lone `[` or `]` quoted
+on one line pairs with no bracket outside its code span (Devin, PR 2712 r5); a span
+is two whole backtick runs of one length on one line, found in order, and neither a
+backtick inside a string, a prose one closed on its line included, nor one after an odd
+backslash run opens one (PR 2726 r1-r3, r6), and a
+`{}` in prose is no report; a result that is all JSON but no report,
 `{}` included, is refused (PR 2712 r2). A session message that is all `{}` is that
 session's last report, so no older one counts (PR 2712 r4).
 <!-- Review finding declined (PR 2712 r3): dated, PR-cited notes are this runbook's

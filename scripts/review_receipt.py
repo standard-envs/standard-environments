@@ -5,6 +5,7 @@ Usage: codex [options], or <review-dir> <pushed-sha> <merge-base>; exits 1 with 
 from __future__ import annotations
 
 import argparse
+import bisect
 import hashlib
 import json
 import re
@@ -32,6 +33,8 @@ _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL 
 # array mid-sentence is prose.
 _ARRAY_START = re.compile(r"^[ \t]*(`?)\[", re.M)
 _DECODER = json.JSONDecoder()
+_TICK_SLASH_OR_QUOTE = re.compile(r"[`\\\"]")
+_TICKS = re.compile(r"`+")
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -293,17 +296,81 @@ def _completed(report: dict) -> bool:
     return status == "complete" or (status == "ok" and report.get("findings") == [])
 
 
-def _span_end(text: str, start: int) -> int | None:
-    """Where the `[` at *start* closes, skipping double-quoted strings; None when the
-    text never closes it, so an unclosed `[` in prose hides nothing after it."""
+def _escape_end(text: str, index: int) -> int:
+    """Past the backslash run at *index*, and past the backtick it escapes when the run
+    is odd, since two backslashes escape each other (PR 2726 r3)."""
+    end = index
+    while text[end : end + 1] == "\\":
+        end += 1
+    # Review finding shown invalid (Devin, PR 2726 r4): the rest of a run after an
+    # escaped backtick opens a span closing at a run of its own length, as CommonMark
+    # does; markdown-it renders "\``x` y" as `<code>x</code> y.
+    return end + ((end - index) % 2 == 1 and text[end : end + 1] == "`")
+
+
+def _tick_end(text: str, index: int) -> tuple[int, int | None]:
+    """Where the backtick run at *index* ends, and where its code span ends: at the next
+    whole run of its length on its line, so a shorter run sits inside; None for none."""
+    run = _TICKS.match(text, index)
+    assert run is not None
+    line_end = text.find("\n", run.end())
+    close = re.compile(rf"(?<!`)`{{{len(run[0])}}}(?!`)").search(
+        text, run.end(), len(text) if line_end < 0 else line_end
+    )
+    return run.end(), close and close.end()
+
+
+def _string_end(text: str, index: int) -> int | None:
+    """Past the double-quoted string opening at *index* when it closes on its line,
+    skipping escaped characters; None when the line never closes it."""
+    at = index + 1
+    while at < len(text) and text[at] not in '"\n':
+        at += 2 if text[at] == "\\" else 1
+    return at + 1 if text[at : at + 1] == '"' else None
+
+
+def _code_spans(text: str) -> list[tuple[int, int]]:
+    """Each inline code span in text, in order, as (start, end); an escaped backtick, a
+    run its line never closes, or one in a string closed on its line opens none."""
+    spans: list[tuple[int, int]] = []
+    mark = _TICK_SLASH_OR_QUOTE.search(text)
+    while mark:
+        if mark[0] == "\\":
+            index = _escape_end(text, mark.start())
+        elif mark[0] == '"':
+            index = _string_end(text, mark.start()) or mark.end()
+        else:
+            run_end, span_end = _tick_end(text, mark.start())
+            if span_end is not None:
+                spans.append((mark.start(), span_end))
+            index = span_end or run_end
+        mark = _TICK_SLASH_OR_QUOTE.search(text, index)
+    return spans
+
+
+def _span_end(text: str, start: int, codes: list[tuple[int, int]]) -> int | None:
+    """Where the `[` at *start* closes, counting brackets only in its own span of
+    *codes*, skipping strings; None when nothing closes it, so it hides nothing."""
+    at = bisect.bisect_right(codes, (start, len(text))) - 1
+    home = at >= 0 and start < codes[at][1]
+    # A quoted `[` closes inside its own code span; a bare one finds and skips each code
+    # span outside strings as it walks, so a backtick in a string pairs with none.
+    stop = codes[at][1] if home else len(text)
     depth, quoted, index = 0, False, start
-    while index < len(text):
+    while index < stop:
         char = text[index]
         if quoted:
             index += char == "\\"  # an escaped character never closes the string
             quoted = char != '"'
         elif char == '"':
             quoted = True
+        elif not home and char == "\\":
+            index = _escape_end(text, index)
+            continue
+        elif not home and char == "`":
+            run_end, span_end = _tick_end(text, index)
+            index = span_end or run_end
+            continue
         elif char in "[]":
             depth += 1 if char == "[" else -1
             if depth == 0:
@@ -329,6 +396,7 @@ def _findings_array(text: str) -> list | None:
     # a report, since Git rule 6 allows prose around one and text cannot tell the two
     # apart; the newest array wins, so a real report after an example is the one read.
     starts = {start.end() - 1: start[1] for start in _ARRAY_START.finditer(text)}
+    codes = _code_spans(text)
     read_to = 0
     for bracket in re.finditer(r"\[", text):  # each that decodes marks its span read
         if bracket.start() < read_to:  # inside an array already read, so part of it
@@ -338,7 +406,7 @@ def _findings_array(text: str) -> list | None:
         except (
             ValueError
         ):  # a bracketed span that is not JSON still holds what it holds
-            read_to = _span_end(text, bracket.start()) or read_to
+            read_to = _span_end(text, bracket.start(), codes) or read_to
             continue
         read_to = end
         tick = starts.get(bracket.start())
