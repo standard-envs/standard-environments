@@ -648,6 +648,29 @@ async def test_a_family_whose_projection_failed_is_not_projected_again_at_commit
     assert (await _outcome(session, second)).eligible
 
 
+async def test_a_reused_session_retries_the_rows_its_failed_drain_left(
+    session, users, monkeypatch
+):
+    """A session whose drain failed retries those rows in its next transaction, so
+    the failed set ends with the transaction that failed them."""
+    _benchmark_row, task, group = await _family(session)
+    calls = _fails_once(monkeypatch, score_projection, "project_family")
+
+    async with _sessions(session)() as reused:
+        async with reused.begin():
+            trial = (await _trial(reused, group, task, reward=0.5))[1]
+            await score_projection.project_before_locks(reused)
+        assert len(calls) == 1
+        rows = await _queued(session, task)
+        assert rows and all(row.failed_at for row in rows)
+        async with reused.begin():
+            second = (await _trial(reused, group, task, reward=0.7))[1]
+
+    assert await _queued(session, task) == []
+    assert (await _outcome(session, trial)).eligible
+    assert (await _outcome(session, second)).eligible
+
+
 async def test_a_skipped_family_whose_marks_failed_is_not_marked_again_at_commit(
     session, users, monkeypatch
 ):
