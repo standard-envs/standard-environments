@@ -3,10 +3,12 @@
 import asyncio
 from datetime import timedelta
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import AsyncMock
 
 import pytest
 import sqlalchemy as sa
+from temporalio.client import Client
 from temporalio.service import RPCError, RPCStatusCode
 from test_preparation_awaiter import DIGEST, _jobs, _rows, _SignalClient
 
@@ -20,7 +22,9 @@ from ge_worker.service import _held_image_group_of
 pytest_plugins = ["test_preparation_awaiter"]
 
 
-async def test_departing_image_head_hands_off_its_retry(lane, sessions) -> None:
+async def test_departing_image_head_hands_off_its_retry(
+    lane, sessions, monkeypatch
+) -> None:
     """A definitively missing workflow transfers the old head's deadline."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     ids = await _jobs(sessions, 2)
@@ -44,9 +48,9 @@ async def test_departing_image_head_hands_off_its_retry(lane, sessions) -> None:
         lane.service,
         _SignalClient(),
         TemporalSettings(),
-        host_queue=None,  # type: ignore[arg-type]
+        host_queue=None,
     )
-    activities._workflow_running = AsyncMock(return_value=False)
+    monkeypatch.setattr(activities, "_workflow_running", AsyncMock(return_value=False))
     assert await activities._release_orphan((head.job_id, "run-1")) is True
     rows = {row.job_id: row for row in await _rows(sessions, ids)}
     assert rows[head.job_id].workflow_run_id is None
@@ -55,7 +59,7 @@ async def test_departing_image_head_hands_off_its_retry(lane, sessions) -> None:
 
 @pytest.mark.parametrize("delivery_delay", [0, 15])
 async def test_orphan_handoff_keeps_retry_and_delivery_deadlines(
-    lane, sessions, delivery_delay
+    lane, sessions, delivery_delay, monkeypatch
 ) -> None:
     """Transfer the probe deadline and any later transport retry independently."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
@@ -79,14 +83,16 @@ async def test_orphan_handoff_keeps_retry_and_delivery_deadlines(
     activities = JobActivities(
         lane.service, _SignalClient(), TemporalSettings(), host_queue=None
     )
-    activities._workflow_running = AsyncMock(return_value=False)
+    monkeypatch.setattr(activities, "_workflow_running", AsyncMock(return_value=False))
     assert await activities._release_orphan((head.job_id, "run-1")) is True
     rows = {row.job_id: row for row in await _rows(sessions, ids)}
     assert rows[follower.job_id].runner_image_retry_at == retry_at
     assert rows[follower.job_id].due_at == due_at
 
 
-async def test_orphan_handoff_skips_a_cancelling_follower(lane, sessions) -> None:
+async def test_orphan_handoff_skips_a_cancelling_follower(
+    lane, sessions, monkeypatch
+) -> None:
     """The next eligible follower receives the departed head's deadline."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     ids = await _jobs(sessions, 3)
@@ -114,14 +120,16 @@ async def test_orphan_handoff_skips_a_cancelling_follower(lane, sessions) -> Non
     activities = JobActivities(
         lane.service, _SignalClient(), TemporalSettings(), host_queue=None
     )
-    activities._workflow_running = AsyncMock(return_value=False)
+    monkeypatch.setattr(activities, "_workflow_running", AsyncMock(return_value=False))
     assert await activities._release_orphan((head.job_id, "run-1")) is True
     rows = {row.job_id: row for row in await _rows(sessions, ids)}
     assert rows[cancelling.job_id].runner_image_retry_at is None
     assert rows[successor.job_id].due_at == deadline
 
 
-async def test_handoff_rearms_existing_successor_retry(lane, sessions) -> None:
+async def test_handoff_rearms_existing_successor_retry(
+    lane, sessions, monkeypatch
+) -> None:
     """An already armed successor cannot postpone the departed head's retry."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     ids = await _jobs(sessions, 2)
@@ -145,14 +153,16 @@ async def test_handoff_rearms_existing_successor_retry(lane, sessions) -> None:
     activities = JobActivities(
         lane.service, _SignalClient(), TemporalSettings(), host_queue=None
     )
-    activities._workflow_running = AsyncMock(return_value=False)
+    monkeypatch.setattr(activities, "_workflow_running", AsyncMock(return_value=False))
     assert await activities._release_orphan((head.job_id, "run-1")) is True
     [after] = await _rows(sessions, [follower.job_id])
     assert after.runner_image_retry_at == head_retry
     assert after.due_at == head_retry
 
 
-async def test_missing_due_wake_hands_off_exact_head(lane, sessions) -> None:
+async def test_missing_due_wake_hands_off_exact_head(
+    lane, sessions, monkeypatch
+) -> None:
     """Reconcile transfers the exact deadline after a NOT_FOUND wake."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
     ids = await _jobs(sessions, 2)
@@ -176,7 +186,7 @@ async def test_missing_due_wake_hands_off_exact_head(lane, sessions) -> None:
     client = SimpleNamespace(get_workflow_handle=lambda _id: handle)
     lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
     activities = JobActivities(
-        lane.service, client, TemporalSettings(), host_queue=None
+        lane.service, cast(Client, client), TemporalSettings(), host_queue=None
     )
     async with sessions() as session:
         observed = (
@@ -188,8 +198,10 @@ async def test_missing_due_wake_hands_off_exact_head(lane, sessions) -> None:
     rows = {row.job_id: row for row in await _rows(sessions, ids)}
     assert rows[head.job_id].workflow_run_id == "run-1"
     assert rows[follower.job_id].runner_image_retry_at is None
-    activities._workflow_running = AsyncMock(
-        side_effect=lambda job_id: job_id != head.job_id
+    monkeypatch.setattr(
+        activities,
+        "_workflow_running",
+        AsyncMock(side_effect=lambda job_id: job_id != head.job_id),
     )
     assert await activities.reconcile_orphans() == 1
     rows = {row.job_id: row for row in await _rows(sessions, ids)}
@@ -223,7 +235,7 @@ async def test_stale_missing_wake_cannot_handoff_a_replacement(lane, sessions) -
     client = SimpleNamespace(get_workflow_handle=lambda _id: handle)
     lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
     activities = JobActivities(
-        lane.service, client, TemporalSettings(), host_queue=None
+        lane.service, cast(Client, client), TemporalSettings(), host_queue=None
     )
     async with sessions() as session:
         observed = (
@@ -252,13 +264,18 @@ async def test_stale_missing_wake_keeps_a_changed_generation(
 
     async def change_then_fail(_name):
         """Change one observed generation field before the RPC returns."""
-        values = {
-            "digest": {
-                "runner_image_digest": "registry.test/ge/runner@sha256:" + "c" * 64
-            },
-            "deadline": {"due_at": sa.func.clock_timestamp() + timedelta(seconds=60)},
-            "status": {"status": RunStatus.RUNNING},
-        }[changed]
+        values = cast(
+            dict[str, object],
+            {
+                "digest": {
+                    "runner_image_digest": "registry.test/ge/runner@sha256:" + "c" * 64
+                },
+                "deadline": {
+                    "due_at": sa.func.clock_timestamp() + timedelta(seconds=60)
+                },
+                "status": {"status": RunStatus.RUNNING},
+            }[changed],
+        )
         async with sessions() as session:
             await session.execute(
                 sa.update(JobSubmission)
@@ -272,7 +289,7 @@ async def test_stale_missing_wake_keeps_a_changed_generation(
     client = SimpleNamespace(get_workflow_handle=lambda _id: handle)
     lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
     activities = JobActivities(
-        lane.service, client, TemporalSettings(), host_queue=None
+        lane.service, cast(Client, client), TemporalSettings(), host_queue=None
     )
     async with sessions() as session:
         observed = (
@@ -685,15 +702,19 @@ async def test_orphan_handoff_rechecks_generation_after_group_lock_wait(
         try:
             await asyncio.wait_for(waiting.wait(), timeout=10)
             # Digest remains fenced by the group check without the generation check.
-            values = {
-                "status": {"status": RunStatus.RUNNING},
-                "digest": {
-                    "runner_image_digest": "registry.test/ge/runner@sha256:" + "c" * 64
-                },
-                "deadline": {
-                    "due_at": sa.func.clock_timestamp() + timedelta(seconds=60)
-                },
-            }[changed]
+            values = cast(
+                dict[str, object],
+                {
+                    "status": {"status": RunStatus.RUNNING},
+                    "digest": {
+                        "runner_image_digest": "registry.test/ge/runner@sha256:"
+                        + "c" * 64
+                    },
+                    "deadline": {
+                        "due_at": sa.func.clock_timestamp() + timedelta(seconds=60)
+                    },
+                }[changed],
+            )
             await holder.execute(
                 sa.update(JobSubmission)
                 .where(JobSubmission.job_id == head.job_id)
@@ -830,3 +851,114 @@ async def test_cancelled_authorized_follower_hands_off_before_old_head(
     [after] = await _rows(sessions, [survivor.job_id])
     assert after.runner_image_retry_at == old_retry
     assert after.due_at == before.due_at
+
+
+async def test_pending_registration_keeps_departing_heads_due(lane, sessions) -> None:
+    """An in-flight registration inherits a departing head's already-due retry."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    head, pending = await _jobs(sessions, 2)
+    assert await lane.service.prepare_wait(head, "run-1") is True
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        old_due = now - timedelta(seconds=1)
+        later = now + timedelta(seconds=30)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head)
+            .values(
+                runner_image_retry_at=old_due,
+                due_at=old_due,
+                cancel_requested_at=sa.func.now(),
+            )
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == pending)
+            .values(
+                runner_image_workflow_id=lane.identity,
+                runner_image_held_at=None,
+                runner_image_retry_at=later,
+                look_at=sa.func.clock_timestamp(),
+            )
+        )
+        await session.commit()
+    lane.service._finish_cancellation = AsyncMock(return_value=None)
+    lane.service._retire_live_if_terminal = lambda _job, _outcome: None
+    await lane.service.cancel(head, "run-1")
+    [departed] = await _rows(sessions, [head])
+    await lane.service._held_preparation_token(
+        pending, "run-1", _held_image_group_of(departed)
+    )
+    [after] = await _rows(sessions, [pending])
+    assert after.runner_image_retry_at == old_due
+    assert after.due_at == old_due
+
+
+async def test_registered_follower_precedes_pending_registration(
+    lane, sessions
+) -> None:
+    """A registered follower inherits before an in-flight registration."""
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    head, pending, follower = sorted(await _jobs(sessions, 3))
+    assert await lane.service.prepare_wait(head, "run-1") is True
+    assert await lane.service.prepare_wait(follower, "run-1") is True
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+        old_due = now - timedelta(seconds=1)
+        later = now + timedelta(seconds=30)
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == head)
+            .values(
+                runner_image_retry_at=old_due,
+                due_at=old_due,
+                cancel_requested_at=sa.func.now(),
+            )
+        )
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == pending)
+            .values(
+                runner_image_workflow_id=lane.identity,
+                runner_image_held_at=None,
+                runner_image_retry_at=later,
+                due_at=None,
+            )
+        )
+        await session.commit()
+    lane.service._finish_cancellation = AsyncMock(return_value=None)
+    lane.service._retire_live_if_terminal = lambda _job, _outcome: None
+    await lane.service.cancel(head, "run-1")
+    rows = {row.job_id: row for row in await _rows(sessions, [follower, pending])}
+    assert rows[follower].runner_image_retry_at == old_due
+    assert rows[pending].runner_image_retry_at == later
+    assert rows[pending].due_at is None
+
+
+@pytest.mark.parametrize("ineligible", ["cancelling", "ownerless"])
+async def test_pending_handoff_excludes_ineligible_registration(
+    lane, sessions, ineligible
+) -> None:
+    """A cancelled or ownerless in-flight registration is never a head."""
+    [pending] = await _jobs(sessions, 1)
+    async with sessions() as session:
+        await session.execute(
+            sa.update(JobSubmission)
+            .where(JobSubmission.job_id == pending)
+            .values(
+                runner_image_workflow_id=lane.identity,
+                runner_image_held_at=None,
+                runner_image_retry_at=sa.func.clock_timestamp(),
+                cancel_requested_at=sa.func.now()
+                if ineligible == "cancelling"
+                else None,
+                workflow_run_id=None if ineligible == "ownerless" else "run-1",
+            )
+        )
+        await session.commit()
+    [row] = await _rows(sessions, [pending])
+    async with sessions() as session:
+        assert (
+            await lane.service._held_group_head(session, _held_image_group_of(row))
+            is None
+        )

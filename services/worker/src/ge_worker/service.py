@@ -6961,11 +6961,18 @@ class JobService:
                     self.deployment, include_cancelling=include_cancelling
                 ),
                 _held_image_group() == group,
-                # Review: a not-yet-registered hold retains its retry on main too;
-                # the main/B witness and 35d-held-followup track that gap.
-                JobSubmission.runner_image_held_at.is_not(None),
+                sa.or_(
+                    JobSubmission.runner_image_held_at.is_not(None),
+                    JobSubmission.runner_image_retry_at.is_not(None),
+                ),
             )
-            .order_by(JobSubmission.runner_image_held_at, JobSubmission.job_id)
+            .order_by(
+                JobSubmission.runner_image_held_at.asc().nulls_last(),
+                # Review: a first-registering pending head keeps its own retry;
+                # registration sets a future due and departure arms its successor.
+                # Main also loses the inherited retry when both rows are pending.
+                JobSubmission.job_id,
+            )
             .limit(1)
         )
 
@@ -7059,59 +7066,62 @@ class JobService:
             if not groups:
                 return answered
             for group in groups:
-                async with self._sessionmaker.begin() as session:
-                    if not await self._lock_held_preparation_group(
-                        session, group, try_only=True
-                    ):
-                        # Rollback or crash relies on the 30 s reconcile wake.
-                        deferred.add(group)
-                        continue
-                    asks = list(
-                        await session.scalars(
-                            sa.select(HeldImageHandoffAsk.ask_id).where(
-                                HeldImageHandoffAsk.deployment == self.deployment,
-                                HeldImageHandoffAsk.group_key == group,
-                            )
-                        )
+                count, busy = await self._drain_held_image_group(group)
+                answered += count
+                if busy:
+                    deferred.add(group)
+
+    async def _drain_held_image_group(self, group: str) -> tuple[int, bool]:
+        """Answer one group's asks, or defer it while its group or head is locked."""
+        async with self._sessionmaker.begin() as session:
+            if not await self._lock_held_preparation_group(
+                session, group, try_only=True
+            ):
+                # Rollback or crash relies on the 30 s reconcile wake.
+                return 0, True
+            asks = list(
+                await session.scalars(
+                    sa.select(HeldImageHandoffAsk.ask_id).where(
+                        HeldImageHandoffAsk.deployment == self.deployment,
+                        HeldImageHandoffAsk.group_key == group,
                     )
-                    if not asks:
+                )
+            )
+            if not asks:
+                return 0, False
+            # API cancellation can change eligibility without the group lock.
+            while True:
+                head_id = await self._held_group_head(session, group)
+                if head_id is None:
+                    break
+                head = await session.scalar(
+                    self._held_group_query(group)
+                    .where(JobSubmission.job_id == head_id)
+                    .with_for_update(key_share=True, skip_locked=True)
+                    .execution_options(populate_existing=True)
+                )
+                if head is None:
+                    if await self._held_group_head(session, group) != head_id:
                         continue
-                    # API cancellation can change eligibility without the group lock.
-                    while True:
-                        head_id = await self._held_group_head(session, group)
-                        if head_id is None:
-                            break
-                        head = await session.scalar(
-                            self._held_group_query(group)
-                            .where(JobSubmission.job_id == head_id)
-                            .with_for_update(key_share=True, skip_locked=True)
-                            .execution_options(populate_existing=True)
-                        )
-                        if head is None:
-                            if await self._held_group_head(session, group) != head_id:
-                                continue
-                            # A rollback or crash relies on the 30 s reconcile wake.
-                            deferred.add(group)
-                            break
-                        if await self._held_group_head(session, group) != head_id:
-                            continue
-                        if head.runner_image_retry_at is None:
-                            now = await session.scalar(
-                                sa.select(sa.func.clock_timestamp())
-                            )
-                            assert now is not None
-                            head.runner_image_retry_at = now
-                            head.due_at = now
-                        break
-                    if group in deferred:
-                        continue
-                    await session.execute(
-                        sa.delete(HeldImageHandoffAsk).where(
-                            HeldImageHandoffAsk.ask_id
-                            == sa.any_(sa.literal(asks, sa.ARRAY(sa.BigInteger)))
-                        )
-                    )
-                    answered += len(asks)
+                    # A rollback or crash relies on the 30 s reconcile wake.
+                    return 0, True
+                if await self._held_group_head(session, group) != head_id:
+                    continue
+                # Review: asks carry no predecessor deadline across mixed versions;
+                # an armed head keeps its retry, and an unarmed head is armed now.
+                if head.runner_image_retry_at is None:
+                    now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+                    assert now is not None
+                    head.runner_image_retry_at = now
+                    head.due_at = now
+                break
+            await session.execute(
+                sa.delete(HeldImageHandoffAsk).where(
+                    HeldImageHandoffAsk.ask_id
+                    == sa.any_(sa.literal(asks, sa.ARRAY(sa.BigInteger)))
+                )
+            )
+            return len(asks), False
 
     async def release_orphaned_job(
         self,
@@ -7197,6 +7207,8 @@ class JobService:
     ) -> int:
         """A head's look ended its hold: every other held row of its group looks once,
         no longer held, so none of their looks releases the group again."""
+        # A cancel after the token can cause one extra prepare per held sibling;
+        # failed prepares re-hold, with no charge, launch, or incorrect display.
         result = await session.execute(
             sa.update(JobSubmission)
             .where(

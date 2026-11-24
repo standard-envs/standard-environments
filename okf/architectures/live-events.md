@@ -874,7 +874,8 @@ authorization and durable evidence rules.
    (or unpinned group) gets a stored 30 s deadline; a changed runner policy or
    settled build makes it due at once. Each affected group selects its current head
    under that group's lock, even when an event names only a follower; a hold with a
-   cancellation requested cannot be the head.
+   cancellation requested cannot be the head. An owned pending registration with a
+   retry counts after registered holds, so it can inherit a departing head's deadline.
    A tokenless held row can consume a matching stored ready verdict without a probe,
    except one older than its pinned-image inspection window; within the same identity,
    it keeps its exact run and digest. An authorized pinned head with an active
