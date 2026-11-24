@@ -1221,6 +1221,8 @@ async def test_a_stream_loads_none_of_the_jobs_seven_eager_collections(
         client, session, stream_task, tmp_path, monkeypatch
     )
 
+    # Review finding shown invalid: the count is 6 today, so any added statement fails;
+    # `==` would also fail when an unrelated query is removed.
     assert len(opened.statements) <= 6, "\n".join(s[:110] for s in opened.statements)
 
 

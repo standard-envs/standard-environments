@@ -692,6 +692,8 @@ async def resolve_trial_stream(
         trial_dir = safe_trial_directory(located.local, trial_name)
     except (OSError, ValueError):
         return None
+    # Review finding shown invalid: this ticket moves the `meta.json` read; the `is_dir`
+    # and `stat` calls on the run folder were outside its target and stay as they were.
     meta = await asyncio.to_thread(read_meta, trial_dir)
     if (
         meta is None
