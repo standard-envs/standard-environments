@@ -119,7 +119,7 @@ def test_every_workflow_timeout_has_a_dated_incident():
                 continue
             above: list[str] = []
             for row in reversed(lines[:index]):
-                if not row.strip():
+                if not row.strip() or not row.strip().startswith("#"):
                     break
                 above.append(row.strip())
             assert above and above[0].startswith("#"), (path.name, line.strip())
