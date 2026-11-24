@@ -361,8 +361,8 @@ async def test_slot_checkpoint_releases_lock_and_fences_owner_update(engine):
             row = await owned.get(JobSubmission, ids[0])
             assert await service._reacquire_prepared_vm_slot(owned, row)
             async with factory() as challenger:
-                # NOWAIT fails at once if `owned` holds the row lock. The trigger's new
-                # run_list_asks row cannot be locked, and `owned` writes none.
+                # NOWAIT fails at once if `owned` holds the job row. The trigger's
+                # run_list_asks row is new, so it can't be locked; `owned` writes none.
                 await challenger.execute(
                     sa.select(JobSubmission.job_id)
                     .where(JobSubmission.job_id == ids[0])

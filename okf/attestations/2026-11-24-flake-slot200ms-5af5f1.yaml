@@ -3,5 +3,8 @@
   at: "2026-11-24T16:34:27.317604Z"
   kind: dependency-only
   status: unknown
+  # Review (2026-11-24), shown invalid: `ge-okf impact --base origin/main` names
+  # this note for both changed test files, which is the case OKF rule 2 allows
+  # dependency-only for.
   method: "Dependency-only: searched skill2env-authoring.md for vm_slot, phase_boundary, slot_checkpoint, statement_timeout, 200ms and 750ms, and read its source list (lines 370-384). The note names the two test files only as sources and says nothing about their locking or timers. The rest of the note was not read."
   details: "Two worker tests replace a statement_timeout (200 ms, 750 ms) with a FOR NO KEY UPDATE NOWAIT probe on the job row: test_runner_preparation_vm_slot.py and test_runner_preparation_phase_boundary.py. No source file changed."

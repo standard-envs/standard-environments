@@ -92,11 +92,14 @@ async def test_phase_boundary_commits_changes_before_actual_batch_create(
     try:
         await asyncio.wait_for(entered.wait(), timeout=HANG_GUARD_S)
         async with factory() as writer:
-            # NOWAIT fails at once if the poller holds the row lock. The trigger's new
-            # run_list_asks row cannot be locked, and the poller writes none.
+            # NOWAIT fails at once if the poller holds the job row. The trigger's
+            # run_list_asks row is new, so it can't be locked; the poller writes none.
             await writer.execute(
                 sa.select(JobSubmission.job_id)
                 .where(JobSubmission.job_id == job_id)
+                # Review finding shown invalid: nothing else locks this row while the
+                # poller is paused (the service here has no live-preview or heartbeat
+                # task), and a lock_timeout would bring a timer back.
                 .with_for_update(nowait=True, key_share=True)
             )
             row = await persisted_job(writer, job_id)
