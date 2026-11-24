@@ -203,6 +203,12 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
         if last.marker_failed:
             raise ValueError("the last publish's Error-Group marker was not updated: republish to record it")
         raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
+    if state == "ready" and (marker := error_group_marker(out)) is not None:
+        # Do not trust `outcome.json` alone: the PR must carry this run's marker.
+        current = _gh(Path.cwd(), "pr", "view", last.pr_url, "--json", "body", "-q", ".body")
+        carried = current.stdout.rstrip().split("\n")[-1].strip() if current.returncode == 0 else ""
+        if carried != marker:
+            raise ValueError("the pull request does not carry this run's Error-Group marker: republish")
     return _write(
         out,
         last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note), "marker_failed": False}),

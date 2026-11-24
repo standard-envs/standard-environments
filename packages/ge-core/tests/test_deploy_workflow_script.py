@@ -1004,7 +1004,7 @@ def _release_zero_first(
             **poll,
         },
         capture_output=True,
-        cwd=ROOT,
+        cwd=tmp_path,
         text=True,
     )
 
@@ -1387,22 +1387,24 @@ retry=false
 for arg in "$@"; do
   if [ "$retry" = true ]; then out="$arg"; retry=false; fi
   case "$arg" in
-    --write-checkpoint|--mark-retry) retry=true; mark="$arg" ;;
+    --write-checkpoint|--mark-retry) retry=true ;;
   esac
 done
 case "$*" in
-  *--commits*) echo abc ;;
   *--trusted-pulls*) echo {group} ;;
   *--write-checkpoint*) printf '%s\\n' {group} > "$out" ;;
-  *--mark-retry*) echo mark >> {log}; echo retry >> "$out" ;;
+  *--mark-retry*) echo retry >> "$out"; echo mark >> {log} ;;
 esac""",
     )
+    copies = tmp_path / "copies"
+    copies.mkdir()
     stub(
         "gcloud",
         f"""case "$1 $2" in
   'storage ls') case "$3" in *alert-triage-commit-*) exit 0 ;; esac; echo "$3" ;;
   'storage cat') echo "" ;;
-  'storage cp') echo "cp $4" >> {log} ;;
+  'storage cp') cp "$3" "{copies}/$(echo "$4" | tr '/:' '__')" 2>/dev/null
+                 echo "cp $4" >> {log} ;;
   'auth print-access-token') exit 1 ;;
   'config get-value') echo proj ;;
 esac""",
@@ -1427,4 +1429,6 @@ esac""",
     assert "mark" in calls
     after = calls[calls.index("mark") + 1 :]
     assert "cp gs://bucket/alert-triage-fresh.txt" in after
+    fresh = copies / "gs___bucket_alert-triage-fresh.txt"
+    assert "retry" in fresh.read_text()
     assert "::warning title=Error group not resolved::" in done.stdout

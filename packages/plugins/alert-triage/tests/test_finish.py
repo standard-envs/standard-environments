@@ -501,6 +501,21 @@ def test_a_marker_only_failure_refuses_ready(repo, run_dir, target, signed_in, g
         report(run_dir / "out", state="ready", rounds=1, note="")
 
 
+def test_ready_is_refused_when_the_pr_lacks_this_runs_marker(repo, run_dir, target, signed_in, gh):
+    """A tampered outcome cannot claim ready: the PR body must carry the run's marker."""
+    from alert_triage.execute.finish import Outcome, _write
+
+    evidence = run_dir / "out" / "evidence"
+    evidence.mkdir(parents=True)
+    (evidence / "error-groups.json").write_text(json.dumps({"projects/p/groups/abc123": {}}))
+    (repo / "fix.txt").write_text("fixed\n")
+    gh.open_url = URL
+    gh.open_body = "## Existing\n\nno marker here\n"
+    _write(run_dir / "out", Outcome(state="opened", branch=BRANCH, pr_url=URL))
+    with pytest.raises(ValueError, match="does not carry this run's Error-Group marker"):
+        report(run_dir / "out", state="ready", rounds=1, note="")
+
+
 def test_ready_is_refused_after_a_failed_publish(repo, run_dir, target, gh, signed_in):
     """A republish that failed keeps the earlier PR's link, but the fix it carried never
     went up, so `ready` is refused until a publish succeeds (PR 1773 review)."""
