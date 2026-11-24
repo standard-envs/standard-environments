@@ -5,57 +5,23 @@ from __future__ import annotations
 
 from typing import cast
 
-import httpx
 from fastapi import APIRouter, HTTPException, Request, Response, status
-from pydantic import SecretStr
 
 from ge_api.deps import ApiConfig, CoreServices
 from ge_api.services.review_runners import (
-    GithubRunners,
     Jobs,
     ReviewJob,
     Runners,
     RunnerShape,
+    connected,
     launch,
     retire,
     review_job,
+    runner_settings,
     signature_matches,
 )
-from ge_core.adapters.factory import gcp_worker_credentials
-from ge_core.config import GcpBatchSettings
-from ge_core.gcp_batch.client import GoogleBatchClient
 
 router = APIRouter(prefix="/github", tags=["github"], include_in_schema=False)
-
-
-def _value(secret: SecretStr | None) -> str | None:
-    """The secret's text, or None when it is unset or empty."""
-    return (secret.get_secret_value() or None) if secret is not None else None
-
-
-def _shape(api: ApiConfig, batch: GcpBatchSettings) -> RunnerShape | None:
-    """Where runners start; None while the image, account or Batch estate is unset."""
-    image, account = api.review_runners_image, api.review_runners_service_account
-    project, region = batch.project, batch.region
-    if not (image and account and project and region):
-        return None
-    network, subnetwork = batch.network, batch.subnetwork
-    return RunnerShape(
-        image=image,
-        service_account=account,
-        machine_type=api.review_runners_machine_type,
-        project=project,
-        region=region,
-        boot_image=batch.boot_image,
-        boot_disk_gb=batch.boot_disk_gb,
-        network=f"global/networks/{network}"
-        if network and "/" not in network
-        else network,
-        subnetwork=f"regions/{region}/subnetworks/{subnetwork}"
-        if subnetwork and "/" not in subnetwork
-        else subnetwork,
-        external_ip=batch.external_ip,
-    )
 
 
 async def _handle(
@@ -73,13 +39,10 @@ async def review_runner_webhook(
     request: Request, api: ApiConfig, services: CoreServices
 ) -> Response:
     """Verify a GitHub delivery, then start or retire the runner of the job it names."""
-    secret, key = (
-        _value(api.review_runners_webhook_secret),
-        _value(api.review_runners_private_key),
-    )
-    shape = _shape(api, services.settings.gcpbatch)
-    if not (secret and key and api.review_runners_app_id and shape):
+    configured = runner_settings(api, services.settings.gcpbatch)
+    if configured is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "not found")
+    app_id, key, secret, shape = configured
     body = await request.body()
     header = request.headers.get("x-hub-signature-256", "")
     if not signature_matches(secret, header, body):
@@ -98,17 +61,8 @@ async def review_runner_webhook(
     if runners is not None and jobs is not None:
         launched = await _handle(job, runners, jobs, shape)
     else:
-        batch = GoogleBatchClient(
-            project=shape.project,
-            region=shape.region,
-            credentials=await gcp_worker_credentials(services.settings),
-        )
-        try:
-            async with httpx.AsyncClient(timeout=30) as client:
-                github = GithubRunners(api.review_runners_app_id, key, client)
-                launched = await _handle(job, github, batch, shape)
-        finally:
-            await batch.close()
+        async with connected(app_id, key, shape, services.settings) as (github, batch):
+            launched = await _handle(job, github, batch, shape)
     return Response(
         status_code=status.HTTP_202_ACCEPTED if launched else status.HTTP_200_OK
     )

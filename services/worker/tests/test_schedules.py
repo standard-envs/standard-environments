@@ -33,8 +33,9 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from ge_api.db.tables import JobSubmission
+from ge_api.services.review_runners import runner_settings
 from ge_api.settings import ApiSettings
-from ge_core.config import IdentitySettings, TemporalSettings
+from ge_core.config import GcpBatchSettings, IdentitySettings, TemporalSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.schedules import (
@@ -598,7 +599,9 @@ def _every_row() -> tuple[Sweep, ...]:
         plugin_trigger_project="proj-1",
         usage_close_enabled=True,
     )
-    return housekeeping(settings, identity_sync=timedelta(minutes=5))
+    return housekeeping(
+        settings, identity_sync=timedelta(minutes=5), review_runners=True
+    )
 
 
 @pytest.mark.parametrize(
@@ -631,6 +634,7 @@ def test_every_row_in_every_deployment_names_its_kind_and_reason() -> None:
     assert {"usage-close", "workos-identity", "harness-release-sync"} <= {
         row.schedule_id for row in rows
     }
+    assert "review-runner-relaunch" in {row.schedule_id for row in rows}
 
 
 def test_the_rows_that_are_a_clock_over_our_own_event_are_the_listed_ones() -> None:
@@ -835,6 +839,47 @@ def test_the_identity_sync_is_a_row_at_the_one_interval_while_workos_is_set() ->
     assert unset == [None, None, None]
     off = {row.schedule_id for row in housekeeping(WorkerSettings(), None)}
     assert "workos-identity" not in off
+
+
+@pytest.mark.parametrize(
+    "unset",
+    [
+        None,
+        "review_runners_app_id",
+        "review_runners_private_key",
+        "review_runners_webhook_secret",
+        "review_runners_image",
+        "review_runners_service_account",
+        "project",
+        "region",
+    ],
+)
+def test_the_review_runner_relaunch_is_a_row_only_while_the_app_is_set(
+    unset: str | None,
+) -> None:
+    """The route answers 404 while any setting is missing, and the row then starts
+    nothing either; with all set it runs every five minutes."""
+    api = ApiSettings(
+        review_runners_app_id=5772031,
+        review_runners_private_key="key",
+        review_runners_webhook_secret="whsec",
+        review_runners_image="image",
+        review_runners_service_account="runner@proj.iam.gserviceaccount.com",
+    )
+    batch = GcpBatchSettings(project="proj", region="us-east1")
+    if unset in ("project", "region"):
+        batch = batch.model_copy(update={unset: None})
+    elif unset is not None:
+        api = api.model_copy(update={unset: None})
+
+    on = runner_settings(api, batch) is not None
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings(), None, on)}
+
+    assert on is (unset is None)
+    assert ("review-runner-relaunch" in rows) is (unset is None)
+    if on:
+        assert rows["review-runner-relaunch"].every == timedelta(minutes=5)
+        assert rows["review-runner-relaunch"].method == "relaunch_review_runners"
 
 
 async def _identity_sync_service(session, isolated_engine, monkeypatch, events):

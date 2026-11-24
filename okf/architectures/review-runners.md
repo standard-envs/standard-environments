@@ -14,8 +14,10 @@ sources:
   - resource: "images/review-runner/entrypoint.sh"
   - resource: "infra/control-plane/dev/review_runners.tf"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/client.py"
+  - resource: "services/worker/src/ge_worker/schedules.py"
 related:
   - "okf/architectures/code-review-plugin.md"
+  - "okf/architectures/temporal-orchestration.md"
   - "okf/architectures/security-threat-model.md"
   - "okf/architectures/gcp-control-plane.md"
   - "okf/runbooks/main-vm.md"
@@ -44,11 +46,11 @@ A review card set to Off in Settings, Plugins is read inside the job, so an Off 
 1. GitHub queues the job and the GitHub App `standardenvs-review-runners` sends a `workflow_job` delivery to `POST /api/github/review-runners`.
 2. The web route (`web/src/app/api/github/review-runners/route.ts`) is outside the AuthKit matcher, because GitHub calls with a signature and no session. It refuses a body over 256 KiB, forwards the raw bytes with `X-Hub-Signature-256` and `X-GitHub-Event` to the API's `/github/review-runners`, and returns the API's status with an empty body, or 503 when the API is unreachable.
 3. The API route checks the signature (HMAC-SHA256 of the raw body under the App's webhook secret) and reads the job: its id, repository, installation, labels and the runner GitHub gave it.
-4. For `queued`, `launch` asks GitHub whether the job still waits, asks for a just-in-time runner configuration named `review-runner-<job id>` carrying the job's own labels, and creates a Batch job of the same name with the configuration in `RUNNER_JIT_CONFIG`. If Batch still holds that job id from an earlier VM that is being deleted, the runner is removed and the delivery fails with 500, like any Batch refusal. If GitHub already holds the runner's name (409), the delivery answers 200 while that runner's Batch job is queued, scheduled or running, 500 when it has no Batch job, and 500 when the Batch job can no longer run this job (it failed, was cancelled, succeeded on another job, or is being cancelled or deleted); it removes nothing, and the way out there is to re-run the job. After the VM is created the API asks GitHub once more whether the job has ended. A job cancelled meanwhile has its idle runner removed and its VM deleted. A job that another runner took (possible when jobs share labels) keeps its runner, which then serves the job whose runner that was. A cancel that lands after that check leaves the VM until its 65-minute limit.
+4. For `queued`, `launch` asks GitHub whether the job still waits, asks for a just-in-time runner configuration named `review-runner-<job id>` carrying the job's own labels, and creates a Batch job of the same name with the configuration in `RUNNER_JIT_CONFIG`. If Batch still holds that job id from an earlier VM that is being deleted, the runner is removed and the delivery fails with 500, like any Batch refusal. If GitHub already holds the runner's name (409), the delivery answers 200 while that runner's Batch job is queued, scheduled or running, 500 when it has no Batch job, and 500 when the Batch job can no longer run this job (it failed, was cancelled, succeeded on another job, or is being cancelled or deleted); it removes nothing, and the relaunch row clears it ([A lost delivery](#a-lost-delivery)). After the VM is created the API asks GitHub once more whether the job has ended. A job cancelled meanwhile has its idle runner removed and its VM deleted. A job that another runner took (possible when jobs share labels) keeps its runner, which then serves the job whose runner that was. A cancel that lands after that check leaves the VM until its 65-minute limit.
 5. Batch starts a VM, the container's entrypoint starts the runner with that configuration, the runner takes its job, runs it and exits, and Batch deletes the VM.
 6. For `completed`, `retire` deletes the Batch job of the runner that ran the job. A job that left the queue without a runner (a newer push cancelled it) has its unused runner removed from GitHub first, then its Batch job deleted. A runner GitHub lists as `busy`, or refuses to delete with 422, keeps its VM.
 
-The route keeps no state and reads nothing on a timer. Each delivery gets one installation token, scoped to the delivery's repository with `administration: write` and `actions: read`.
+The route keeps no state and reads nothing on a timer; a delivery GitHub never made, or one that started nothing, is recovered by the worker's relaunch row ([A lost delivery](#a-lost-delivery)). Each delivery gets one installation token, scoped to the delivery's repository with `administration: write` and `actions: read`, and a relaunch pass gets one such token for each repository it reads.
 
 ## One runner, one job
 
@@ -70,18 +72,32 @@ Without the third label the runners form a pool. A runner left over from a cance
 | Signature missing or not GitHub's | 401 | None; GitHub and Batch are not called |
 | `queued` with both labels, job still waiting | 202 | One runner registered, one Batch job created |
 | `queued` again, or after the job started or ended | 200 | None: the job no longer waits, or GitHub already holds the runner's name (409) and its Batch job is queued, scheduled or running |
-| `queued` again while GitHub holds the runner's name and Batch has no job for it | 500 | None; nothing is removed or started |
-| `queued` again while GitHub holds the runner's name and its Batch job can no longer run this job (failed, cancelled, succeeded on another job, or being cancelled or deleted) | 500 | None; nothing is removed or started, and the way out is to re-run the job |
+| `queued` again while GitHub holds the runner's name and Batch has no job for it | 500 | None; nothing is removed or started, and the relaunch row clears the runner and starts the job |
+| `queued` again while GitHub holds the runner's name and its Batch job can no longer run this job (failed, cancelled, succeeded on another job, or being cancelled or deleted) | 500 | None; nothing is removed or started, and the relaunch row clears the runner and starts the job |
 | `queued` while Batch still holds the job id | 500 | The runner is removed; no VM starts |
 | `queued` for a job cancelled while its VM was created | 200 | The idle runner is removed and the VM deleted |
 | `completed` with both labels | 200 | The runner's Batch job is deleted |
 | Another event, another action, or other labels | 200 | None |
 
-If Batch refuses the job, the runner is removed from GitHub and the delivery fails with 500. If that removal fails too, the API logs `review runner <name> has no VM and stays registered` and the delivery still reports Batch's error. A redelivery of that event then finds the runner's name taken with no Batch job, fails with 500 and starts nothing, because the API cannot tell that leftover from a launch another delivery is still making. A Batch job that can no longer run this job (it failed, was cancelled, succeeded on another job, or is being cancelled or deleted) fails the redelivery the same way, since nothing will run it, and only re-running the job helps there. For a missing Batch job the way out is to re-run the job (a new job gets a new runner) or remove the runner in the repository's settings and redeliver. GitHub does not send a failed delivery again, so that job waits until someone re-runs it or redelivers the event from the App's Advanced page.
+If Batch refuses the job, the runner is removed from GitHub and the delivery fails with 500. If that removal fails too, the API logs `review runner <name> has no VM and stays registered` and the delivery still reports Batch's error. A redelivery of that event then finds the runner's name taken with no Batch job, fails with 500 and starts nothing, because the API cannot tell that leftover from a launch another delivery is still making. A Batch job that can no longer run this job (it failed, was cancelled, succeeded on another job, or is being cancelled or deleted) fails the redelivery the same way, since nothing will run it. GitHub does not send a failed delivery again; the relaunch row clears that runner and starts the job ([A lost delivery](#a-lost-delivery)), and until then re-running the job also starts it (a new attempt gets a new runner).
 
 The route does its work before it answers, so GitHub's delivery log shows whether a runner started. The web relay and GitHub both stop waiting after 10 seconds; a start slower than that is logged by GitHub as failed even when the VM does start.
 
 The route serves every repository the App is installed on. Until 2026-11-18 that was this repository alone; it is also installed on `harbor-workspace`, `deep-alert-triage`, `teleprompter` and (2026-11-20) `macmanage`, each of which runs its own copy of the two review plugins in its `plugins/` folder ([Other repositories](code-review-plugin.md)). This repository's Actions access is `none` (set 2026-11-19), so none of them calls its actions. An installed repository whose workflows ask for none of these labels starts nothing. The one-job configuration is in the Batch job's plain environment until the job is deleted, readable by project members who can read Batch jobs: Batch's secret variables name Secret Manager versions, and the VM's account reads no secret.
+
+## A lost delivery
+
+GitHub sends a job's `queued` delivery once. From 2026-11-23 02:39 to 2026-11-24 09:00, 90 of 1,025 review jobs waited ten minutes or more with no runner, and none of them had a registered runner, so each lost launch ended before a runner and a VM both existed. Why the deliveries were lost is not known: reading that needs the App's delivery log, which is the principal's.
+
+The worker's one reconcile loop recovers them with the registry row `review-runner-relaunch` (`JobService.relaunch_review_runners`, every five minutes, kind `OUTSIDE_SYSTEM`). The row exists only while `runner_settings` finds all five settings below and the Batch lane's project and region, the same check that keeps the route answering 404. Each pass (`relaunch_waiting`) does the following:
+
+- It lists every repository the App is installed on, then in each repository the workflow runs GitHub reports as `queued` or `in_progress`. A run whose first job finished is in progress while its review job waits.
+- It skips a run that lists no pull request. GitHub lists a run's pull requests only while they are open, so a job on a closed or merged pull request is left alone, and GitHub drops it after 24 hours. Both review workflows cancel a run when the pull request gets a newer push, so a job still waiting is its pull request's newest.
+- It launches each job that carries both labels, still waits and was queued more than `RELAUNCH_AFTER` (five minutes) ago, through the same `launch` the route uses. On 2026-11-24, 167 served jobs started a median 1.8 minutes and at most 3.4 minutes after queueing.
+- A runner name GitHub already holds is handled first. If its Batch job is missing or can no longer run the job, the pass removes the idle runner. With no Batch job left it launches the job in the same pass. Otherwise it deletes the Batch job, and a later pass launches once Batch frees the id. A Batch job left holding the id after `launch` took its own runner back (a late delivery's VM) is deleted the same way. A busy runner, or a Batch job that is queued, scheduled or running for a held runner, is left alone.
+- It retires each idle `review-runner-*` runner whose job has completed, removing the runner and deleting its Batch job. That covers a `completed` delivery that was lost or found nothing to remove.
+
+One job's failure skips none of the others: the pass raises once at the end, and its `housekeeping` log line reads `result=error:RuntimeError` with the runners named in the error. A delivery that arrives while a pass launches the same job registers against a held name and starts nothing, so the job gets one runner.
 
 ## The runner image
 

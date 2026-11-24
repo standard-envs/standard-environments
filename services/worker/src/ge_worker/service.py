@@ -180,6 +180,7 @@ from ge_api.services.plugin_runs import (
     parties_active,
     route_price,
 )
+from ge_api.services.review_runners import connected, relaunch_waiting, runner_settings
 from ge_api.services.run_group_retries import (
     AutomaticRetryBatchResult,
     schedule_automatic_run_group_retries,
@@ -8072,6 +8073,17 @@ class JobService:
             proxy=self._services.litellm_proxy,
         )
         return len(changed)
+
+    async def relaunch_review_runners(self) -> int:
+        """Start the runner of each review job whose queued delivery GitHub lost, and
+        retire runners their ended jobs left; the count started."""
+        settings = self._services.settings
+        configured = runner_settings(get_api_settings(), settings.gcpbatch)
+        if configured is None:
+            return 0
+        app_id, key, _secret, shape = configured
+        async with connected(app_id, key, shape, settings) as (github, batch):
+            return await relaunch_waiting(github, batch, shape, datetime.now(UTC))
 
     async def sync_workos_identities(self) -> int:
         """Drain WorkOS deletions, then fill profiles; a failure logs ERROR."""

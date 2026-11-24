@@ -608,7 +608,10 @@ default; not scheduled at 0), which runs `sync_harness_releases` so a launch's
 harness-version freeze pins the newest npm release, the trigger renewal
 (`plugin-trigger-renew`, daily, only where `plugin_trigger_project` is set), which runs
 `renew_plugin_triggers` to call each triggered plugin's `[trigger] renew` (Gmail's watch lasts
-7 days), and the round registry
+7 days), the review-runner relaunch (`review-runner-relaunch`, every 5 minutes, only while the
+review-runner App's settings are set), which runs `relaunch_review_runners` to start a review job
+whose `queued` delivery GitHub lost and retire runners their ended jobs left
+(`okf/architectures/review-runners.md`), and the round registry
 (`round-registry`, every 5 minutes), which
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md). The compute usage, display preparation and CLI listing
