@@ -14,6 +14,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.orm import selectinload
+from test_direct_cli_gateway import MODEL, _own_key, _submit
 
 from ge_api.db.tables import (
     EndpointModel,
@@ -1575,6 +1576,46 @@ async def test_a_self_hosted_judge_without_the_gateway_is_refused(
     assert (
         await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission)) == 0
     )
+
+
+async def test_an_own_key_cli_order_with_a_self_hosted_judge_keeps_the_refusal(
+    client: httpx.AsyncClient, session, task, api_app, tmp_path
+) -> None:
+    """The own-key redirect never gives the agent key a gateway judge alias (TM-26)."""
+    endpoint = await _connected_endpoint(client, api_app)
+    judge_alias = next(
+        m["gateway_alias"] for m in endpoint["models"] if m["model_id"] == "gemma-4-2b"
+    )
+
+    class Judge:
+        async def post(self, url, *, headers, json_body):
+            content = '{"verdict": "pass", "reason": "READY"}'
+            return 200, json.dumps(
+                {"choices": [{"message": {"content": content}}]}
+            ).encode()
+
+    api_app.state.judge_transport = Judge()
+    certified = await client.post(
+        f"/settings/endpoints/{endpoint['endpoint_id']}/models/{judge_alias}/certify-judge",
+        headers=as_user("dev-contributor"),
+    )
+    assert certified.status_code == 200, certified.text
+    credential = await _own_key(api_app, session, tmp_path)
+
+    refused = await _submit(
+        client,
+        task,
+        credential,
+        [("goose", MODEL)],
+        agent_options={"reasoning_effort": "high"},
+        env={"REWARDKIT_JUDGE": f"openai/{judge_alias}"},
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert "a self-hosted judge requires the platform gateway route" in refused.text
+    for table in (JobSubmission, JobGatewayRoute):
+        count = sa.select(sa.func.count()).select_from(table)
+        assert await session.scalar(count) == 0
 
 
 async def _self_hosted_grading_source(

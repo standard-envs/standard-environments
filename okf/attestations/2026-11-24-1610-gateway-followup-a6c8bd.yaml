@@ -1,0 +1,56 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/1610-gateway-followup"
+  at: "2026-11-24T13:08:32.390853Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key redirect block in jobs.py (submit_task_job) and the two edited paragraphs against it: judge-riding orders drop to direct, an active gateway replay skips the ceiling check, model_effort stays direct. Did not re-read the rest of either note."
+  details: "Redirect keeps the direct route's judge refusal (TM-26) and answers an active gateway replay without a second ceiling check."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/1610-gateway-followup"
+  at: "2026-11-24T13:08:32.390853Z"
+  kind: reread
+  status: pass
+  method: "Read the own-key redirect block in jobs.py (submit_task_job) and the two edited paragraphs against it: judge-riding orders drop to direct, an active gateway replay skips the ceiling check, model_effort stays direct. Did not re-read the rest of either note."
+  details: "Redirect keeps the direct route's judge refusal (TM-26) and answers an active gateway replay without a second ceiling check."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/1610-gateway-followup"
+  at: "2026-11-24T13:15:25.373943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for own-key, redirect, _own_key_gateway_model, gateway_route, TM-26, self-hosted judge and run-setup-agent-cli-route; the hits describe campaign starts, plugin run routes and worker admission, not the submit-time CLI redirect. Did not read the rest of each note."
+  details: "Attestation only: run-submission.md or run-setup.json, which these notes depend on, changed the own-key CLI redirect text; nothing here describes that redirect."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/1610-gateway-followup"
+  at: "2026-11-24T13:15:25.373943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for own-key, redirect, _own_key_gateway_model, gateway_route, TM-26, self-hosted judge and run-setup-agent-cli-route; the hits describe campaign starts, plugin run routes and worker admission, not the submit-time CLI redirect. Did not read the rest of each note."
+  details: "Attestation only: run-submission.md or run-setup.json, which these notes depend on, changed the own-key CLI redirect text; nothing here describes that redirect."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/1610-gateway-followup"
+  at: "2026-11-24T13:15:25.373943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for own-key, redirect, _own_key_gateway_model, gateway_route, TM-26, self-hosted judge and run-setup-agent-cli-route; the hits describe campaign starts, plugin run routes and worker admission, not the submit-time CLI redirect. Did not read the rest of each note."
+  details: "Attestation only: run-submission.md or run-setup.json, which these notes depend on, changed the own-key CLI redirect text; nothing here describes that redirect."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/1610-gateway-followup"
+  at: "2026-11-24T13:15:25.373943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for own-key, redirect, _own_key_gateway_model, gateway_route, TM-26, self-hosted judge and run-setup-agent-cli-route; the hits describe campaign starts, plugin run routes and worker admission, not the submit-time CLI redirect. Did not read the rest of each note."
+  details: "Attestation only: run-submission.md or run-setup.json, which these notes depend on, changed the own-key CLI redirect text; nothing here describes that redirect."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/1610-gateway-followup"
+  at: "2026-11-24T13:15:25.373943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for own-key, redirect, _own_key_gateway_model, gateway_route, TM-26, self-hosted judge and run-setup-agent-cli-route; the hits describe campaign starts, plugin run routes and worker admission, not the submit-time CLI redirect. Did not read the rest of each note."
+  details: "Attestation only: run-submission.md or run-setup.json, which these notes depend on, changed the own-key CLI redirect text; nothing here describes that redirect."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/1610-gateway-followup"
+  at: "2026-11-24T13:15:25.373943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for own-key, redirect, _own_key_gateway_model, gateway_route, TM-26, self-hosted judge and run-setup-agent-cli-route; the hits describe campaign starts, plugin run routes and worker admission, not the submit-time CLI redirect. Did not read the rest of each note."
+  details: "Attestation only: run-submission.md or run-setup.json, which these notes depend on, changed the own-key CLI redirect text; nothing here describes that redirect."
