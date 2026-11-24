@@ -100,5 +100,12 @@ def test_runner_contract_check_requires_one_completed_verdict(
             command.downgrade(config, PARENT)
             with engine.begin() as connection:
                 connection.execute(contradictory)
+            with (
+                pytest.raises(sa.exc.IntegrityError, match=CHECK_NAME),
+                engine.begin() as connection,
+            ):
+                connection.execute(
+                    update.values(checked_at=None, digest=digest, reason=None)
+                )
         finally:
             engine.dispose()
