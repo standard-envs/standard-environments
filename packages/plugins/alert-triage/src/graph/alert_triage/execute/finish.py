@@ -194,23 +194,23 @@ def report(out: Path, *, state: Literal["ready", "needs_you"], rounds: int, note
     """Record how the review rounds ended on the published pull request; `ready` needs one."""
     path = out / OUTCOME
     last = Outcome.model_validate_json(path.read_text()) if path.exists() else Outcome(state="needs_you")
-    url = last.pr_url
-    if state == "ready" and url is None:
-        raise ValueError("ready needs a published pull request: run `finish publish` first")
-    if state == "ready" and last.state == "needs_you":
-        if last.marker_failed:
-            raise ValueError("the last publish's Error-Group marker was not updated: republish to record it")
-        raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
-    if state == "ready" and (marker := error_group_marker(out)) is not None:
-        # Do not trust `outcome.json` alone: the PR must carry deploy's trailing marker.
-        assert url is not None
-        current = _gh(Path.cwd(), "pr", "view", url, "--json", "body")
-        if current.returncode != 0:
-            raise ValueError(f"gh pr view body failed: {redact(current.stderr.strip())}")
-        found = TRAILING_MARKER.search(json.loads(current.stdout).get("body") or "")
-        expected = marker.removeprefix("Error-Group:").strip()
-        if found is None or found[1] != expected:
-            raise ValueError("the pull request does not carry this run's Error-Group marker: republish")
+    if state == "ready":
+        url = last.pr_url
+        if url is None:
+            raise ValueError("ready needs a published pull request: run `finish publish` first")
+        if last.state == "needs_you":
+            if last.marker_failed:
+                raise ValueError("the last publish's Error-Group marker was not updated: republish to record it")
+            raise ValueError("the last publish failed, so its fix never went up: fix it and publish again")
+        if (marker := error_group_marker(out)) is not None:
+            # Do not trust `outcome.json` alone: the PR must carry deploy's trailing marker.
+            current = _gh(Path.cwd(), "pr", "view", url, "--json", "body")
+            if current.returncode != 0:
+                raise ValueError(f"gh pr view body failed: {redact(current.stderr.strip())}")
+            found = TRAILING_MARKER.search(json.loads(current.stdout).get("body") or "")
+            expected = marker.removeprefix("Error-Group:").strip()
+            if found is None or found[1] != expected:
+                raise ValueError("the pull request does not carry this run's Error-Group marker: republish")
     return _write(
         out,
         last.model_copy(update={"state": state, "rounds": rounds, "note": redact(note), "marker_failed": False}),
