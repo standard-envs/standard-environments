@@ -12,3 +12,10 @@
   status: pass
   method: "Read okf/architectures/docs-authoring.md in full (lines 1-146) against services/api/src/ge_api/docs_seed/campaigns.json and verified test_docs_seed_content.py and test_owner_keys_copy.py pass; no authoring/import/target claim in docs-authoring.md moved."
   details: "Update Scored tasks rule in services/api/src/ge_api/docs_seed/campaigns.json for returned-score reuse before paid launch."
+- note: "okf/architectures/campaigns.md"
+  by: "agent1/eq-campaign-c1-returned-score"
+  at: "2026-11-24T04:19:18.085445Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sections of okf/architectures/campaigns.md (claim, bind fence, event chain, reconcile) against campaigns.py (_hold_open, _preclaim_returned, _claim_launch_bind, _release_after_late_score, _bind), campaign_cells.py (hold_campaigns, follow_jobs, returned_finished_tiles, adopt_returned_tiles_locked, readopt_open_returned, finished_cells) and campaign_reconcile.py (_readopt_returned); did not re-read the unchanged sections."
+  details: "Split the C1 paragraphs into plain sentences with every identifier kept; follow_jobs holds campaigns before tile locks, and the re-adopt predicate equals finished_cells' rule since eligible trials are always class scored."
