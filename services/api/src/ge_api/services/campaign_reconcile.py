@@ -10,7 +10,6 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
-from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.clock import database_now
@@ -25,12 +24,12 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyze_stats import mark_dataset_boards
 from ge_api.services.campaign_cells import (
-    CARRIED_GRADE_COLUMNS,
     CELL_COLUMNS,
     NOT_COMPARABLE,
     follow_carried,
     follow_new_versions,
     hold_campaigns,
+    lost_carries,
     open_cell,
     readopt_open_returned,
     recompute_cells,
@@ -41,7 +40,7 @@ from ge_api.services.campaign_expiry import expire_due_campaigns
 from ge_api.services.campaigns import adopt_scored
 from ge_api.services.dataset_groups import lock_dataset_groups, publish_campaign_group
 from ge_api.services.lock_order import lock_campaigns
-from ge_api.services.visibility import carried_tile, carried_trial_clause
+from ge_api.services.visibility import carried_tile
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -112,43 +111,9 @@ async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
 async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
     """Follow each carried tile whose trial stops counting or may no longer hold a
     tile, as a regrade event would: a purge or a visibility change never reaches it."""
-    held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
-    counted = sa.exists().where(
-        TrialOutcome.trial_id == CampaignTask.trial_id,
-        TrialOutcome.authoritative,
-        TrialOutcome.eligible,
-        TrialOutcome.score_reward.is_not(None),
-    )
     rows = (
         await session.execute(
-            sa.select(
-                CampaignTask.campaign_id,
-                CampaignTask.task_id,
-                graded.trial_id.label("graded_trial"),
-                graded.job_id.label("graded_job"),
-                graded.eligible.label("graded_eligible"),
-                graded.score_reward.label("graded_reward"),
-                graded.finished_at.label("graded_at"),
-                graded.evaluation_config_digest.label("graded_digest"),
-                held.evaluation_config_digest.label("held_digest"),
-                *CARRIED_GRADE_COLUMNS,
-            )
-            .join(Campaign, Campaign.campaign_id == CampaignTask.campaign_id)
-            .outerjoin(held, held.trial_id == CampaignTask.trial_id)
-            .outerjoin(
-                graded,
-                sa.and_(
-                    graded.root_trial_id == held.root_trial_id, graded.authoritative
-                ),
-            )
-            .outerjoin(Trial, Trial.trial_id == graded.trial_id)
-            # `Trial` is the graded outcome's trial: the held one whenever `counted`.
-            .where(
-                carried_tile(),
-                CampaignTask.trial_id.is_not(None),
-                ~sa.and_(counted, carried_trial_clause(Campaign.custom_benchmark_id)),
-            )
-            .with_for_update(of=CampaignTask, skip_locked=True)
+            lost_carries().with_for_update(of=CampaignTask, skip_locked=True)
         )
     ).all()
     return await follow_carried(session, rows, now) if rows else set()

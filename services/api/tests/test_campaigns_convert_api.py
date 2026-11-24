@@ -34,6 +34,7 @@ from test_round_completion_api import (
 
 from ge_api.db.tables import (
     Campaign,
+    CampaignFollowAsk,
     CampaignTask,
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -635,6 +636,7 @@ async def test_sweep_repairs_a_stale_carry_before_completing_on_an_expired_claim
 ) -> None:
     """Repair a stale carry before expiry can complete its campaign."""
     from run_groups_api_support import _versioned_codex_launch
+    from test_campaign_follow_asks import _fail_once
     from test_campaign_reconcile import _stray_claim
     from test_campaign_returned_scores import _committed_sessions
 
@@ -676,8 +678,15 @@ async def test_sweep_repairs_a_stale_carry_before_completing_on_an_expired_claim
         expired_task, outside_trial = expired.task_id, trial.trial_id
 
     if hide:
-        await _hide(client, older)
+        # The hide's commit follows its carry, so only a failed follow leaves it stale.
+        with monkeypatch.context() as failing:
+            _fail_once(failing, campaign_cells, "follow_jobs")
+            await _hide(client, older)
     async with factory() as sweep:
+        if hide:
+            hidden = await sweep.get_one(Task, older)
+            asks = await sweep.scalars(sa.select(CampaignFollowAsk.family_names))
+            assert [hidden.name] in list(asks)
         assert (await _carried(sweep, campaign_id, newer)).state == "finished"
         assert (await sweep.get_one(Campaign, UUID(campaign_id))).status in (
             campaign_cells.LIVE_STATUSES

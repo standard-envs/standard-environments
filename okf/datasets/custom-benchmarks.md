@@ -351,7 +351,11 @@ domain and every capability, joined by commas. The detail header lists every dom
 Library and on the Community page, and the same switch inside Start A Campaign picks either kind of
 benchmark; each Community card the viewer can launch that holds a task offers Start A Campaign too.
 A campaign on a published benchmark pins its members at start, and unpublishing, archiving or
-deleting the benchmark ends it ([campaigns](../architectures/campaigns.md)). The detail page shows a
+deleting the benchmark ends it ([campaigns](../architectures/campaigns.md)). Removing a member
+(`set_member_order`) reopens, in that commit, every live campaign's carried tile whose trial
+counted only through this benchmark's publication of it, this benchmark's own campaign included
+(2026-11-24). A repository import's sync (`replace_owned_tasks`) runs as a contributor, which a
+published benchmark refuses, so it never drops such a member. The detail page shows a
 `community` chip and the owner; an admin's
 menu holds Publish to Community or Unpublish from Community. Neither the card nor the detail menu offers
 Share on a published benchmark, because every signed-in account already reads it; grants made before

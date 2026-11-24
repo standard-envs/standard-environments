@@ -21,8 +21,8 @@ FOLLOW_SUBJECT = "queue:campaign-follows"
 
 
 async def finish_ask(session: AsyncSession, ask_id: int) -> None:
-    """Lock one ask, follow its jobs and recount its campaigns as the drain does, then
-    delete it in the caller's transaction; a second finisher waits, then skips it."""
+    """Lock one ask, follow its jobs and families, recount its campaigns as the drain
+    does and delete it, in the caller's transaction; a second finisher waits, skips."""
     ask = await session.get(CampaignFollowAsk, ask_id, with_for_update=True)
     if ask is None:
         return
@@ -30,7 +30,12 @@ async def finish_ask(session: AsyncSession, ask_id: int) -> None:
     # Review finding shown invalid: no *extra* is kept. It locks FOR UPDATE only for its
     # caller's later lock in that same transaction (`custom_benchmarks`), and this
     # transaction has no such caller; its recount then takes the drain's own order.
-    moved = await follow_jobs(session, ask.job_ids) if ask.job_ids else set()
+    families = set(zip(ask.family_orgs, ask.family_names, strict=True))
+    moved = (
+        await follow_jobs(session, ask.job_ids, families=families)
+        if ask.job_ids or families
+        else set()
+    )
     campaigns = moved | set(ask.campaign_ids)
     if campaigns:
         await recount_campaigns(session, campaigns)

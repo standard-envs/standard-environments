@@ -97,7 +97,8 @@ PROJECT_QUEUED = "score projection of queued changes"
 #: serialization failure; any other error is a bug, recorded on the queue row.
 TRANSIENT_ATTEMPTS = 3
 #: Set while a drain (`DRAINING_KEY`) or `project_before_locks` (`SETTLING_KEY`) runs,
-#: so their steps settle nothing; `DEFER_KEY` holds the jobs a drain leaves its caller.
+#: so their steps settle nothing; `DEFER_KEY` holds the jobs and family-wide families
+#: a drain leaves its caller.
 DRAINING_KEY = "score_draining"
 SETTLING_KEY = "score_settling"
 DEFER_KEY = "score_deferred"
@@ -871,6 +872,7 @@ async def skip_unscored(
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_rebuild import request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.campaign_cells import follow_queued_jobs
 
     try:
         async with session.begin_nested():
@@ -892,6 +894,8 @@ async def skip_unscored(
             # no trial or job, so no account's run is behind this family-wide mark.
             if owners := await mark_family_boards(session, skipped):
                 request_rebuilds(session, owners, cause="score_data")
+            # As the drain does, the skipped task changes follow their carried tiles.
+            await follow_queued_jobs(session, (), families=skipped)
     except LockOrderError:
         raise
     except Exception as exc:
@@ -955,13 +959,13 @@ async def project_pending(session: AsyncSession) -> None:
 
 async def project_before_locks(
     session: AsyncSession, owners: Collection[UUID] = (), *, defer: bool = False
-) -> set[UUID]:
+) -> tuple[set[UUID], set[tuple[str, str]]]:
     """Project queued families and settled asks before a path marks or locks campaigns;
-    *owners* join the owner lock, *defer* returns the jobs the caller follows."""
+    *owners* join the owner lock, *defer* returns the jobs and families to follow."""
     # Imported here because the run-ends module reaches this one through the boards.
     from ge_api.services.run_ends import ask_settled_now
 
-    deferred: set[UUID] = set()
+    deferred: tuple[set[UUID], set[tuple[str, str]]] = (set(), set())
     if session.info.get(DRAINING_KEY) or session.info.get(SETTLING_KEY):
         return deferred
     session.info[SETTLING_KEY] = True
@@ -1353,8 +1357,12 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
     # It restarts whole and sorted, so it cannot deadlock, and rows stamped here would
     # leave the skipped and asked marks below without their owner locks.
     await lock_family_owners(session, boards)
-    failed += await _mark_skipped(session, skipped) if skipped else 0
+    unmarked = await _mark_skipped(session, skipped) if skipped else 0
+    failed += unmarked
     projected = tally.projected
+    # A family-wide row (a task change) names no job, so its carries follow by family.
+    # Skipped families follow too: a returned fork's carried run sits under the fork.
+    changed: set[tuple[str, str]] = set() if unmarked else set(skipped)
     for (org, name), plan in plans.items():
         ids = [row.queue_id for row in plan.rows]
         error = errors.get((org, name)) or await _isolated(
@@ -1362,17 +1370,22 @@ async def _drain(session: AsyncSession, queued: Sequence[Any], tally: _Tally) ->
         )
         if error is None:
             projected |= plan.jobs
+            if any(row.job_id is None for row in plan.rows):
+                changed.add((org, name))
             continue
         failed += 1
         await _fail(session, ids, f"{org}/{name}", error)
     tally.looped = time.monotonic()
     DRAIN_BOARD_TIMING.set(None)
     await ask_settled_now(session)
+    # Review finding shown invalid: `repoint_members` is the only caller that reads the
+    # deferred pair, and mypy types `project_before_locks`'s tuple at every call site.
     if (held := session.info.get(DEFER_KEY)) is not None:
-        held |= projected
+        held[0].update(projected)
+        held[1].update(changed)
         return failed
     with _lap(laps, "campaign"):
-        await follow_queued_jobs(session, projected)
+        await follow_queued_jobs(session, projected, families=changed)
     with _lap(laps, "comparisons"):
         await follow_comparisons(session, projected)
     return failed

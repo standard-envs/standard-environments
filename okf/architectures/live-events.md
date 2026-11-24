@@ -309,8 +309,9 @@ long. Nothing on the page subscribes to it.
 
 A campaign follow that fails after its score commits leaves an ask the same way (revision
 `c2f0a5b1d7e3`, 2026-11-24, `okf/architectures/campaigns.md`). The score's commit appends
-one row to `campaign_follow_asks`, and the row's trigger sends `queue:campaign-follows`. The
-worker's control consumer `campaign_follows` then follows and recounts each ask in its own
+one row to `campaign_follow_asks`, naming its jobs, task families (revision `c3a9e4f1b726`)
+and moved campaigns, and the row's trigger sends `queue:campaign-follows`. The worker's
+control consumer `campaign_follows` then follows and recounts each ask in its own
 commit and deletes it. A failed pass keeps its ask until the backoff retry, and a start or
 reconnect drains what waits. The consumer has no stale-row pass, because every ask is already
 a stored row. Nothing on the page subscribes to it.
