@@ -91,9 +91,12 @@ async def test_interrupted_ready_pin_recovers_its_old_followers(
     assert f"job-{follower.job_id}" in client.woken
 
 
-@pytest.mark.parametrize("drain_before_release", [True, False])
+@pytest.mark.parametrize(
+    ("drain_before_release", "release_fails"),
+    [(True, False), (False, False), (True, True)],
+)
 async def test_ready_pin_handoff_is_harmless_around_release(
-    lane, sessions, monkeypatch, drain_before_release
+    lane, sessions, monkeypatch, drain_before_release, release_fails
 ) -> None:
     """A pin's ask does not repeat a probe or rearm an already released group."""
     lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
@@ -143,6 +146,25 @@ async def test_ready_pin_handoff_is_harmless_around_release(
             assert released.runner_image_held_at is None
             assert released.runner_image_retry_at is None
         assert await lane.service.drain_held_image_handoffs() == 1
+        if release_fails:
+            [armed] = await _rows(sessions, [follower.job_id])
+            assert armed.runner_image_retry_at is not None
+            assert armed.due_at == armed.runner_image_retry_at
+            monkeypatch.setattr(
+                lane.service,
+                "_release_held_group",
+                AsyncMock(side_effect=RuntimeError("release failed")),
+            )
+            proceed.set()
+            with pytest.raises(RuntimeError, match="release failed"):
+                await asyncio.wait_for(head_task, timeout=10)
+            [after_failure] = await _rows(sessions, [follower.job_id])
+            assert after_failure.runner_image_retry_at == armed.runner_image_retry_at
+            assert after_failure.due_at == armed.due_at
+            await activities.wake_due()
+            assert f"job-{follower.job_id}" in client.woken
+            assert len(lane.runner.inspections) == probes
+            return
         if not drain_before_release:
             [after_drain] = await _rows(sessions, [follower.job_id])
             assert after_drain.runner_image_held_at is None
@@ -531,7 +553,9 @@ async def test_successful_head_release_wakes_dispatcher_on_commit(
             )
         )
         await session.commit()
-    snapshots: list[bool] = []
+    [before] = await _rows(sessions, [head])
+    group = _held_image_group_of(before)
+    snapshots: list[tuple[bool, bool]] = []
     sync_engine = sa.create_engine(
         sessions.kw["bind"].url.set(drivername="postgresql+psycopg")
     )
@@ -544,8 +568,19 @@ async def test_successful_head_release_wakes_dispatcher_on_commit(
                     JobSubmission.runner_image_held_at, JobSubmission.look_at
                 ).where(JobSubmission.job_id == follower)
             ).one()
+            ask_visible = connection.scalar(
+                sa.select(
+                    sa.exists().where(
+                        HeldImageHandoffAsk.deployment == lane.service.deployment,
+                        HeldImageHandoffAsk.group_key == group,
+                    )
+                )
+            )
             snapshots.append(
-                row.runner_image_held_at is None and row.look_at is not None
+                (
+                    ask_visible,
+                    row.runner_image_held_at is None and row.look_at is not None,
+                )
             )
 
     wake = Mock(side_effect=read_release)
@@ -555,8 +590,8 @@ async def test_successful_head_release_wakes_dispatcher_on_commit(
         assert await lane.service.prepare_wait(head, "run-1") is False
     finally:
         sync_engine.dispose()
-    assert wake.called
-    assert all(snapshots)
+    assert wake.call_count == 2
+    assert snapshots == [(True, False), (True, True)]
     [after] = await _rows(sessions, [follower])
     assert after.runner_image_held_at is None
     assert after.look_at is not None
