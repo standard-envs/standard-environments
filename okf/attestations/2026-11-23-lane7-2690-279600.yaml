@@ -1,0 +1,21 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/lane7-2690"
+  at: "2026-11-23T21:20:39.072062Z"
+  kind: reread
+  status: pass
+  method: "Reread the manual billing lookup (line 1056) against infra/main-vm/last-release.sh payload: an exact successful release is used first, otherwise the newest successful release whose payload.alembic_head matches the head that commit's own release recorded. NOT reread: the rest of okf/runbooks/main-vm.md and the workflows."
+  details: "When the migration commit has no successful release, payload returns the newest successful release that recorded the same alembic head. The sentence matches that lookup. A release with a different head is still refused."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/lane7-2690"
+  at: "2026-11-23T21:51:48.515442Z"
+  kind: reread
+  status: pass
+  method: "Reread the manual billing lookup (line 1056) and the billing-alert rerun sentences (lines 1142 and 1144) against infra/main-vm/last-release.sh (payload is exact; billing-digest falls back to the same alembic head) and .github/workflows/deploy.yml line 178 (a rollback calls payload with the commit). superseded in scripts/deploy_decide.py returns false when the commit is the latest successful release. NOT reread: the rest of okf/runbooks/main-vm.md and the other workflows."
+  details: "The manual lookup is billing-digest, and payload stays the rollback's own release. jq -er with pipefail stops a missing billing_job from printing null. A rerun of the latest successful release is not described as skipped. The confirm sentence includes a Deploy that failed before the billing step."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/lane7-2690"
+  at: "2026-11-23T22:28:07.363914Z"
+  kind: reread
+  status: pass
+  method: "Reread the billing-alert confirm sentence against scripts/deploy_decide.py superseded and deploy.yml lines 161-164, which pass newest-sha as a second --last. NOT reread: the rest of okf/runbooks/main-vm.md and the other workflows."
+  details: "The confirm sentence names a newer attempt as well as the latest successful release, which is the skip deploy.yml already performs."

@@ -1,0 +1,35 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/watch-takeover-2655-followup"
+  at: "2026-11-23T14:26:29.141484Z"
+  kind: reread
+  status: pass
+  method: "Reread the manual billing lookup in the Compute usage metering paragraph (line 1056) against infra/main-vm/last-release.sh lines 1-10, which require GITHUB_REPOSITORY (the :? expansion exits unless it is set). NOT reread: the rest of okf/runbooks/main-vm.md and the workflows, which this PR does not touch."
+  details: "The manual last-release.sh payload lookup now sets GITHUB_REPOSITORY=davidbzyk/general-environments, because the script exits unless that variable names the repository. No other sentence changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/watch-takeover-2655-followup"
+  at: "2026-11-23T14:30:08.800759Z"
+  kind: reread
+  status: pass
+  method: "Reread the manual billing lookup (line 1056) and the billing-alert paragraph (line 1138, now four paragraphs) against infra/main-vm/last-release.sh (GITHUB_REPOSITORY is required by its :? expansion; schema-sha prints the commit whose migrations the database holds; payload exits 1 when no successful release is recorded for the commit) and the Deploy skip rules in deploy.yml and scripts/deploy_decide.py. NOT reread: the rest of okf/runbooks/main-vm.md and the other workflows."
+  details: "The manual digest lookup now uses schema-sha and pipes payload through jq -r .billing_job, and names the GITHUB_REPOSITORY requirement. The billing-alert paragraph is split at the recovery and confirm steps. Its closing advice now reruns Deploy only when the release is not already carried by the latest successful one, otherwise it sets the image by hand."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/watch-takeover-2655-followup"
+  at: "2026-11-23T14:38:58.155640Z"
+  kind: reread
+  status: pass
+  method: "Reread the manual digest lookup (line 1056) and the paused-Migrate sentence (line 1138) against infra/main-vm/last-release.sh (schema-sha; payload with a commit reads only that commit's successful production Deployment and exits 1 when there is none), migrate-database.yml's decision (migrate=false when no migration changed since the applied head, lines 81-88), and deploy_decide.py pending_decision. Ran the old and new lookup against a stub that fails schema-sha (scratchpad, not committed). NOT reread: the rest of the runbook and the other workflows."
+  details: "The lookup now stops when schema-sha fails instead of letting an empty commit select the latest release, and it says the lookup reads only that commit's release. The re-dispatch advice now applies only while main's tip has no successful release. Design gap (a later release with the same head is not found) is a needs-human residual on PR 2690, not fixed in the runbook."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/watch-takeover-2655-followup"
+  at: "2026-11-23T14:47:32.531300Z"
+  kind: reread
+  status: pass
+  method: "Reread the Migrate-to-Deploy sentence (line 1140) against .github/workflows/deploy.yml (the pending step: workflow_dispatch and workflow_run paths, the retry flag from newest-state) and scripts/deploy_decide.py pending_decision (returns no release when nothing deployable changed since the last successful release, and a release when the newest attempt did not succeed). NOT reread: the rest of the runbook and other workflows."
+  details: "The sentence said Migrate's success releases the tip; it now says Deploy releases the tip only on a deployable change since the last successful release or a failed newest attempt, and otherwise skips it. Re-dispatching Migrate does nothing once the tip is released and its migrations are unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/watch-takeover-2655-followup"
+  at: "2026-11-23T14:53:59.361783Z"
+  kind: reread
+  status: pass
+  method: "Reread the Migrate-to-Deploy sentence (line 1140) against scripts/deploy_decide.py pending_decision: it returns a release when no successful release is on record (not since), when deployable paths changed since the last successful release, or when retry is set; otherwise it skips. The sentence previously omitted the no-release-on-record case. NOT reread: the rest of the runbook and other workflows."
+  details: "The sentence now lists the first-release case: Deploy releases the tip when no successful release is on record, as well as on a deployable change or a failed newest attempt. Thread qNJ (Devin) named the omitted case."

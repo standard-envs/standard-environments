@@ -2,10 +2,10 @@
 # The newest successful production release among GitHub Deployments (KTD9), the one for
 # <commit>, the newest attempt's state or commit, the commit whose migrations the database holds,
 # or one Deployment's state.
-# Usage: last-release.sh sha | payload [<commit>] | newest-state | newest-sha | schema-sha | state <id>
+# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | state <id>
 set -euo pipefail
 
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | newest-state | newest-sha | schema-sha | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | schema-sha | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -33,6 +33,49 @@ newest_success() {
     [[ -z "${3:-}" || "${deployment#*:}" == "$3" ]] || continue
     state="$(state_of "${deployment%%:*}")" || return 1
     if [[ "${state}" == success ]]; then
+      echo "${deployment}"
+      return 0
+    fi
+  done
+}
+
+# The alembic head $1's own release recorded, successful or not. A 404 is empty
+# (nothing recorded); any other read error returns 1.
+commit_head() {
+  local listed deployment head captured
+  listed="$(gh api --paginate \
+    "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=100" \
+    --jq '.[] | "\(.id):\(.sha)"')" || return 1
+  for deployment in ${listed}; do
+    [[ "${deployment#*:}" == "$1" ]] || continue
+    if captured="$(gh api "repos/${repo}/deployments/${deployment%%:*}" \
+      --jq '.payload.alembic_head // empty' 2>&1)"; then
+      head="${captured}"
+    elif [[ "${captured}" == *'HTTP 404'* ]]; then
+      head=""
+    else
+      printf '%s\n' "${captured}" >&2
+      return 1
+    fi
+    if [[ -n "${head}" ]]; then
+      echo "${head}"
+      return 0
+    fi
+  done
+}
+
+# `<id>:<sha>` of the newest successful release whose payload records alembic head $1.
+success_with_head() {
+  local listed deployment state head
+  listed="$(gh api --paginate \
+    "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=100" \
+    --jq '.[] | "\(.id):\(.sha)"')" || return 1
+  for deployment in ${listed}; do
+    state="$(state_of "${deployment%%:*}")" || return 1
+    [[ "${state}" == success ]] || continue
+    head="$(gh api "repos/${repo}/deployments/${deployment%%:*}" \
+      --jq '.payload.alembic_head // empty')" || return 1
+    if [[ "${head}" == "$1" ]]; then
       echo "${deployment}"
       return 0
     fi
@@ -76,7 +119,19 @@ fi
 
 # Only deploy.yml's own Deployments carry this task; Actions also makes payload-less
 # ones (task "deploy") for every job that names the environment.
+if [[ "${mode}" == billing-digest && -z "${want}" ]]; then
+  echo "usage: last-release.sh billing-digest <commit>" >&2
+  exit 2
+fi
 release="$(newest_success production "&task=main-vm-release${want:+&sha=${want}}" "${want}")"
+if [[ -z "${release}" && "${mode}" == billing-digest ]]; then
+  # A failed release. A later success with the same head has a compatible image.
+  # `payload` does not do this: a rollback reads that commit's own release.
+  recorded="$(commit_head "${want}")" || exit 1
+  if [[ -n "${recorded}" ]]; then
+    release="$(success_with_head "${recorded}")" || exit 1
+  fi
+fi
 if [[ -z "${release}" ]]; then
   # No release on record: `sha` answers empty, so the first deploy ships everything.
   [[ "${mode}" == sha ]] && exit 0
