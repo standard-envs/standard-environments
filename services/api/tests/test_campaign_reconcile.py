@@ -36,11 +36,15 @@ from ge_api.db.tables import (
     ScoreRefreshQueue,
 )
 from ge_api.services import campaign_cells, score_projection
-from ge_api.services.campaign_reconcile import ABANDONED_AFTER, reconcile_campaigns
+from ge_api.services.campaign_reconcile import (
+    ABANDONED_AFTER,
+    _publish,
+    reconcile_campaigns,
+)
 from ge_api.services.completed_rounds import membership_digest
 from ge_api.services.dataset_groups import COMMUNITY_KEY
 from ge_api.services.group_owners import dataset_owner
-from ge_api.testing import as_user, drain_score_queue
+from ge_api.testing import as_user, drain_score_queue, statement_log
 from ge_core.ports.runner import RunStatus
 
 OTHER_DIGEST = "sha256:" + "6" * 64
@@ -536,6 +540,21 @@ async def test_a_campaign_of_two_digests_publishes_nothing(
     assert await _community(session, await _dataset_id(session, started)) is None
 
 
+async def test_a_campaign_of_two_harness_versions_publishes_nothing(
+    client, session, users, fake_catalogs
+) -> None:
+    """One digest on two harness versions is still two setups, so nothing publishes."""
+    started, jobs = await _campaign(client, session, fake_catalogs, total=2)
+    await _land(session, jobs[0], version="0.156.1")
+    await _land(session, jobs[1], version=EARLIER_VERSION)
+
+    assert await reconcile_campaigns(session) == 0
+
+    campaign = await _fresh_campaign(session, started)
+    assert campaign.published_at is None
+    assert "more than one setup" in campaign.publish_error
+
+
 @pytest.mark.parametrize(
     "task_fact",
     [{"source_build": True}, {"continues": True}],
@@ -587,6 +606,68 @@ async def test_one_pass_costs_the_same_over_many_campaigns(
     sa.event.remove(engine, "before_cursor_execute", record)
 
     assert len(statements) == one
+
+
+async def _held_campaign(
+    client, session, dataset_id, run, version: str, *, split: bool
+) -> dict:
+    """Start a campaign on *version* and land both tasks: split across two setups, or
+    blocked on a score the leaderboard cannot count yet."""
+    started = await _start(
+        client,
+        dataset_id,
+        {**run, "harness_versions": {"codex": version}},
+        key=version,
+    )
+    first, second = [
+        await session.get(JobSubmission, cell.job_id)
+        for cell in await _cells(session, started["campaign_id"])
+    ]
+    await _land(session, first, reward=1.0, version=version)
+    if split:
+        await _land(session, second, version=version, digest=OTHER_DIGEST)
+    else:
+        await _land(session, second, reward=1.0, version=version, configured=False)
+    return started
+
+
+async def test_unchanged_blocked_and_split_campaigns_cost_a_fixed_read(
+    client, session, users, fake_catalogs
+) -> None:
+    """A pass over blocked and split campaigns that nothing changed runs the same reads
+    for two as for three, and takes no lock, writes nothing and commits nothing."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=2)
+    await _held_campaign(client, session, dataset_id, run, "0.156.1", split=False)
+    split = await _held_campaign(
+        client, session, dataset_id, run, EARLIER_VERSION, split=True
+    )
+    assert await reconcile_campaigns(session) == 0
+    assert (await _fresh_campaign(session, split)).publish_error is not None
+
+    async def one_pass() -> tuple[list[str], int]:
+        """The statements of `_publish` but the savepoints', and its commits."""
+        with statement_log(session) as log:
+            assert await _publish(session, datetime.now(UTC)) == 0
+        return (
+            [s for s in log if "SAVEPOINT" not in s],
+            sum(s.startswith("RELEASE") for s in log),
+        )
+
+    two, two_commits = await one_pass()
+    await _held_campaign(client, session, dataset_id, run, "0.154.0", split=False)
+    assert await reconcile_campaigns(session) == 0
+    three, three_commits = await one_pass()
+
+    # The session fixture turns a commit into a savepoint release, so a commit added per
+    # unchanged campaign adds statements and fails this test.
+    assert len(three) == len(two)
+    assert (two_commits, three_commits) == (0, 0)
+    locking = ("FOR UPDATE", "FOR NO KEY UPDATE", "pg_advisory")
+    assert not [
+        s
+        for s in two + three
+        if not s.lstrip().startswith("SELECT") or any(k in s for k in locking)
+    ]
 
 
 async def _hand_back(session, started: dict, ordinal: int = 0, **columns) -> None:

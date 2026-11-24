@@ -687,15 +687,9 @@ async def session(engine) -> AsyncIterator[AsyncSession]:
         await transaction.rollback()
 
 
-@pytest.fixture
-async def users(session: AsyncSession) -> dict[str, str]:
-    """The four dev principals, as rows.
-
-    `ge_core.adapters.DEFAULT_FIXTURES` provides these as principals; foreign
-    keys need them as users too. The ids match exactly, because a test that
-    authenticates as `dev-contributor` and writes rows owned by someone else
-    would pass while proving nothing.
-    """
+async def seed_dev_users(session: AsyncSession) -> None:
+    """Add the dev principals' user, capability and contributor rows to *session*, for
+    the `users` fixture and for a test that seeds a database of its own."""
     from ge_api.db.tables import Contributor, User, UserCapability
 
     session.add_all(
@@ -734,6 +728,18 @@ async def users(session: AsyncSession) -> dict[str, str]:
         ]
     )
     await session.flush()
+
+
+@pytest.fixture
+async def users(session: AsyncSession) -> dict[str, str]:
+    """The four dev principals, as rows.
+
+    `ge_core.adapters.DEFAULT_FIXTURES` provides these as principals; foreign
+    keys need them as users too. The ids match exactly, because a test that
+    authenticates as `dev-contributor` and writes rows owned by someone else
+    would pass while proving nothing.
+    """
+    await seed_dev_users(session)
     return {
         "contributor": "dev-contributor",
         "reviewer": "dev-reviewer",

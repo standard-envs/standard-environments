@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta
+from typing import Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
@@ -38,8 +39,9 @@ from ge_api.services.campaign_cells import (
     recount_campaigns,
 )
 from ge_api.services.campaigns import adopt_scored, contributor_ref, hold_campaigns
-from ge_api.services.dataset_groups import publish_campaign_group
+from ge_api.services.dataset_groups import lock_dataset_groups, publish_campaign_group
 from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.lock_order import lock_campaigns
 from ge_api.services.visibility import carried_tile, carried_trial_clause
 from ge_core.ports.runner import RunStatus
 
@@ -51,6 +53,9 @@ ABANDONED_AFTER = timedelta(minutes=15)
 _FINISHED_JOB = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 _NOT_PUBLISHED = "this campaign's tasks ran under more than one setup"
 _PUBLISH_FAILED = "the leaderboard group could not be saved"
+_State = Literal["ineligible", "blocked", "split", "ready"]
+#: A campaign's one setup: its digest and (harness, version, provider, model).
+_Setup = tuple[str, tuple[str, str, str, str]]
 
 
 async def _repair_cells(session: AsyncSession) -> set[UUID]:
@@ -230,24 +235,17 @@ async def _readopt_returned(session: AsyncSession, now: datetime) -> set[UUID]:
     return {campaign_id for campaign_id, _ in adopted}
 
 
-async def _publish(session: AsyncSession, now: datetime) -> int:
-    """Publish each complete campaign of one setup, each in its own commit; a split or
-    a failed save is recorded for the board and tried next pass."""
-    due = list(
-        await session.scalars(
-            sa.select(Campaign)
-            .where(Campaign.status == "complete", Campaign.published_at.is_(None))
-            .order_by(Campaign.completed_at)
-        )
-    )
-    if not due:
-        return 0
-    due_ids = uuid_array(c.campaign_id for c in due)
+async def _classify(
+    session: AsyncSession, ids: list[UUID]
+) -> dict[UUID, tuple[_State, _Setup | None]]:
+    """Whether each of *ids* can publish, from two reads across all of them: which hold
+    a score marked not comparable, and which setups each one's trials ran under."""
+    ids_array = uuid_array(ids)
     marked = set(
         await session.scalars(
             sa.select(CampaignTask.campaign_id)
             .where(
-                CampaignTask.campaign_id == sa.any_(due_ids),
+                CampaignTask.campaign_id == sa.any_(ids_array),
                 CampaignTask.state == "finished",
                 CampaignTask.last_failure == NOT_COMPARABLE,
             )
@@ -255,15 +253,8 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
         )
     )
     config = Trial.evaluation_config
-    identities: dict[UUID, set[tuple[str, tuple[str, str, str, str]]]] = {}
-    for (
-        campaign_id,
-        digest,
-        harness,
-        version,
-        provider,
-        model_name,
-    ) in await session.execute(
+    seen: dict[UUID, set[_Setup]] = {}
+    for campaign_id, digest, harness, version, provider, model in await session.execute(
         sa.select(
             CampaignTask.campaign_id,
             Trial.evaluation_config_digest,
@@ -273,50 +264,157 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
             config["model_name"].astext,
         )
         .join(Trial, Trial.trial_id == CampaignTask.trial_id)
-        .where(CampaignTask.campaign_id == sa.any_(due_ids))
+        .where(CampaignTask.campaign_id == sa.any_(ids_array))
         .distinct()
     ):
-        identities.setdefault(campaign_id, set()).add(
-            (digest, (harness, version, provider, model_name))
+        seen.setdefault(campaign_id, set()).add(
+            (digest, (harness, version, provider, model))
         )
-    published = 0
-    for campaign in due:
+    states: dict[UUID, tuple[_State, _Setup | None]] = {}
+    for campaign_id in ids:
+        setups = seen.get(campaign_id, set())
+        models = {model for _, model in setups}
+        digests = {digest for digest, _ in setups}
         # Publishing now would leave a finished task's score out of the round; the
         # board counts the marked tiles itself, so waiting is not stored as an error.
-        if campaign.campaign_id in marked:
-            if campaign.publish_error is not None:
-                campaign.publish_error = None
-                await session.commit()
-            continue
-        seen = identities.get(campaign.campaign_id, set())
-        models = {model for _, model in seen}
+        if campaign_id in marked:
+            states[campaign_id] = ("blocked", None)
         # One setup is one digest: image kind and continuation follow each task and
         # are outside a round's identity (`ROUND_EXCLUDED_PATHS`, 2026-11-12).
-        if len(models) != 1 or len({digest for digest, _ in seen}) != 1:
-            campaign.publish_error = _NOT_PUBLISHED
-            await session.commit()
-            continue
-        model = models.pop()
-        try:
-            # A custom benchmark's leaderboard pools its run groups by membership, so
-            # its campaign saves no group; a dataset's Community group needs one.
-            if campaign.dataset_id is not None:
-                async with session.begin_nested():
-                    group_id = await publish_campaign_group(
-                        session, campaign.dataset_id, model
-                    )
-                    if group_id is not None:
-                        await mark_dataset_boards(
-                            session, campaign.dataset_id, {group_id}
-                        )
-        except Exception:
-            logger.exception("campaign %s failed to publish", campaign.campaign_id)
-            campaign.publish_error = _PUBLISH_FAILED
+        elif len(models) != 1 or len(digests) != 1:
+            states[campaign_id] = ("split", None)
         else:
-            campaign.published_at = now
-            campaign.publish_error = None
-            published += 1
+            states[campaign_id] = ("ready", (digests.pop(), models.pop()))
+    return states
+
+
+async def _read(
+    session: AsyncSession, campaign_id: UUID
+) -> tuple[Campaign | None, _State, _Setup | None]:
+    """The campaign, read past a stale copy, and whether it can publish: complete and
+    unpublished, no score marked not comparable, one setup across its tasks."""
+    campaign = await session.get(Campaign, campaign_id, populate_existing=True)
+    if (
+        campaign is None
+        or campaign.status != "complete"
+        or campaign.published_at is not None
+    ):
+        return campaign, "ineligible", None
+    state, setup = (await _classify(session, [campaign_id]))[campaign_id]
+    return campaign, state, setup
+
+
+def _next_error(state: _State, *, failed: bool, current: str | None) -> str | None:
+    """The publish error the board shows next for a campaign not stamped: set, cleared
+    or, for an ineligible one or a ready one that did not fail, left as *current*."""
+    if state == "blocked":
+        return None
+    if state == "split":
+        return _NOT_PUBLISHED
+    return _PUBLISH_FAILED if failed and state == "ready" else current
+
+
+def _record(campaign: Campaign | None, state: _State, *, failed: bool) -> None:
+    """Store, or clear, the publish error the board shows for a campaign not stamped."""
+    if campaign is not None:
+        campaign.publish_error = _next_error(
+            state, failed=failed, current=campaign.publish_error
+        )
+
+
+async def _stage_group(
+    session: AsyncSession, dataset_id: UUID, model: tuple[str, str, str, str]
+) -> None:
+    """Add a campaign's setup to its dataset's Community group and mark the boards."""
+    group_id = await publish_campaign_group(session, dataset_id, model)
+    if group_id is not None:
+        await mark_dataset_boards(session, dataset_id, {group_id})
+
+
+async def publish_campaign(
+    session: AsyncSession, campaign_id: UUID, now: datetime
+) -> bool:
+    """Publish one campaign: stage its group and marks, lock its row, recheck and stamp
+    it in one commit; True only for the call that stamped it."""
+    dataset_id = await session.scalar(
+        sa.select(Campaign.dataset_id).where(Campaign.campaign_id == campaign_id)
+    )
+    savepoint: AsyncSessionTransaction | None = None
+    staged: _Setup | None = None
+    failed = False
+    # A custom benchmark's leaderboard pools its run groups by membership, so its
+    # campaign saves no group; a dataset's group is staged before the campaign lock.
+    if dataset_id is not None:
+        await lock_dataset_groups(session, dataset_id)
+        _, _, staged = await _read(session, campaign_id)
+        if staged is not None:
+            savepoint = await session.begin_nested()
+            try:
+                await _stage_group(session, dataset_id, staged[1])
+            except Exception:
+                logger.exception("campaign %s failed to publish", campaign_id)
+                await savepoint.rollback()
+                savepoint, failed = None, True
+    # FOR NO KEY UPDATE, not the key share `hold_campaigns` takes: a second publisher
+    # waits here and rereads `published_at` set, so it stamps nothing.
+    await lock_campaigns(session, [campaign_id])
+    campaign, state, setup = await _read(session, campaign_id)
+    # Ready only under the lock stages no group, and marks cannot be taken after the
+    # campaign lock (`lock_order`), so it waits one pass.
+    ready = state == "ready" and not failed and (dataset_id is None or setup == staged)
+    if campaign is not None and ready:
+        if savepoint is not None:
+            await savepoint.commit()
+        campaign.published_at = now
+        campaign.publish_error = None
         await session.commit()
+        return True
+    # The rollback frees the row lock, but the group lock holds to this commit and only
+    # the stamp above writes `published_at`, so no one stamps before `_record` commits.
+    if savepoint is not None:
+        await savepoint.rollback()
+    _record(campaign, state, failed=failed)
+    await session.commit()
+    return False
+
+
+async def _publish(session: AsyncSession, now: datetime) -> int:
+    """Publish each campaign the batched read finds ready, under its own row lock and
+    commit; a blocked or split one is written only when its error text changes."""
+    due = list(
+        await session.scalars(
+            sa.select(Campaign)
+            .where(Campaign.status == "complete", Campaign.published_at.is_(None))
+            .order_by(Campaign.completed_at)
+        )
+    )
+    if not due:
+        return 0
+    states = await _classify(session, [campaign.campaign_id for campaign in due])
+    ready: list[UUID] = []
+    for campaign in due:
+        state, _ = states[campaign.campaign_id]
+        if state == "ready":
+            ready.append(campaign.campaign_id)
+            continue
+        error = _next_error(state, failed=False, current=campaign.publish_error)
+        if error != campaign.publish_error:
+            # The write waits only for a publisher's commit; `published_at IS NULL` then
+            # skips a campaign stamped since the sort, so none keeps this error.
+            await session.execute(
+                sa.update(Campaign)
+                .where(
+                    Campaign.campaign_id == campaign.campaign_id,
+                    Campaign.published_at.is_(None),
+                )
+                .values(publish_error=error)
+            )
+            await session.commit()
+    published = 0
+    # A ready campaign publishes once and leaves `due`; `publish_campaign` rereads it
+    # under the group lock because the sort above was taken before any lock.
+    for campaign_id in ready:
+        published += await publish_campaign(session, campaign_id, now)
     return published
 
 
