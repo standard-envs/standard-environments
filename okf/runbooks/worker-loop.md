@@ -1323,12 +1323,11 @@ Held runner-image heads, grouped by deployment, identity and exact pinned digest
 (or unpinned), carry `runner_image_retry_at`, a database-clock one-shot deadline.
 The dispatcher logs `held runner image wake delivered job-<id>
 source=deadline due=<time>` when its due pass signals a held head at that deadline;
-look-triggered wakes, including recovery looks, log `source=look` and the old sweep logs
-`source=compatibility_sweep`. A successful head logs `held runner image group released
+look-triggered wakes, including recovery looks, log `source=look`; an old in-flight
+housekeeping request can still log `source=compatibility_sweep`. A successful head logs `held runner image group released
 head=<id> followers=<count>` after commit; each signalled follower still waiting on
-an image logs `runner image wake delivered job-<id>`. Use those lines to verify the
-deadline and release paths before the separate removal of `held-preparation-retry`;
-the existing 30-second row remains during rollout and recovers unarmed successors.
+an image logs `runner image wake delivered job-<id>`. The recurring
+`held-preparation-retry` row is removed; its handler remains for old in-flight requests.
 Cancellation or a missing workflow transfers the earlier retry to the next head.
 An owned pending registration with a retry follows registered holds in that group and
 can inherit the departing head's deadline before its registration finishes.
@@ -1337,11 +1336,11 @@ own delivery deadline. A preparation failure or identity change commits an owed
 handoff; the dispatcher's start or wake pass drains it and arms an unarmed head
 before due delivery. A busy group or locked head keeps its asks while other groups
 proceed; a successful release wakes the dispatcher after commit. Its existing reconcile wake
-recovers a lost signal and the sweep stays for rollout. An ordinary cancellation
-transfers the timer without an extra probe; a crash or mixed-version departure can
-cause at most one early probe per unarmed handoff, which main would arm at the next sweep.
-An unconfirmed NOT_FOUND leaves the owner for orphan reconciliation; the sweep can
-recover an unarmed successor only after the vanished owner is released.
+recovers a lost signal; under default settings it runs every 30 s (three 10 s ticks).
+An ordinary cancellation transfers the timer without an extra probe.
+After a crash the committed ask arms an unarmed successor on a dispatcher pass; a departure
+without an ask relies on startup recovery.
+An unconfirmed NOT_FOUND leaves the owner for orphan reconciliation to release.
 
 A missing or invalid runner publication key is isolated to its image lane during
 control startup and admission. The controller retains the last selected SQL policy.

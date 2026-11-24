@@ -1,0 +1,84 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T12:44:48.781571Z"
+  kind: reread
+  status: pass
+  method: "Read held-image deadlines, dispatcher recovery, reconcile registry and retained-handler passages against schedules.py, service.py, activities.py and the Temporal workflows."
+  details: "Remove the recurring held-preparation row while retaining deadline delivery, dispatcher nudge and the old in-flight housekeeping handler."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/agent5"
+  at: "2026-11-24T12:44:48.781571Z"
+  kind: reread
+  status: pass
+  method: "Read held-image deadlines, dispatcher recovery, reconcile registry and retained-handler passages against schedules.py, service.py, activities.py and the Temporal workflows."
+  details: "Remove the recurring held-preparation row while retaining deadline delivery, dispatcher nudge and the old in-flight housekeeping handler."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T12:44:48.781571Z"
+  kind: reread
+  status: pass
+  method: "Read held-image deadlines, dispatcher recovery, reconcile registry and retained-handler passages against schedules.py, service.py, activities.py and the Temporal workflows."
+  details: "Remove the recurring held-preparation row while retaining deadline delivery, dispatcher nudge and the old in-flight housekeeping handler."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/agent5"
+  at: "2026-11-24T12:46:51.553017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for held-preparation, runner-image, handoff, retry_held_preparation, held-image and dispatcher deadline; no matches. The full notes were not read."
+  details: "The dispatcher scheduling change adds no in-app guide feature or capacity-accounting rule."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/agent5"
+  at: "2026-11-24T12:46:51.553017Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for held-preparation, runner-image, handoff, retry_held_preparation, held-image and dispatcher deadline; no matches. The full notes were not read."
+  details: "The dispatcher scheduling change adds no in-app guide feature or capacity-accounting rule."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/agent5"
+  at: "2026-11-24T13:05:12.794176Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for fail-fast and Docker daemon: run-submission mentions a fail-fast sibling in the retry rule; the other two have no matching run-group fail-fast text. Full notes were not read."
+  details: "run_groups.py adds only a review comment; the fail-fast and retry behavior is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/agent5"
+  at: "2026-11-24T13:05:12.794176Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for fail-fast and Docker daemon: run-submission mentions a fail-fast sibling in the retry rule; the other two have no matching run-group fail-fast text. Full notes were not read."
+  details: "run_groups.py adds only a review comment; the fail-fast and retry behavior is unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/agent5"
+  at: "2026-11-24T13:05:12.794176Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for fail-fast and Docker daemon: run-submission mentions a fail-fast sibling in the retry rule; the other two have no matching run-group fail-fast text. Full notes were not read."
+  details: "run_groups.py adds only a review comment; the fail-fast and retry behavior is unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T13:05:36.555878Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed held-image crash-recovery passages against the committed-ask drain, startup recovery and retained housekeeping handler in service.py, activities.py and dispatcher.py."
+  details: "Replace the unsupported early-probe wording with the actual recovery paths."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T13:05:36.555878Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed held-image crash-recovery passages against the committed-ask drain, startup recovery and retained housekeeping handler in service.py, activities.py and dispatcher.py."
+  details: "Replace the unsupported early-probe wording with the actual recovery paths."
+- note: "okf/architectures/live-events.md"
+  by: "codex/agent5"
+  at: "2026-11-24T13:10:31.454030Z"
+  kind: reread
+  status: pass
+  method: "Read the updated default nudge cadence against WorkerSettings.poll_interval_seconds, schedules.tick and reconcile_input."
+  details: "Record the default three 10-second ticks without changing the configuration."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/agent5"
+  at: "2026-11-24T13:10:31.454030Z"
+  kind: reread
+  status: pass
+  method: "Read the updated default nudge cadence against WorkerSettings.poll_interval_seconds, schedules.tick and reconcile_input."
+  details: "Record the default three 10-second ticks without changing the configuration."

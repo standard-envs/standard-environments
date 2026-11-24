@@ -880,8 +880,7 @@ authorization and durable evidence rules.
    except one older than its pinned-image inspection window; within the same identity,
    it keeps its exact run and digest. An authorized pinned head with an active
    inspection window probes.
-   The dispatcher delivers that wake; the existing `held-preparation-retry` row
-   remains during rollout to recover an unarmed successor. Cancellation and a lost
+   The dispatcher delivers that wake without a recurring held-retry row. Cancellation and a lost
    workflow transfer the earlier retry in the departure transaction. An unarmed
    successor inherits any later delivery due; an armed one keeps its own delivery due.
    A preparation failure or identity change records an owed handoff in the departure
@@ -889,14 +888,14 @@ authorization and durable evidence rules.
    drains the asks under each group's lock before due delivery; it arms an unarmed
    head now and leaves an armed head untouched. A busy group or row-locked head keeps
    its asks for a later pass while other groups proceed; a successful release wakes
-   the dispatcher after commit. The existing reconcile wake recovers a lost signal; the retained
-   sweep covers rollout. Normal cancellation transfers the
-   timer atomically and adds no probe here. A crash or mixed-version departure that
-   leaves an unarmed successor can cause at most one early probe per departure; main
-   arms it on the next sweep.
-   A NOT_FOUND wake leaves its owner for orphan reconciliation to confirm and release;
-   the sweep can recover an unarmed successor only after that owner is released.
-   A release after production evidence removes that polling row. The one numeric image wait left is the 10 s
+   the dispatcher after commit. The existing reconcile wake recovers a lost signal;
+   under default settings it runs every 30 s (three 10 s ticks).
+   Normal cancellation transfers the timer atomically and adds no probe here; after
+   a crash the committed ask arms an unarmed successor on a dispatcher pass. A departure
+   without an ask relies on startup recovery.
+   A NOT_FOUND wake leaves its owner for orphan reconciliation to confirm and release.
+   Old in-flight housekeeping requests can still call the retained compatibility handler.
+   The one numeric image wait left is the 10 s
    `PREPARATION_RETRY_SECONDS` backoff of a launch that met a pending image, batched by the
    dispatcher's due pass. Job status and cancellation reads are also repeated by other
    worker activities. Image-build cancellation waits on subject events. CLI model listing

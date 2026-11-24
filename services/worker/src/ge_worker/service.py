@@ -3085,6 +3085,7 @@ class JobService:
             self.deployment, requests, retain=retained
         ):
             await self._authorize_held_preparations()
+            # A policy change marks one head per held group once, by design.
             await self.mark_looks(await self.held_preparation_heads())
 
     async def _selected_runner_policy(
@@ -6631,7 +6632,7 @@ class JobService:
             await session.commit()
             if departed:
                 assert held_in is not None
-                # A crash here leaves recovery to startup, events or the retained sweep.
+                # The committed ask and next dispatcher pass recover a crash here.
                 async with self._sessionmaker() as handoff:
                     await self._lock_held_preparation_group(handoff, held_in)
                     await self._arm_held_group(handoff, held_in, old_retry, old_due)
@@ -6970,7 +6971,6 @@ class JobService:
                 JobSubmission.runner_image_held_at.asc().nulls_last(),
                 # Review: a first-registering pending head keeps its own retry;
                 # registration sets a future due and departure arms its successor.
-                # Main also loses the inherited retry when both rows are pending.
                 JobSubmission.job_id,
             )
             .limit(1)
