@@ -457,9 +457,11 @@ async def adopt_returned_locked(
     }
 
 
-async def readopt_open_returned(session: AsyncSession, now: datetime) -> set[UUID]:
-    """Finish open returned tiles of live campaigns whose own run groups scored them,
-    skipping locked rows; caller already holds `hold_campaigns`."""
+async def readopt_open_returned(
+    session: AsyncSession, now: datetime, campaign_ids: Collection[UUID] | None = None
+) -> set[UUID]:
+    """Finish open returned tiles their own run groups scored in live campaigns
+    (*campaign_ids*, else all), skipping locked rows; caller holds the campaigns."""
     # Review finding shown invalid: a scored trial the leaderboard cannot count yet is
     # adopted on purpose (owner's rule, 2026-11-11: a campaign's own scored run always
     # counts), and the claim it restores is the one its group's launch already passed.
@@ -472,6 +474,13 @@ async def readopt_open_returned(session: AsyncSession, now: datetime) -> set[UUI
                 CampaignTask.return_count > 0,
                 Campaign.status.in_(LIVE_STATUSES),
                 _returned_scored_exists(),
+                *(
+                    ()
+                    if campaign_ids is None
+                    else (
+                        CampaignTask.campaign_id == sa.any_(uuid_array(campaign_ids)),
+                    )
+                ),
             )
             .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
             .with_for_update(of=CampaignTask, skip_locked=True)

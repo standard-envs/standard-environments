@@ -692,7 +692,7 @@ async def test_returned_tile_outcomes_regrades_outsiders_and_all_restored(
         headers=as_user(OTHER),
     )
     assert none_left.status_code == 409, none_left.text
-    assert "no open task in this range; 0 still open" in none_left.json()["detail"]
+    assert none_left.json()["detail"] == "this campaign is complete"
     [c0, c1_restored, c2] = await _cells(session, started["campaign_id"])
     assert (c1_restored.state, c1_restored.reward) == ("finished", 0.4)
     assert (await _fresh_campaign(session, started)).status == "complete"

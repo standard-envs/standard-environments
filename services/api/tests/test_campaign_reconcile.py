@@ -785,6 +785,46 @@ async def test_a_join_reuses_its_campaigns_returned_score_before_launch(
     assert board["score_so_far"] == pytest.approx(0.375)
 
 
+async def test_a_join_restores_its_groups_returned_score_before_an_outside_carry(
+    client, session, users, fake_catalogs
+) -> None:
+    """A configured score the campaign's own group left on an open returned tile goes
+    back to that group and contributor on the next join, as the sweep restores it."""
+    dataset_id, run = await _bench(client, session, fake_catalogs, count=3)
+    started = await _start(client, dataset_id, run, last=1)
+    await session.execute(
+        sa.update(Campaign)
+        .where(Campaign.campaign_id == UUID(started["campaign_id"]))
+        .values(status="open", fired_at=sa.func.now())
+    )
+    await session.commit()
+    cells = await _cells(session, started["campaign_id"])
+    job = await session.get(JobSubmission, cells[0].job_id)
+    # Scored, then handed back, as when a score commits during its tile's hand-back.
+    trial = await _land(session, job, reward=0.25)
+    await _hand_back(session, started, ordinal=0, last_failure="failed")
+    [before_join, kept] = await _cells(session, started["campaign_id"])
+    assert (before_join.state, before_join.return_count) == ("open", 1)
+
+    join_run = await _other_run(client, session, run)
+    response = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(join_run, 0, 2, "join-restore-first"),
+        headers=as_user(OTHER),
+    )
+    assert response.status_code == 202, response.text
+    assert response.json()["claimed"] == 1
+
+    [restored, _, _] = await _cells(session, started["campaign_id"])
+    assert (restored.state, restored.reward) == ("finished", 0.25)
+    assert (restored.trial_id, restored.job_id) == (trial.trial_id, job.job_id)
+    assert restored.group_id == UUID(started["group_id"])
+    assert (restored.contributor_user_id, restored.contributor_ref) == (
+        USER,
+        kept.contributor_ref,
+    )
+
+
 async def test_a_handed_back_task_someone_took_again_stays_theirs(
     client, session, users, fake_catalogs
 ) -> None:

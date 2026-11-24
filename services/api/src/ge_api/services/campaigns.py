@@ -58,6 +58,7 @@ from ge_api.services.campaign_cells import (
     follow_new_versions,
     hold_campaigns,
     open_cell,
+    readopt_open_returned,
     recount_campaigns,
     returned_finished_tiles,
 )
@@ -1622,8 +1623,11 @@ async def join_campaign(
 
     if prime is not None:
         await prime(join.run, campaign.status == "filling", can_price)
-    # A task scored outside the campaign since the last sweep is not claimed again.
-    if await adopt_scored(session, {campaign_id}):
+    # A task scored outside the campaign since the last sweep is not claimed again. As
+    # in the sweep, a returned task its own group scored is restored before that carry.
+    await hold_campaigns(session, {campaign_id})
+    restored = await readopt_open_returned(session, datetime.now(UTC), {campaign_id})
+    if await adopt_scored(session, {campaign_id}) | restored:
         await recount_campaigns(session, {campaign_id})
         await session.commit()
     result, _ = await _claim_launch_bind(
