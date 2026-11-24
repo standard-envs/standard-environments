@@ -330,6 +330,9 @@ async def test_resumed_agent_group_observer_completes_under_slot_owner_lock(
         return handle.model_copy(update={"external_ref": job.external_ref})
 
     service._runner_status = phase_status
+    # Review (2026-11-24), shown invalid: HANG_GUARD_S is the shared hang
+    # guard for awaited work, not a projection budget. PROJECTION_HANG_S is
+    # absent from the tree. The observer uses this guard on purpose.
     assert await asyncio.wait_for(
         service.poll_once(job_id, "group-owner"), timeout=HANG_GUARD_S
     )

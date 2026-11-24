@@ -1249,6 +1249,9 @@ async def test_automatic_retry_defers_to_group_serialized_competing_paths(
         )
         assert group is not None
         async with factory.begin() as retry:
+            # Review (2026-11-24), shown invalid: manual and cancel share
+            # this one wait_for. The deadline belongs to that call, and the
+            # [manual] reruns cover the line both parameters use.
             result = await asyncio.wait_for(
                 schedule_automatic_run_group_retries(
                     retry, now=datetime.now(UTC), limit=10
