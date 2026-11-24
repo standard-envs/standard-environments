@@ -1973,7 +1973,7 @@ async def test_a_launch_that_cannot_reach_task_storage_answers_503(
     }
 
 
-async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_probe(
+async def test_gcpbatch_submit_never_starts_the_registry_liveness_probe(
     client, session, users, api_app, monkeypatch, tmp_path
 ) -> None:
     """Submit finishes with the registry probe never started: the liveness check is
@@ -2026,6 +2026,9 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
     api_app.state.image_liveness = blocked_liveness
     request = _request(dataset_id, tasks, key="gcpbatch-slow-liveness")
     request["run"]["sandbox"] = {"provider": "gcpbatch"}
+    # Review finding shown invalid: no warm-up or drains are needed. They take the
+    # session, not the app, so never reach `image_liveness`, and a cold submit that
+    # starts the probe still fails this test (checked by mutating submit_group).
     post = asyncio.create_task(
         client.post("/run-groups", json=request, headers=as_user(USER))
     )
@@ -2034,6 +2037,9 @@ async def test_gcpbatch_submit_returns_promptly_with_a_slow_registry_liveness_pr
         # The probe blocks until released, so the POST finishing first proves submit
         # never waits on it.
         await asyncio.wait({post, probe_started}, return_when=asyncio.FIRST_COMPLETED)
+        # Review finding shown invalid: a probe task started inside submit sets `called`
+        # before the POST ends (checked by mutating submit_group). No timeout on
+        # purpose: a hung POST hangs any API test alike, and a cap needs an incident.
         assert post.done() and not probe_called.is_set(), "submit started the probe"
         response = post.result()
         assert response.status_code == 202, response.text
