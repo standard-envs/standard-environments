@@ -353,6 +353,8 @@ def _returned_scored_exists() -> sa.Exists:
             Trial.job_id == RunGroupAttemptExecution.job_id,
             TrialOutcome.root_trial_id == Trial.trial_id,
             TrialOutcome.authoritative,
+            # An eligible trial is always class `scored` (`counted_trial`), so this
+            # is the rule `_attempts` finishes a cell on, and adopts nothing more.
             TrialOutcome.score_reward.is_not(None),
             sa.or_(TrialOutcome.eligible, TrialOutcome.outcome_class == "scored"),
         )
