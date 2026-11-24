@@ -138,7 +138,8 @@ from ge_core.taxonomy_evidence import (
 )
 
 _ClassifiedT = TypeVar("_ClassifiedT")
-# 2026-11-24: a stored digest that keeps moving is refetched twice, then refused.
+# 2026-11-24: publish held its session across GCS while PIDs 2713214 and
+# 1903195 made no progress. A moving digest is refetched twice, then refused.
 _MAX_STORED_MANIFEST_REFETCHES = 2
 
 SessionScope = Callable[[], AbstractAsyncContextManager[AsyncSession]]
@@ -1042,6 +1043,7 @@ class PostgresDatasetPublisher:
         async def _classification(
             _session: AsyncSession, final: PublicationPrecheck
         ) -> PublicationPrecheck:
+            """Return the classification this locked session already made."""
             return final
 
         return await self._open_classified(validated, _classification)
@@ -1124,12 +1126,16 @@ class PostgresDatasetPublisher:
             finished: list[tuple[int, StoredObject]] = []
 
             async def _upload_next() -> None:
+                """Put standalone objects until the shared iterator is empty."""
                 for index, item in pending:
                     finished.append((index, await self._upload_one_object(item)))
 
             try:
                 async with asyncio.TaskGroup() as group:
-                    for _ in range(self._storage.upload_concurrency):
+                    workers = min(
+                        self._storage.upload_concurrency, len(ordered_objects)
+                    )
+                    for _ in range(workers):
                         group.create_task(_upload_next())
             except BaseExceptionGroup as group_error:
                 raise _first_publication_error(group_error) from group_error
@@ -1395,6 +1401,7 @@ class PostgresDatasetPublisher:
         async def _write(
             session: AsyncSession, final: PublicationPrecheck
         ) -> ImportReport:
+            """Apply the locked license classification, or record a duplicate."""
             if final.duplicate:
                 dataset_id = final.dataset_id
                 status: Literal["accepted", "duplicate", "refused", "unsupported"] = (
@@ -1534,6 +1541,7 @@ class PostgresDatasetPublisher:
             async def _write(
                 session: AsyncSession, final: PublicationPrecheck
             ) -> ImportReport:
+                """Write the locked classification and its attempt receipt."""
                 diagnostic = None
                 if final.duplicate:
                     dataset_id = final.dataset_id

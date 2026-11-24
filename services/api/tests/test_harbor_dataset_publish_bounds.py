@@ -47,6 +47,7 @@ def _revise_manifest(
     *,
     provenance_update: dict[str, Any],
 ) -> ValidatedDatasetImport:
+    """Return the same import with provenance replaced and the digest recomputed."""
     manifest = validated.manifest.model_copy(
         update={
             "provenance": validated.manifest.provenance.model_copy(
@@ -67,6 +68,7 @@ def _revise_manifest(
 
 
 def _relicensed(validated: ValidatedDatasetImport) -> ValidatedDatasetImport:
+    """Return the import with one license change and a new manifest digest."""
     return _revise_manifest(
         validated,
         provenance_update={
@@ -77,6 +79,8 @@ def _relicensed(validated: ValidatedDatasetImport) -> ValidatedDatasetImport:
 
 
 def _counting_scope(inner: SessionScope) -> SessionScope:
+    """Count how many publication sessions are open around the real scope."""
+
     @asynccontextmanager
     async def scope() -> AsyncIterator[AsyncSession]:
         token = _IN_SESSION.set(_IN_SESSION.get() + 1)
@@ -92,6 +96,7 @@ def _counting_scope(inner: SessionScope) -> SessionScope:
 def _publisher(
     session: AsyncSession, user_id: str, storage: ObjectStorage, scope: SessionScope
 ) -> PostgresDatasetPublisher:
+    """Build a publisher that may classify legacy imports on this session."""
     return PostgresDatasetPublisher(
         principal=admin_principal(user_id),
         storage=storage,
@@ -102,6 +107,8 @@ def _publisher(
 
 @dataclass
 class _BoundStorage:
+    """A store whose object puts block once the configured width is in flight."""
+
     manifest_digest: str
     upload_concurrency: int
     entered: int = 0
@@ -114,6 +121,7 @@ class _BoundStorage:
     async def put_bytes(
         self, data: bytes, *, content_type: str | None = None
     ) -> StoredObject:
+        """Store the manifest bytes under the digest the import already declared."""
         return StoredObject(
             digest=self.manifest_digest,
             size_bytes=len(data),
@@ -127,6 +135,7 @@ class _BoundStorage:
         expected_digest: str,
         content_type: str | None = None,
     ) -> StoredObject:
+        """Hold this put until the test releases every in-flight object."""
         del source
         self.entered += 1
         self.peak = max(self.peak, self.entered)
@@ -142,6 +151,7 @@ class _BoundStorage:
 async def test_standalone_put_file_stops_at_upload_concurrency(
     canonical_import: ValidatedDatasetImport, tmp_path: Path
 ) -> None:
+    """Seven standalone puts stay at the configured width of four."""
     bound = 4
     blob = tmp_path / "blob"
     blob.write_bytes(b"x")
@@ -184,9 +194,58 @@ async def test_standalone_put_file_stops_at_upload_concurrency(
     assert [item.digest for item in uploaded.objects] == expected
 
 
+async def test_standalone_workers_stop_at_the_object_count(
+    canonical_import: ValidatedDatasetImport, tmp_path: Path, monkeypatch
+) -> None:
+    """One standalone object starts one upload task, not one per configured slot."""
+    blob = tmp_path / "blob"
+    blob.write_bytes(b"x")
+    objects = (
+        ValidatedObjectSnapshot(
+            record=ObjectRecord(
+                digest=f"sha256:{1:064x}",
+                size_bytes=1,
+                content_type=None,
+                kind="blob",
+            ),
+            snapshot=blob,
+        ),
+    )
+    validated = replace(canonical_import, tasks=(), components=(), objects=objects)
+    storage = _BoundStorage(validated.manifest_digest, upload_concurrency=7)
+    storage.release.set()
+    started = 0
+    original = asyncio.TaskGroup.create_task
+
+    def create_task(self, coro, **kwargs):
+        nonlocal started
+        started += 1
+        return original(self, coro, **kwargs)
+
+    monkeypatch.setattr(asyncio.TaskGroup, "create_task", create_task)
+
+    @asynccontextmanager
+    async def _no_session() -> AsyncIterator[AsyncSession]:
+        raise AssertionError("upload opened a session")
+        yield  # pragma: no cover
+
+    publisher = PostgresDatasetPublisher(
+        principal=admin_principal(),
+        storage=storage,  # type: ignore[arg-type]
+        session_scope=_no_session,
+        allow_legacy_unclassified=True,
+    )
+    uploaded = await publisher.upload(
+        validated, PublicationPrecheck(duplicate=False, components=())
+    )
+    assert started == 1
+    assert [item.digest for item in uploaded.objects] == [objects[0].record.digest]
+
+
 async def _publication(
     session: AsyncSession, identity: tuple[str, str, str, str]
 ) -> CanonicalDatasetPublication:
+    """Load the publication row for this four-part identity."""
     name, version, kind, value = identity
     row = await session.scalar(
         sa.select(CanonicalDatasetPublication).where(
@@ -206,6 +265,7 @@ async def test_stored_manifest_fetch_waits_outside_the_session(
     session: AsyncSession,
     users: dict[str, str],
 ) -> None:
+    """The stored-manifest read waits while no publication session is open."""
     storage = valid_storage()
     first = await publisher_factory(storage).publish(canonical_import)
     assert first.status == "accepted"
@@ -249,6 +309,7 @@ async def test_stored_manifest_digest_changed_twice_is_refused(
     session: AsyncSession,
     users: dict[str, str],
 ) -> None:
+    """Three moved digests refuse instead of accepting the last fetch."""
     storage = valid_storage()
     first = await publisher_factory(storage).publish(canonical_import)
     assert first.status == "accepted"
