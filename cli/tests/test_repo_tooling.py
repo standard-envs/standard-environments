@@ -2667,13 +2667,28 @@ def test_review_receipt_reads_no_array_nested_in_another(text: str) -> None:
         "The parser handles an unpaired `[` correctly,\n\n[]\n\n"
         "No issues with an unpaired `]` either.",
         "An unpaired [ opens here,\n\n[]\n\nand a quoted `]` closes nothing.",
+        "The token `` x`[ `` is quoted.\n\n[]\n\nA bare ] follows.",
+        "The example starts with [.\nAfter the literal `` ` `` it closes with ] "
+        "before `foo`.\n\n[]\n\nA stray bare ] follows.",
     ],
-    ids=["quoted-report", "bare-report", "bare-open-quoted-close"],
+    ids=[
+        "quoted-report",
+        "bare-report",
+        "bare-open-quoted-close",
+        "shorter-run-inside-span",
+        "whole-runs-only",
+    ],
 )
 def test_review_receipt_reads_a_report_between_quoted_lone_brackets(text: str) -> None:
     """A lone `[` or `]` quoted in prose pairs with no bracket outside its own code
     span, so a report between them counts (Devin, PR 2712 r5)."""
     assert _load_review_receipt()._findings_array(text) == []
+
+
+def test_review_receipt_reads_no_array_inside_a_quoted_backtick() -> None:
+    """A backtick inside a string opens no code span, so the outer array still holds
+    the `[]` on its own line, which is no report (Devin, PR 2726 r1)."""
+    assert _load_review_receipt()._findings_array('x = ["`", `b`,\n[]\n]') is None
 
 
 def test_review_receipt_refuses_a_bare_empty_object_result() -> None:

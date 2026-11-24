@@ -33,9 +33,9 @@ _ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL 
 # array mid-sentence is prose.
 _ARRAY_START = re.compile(r"^[ \t]*(`?)\[", re.M)
 _DECODER = json.JSONDecoder()
-# A code span here sits on one line between equal backtick runs; one that wraps a
-# line reads as prose, so its brackets count as bare ones.
-_CODE_SPAN = re.compile(r"(`+)[^`\n]+?\1")
+# A code span sits on one line between two whole backtick runs of one length, so a
+# shorter run may sit inside it; one that wraps a line is prose, its brackets bare.
+_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)[^\n]+?(?<!`)\1(?!`)")
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -307,8 +307,10 @@ def _span_end(text: str, start: int, codes: list[tuple[int, int]]) -> int | None
     depth, quoted, index = 0, False, start
     while index < stop:
         if skip < len(codes) and index >= codes[skip][0]:
-            index, skip = codes[skip][1], skip + 1
-            continue
+            if not quoted:
+                index, skip = codes[skip][1], skip + 1
+                continue
+            skip += 1  # a backtick inside a string opens no code span
         char = text[index]
         if quoted:
             index += char == "\\"  # an escaped character never closes the string
