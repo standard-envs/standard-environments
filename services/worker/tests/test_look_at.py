@@ -76,6 +76,14 @@ async def _look(sessions: async_sessionmaker, job_id: UUID) -> datetime | None:
         )
 
 
+async def _db_now(sessions: async_sessionmaker) -> datetime:
+    """Read the database clock, the one the due pass compares against."""
+    async with sessions() as session:
+        now = await session.scalar(sa.select(sa.func.clock_timestamp()))
+    assert now is not None
+    return now
+
+
 async def _due(sessions: async_sessionmaker, job_id: UUID) -> datetime | None:
     """The row's committed `due_at`."""
     async with sessions() as session:
@@ -551,11 +559,11 @@ async def test_the_pass_returns_seconds_to_the_next_future_look(sessions) -> Non
     activities = _activities(sessions, client)
     assert await activities.wake_due() is None
 
-    stamped = datetime.now(UTC) + timedelta(seconds=7)
+    stamped = await _db_now(sessions) + timedelta(seconds=7)
     await _row(sessions, look_at=stamped)
-    before = datetime.now(UTC)
+    before = await _db_now(sessions)
     wait = await activities.wake_due()
-    after = datetime.now(UTC)
+    after = await _db_now(sessions)
     assert wait is not None
     assert (
         (stamped - after).total_seconds() <= wait <= (stamped - before).total_seconds()
@@ -608,12 +616,12 @@ async def test_an_owner_due_time_written_during_a_wake_survives_the_clear(
 
 async def test_a_future_due_time_is_not_woken_and_is_reported(sessions) -> None:
     """A future due time wakes nothing and comes back as the next wait."""
-    stamped = datetime.now(UTC) + timedelta(seconds=7)
+    stamped = await _db_now(sessions) + timedelta(seconds=7)
     job_id = await _row(sessions, due_at=stamped)
     client = _Client()
-    before = datetime.now(UTC)
+    before = await _db_now(sessions)
     wait = await _activities(sessions, client).wake_due()
-    after = datetime.now(UTC)
+    after = await _db_now(sessions)
     assert client.signals == []
     assert wait is not None
     assert (

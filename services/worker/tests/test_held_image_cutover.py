@@ -148,6 +148,7 @@ async def test_pending_registration_future_retry_wakes_without_sweep(
                 now = await session.scalar(sa.select(sa.func.clock_timestamp()))
                 assert now is not None
                 old_retry = now - timedelta(seconds=1)
+                later_retry = now + timedelta(seconds=6)
                 await session.execute(
                     sa.update(JobSubmission)
                     .where(JobSubmission.job_id == old_head)
@@ -159,7 +160,7 @@ async def test_pending_registration_future_retry_wakes_without_sweep(
                     .values(
                         runner_image_workflow_id=lane.identity,
                         runner_image_held_at=None,
-                        runner_image_retry_at=now + HELD_PREPARATION_RETRY,
+                        runner_image_retry_at=later_retry,
                         due_at=None,
                         look_at=None,
                     )
@@ -169,7 +170,9 @@ async def test_pending_registration_future_retry_wakes_without_sweep(
             [a] = await _rows(sessions, [pending_a])
             assert a.runner_image_retry_at == old_retry
             async with sessions() as session:
-                # Stamped after the slow release so setup time cannot spend the 6 s.
+                # Re-stamped after the slow release so setup cannot spend the 6 s;
+                # registration needs a future retry, so it stays before it; the gap
+                # to the first pass took 0.3-2.1 s (2026-11-24, load 30-76).
                 later_retry = await session.scalar(
                     sa.select(sa.func.clock_timestamp() + timedelta(seconds=6))
                 )
