@@ -26,6 +26,7 @@ covers:
   - "services/api/src/ge_api/services/review_runners.py"
   - "services/api/src/ge_api/routers/review_runners.py"
   - "services/api/tests/test_review_runners.py"
+  - "services/api/tests/test_review_runner_relaunch.py"
   - "web/src/app/api/github/review-runners/*.ts"
   - "images/review-runner/*"
   - "infra/control-plane/dev/review_runners.tf"
